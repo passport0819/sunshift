@@ -174,15 +174,18 @@ Panel {
 
   function clean(text) { return String(text || "").split(/\s+/).filter(function(w) { return w }).join(" ") }
 
+  // Every word has a digit: a postal code. Open-Meteo misses many, so only Enter searches those.
+  function postal(text) { var w = root.clean(text); return w !== "" && w.split(/[ ,]+/).every(function(x) { return x === "" || /\d/.test(x) }) }
+
   function typed() {
     root.live = true
-    if (root.clean(locationField.text).length < 3) { liveTimer.stop(); root.results = []; return }
+    if (root.clean(locationField.text).length < 3 || root.postal(locationField.text)) { liveTimer.stop(); root.results = []; return }
     liveTimer.restart()
   }
 
   function suggest(text) {
     var query = root.clean(text)
-    if (!root.live || root.searching || query.length < 3 || liveProc.running) return
+    if (!root.live || root.searching || query.length < 3 || root.postal(query) || liveProc.running) return
     root.liveQuery = query
     liveProc.command = [root.bin, "locate", "--live", query]
     liveProc.running = true
@@ -304,6 +307,7 @@ Panel {
         locating: root.locating,
         editing: root.editingLocation,
         live: root.live,
+        postalHint: root.editingLocation && root.live && root.postal(locationField.text),
         results: root.results.map(function(r) { return r.name })
       })
     }
@@ -837,10 +841,21 @@ Panel {
             }
 
             Text {
+              visible: root.editingLocation && root.live && root.postal(locationField.text)
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Postal code: press Enter to search."
+              color: root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+            }
+
+            Text {
               visible: root.editingLocation
               width: parent.width
               textFormat: Text.PlainText
-              text: "Suggestions appear as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. Only the typed text is sent. Place data © OpenStreetMap contributors."
+              text: "Place names get suggestions as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. Only the typed text is sent. Place data © OpenStreetMap contributors."
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption

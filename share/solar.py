@@ -173,14 +173,16 @@ def search_locations(query, cache_root=None):
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
-    cached = _cache(cache_root, query.lower())
+    key = '2:' + query.lower()  # '2:' leaves out answers cached before postal codes stayed local
+    cached = _cache(cache_root, key)
     if cached is not None:
         return cached
     country = system_country()
-    postal_only = all(any(c.isdigit() for c in w) for w in query.replace(',', ' ').split())
-    found, failures = [], 0
+    postal_only = is_postal(query)
+    found, failures, local_postal = [], 0, False
     try:
         osm = _nominatim(query, country) if postal_only and country else []
+        local_postal = bool(osm)
         if not osm:
             if postal_only and country:
                 time.sleep(1.1)  # Nominatim allows one request per second.
@@ -188,21 +190,30 @@ def search_locations(query, cache_root=None):
         found += osm
     except (OSError, ValueError, urllib.error.URLError):
         failures += 1
-    try:
-        found += _open_meteo(query)
-    except (OSError, ValueError, urllib.error.URLError):
-        failures += 1
+    # A postal code found in this computer's country is the answer; Open-Meteo would only add
+    # the same digits abroad, because several countries use five-digit codes.
+    if not local_postal:
+        try:
+            found += _open_meteo(query)
+        except (OSError, ValueError, urllib.error.URLError):
+            failures += 1
     if failures == 2:
         raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
     locations = _best(found, country)
-    return _cache(cache_root, query.lower(), locations) if locations else locations
+    return _cache(cache_root, key, locations) if locations else locations
+
+
+def is_postal(query):
+    """Every word has a digit: a postal code, not a place name."""
+    return all(any(c.isdigit() for c in w) for w in query.replace(',', ' ').split())
 
 
 def suggest_locations(query):
     """Live suggestions while typing: Open-Meteo only, because OpenStreetMap's Nominatim
-    forbids search-as-you-type. Open-Meteo matches name prefixes from 3 characters on."""
+    forbids search-as-you-type. Open-Meteo matches name prefixes from 3 characters on.
+    Postal codes get none: Open-Meteo misses many and then offers the same digits abroad."""
     query = ' '.join(query.split())
-    if not 3 <= len(query) <= 160:
+    if not 3 <= len(query) <= 160 or is_postal(query):
         return []
     try:
         found = _open_meteo(query)

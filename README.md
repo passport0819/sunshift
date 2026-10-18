@@ -98,8 +98,9 @@ Network access happens only when you ask for it:
   service. Results are cached for 30 days, as Nominatim's usage policy asks. For a result in a country
   with several time zones (for example the USA), the coordinates of that result also go to Open-Meteo to
   find its time zone.
-  While you type, suggestions come from Open-Meteo alone: once you stop typing for a moment (and from
-  three characters on), the text typed so far goes there. Nominatim is asked only when you press Enter
+  While you type a place name, suggestions come from Open-Meteo alone: once you stop typing for a
+  moment (and from three characters on), the text typed so far goes there. Postal codes get no
+  suggestions, because Open-Meteo knows too few of them; they are searched when you press Enter. Nominatim is asked only when you press Enter
   or Search, because its usage policy does not allow search-as-you-type.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on. Network
