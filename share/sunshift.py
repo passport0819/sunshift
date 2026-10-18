@@ -456,6 +456,7 @@ def main():
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate'])
     parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
+    parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
     args = parser.parse_args()
     if args.minutes < 0:
         parser.error('--minutes must be at least 0')
@@ -464,7 +465,10 @@ def main():
     elif args.command == 'set':
         answer(lambda: dict(config=set_config(json.loads(args.value or 'null'))))
     elif args.command == 'locate':
-        answer(lambda: dict(results=solar.search_locations(args.value or '', STATE)))
+        if args.live:
+            answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
+        else:
+            answer(lambda: dict(results=solar.search_locations(args.value or '', STATE)))
     elif args.command in ('pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow'):
         pause_action(args.command, args.minutes)
     elif args.command == 'status':

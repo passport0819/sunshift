@@ -11,7 +11,7 @@ import qs.Ui
 //
 // Data and changes go through the sunshift command: `panel` (one JSON object with
 // status, schedule and today's curve), `set '<json>'` (the validated save),
-// `locate <text>` and the pause commands. The bar icon only reads
+// `locate <text>` (`--live` while typing) and the pause commands. The bar icon only reads
 // Sunshift's status file, so a closed panel starts no process.
 Panel {
   id: root
@@ -34,6 +34,8 @@ Panel {
   property bool searching: false
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
   property var results: []
+  property bool live: false          // results are suggestions while typing, not a full search
+  property string liveQuery: ""      // text the running suggestion lookup asked for
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
 
@@ -119,6 +121,8 @@ Panel {
   Timer { interval: 3000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
+  // Suggestions start once typing pauses, so not every keystroke leaves the computer.
+  Timer { id: liveTimer; interval: 400; onTriggered: root.suggest(locationField.text) }
 
   Process {
     id: infoProc
@@ -168,8 +172,26 @@ Panel {
     root.change({ mode: mode }, mode === "solar" ? "Sun times on" : "Fixed times on · location and offsets kept")
   }
 
+  function clean(text) { return String(text || "").split(/\s+/).filter(function(w) { return w }).join(" ") }
+
+  function typed() {
+    root.live = true
+    if (root.clean(locationField.text).length < 3) { liveTimer.stop(); root.results = []; return }
+    liveTimer.restart()
+  }
+
+  function suggest(text) {
+    var query = root.clean(text)
+    if (!root.live || root.searching || query.length < 3 || liveProc.running) return
+    root.liveQuery = query
+    liveProc.command = [root.bin, "locate", "--live", query]
+    liveProc.running = true
+  }
+
   function search(text) {
     if (searchProc.running) return
+    liveTimer.stop()
+    root.live = false
     root.searching = true
     root.results = []
     root.say("Searching …", false)
@@ -195,6 +217,7 @@ Panel {
 
   function choose(location) {
     root.editingLocation = false
+    root.live = false
     root.results = []
     root.change({ location: location, mode: "solar" }, "Location saved · sun times on")
   }
@@ -236,6 +259,19 @@ Panel {
     }
   }
 
+  Process {
+    id: liveProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var d = root.parse(text)
+        // Show only answers to what is in the field now; a newer text asks again.
+        if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results = d.results || []
+      }
+    }
+    onRunningChanged: if (!running && root.live && root.liveQuery !== root.clean(locationField.text)) root.suggest(locationField.text)
+  }
+
   // ------------------------------------------------------------ ipc
   ShellIpc {
     target: "sunshift"
@@ -265,12 +301,19 @@ Panel {
         wifiSwitch: wifiRow.visible,
         wifiSwitchHeight: wifiRow.height,
         wifiOn: !!root.cfg.auto_locate,
-        locating: root.locating
+        locating: root.locating,
+        editing: root.editingLocation,
+        live: root.live,
+        results: root.results.map(function(r) { return r.name })
       })
     }
     function pause(minutes: string): string { root.pause(parseInt(minutes, 10) || 60); return "ok" }
     function resume(): string { root.run(["resume"], "Filter returns gradually"); return "ok" }
     function evening(which: string): string { root.run([which === "tomorrow" ? "tomorrow" : "evening"], ""); return "ok" }
+    // Types into the location search as a user would, for scripts and checks without a screenshot.
+    function typeLocation(text: string): string {
+      root.open(); root.editingLocation = true; locationField.text = text; root.typed(); return "ok"
+    }
     function open() { root.open() }
     function close() { root.close() }
     function toggle() { root.toggle() }
@@ -282,6 +325,7 @@ Panel {
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: if (opened) { root.refresh(); root.note = "" } else root.editingLocation = false
+  onEditingLocationChanged: if (!editingLocation) { liveTimer.stop(); root.live = false; root.results = [] }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
 
@@ -777,6 +821,7 @@ Panel {
                 horizontalPadding: Style.spacing.controlGap
                 verticalPadding: Style.spacing.controlPaddingY
                 onAccepted: root.search(text)
+                onTextEdited: root.typed()
                 Keys.onEscapePressed: root.editingLocation = false
                 onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
               }
@@ -795,7 +840,7 @@ Panel {
               visible: root.editingLocation
               width: parent.width
               textFormat: Text.PlainText
-              text: "Only the typed text goes to OpenStreetMap and Open-Meteo. Place data © OpenStreetMap contributors."
+              text: "Suggestions appear as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. Only the typed text is sent. Place data © OpenStreetMap contributors."
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption

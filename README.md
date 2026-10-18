@@ -17,8 +17,8 @@ own panels.
   sunset, or until tomorrow's sunset. A running pause can be extended by 5 minutes or an hour.
 - **Today at a glance.** The panel draws today's temperature curve and marks the current time.
 - **Location without tracking.** On first start Sunshift suggests the main city of your time zone,
-  worked out on your computer. You can search for a city, district or postal code instead, or turn on
-  Wi-Fi location (off by default). See [Privacy](#privacy).
+  worked out on your computer. You can search for a city, district or postal code instead (suggestions
+  appear as you type), or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
 - **Takes over Omarchy's night light.** `Super + Ctrl + N` and the menu's night-light entry pause and
   resume Sunshift, and Quattro's own night-light indicator is hidden so the two don't fight.
 - **Runs offline.** Sunrise and sunset are calculated on your computer for two years ahead.
@@ -98,6 +98,9 @@ Network access happens only when you ask for it:
   service. Results are cached for 30 days, as Nominatim's usage policy asks. For a result in a country
   with several time zones (for example the USA), the coordinates of that result also go to Open-Meteo to
   find its time zone.
+  While you type, suggestions come from Open-Meteo alone: once you stop typing for a moment (and from
+  three characters on), the text typed so far goes there. Nominatim is asked only when you press Enter
+  or Search, because its usage policy does not allow search-as-you-type.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on. Network
   names are not sent, networks whose name ends in `_nomap` are skipped, and your IP address is not used

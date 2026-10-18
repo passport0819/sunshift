@@ -194,7 +194,26 @@ def search_locations(query, cache_root=None):
         failures += 1
     if failures == 2:
         raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
-    # This computer's country first, then drop places within 3 km of one already listed.
+    locations = _best(found, country)
+    return _cache(cache_root, query.lower(), locations) if locations else locations
+
+
+def suggest_locations(query):
+    """Live suggestions while typing: Open-Meteo only, because OpenStreetMap's Nominatim
+    forbids search-as-you-type. Open-Meteo matches name prefixes from 3 characters on."""
+    query = ' '.join(query.split())
+    if not 3 <= len(query) <= 160:
+        return []
+    try:
+        found = _open_meteo(query)
+    except (OSError, ValueError, urllib.error.URLError):
+        raise ValueError('Suggestions are unavailable right now. Press Enter to search.') from None
+    return _best(found, system_country())
+
+
+def _best(found, country):
+    """This computer's country first, then drop places within 3 km of one already listed
+    and places whose name is already listed (they would look the same in the panel)."""
     found.sort(key=lambda place: place['country'] != country)
     locations = []
     for place in found:
@@ -202,11 +221,12 @@ def search_locations(query, cache_root=None):
             location = validate_location(place)
         except ValueError:
             continue
-        if all(_km(location['latitude'], location['longitude'], other['latitude'], other['longitude']) > 3 for other in locations):
+        if all(_km(location['latitude'], location['longitude'], other['latitude'], other['longitude']) > 3
+               and location['name'] != other['name'] for other in locations):
             locations.append(location)
         if len(locations) == 6:
             break
-    return _cache(cache_root, query.lower(), locations) if locations else locations
+    return locations
 
 
 def _connect_ipv4_first(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, **_):
