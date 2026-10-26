@@ -11,7 +11,7 @@ import qs.Ui
 //
 // Data and changes go through the sunshift command: `panel` (one JSON object with
 // status, schedule and today's curve), `set '<json>'` (the validated save),
-// `locate <text>` (`--live` while typing) and the pause commands. The bar icon only reads
+// `locate <text>` (`--live` while typing), the pause commands, and `quit` / `start`. The bar icon only reads
 // Sunshift's status file, so a closed panel starts no process.
 Panel {
   id: root
@@ -26,6 +26,7 @@ Panel {
   property int remaining: 0          // seconds of pause left, counted down here between reads
   property string barError: ""
   property bool barPaused: false
+  property bool stopped: false       // quit from the panel: off until started again or the next login
   property int barTemperature: 0
   property string barPhase: ""
   property string note: ""
@@ -92,11 +93,12 @@ Panel {
 
   // ------------------------------------------------------------ reading
   // Sunshift's service writes status.json every second; older than 12 s means it
-  // is not running (the same rule as `sunshift status`).
+  // is not running (the same rule as `sunshift status`), unless it was quit on purpose.
   function readStatus(text) {
     var s = root.parse(text) || {}
     var fresh = s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= 12
-    root.barError = s.error ? String(s.error) : (fresh ? "" : "Sunshift is not running.")
+    root.stopped = !!s.stopped
+    root.barError = s.stopped ? "" : s.error ? String(s.error) : (fresh ? "" : "Sunshift is not running.")
     root.barPaused = fresh && !!s.paused
     root.barTemperature = fresh && s.temperature !== undefined ? Number(s.temperature) : 0
     root.barPhase = fresh && s.phase ? String(s.phase) : ""
@@ -291,6 +293,7 @@ Panel {
         remaining: root.remaining,
         barError: root.barError,
         barPaused: root.barPaused,
+        stopped: root.stopped,
         note: root.note,
         panelHeight: panel.height,
         contentHeight: panelColumn.implicitHeight,
@@ -314,6 +317,8 @@ Panel {
     function pause(minutes: string): string { root.pause(parseInt(minutes, 10) || 60); return "ok" }
     function resume(): string { root.run(["resume"], "Filter returns gradually"); return "ok" }
     function evening(which: string): string { root.run([which === "tomorrow" ? "tomorrow" : "evening"], ""); return "ok" }
+    function quit(): string { root.run(["quit"], "Sunshift is off · all screens neutral"); return "ok" }
+    function start(): string { root.run(["start"], "Sunshift is on again"); return "ok" }
     // Types into the location search as a user would, for scripts and checks without a screenshot.
     function typeLocation(text: string): string {
       root.open(); root.editingLocation = true; locationField.text = text; root.typed(); return "ok"
@@ -337,12 +342,13 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.phaseIcon(root.barPhase))
+    text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "")))
+    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "")))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
-      if (b === Qt.RightButton) root.run(["toggle"], "")
+      // `toggle` also starts Sunshift again after it was quit.
+      if (b === Qt.RightButton) root.run(["toggle"], root.stopped ? "Sunshift is on again" : "")
       else root.toggle()
     }
   }
@@ -420,8 +426,8 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: String(root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …")).toUpperCase()
-                color: (root.info.error || root.barError) ? Color.urgent : root.dim
+                text: String(root.stopped ? "Off · all screens neutral" : (root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …"))).toUpperCase()
+                color: !root.stopped && (root.info.error || root.barError) ? Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -529,7 +535,7 @@ Panel {
               Text {
                 id: pauseValue
                 textFormat: Text.PlainText
-                text: root.info.paused
+                text: root.stopped ? "SUNSHIFT IS OFF" : root.info.paused
                   ? (Number(root.info.until) === -1 ? "UNTIL YOU RESUME" : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
                   : "FILTER ON"
                 color: root.dim
@@ -542,9 +548,18 @@ Panel {
               }
             }
 
+            PanelButton {
+              visible: root.stopped
+              width: parent.width
+              text: "Start Sunshift"
+              active: true
+              tooltipText: "Follow your schedule again"
+              onClicked: root.run(["start"], "Sunshift is on again")
+            }
+
             Row {
               id: presetRow
-              visible: !root.info.paused
+              visible: !root.stopped && !root.info.paused
               width: parent.width
               spacing: Style.space(6)
               readonly property real cellWidth: (width - spacing * 2) / 3
@@ -558,7 +573,7 @@ Panel {
             // today's evening has begun both mean tomorrow, so only one shows.
             Row {
               id: eveningRow
-              visible: !root.info.paused && !!root.info.tomorrow_sunset
+              visible: !root.stopped && !root.info.paused && !!root.info.tomorrow_sunset
               width: parent.width
               spacing: Style.space(6)
               readonly property bool today: !!root.info.next_sunset_today
@@ -581,7 +596,7 @@ Panel {
 
             Row {
               id: pausedRow
-              visible: !!root.info.paused
+              visible: !root.stopped && !!root.info.paused
               width: parent.width
               spacing: Style.space(6)
               readonly property real cellWidth: (width - spacing * 2) / 3
@@ -944,6 +959,37 @@ Panel {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               wrapMode: Text.WordWrap
+            }
+          }
+
+          // ---------- Quit ----------
+          PanelSeparator { visible: !root.stopped; foreground: root.fg }
+
+          Item {
+            visible: !root.stopped
+            width: parent.width
+            implicitHeight: Math.max(quitText.implicitHeight, quitButton.implicitHeight)
+
+            Text {
+              id: quitText
+              anchors.left: parent.left
+              anchors.right: quitButton.left
+              anchors.rightMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: "Turns the filter off on every screen until you start Sunshift again or log in next time."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+
+            PanelButton {
+              id: quitButton
+              text: "Quit Sunshift"
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
             }
           }
 

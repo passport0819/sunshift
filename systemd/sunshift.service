@@ -1,6 +1,7 @@
 [Unit]
 Description=Sunshift automatic screen color temperature
-Requires=hyprsunset.service
+# Wants, not Requires: Sunshift restarts hyprsunset itself and must not be restarted with it.
+Wants=hyprsunset.service
 After=hyprsunset.service graphical-session.target
 PartOf=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
