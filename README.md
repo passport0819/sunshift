@@ -15,6 +15,11 @@ own panels.
   instead of switching at once.
 - **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until the next
   sunset, or until tomorrow's sunset. A running pause can be extended by 5 minutes or an hour.
+  Pausing sets every connected screen back to neutral, external monitors and TVs included.
+- **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift binds all
+  screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
+- **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
+  start it again (panel, right-click or `Super + Ctrl + N`) or log in next time.
 - **Today at a glance.** The panel draws today's temperature curve and marks the current time.
 - **Location without tracking.** On first start Sunshift suggests the main city of your time zone,
   worked out on your computer. You can search for a city, district or postal code instead (suggestions
@@ -68,7 +73,8 @@ in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes t
 ## Using it
 
 Click the icon in the bar to open the panel. The icon shows the time of day: sun, sunset, moon or
-sunrise, and a pause sign while paused. Right-click the icon to pause or resume.
+sunrise, a pause sign while paused and a power sign after you quit Sunshift. Right-click the icon to
+pause or resume, or to start Sunshift again after quitting it.
 
 From a terminal or a key binding:
 
@@ -82,6 +88,8 @@ sunshift evening          # pause until the next sunset
 sunshift tomorrow         # pause until tomorrow's sunset
 sunshift extend --minutes 5
 sunshift status           # current temperature and pause state as JSON
+sunshift quit             # turn Sunshift off until you start it or log in again
+sunshift start            # turn it back on
 ```
 
 Settings live in `~/.config/sunshift/config.json`; the panel is the easiest way to change them.

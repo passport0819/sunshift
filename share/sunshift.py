@@ -8,7 +8,9 @@ import math
 import os
 from pathlib import Path
 import re
+import select
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -163,12 +165,6 @@ def solar_settings(c):
     return c
 
 
-def offset_text(value):
-    if not value:
-        return 'No offset'
-    return f'{abs(value)} min ' + ('later' if value > 0 else 'earlier')
-
-
 def ramp(current, goal, elapsed, rate=150):
     # Cap elapsed time after suspend. The daily schedule itself is much slower.
     delta = rate * min(max(elapsed, 0), 1)
@@ -184,7 +180,10 @@ def ipc(*args):
 
 def snapshot():
     state = read_json(STATE / 'status.json', {})
-    if time.time() - state.get('updated', 0) > 12:
+    if state.get('stopped'):
+        return dict(stopped=True, error=None)
+    updated = state.get('updated')
+    if not isinstance(updated, (int, float)) or time.time() - updated > 12:
         return state | dict(error='Sunshift is not running.')
     return state
 
@@ -209,12 +208,16 @@ def tomorrow_evening(now, config=None):
     return next_evening(tomorrow.timestamp(), config)
 
 
-def read_pause():
+def read_pause(config=None):
     state = read_json(STATE / 'pause.json', {})
-    if state.get('mode') == 'evening':
-        state['until'] = next_evening(state['started'])
-    elif state.get('mode') == 'tomorrow':
-        state['until'] = tomorrow_evening(state['started'])
+    try:
+        # Follows schedule changes; the time saved at pause start stays if that fails.
+        if state.get('mode') == 'evening':
+            state['until'] = next_evening(state['started'], config)
+        elif state.get('mode') == 'tomorrow':
+            state['until'] = tomorrow_evening(state['started'], config)
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        pass
     return state
 
 
@@ -246,13 +249,62 @@ def pause_action(action, duration=60):
         atomic_json(STATE / 'pause.json', state)
 
 
-def remaining_text(until, now):
-    if until == -1:
-        return 'Until you resume'
-    seconds = max(0, math.ceil(until - now))
-    hours, seconds = divmod(seconds, 3600)
-    minutes, seconds = divmod(seconds, 60)
-    return f'{hours:02}:{minutes:02}:{seconds:02}'
+def restart_colors():
+    """Start hyprsunset afresh. Hyprland keeps the last colour hyprsunset gave each screen for as
+    long as hyprsunset runs, also for a screen hyprsunset no longer reaches (a TV that was plugged
+    in again stayed warm). When it exits, Hyprland sets every screen back to neutral, and the new
+    one binds the screens connected now."""
+    try:
+        subprocess.run(['systemctl', '--user', 'restart', 'hyprsunset.service'], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            if ipc('temperature').isdigit():
+                return
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(.1)
+
+
+def hyprland_events():
+    """Hyprland's event socket, where it announces screens being plugged in, or None."""
+    root = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'hypr'
+    signature = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
+    try:
+        path = root / signature / '.socket2.sock' if signature else max(root.glob('*/.socket2.sock'), key=lambda p: p.stat().st_mtime)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    except (OSError, ValueError):
+        return None
+    try:
+        sock.connect(str(path))
+    except OSError:
+        sock.close()
+        return None
+    return sock
+
+
+def wait_for_screens(sock, seconds):
+    """Sleep like time.sleep. Returns the socket (None once Hyprland closed it) and whether
+    a screen was plugged in meanwhile."""
+    deadline, added = time.monotonic() + seconds, False
+    while sock and (left := deadline - time.monotonic()) > 0:
+        if not select.select([sock], [], [], left)[0]:
+            break
+        try:
+            data = sock.recv(65536)
+        except OSError:
+            data = b''
+        if not data:
+            sock.close()
+            sock = None
+            break
+        # 'monitoradded>>NAME' and 'monitoraddedv2>>ID,NAME,DESC'; Hyprland writes each event whole.
+        added = added or b'monitoradded' in data
+    if not sock:
+        time.sleep(max(0, deadline - time.monotonic()))
+    return sock, added
 
 
 def daemon():
@@ -271,11 +323,13 @@ def daemon():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     current, previous, last_sent, neutral = 6500., time.monotonic(), 0, False
-    was_paused, quick_transition = False, False
+    was_paused, quick_transition, warm_sent = False, False, False
     locator, locate_due = None, 0.
+    events, events_due, restart_due = None, 0., 0.
     try:
+        # hyprsunset started with --identity still reports its default 6000 K.
         response = ipc('temperature')
-        if response.isdigit():
+        if response.isdigit() and ipc('identity', 'get') != 'true':
             current = float(response)
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         pass
@@ -303,12 +357,20 @@ def daemon():
                 next_value = ramp(current, goal, tick - previous, 350 if quick_transition else 150)
                 previous = tick
                 value = round(next_value)
+                if restart_due and tick >= restart_due:
+                    restart_due = 0.
+                    restart_colors()
+                    last_sent, neutral = 0, False
                 # Reassert every 10 seconds, including after monitor reconnects.
                 if value != round(current) or now - last_sent >= 10 or neutral != (value == 6500):
                     ipc('temperature', value)
                     if value == 6500:
                         ipc('identity')
-                    last_sent, neutral = now, value == 6500
+                        if warm_sent:
+                            # Neutral now, after a pause or in the morning: make sure every screen is,
+                            # not only the ones hyprsunset still knows.
+                            restart_colors()
+                    last_sent, neutral, warm_sent = now, value == 6500, value < 6500
                 current = next_value
                 if current == goal:
                     quick_transition = False
@@ -316,13 +378,20 @@ def daemon():
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
             atomic_json(STATE / 'status.json', status | dict(updated=now))
-            time.sleep(.1 if quick_transition else 1)
+            if not events and time.monotonic() >= events_due:
+                events, events_due = hyprland_events(), time.monotonic() + 10
+            events, added = wait_for_screens(events, .1 if quick_transition else 1)
+            if added:
+                # A screen came (back): wait until it has settled, then bind all screens again.
+                restart_due = time.monotonic() + 2
     finally:
+        if events:
+            events.close()
         try:
             ipc('identity')
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             pass
-        atomic_json(STATE / 'status.json', dict(updated=0, error='Sunshift has stopped.'))
+        atomic_json(STATE / 'status.json', dict(updated=time.time(), stopped=True, error=None))
 
 
 def until_clock(until):
@@ -333,6 +402,8 @@ def until_clock(until):
 
 
 def status_text(s):
+    if s.get('stopped'):
+        return 'Off · all screens neutral'
     if s.get('error'):
         return s['error']
     if s.get('paused'):
@@ -349,7 +420,7 @@ def panel_data():
         c, config_error = load_config(), None
     except (ValueError, TypeError) as error:
         c, config_error = DEFAULT.copy(), str(error)
-    pause = read_pause()
+    pause = read_pause(c)
     active = paused(pause, now)
     until = pause.get('until', 0) if active else 0
     tz = schedule_zone(c)
@@ -378,6 +449,7 @@ def panel_data():
         sunset_next, sunset_tomorrow, next_is_today = None, None, False
     return dict(
         error=s.get('error') or config_error,
+        stopped=bool(s.get('stopped')),
         temperature=s.get('temperature'),
         target=s.get('target'),
         paused=active,
@@ -446,6 +518,34 @@ def answer(work):
         print(json.dumps(dict(ok=False, error=str(error)), ensure_ascii=False))
 
 
+def service(action):
+    try:
+        result = subprocess.run(['systemctl', '--user', action, 'sunshift.service'], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'Sunshift did not {action} in time.') from None
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f'Could not {action} Sunshift.')
+
+
+def quit_sunshift():
+    """Stop until started again or the next login, with every screen neutral."""
+    service('stop')
+    restart_colors()
+    return {}
+
+
+def start_sunshift():
+    service('start')
+    # Wait for the first status, so the panel shows Sunshift running when this returns.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        state = snapshot()
+        if not state.get('stopped') and state.get('error') != 'Sunshift is not running.':
+            break
+        time.sleep(.1)
+    return {}
+
+
 def open_panel():
     """Open the Sunshift panel in the Omarchy bar."""
     raise SystemExit(subprocess.run(['omarchy-shell', 'sunshift', 'open']).returncode)
@@ -453,7 +553,7 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate'])
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start'])
     parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
@@ -469,8 +569,14 @@ def main():
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
             answer(lambda: dict(results=solar.search_locations(args.value or '', STATE)))
+    elif args.command in ('quit', 'start') or args.command == 'toggle' and snapshot().get('stopped'):
+        # The shortcut and right-click start Sunshift again after it was quit.
+        answer(quit_sunshift if args.command == 'quit' else start_sunshift)
     elif args.command in ('pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow'):
-        pause_action(args.command, args.minutes)
+        try:
+            pause_action(args.command, args.minutes)
+        except ValueError as error:
+            raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'status':
         print(json.dumps(snapshot(), indent=2, ensure_ascii=False))
     else:
