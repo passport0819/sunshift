@@ -287,6 +287,7 @@ class Brightness(TempCase):
         self.screen('intel_backlight', 60000)
         self.screen('broken', 5, maximum=0)
         self.screen('appletb_backlight', 90, maximum=100)  # a Mac's Touch Bar, not a screen
+        self.screen('ddcci7', 80, maximum=100)  # an external monitor through the ddcci driver
         self.assertEqual(sunshift.backlight(), {'intel_backlight': 50.0})
 
     def test_turned_up_above_half(self):

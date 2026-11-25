@@ -210,7 +210,8 @@ def backlight():
     except OSError:
         return levels
     for device in devices:
-        if device.name == 'appletb_backlight':  # a Mac's Touch Bar, skipped like Omarchy does
+        # A Mac's Touch Bar (skipped like Omarchy does) and external monitors through the ddcci driver.
+        if device.name == 'appletb_backlight' or device.name.startswith('ddcci'):
             continue
         try:
             levels[device.name] = 100 * int((device / 'brightness').read_text()) / int((device / 'max_brightness').read_text())
