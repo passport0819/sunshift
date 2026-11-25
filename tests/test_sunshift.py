@@ -286,6 +286,7 @@ class Brightness(TempCase):
         self.assertEqual(sunshift.backlight(), {})
         self.screen('intel_backlight', 60000)
         self.screen('broken', 5, maximum=0)
+        self.screen('appletb_backlight', 90, maximum=100)  # a Mac's Touch Bar, not a screen
         self.assertEqual(sunshift.backlight(), {'intel_backlight': 50.0})
 
     def test_turned_up_above_half(self):

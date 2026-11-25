@@ -202,13 +202,16 @@ def step_brightness(direction):
 
 
 def backlight():
-    """Each built-in screen's own brightness in percent, e.g. {'intel_backlight': 80.0}."""
+    """Each built-in screen's own brightness in percent, e.g. {'intel_backlight': 80.0}. External monitors
+    (DDC/CI, Apple displays) do not show up here, so only a laptop's own screen ends the dimming."""
     levels = {}
     try:
         devices = list(BACKLIGHT.iterdir())
     except OSError:
         return levels
     for device in devices:
+        if device.name == 'appletb_backlight':  # a Mac's Touch Bar, skipped like Omarchy does
+            continue
         try:
             levels[device.name] = 100 * int((device / 'brightness').read_text()) / int((device / 'max_brightness').read_text())
         except (OSError, ValueError, ZeroDivisionError):

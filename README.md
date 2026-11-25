@@ -19,8 +19,8 @@ own panels.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. See [Using it](#using-it).
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
-  day and night. `Super` + the brightness keys change it in 5 % steps; turning the screen itself up past half
-  brightness sets it back to 100 % at once. Off (100 %) by default.
+  day and night. `Super` + the brightness keys change it in 5 % steps; turning a laptop's own screen up past half
+  brightness sets it back to 100 % at once (external monitors do not). Off (100 %) by default.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift binds all
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
