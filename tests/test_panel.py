@@ -65,6 +65,11 @@ class Text(unittest.TestCase):
         manifest = json.loads((ROOT / 'panel/sunshift.panel/manifest.json').read_text())
         self.assertEqual(manifest['barWidget']['defaultSection'], 'centerBegin')
 
+    def test_long_app_names_are_cut(self):
+        block = re.search(r'id: pauseValue(.*?)\n {14}\}', QML, re.S)[1]
+        self.assertIn('elide: Text.ElideRight', block)
+        self.assertIn('anchors.left: pauseHeader.right', block)
+
     def test_readme_names_the_shortcut(self):
         self.assertNotIn('Ctrl + N', README)
         self.assertIn('Super + Alt + N', README)

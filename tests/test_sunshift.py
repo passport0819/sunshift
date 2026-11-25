@@ -145,6 +145,20 @@ class Schedule(TempCase):
         self.assertEqual(dt.datetime.fromtimestamp(first, ZoneInfo('Atlantic/Reykjavik')).date(), dt.date(2026, 6, 22))
         self.assertGreater(second - first, 23 * 3600)
 
+    def test_tomorrow_just_before_a_sunset_after_midnight(self):
+        c = config(mode='solar', location=REYKJAVIK)
+        zone = ZoneInfo('Atlantic/Reykjavik')
+        now = at('Atlantic/Reykjavik', 2026, 6, 22, 0, 1)
+        first = dt.datetime.fromtimestamp(sunshift.next_evening(now, c), zone)
+        second = dt.datetime.fromtimestamp(sunshift.tomorrow_evening(now, c), zone)
+        self.assertEqual(first.date(), dt.date(2026, 6, 22))
+        self.assertEqual(second.date(), dt.date(2026, 6, 23))
+
+    def test_tomorrow_with_evening_at_midnight(self):
+        c = config(evening='00:00', morning='08:00')
+        now = dt.datetime(2026, 6, 21, 12, 0).timestamp()
+        self.assertEqual(dt.datetime.fromtimestamp(sunshift.tomorrow_evening(now, c)), dt.datetime(2026, 6, 22, 0, 0))
+
     def test_tomorrow_is_the_next_day(self):
         c = config(mode='solar', location=ZURICH)
         for hour in (0, 12, 23):
@@ -261,7 +275,14 @@ class WaitForScreens(unittest.TestCase):
 class Daemon(TempCase):
     """The real daemon process, with fake hyprctl, systemctl and nmcli."""
 
-    def start(self, **changes):
+    def tearDownDaemon(self):
+        """Lets one test start the daemon again with fresh stand-ins."""
+        import shutil
+        for name in ('bin', 'calls', 'st', 'cfg'):
+            shutil.rmtree(self.tmp / name, ignore_errors=True)
+            (self.tmp / name).unlink(missing_ok=True)
+
+    def start(self, gamma_reply='100', **changes):
         fake, self.log = self.tmp / 'bin', self.tmp / 'calls'
         fake.mkdir()
         self.log.touch()
@@ -269,7 +290,7 @@ class Daemon(TempCase):
             hyprctl=f'''echo "$*" >> {self.log}
 [[ $1 == activewindow ]] && {{ cat {self.tmp}/window 2>/dev/null || echo '{{}}'; exit; }}
 (( $# == 2 )) && [[ $2 == temperature ]] && echo 6000
-(( $# == 2 )) && [[ $2 == gamma ]] && echo 100
+(( $# == 2 )) && [[ $2 == gamma ]] && echo {gamma_reply}
 [[ $* == "hyprsunset identity get" ]] && echo true
 exit 0''',
             systemctl=f'echo "systemctl $*" >> {self.log}',
@@ -315,6 +336,33 @@ exit 0''',
         self.assertEqual(process.wait(15), 0)
         self.assertEqual(set(self.calls()[-2:]), {'hyprsunset identity', 'hyprsunset gamma 100'})
         self.assertTrue(self.status()['stopped'])
+
+    def test_dimming_left_by_a_crash_is_undone(self):
+        for reply in ('60', '60.000000'):
+            with self.subTest(reply=reply):
+                self.tmp_reply = reply
+                process = self.start(gamma_reply=reply)
+                self.until(lambda: 'hyprsunset gamma 100' in self.calls())
+                process.send_signal(signal.SIGTERM)
+                process.wait(15)
+                self.tearDownDaemon()
+
+    def test_pause_after_a_dimmed_night_never_flashes(self):
+        for night, restarts in ((5500, 1), (6500, 1)):
+            with self.subTest(night=night):
+                process = self.start(**self.night(), day=6500, night=night, brightness=40)
+                self.until(lambda: self.status().get('brightness') == 40)
+                sunshift.atomic_json(self.tmp / 'st/sunshift/pause.json', dict(until=-1))
+                self.until(lambda: self.status().get('brightness') == 100 and self.status().get('temperature') == 6500)
+                self.until(lambda: len([c for c in self.calls() if c.startswith('systemctl')]) >= restarts)
+                calls = self.calls()
+                restart = next(i for i, c in enumerate(calls) if c.startswith('systemctl'))
+                # Only once the screen is fully back: no dimming sent after the restart.
+                self.assertEqual([c for c in calls[restart:] if c.startswith('hyprsunset gamma ') and c != 'hyprsunset gamma 100'], [])
+                self.assertIn('hyprsunset gamma 100', calls[:restart])
+                process.send_signal(signal.SIGTERM)
+                process.wait(15)
+                self.tearDownDaemon()
 
     def test_without_dimming_gamma_is_never_set(self):
         process = self.start(**self.night())

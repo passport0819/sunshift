@@ -235,11 +235,15 @@ def tomorrow_evening(now, config=None):
     """Start of the warm transition on the next calendar day, not just the next one."""
     c = load_config() if config is None else config
     zone = schedule_zone(c)
-    date = dt.datetime.fromtimestamp(now, zone).date() + dt.timedelta(days=1)
+    date = dt.datetime.fromtimestamp(now, zone).date()
     if zone:
-        # By date, not by the clock: in summer a sunset in Iceland falls after midnight.
-        return dated_schedule(c, date)['sunset']
-    return next_evening(dt.datetime.combine(date, dt.time()).timestamp(), c)
+        # By date, not by the clock: in summer a sunset in Iceland falls after midnight. Just
+        # before such a sunset, the one still to come belongs to yesterday.
+        if next_evening(now, c) == dated_schedule(c, date - dt.timedelta(days=1))['sunset']:
+            return dated_schedule(c, date)['sunset']
+        return dated_schedule(c, date + dt.timedelta(days=1))['sunset']
+    # A second before tomorrow starts, so an evening set to 00:00 counts as tomorrow's.
+    return next_evening(dt.datetime.combine(date + dt.timedelta(days=1), dt.time()).timestamp() - 1, c)
 
 
 def read_pause(config=None):
@@ -405,10 +409,11 @@ def daemon():
         pass
     try:
         # Left dimmed by a Sunshift that could not clean up: brought back below.
-        response = ipc('gamma')
-        if response.isdigit() and int(response) != 100:
-            gamma, gamma_sent = float(response), None
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        # hyprsunset 0.4 answers '60'; accept '60.000000' as well.
+        found = float(ipc('gamma'))
+        if math.isfinite(found) and 0 < found <= 200 and round(found) != 100:
+            gamma, gamma_sent = found, None
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
         pass
     try:
         while running:
@@ -448,25 +453,24 @@ def daemon():
                     last_sent, neutral, gamma_sent = 0, False, 100
                 # Reassert every 10 seconds, including after monitor reconnects.
                 due = now - last_sent >= 10
+                percent = round(next_gamma)
                 if value != round(current) or due or neutral != (value == 6500):
                     ipc('temperature', value)
                     if value == 6500:
                         ipc('identity')
-                        if warm_sent and app is None:
-                            # Neutral now, after a pause or in the morning: make sure every screen is,
-                            # not only the ones hyprsunset still knows. Not for a listed app, which
-                            # comes and goes: the screens are the same.
-                            restart_colors()
-                            gamma_sent = 100
-                            warm_sent = False
-                    last_sent, neutral, warm_sent = now, value == 6500, value < 6500 or warm_sent
-                current = next_value
+                    last_sent, neutral = now, value == 6500
                 # Brightness is left alone until the user dims the night.
-                percent = round(next_gamma)
                 if percent != gamma_sent or due and percent != 100:
                     ipc('gamma', percent)
                     gamma_sent = percent
-                gamma = next_gamma
+                current, gamma = next_value, next_gamma
+                warm_sent = warm_sent or value < 6500 or percent < 100
+                if warm_sent and value == 6500 and percent == 100 and app is None:
+                    # Fully neutral now, after a pause or in the morning: make sure every screen is,
+                    # not only the ones hyprsunset still knows. Not halfway (the screen would flash
+                    # bright), and not for a listed app, which comes and goes: the screens are the same.
+                    restart_colors()
+                    warm_sent = False
                 if current == goal and gamma == gamma_goal:
                     quick_transition = False
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,

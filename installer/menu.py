@@ -37,17 +37,21 @@ def rows(command, status, default_menu):
         known = set()
     if ROW in known and f'{ROW}-on' not in known:
         return {ROW: dict(icon='\U000f05a8', label='Sunshift pause / resume', action=f'{command} toggle')}
-    check = f"[[ $({status} --status) {{}} *'\"enabled\":true'* ]]"
-    return {f'{ROW}-on': dict(icon='\U000f0594', label='Resume Sunshift', when=check.format('!='), action=f'{command} toggle'),
-            f'{ROW}-off': dict(icon='\U000f05a8', label='Pause Sunshift', when=check.format('=='), action=f'{command} toggle')}
+    def check(test):
+        return f"[[ $({status} --status) {test} *'\"enabled\":true'* ]]"
+    return {f'{ROW}-on': dict(icon='\U000f0594', label='Resume Sunshift', when=check('!='), action=f'{command} toggle'),
+            f'{ROW}-off': dict(icon='\U000f05a8', label='Pause Sunshift', when=check('=='), action=f'{command} toggle')}
 
 
 def write(path, text):
-    with open(path + '.sunshift-new', 'w') as stream:
+    # Beside the real file, so a linked menu file stays linked and is replaced on its own disk.
+    target = os.path.realpath(path)
+    new = target + '.sunshift-new'
+    with open(new, 'w') as stream:
         stream.write(text)
-    if os.path.exists(path):
-        os.chmod(path + '.sunshift-new', os.stat(path).st_mode & 0o7777)
-    os.replace(path + '.sunshift-new', os.path.realpath(path))
+    if os.path.exists(target):
+        os.chmod(new, os.stat(target).st_mode & 0o7777)
+    os.replace(new, target)
 
 
 def add(path, command, status, default_menu):
@@ -58,7 +62,7 @@ def add(path, command, status, default_menu):
     text = BLOCK.sub('', text, count=1)
     parts = list(code(text))
     if not parts:
-        text += '{\n}\n'  # nothing but comments so far
+        text += ('' if not text or text.endswith('\n') else '\n') + '{\n}\n'  # nothing but comments so far
         parts = list(code(text))
     position, first = parts[0]
     if first != '{':

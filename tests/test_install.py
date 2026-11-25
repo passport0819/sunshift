@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -28,7 +29,7 @@ case "$1 $2" in
   "plugin list") echo '[{"id":"sunshift.panel"}]' ;;
   "plugin enable") omarchy-shell || exit 1; jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$S" >/dev/null || edit '.bar.center += [{"id":"sunshift.panel"}]' ;;
   "plugin disable") edit '.bar.center |= map(select(.id != "sunshift.panel"))' ;;
-  "bar set") edit --argjson v "$5" '.bar.center |= map(if .id == "omarchy.indicators" then .items = $v else . end)' ;;
+  "bar set") omarchy-shell || exit 1; edit --argjson v "$5" '.bar.center |= map(if .id == "omarchy.indicators" then .items = $v else . end)' ;;
 esac''',
     # Busy for as many calls as the file says, like a bar that is loading a changed plugin.
     'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
@@ -162,6 +163,7 @@ class Menu(InstallCase):
         one_line='{ "mine": {"label":"Mine"} }\n',
         braces='{}',
         only_comment='// nothing here yet {}\n',
+        comment_without_line_end='// local settings',
     )
 
     def test_entries_are_added_and_removed_again(self):
@@ -190,6 +192,25 @@ class Menu(InstallCase):
                     self.assertFalse(self.menu.exists())
                 else:
                     self.assertEqual(self.menu.read_bytes(), before)
+
+    def test_linked_menu_file_stays_linked(self):
+        elsewhere = self.tmp / 'dotfiles/omarchy-menu.jsonc'
+        elsewhere.parent.mkdir()
+        elsewhere.write_text('{\n  "mine": {"label":"Mine"},\n}\n')
+        self.menu.symlink_to(elsewhere)
+        # os.replace cannot move across file systems: the new file must be made beside the real one.
+        guard = self.tmp / 'guard.py'
+        guard.write_text('import os, runpy, sys\nreal = os.replace\n'
+                         'def replace(a, b):\n'
+                         '    assert os.path.dirname(os.path.realpath(a)) == os.path.dirname(os.path.realpath(b)), (a, b)\n'
+                         '    real(a, b)\n'
+                         'os.replace = replace\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name="__main__")\n')
+        done = subprocess.run([sys.executable, str(guard), str(self.src / 'installer/menu.py'), 'add', str(self.menu), 'sunshift', 'status', ''],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.menu.is_symlink())
+        self.assertIn('trigger.toggle.nightlight-on', self.menu_items())
+        self.assertEqual(list(self.tmp.glob('**/*.sunshift-new')), [])
 
     def test_row_conditions_follow_the_status(self):
         self.install()
@@ -249,6 +270,12 @@ class Bar(InstallCase):
         self.install()
         self.assertEqual(self.in_bar(), 1)
 
+    def test_uninstall_while_the_bar_is_busy(self):
+        self.install()
+        (self.home / 'busy').write_text('4')
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
     def test_silent_bar_does_not_stop_the_rest(self):
         (self.home / 'busy').write_text('100000')
         self.assertIn('omarchy plugin enable sunshift.panel', self.install(SUNSHIFT_BAR_PATIENCE='1'))
@@ -278,6 +305,23 @@ class Bar(InstallCase):
         listed = subprocess.run(['bash', '-c', f'. "{self.src}/installer/common.sh"; printf "%s\\n" "${{OMARCHY_DIRS[@]}}"'],
                                 env=environment, capture_output=True, text=True, check=True)
         self.assertIn('/usr/share/omarchy', listed.stdout.splitlines())
+
+
+class Odd(InstallCase):
+    def test_read_only_sources(self):
+        for path in [self.src, *self.src.rglob('*')]:
+            if not path.is_symlink():
+                path.chmod(path.stat().st_mode & ~0o222)
+        self.addCleanup(lambda: [p.chmod(p.stat().st_mode | 0o200) for p in [self.src, *self.src.rglob('*')] if not p.is_symlink()])
+        self.install()
+        self.install()
+        self.assertTrue((self.data / 'omarchy-bin/omarchy-toggle-nightlight').exists())
+
+    def test_braces_in_the_data_folder(self):
+        data = self.tmp / 'data {x}'
+        self.install(XDG_DATA_HOME=str(data))
+        items = self.menu_items()
+        self.assertIn('data {x}/sunshift/omarchy-bin', items['trigger.toggle.nightlight-on']['when'])
 
 
 class Shortcut(InstallCase):

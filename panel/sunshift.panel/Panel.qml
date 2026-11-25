@@ -546,6 +546,10 @@ Panel {
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight  // a long app name must not run into the header
+                anchors.left: pauseHeader.right
+                anchors.leftMargin: Style.space(10)
                 anchors.right: parent.right
                 anchors.rightMargin: Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter

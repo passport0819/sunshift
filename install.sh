@@ -59,9 +59,10 @@ say "Installing the program"
 mkdir -p "$(dirname "$DATA")" "$BIN"
 rm -rf -- "$DATA.new"
 cp -r -- "$SRC/share" "$DATA.new"
+chmod -R u+w -- "$DATA.new"  # also from a read-only copy of the sources
 find "$DATA.new" -name __pycache__ -prune -exec rm -rf {} +
-rm -rf -- "$DATA"
 install -D -m 0755 "$SRC/bin/omarchy-toggle-nightlight" "$DATA.new/omarchy-bin/omarchy-toggle-nightlight"
+rm -rf -- "$DATA"
 mv -- "$DATA.new" "$DATA"
 # The folder is written into the command and the service, so both find it without XDG_DATA_HOME.
 printf '#!/bin/sh\nexec /usr/bin/python3 %s "$@"\n' "$(jq -rn --arg path "$DATA/sunshift.py" '$path | @sh')" > "$BIN/sunshift"
@@ -94,16 +95,9 @@ updating=false
 # Copied first and then put in place at once, because the bar loads what it finds.
 rm -rf -- "$DATA/panel.new"
 cp -r -- "$SRC/panel/sunshift.panel" "$DATA/panel.new"
+chmod -R u+w -- "$DATA/panel.new"
 rm -rf -- "$PLUGIN"
 mv -- "$DATA/panel.new" "$PLUGIN"
-# The bar does not answer while it loads a changed panel, so ask again for a while.
-patiently() {
-  local until=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-20}))
-  until "$@" >/dev/null 2>&1; do
-    (( SECONDS < until )) || return 1
-    sleep 0.3
-  done
-}
 patiently omarchy-shell shell rescanPlugins || true
 for _ in $(seq 40); do
   omarchy plugin list --json | jq -e 'any(.[]; .id == "sunshift.panel")' >/dev/null && break

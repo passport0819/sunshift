@@ -26,3 +26,12 @@ indicator_defaults() {
   [[ $found == \[\"* ]] || found='["PasswordlessSudo","ScreenRecording","RemoteSession","Reminder","NightLight","Dnd","StayAwake"]'
   printf '%s\n' "$found"
 }
+
+# patiently <command...>: the bar does not answer while it loads a changed panel, so ask again for a while.
+patiently() {
+  local until=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-20}))
+  until "$@" >/dev/null 2>&1; do
+    (( SECONDS < until )) || return 1
+    sleep 0.3
+  done
+}
