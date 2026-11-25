@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0 (2026-11-26)
+
+Changed:
+
+- Brightness (formerly "Night brightness") dims day and night, not only along the night schedule.
+  A pause still brings full brightness.
+
+New:
+
+- `Super` + brightness keys make the picture 5 % darker or brighter (`sunshift brightness down|up`), with
+  Omarchy's on-screen display. Left out when those keys are already taken.
+- Turning the screen itself up past half brightness ends the dimming at once, without a fade, and sets the
+  slider back to 100 % until you move it again.
+- The slider and the keys take effect right away, with the quick fade used for pauses.
+
 ## 1.3.0 (2026-11-25)
 
 New:

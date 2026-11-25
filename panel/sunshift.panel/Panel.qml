@@ -750,7 +750,7 @@ Panel {
           }
 
           SliderBlock {
-            title: "NIGHT BRIGHTNESS"
+            title: "BRIGHTNESS"
             unit: "%"
             key: "brightness"
             minimum: 40
@@ -762,7 +762,7 @@ Panel {
           Text {
             width: parent.width
             textFormat: Text.PlainText
-            text: "Lower Kelvin means warmer light. Fade is how long the change takes. Night brightness dims below the screen's own minimum; 100 % leaves it alone."
+            text: "Lower Kelvin means warmer light. Fade is how long the change takes. Brightness dims below the screen's own minimum, day and night (also Super + brightness keys); turning the screen above half brightness sets it back to 100 %."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption

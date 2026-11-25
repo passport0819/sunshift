@@ -129,7 +129,7 @@ if [[ $items != null ]] && jq -e 'index("NightLight") != null' <<<"$items" >/dev
 fi
 
 # ---------------------------------------------------------------- shortcut, menu, command
-say "Setting up Super+Alt+N, the menu's night light and Omarchy's night-light command"
+say "Setting up Super+Alt+N, Super+brightness keys, the menu's night light and Omarchy's night-light command"
 lua() { jq -rn --arg text "$1" '$text | @json'; }  # quoted for Lua
 command=$(jq -rn --arg path "$BIN/sunshift" '$path | @sh')
 shortcut="o.bind(\"SUPER + ALT + N\", \"Sunshift: pause / resume\", $(lua "$command toggle"))"
@@ -138,9 +138,20 @@ if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 72 and (.key | asc
   echo "Note: Super + Alt + N is already used on your desktop, so Sunshift sets no shortcut."
   shortcut='-- Super + Alt + N was already used when Sunshift was installed.'
 fi
+brighter="o.bind(\"SUPER + XF86MonBrightnessUp\", \"Sunshift: brighter\", $(lua "$command brightness up"), { locked = true, repeating = true })"
+darker="o.bind(\"SUPER + XF86MonBrightnessDown\", \"Sunshift: darker\", $(lua "$command brightness down"), { locked = true, repeating = true })"
+# 64 is Super alone.
+if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 64 and (.key | test("^XF86MonBrightness(Up|Down)$"; "i")) and (.description // "" | startswith("Sunshift") | not))' >/dev/null 2>&1; then
+  echo "Note: Super + brightness keys are already used on your desktop, so Sunshift sets no brightness shortcut."
+  brighter='-- Super + brightness keys were already used when Sunshift was installed.'
+  darker=''
+fi
 cat > "$HYPR/sunshift.lua" <<EOF
 -- Written by Sunshift's install.sh, removed by uninstall.sh.
 $shortcut
+-- Super + brightness keys dim the picture below the screen's own minimum (Sunshift's brightness slider).
+$brighter
+$darker
 
 -- Omarchy's own night-light script would set the temperature behind Sunshift's back, so
 -- omarchy-toggle-nightlight reaches Sunshift instead. This folder holds only that command;

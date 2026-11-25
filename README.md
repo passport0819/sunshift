@@ -18,8 +18,9 @@ own panels.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. See [Using it](#using-it).
-- **Dimmer nights, if you like.** "Night brightness" darkens the screen below its own minimum along with
-  the schedule. Off (100 %) by default.
+- **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
+  day and night. `Super` + the brightness keys change it in 5 % steps; turning the screen itself up past half
+  brightness sets it back to 100 % at once. Off (100 %) by default.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift binds all
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
@@ -101,6 +102,7 @@ sunshift resume
 sunshift evening          # pause until the next sunset
 sunshift tomorrow         # pause until tomorrow's sunset
 sunshift extend --minutes 5
+sunshift brightness down  # 5 % darker (Super + brightness down); up for brighter
 sunshift status           # current temperature and pause state as JSON
 sunshift quit             # turn Sunshift off until you start it or log in again
 sunshift start            # turn it back on

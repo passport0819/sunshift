@@ -122,13 +122,13 @@ class Schedule(TempCase):
             with self.subTest(hour=hour, minute=minute):
                 self.assertAlmostEqual(sunshift.schedule_night(c, now), share)
 
-    def test_brightness_follows_the_schedule_and_the_pause(self):
+    def test_brightness_holds_all_day_except_while_paused(self):
         c = config(morning='07:00', evening='20:00', transition=60, brightness=60)
-        noon, half, night = (dt.datetime(2026, 3, 3, h, m).timestamp() for h, m in ((12, 0), (20, 30), (23, 0)))
-        self.assertEqual(sunshift.target_gamma(c, False, noon), 100)
-        self.assertAlmostEqual(sunshift.target_gamma(c, False, half), 80)
-        self.assertEqual(sunshift.target_gamma(c, False, night), 60)
-        self.assertEqual(sunshift.target_gamma(c, True, night), 100)
+        for hour, minute in ((12, 0), (20, 30), (23, 0)):
+            now = dt.datetime(2026, 3, 3, hour, minute).timestamp()
+            with self.subTest(hour=hour):
+                self.assertEqual(sunshift.target_gamma(c, False, now), 60)
+                self.assertEqual(sunshift.target_gamma(c, True, now), 100)
 
     def test_dimming_alone_has_a_night(self):
         c = config(day=6500, night=6500, brightness=60)
@@ -254,7 +254,83 @@ class Events(unittest.TestCase):
             self.assertIsNone(sunshift.pausing_app(c, other))
 
 
+class Brightness(TempCase):
+    def saved(self):
+        return sunshift.load_config()['brightness']
+
+    def test_keys_step_by_five_within_the_range(self):
+        for start, direction, result in ((100, 'down', 95), (95, 'up', 100), (100, 'up', 100), (40, 'down', 40),
+                                         (45, 'down', 40), (42, 'down', 40), (42, 'up', 45), (98, 'down', 95)):
+            with self.subTest(start=start, direction=direction):
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=start))
+                self.assertEqual(sunshift.step_brightness(direction)['brightness'], result)
+                self.assertEqual(self.saved(), result)
+
+    def test_keys_keep_the_other_settings(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000, pause_apps=['mpv']))
+        sunshift.step_brightness('down')
+        self.assertEqual((sunshift.load_config()['night'], sunshift.load_config()['pause_apps']), (3000, ['mpv']))
+
+    def test_unknown_direction(self):
+        with self.assertRaises(ValueError):
+            sunshift.step_brightness('sideways')
+
+    def screen(self, name, level, maximum=120000):
+        device = self.tmp / 'backlight' / name
+        device.mkdir(parents=True, exist_ok=True)
+        (device / 'max_brightness').write_text(f'{maximum}\n')
+        (device / 'brightness').write_text(f'{level}\n')
+
+    def test_backlight_in_percent(self):
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.assertEqual(sunshift.backlight(), {})
+        self.screen('intel_backlight', 60000)
+        self.screen('broken', 5, maximum=0)
+        self.assertEqual(sunshift.backlight(), {'intel_backlight': 50.0})
+
+    def test_turned_up_above_half(self):
+        for before, after, expected in ((30, 80, True), (60, 65, True), (50, 50.1, True), (30, 50, False),
+                                        (80, 60, False), (80, 80, False), (100, 100, False)):
+            with self.subTest(before=before, after=after):
+                self.assertIs(sunshift.turned_up({'x': before}, {'x': after}), expected)
+        self.assertFalse(sunshift.turned_up({}, {'x': 90}))  # a screen that just appeared
+        self.assertFalse(sunshift.turned_up({'x': 90}, {}))
+
+    def test_keys_show_the_level(self):
+        fake = self.tmp / 'bin'
+        fake.mkdir()
+        (fake / 'omarchy-osd').write_text(f'#!/bin/bash\necho "$*" > {self.tmp}/osd\n')
+        (fake / 'omarchy-osd').chmod(0o755)
+        env = dict(PATH=f'{fake}:/usr/bin:/bin', HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
+                   XDG_STATE_HOME=str(self.tmp / 'st'), PYTHONDONTWRITEBYTECODE='1')
+        for args, level in ((['down'], 95), (['down'], 90), (['up'], 95)):
+            done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', *args], env=env,
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual((self.tmp / 'osd').read_text().split()[-2:], ['-p', str(level)])
+        self.assertEqual(json.loads((self.tmp / 'cfg/sunshift/config.json').read_text())['brightness'], 95)
+        (fake / 'omarchy-osd').unlink()  # without Omarchy's display the keys still work
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'down'], env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        wrong = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'sideways'], env=env,
+                               capture_output=True, text=True)
+        self.assertNotEqual(wrong.returncode, 0)
+
+
 class WaitForScreens(unittest.TestCase):
+    def test_check_ends_the_wait(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+        self.addCleanup(ours.close)
+        for sock in (None, ours):
+            with self.subTest(sock=sock):
+                calls = []
+                started = time.monotonic()
+                sunshift.wait_for_screens(sock, 30, sunshift.Watch(), lambda: calls.append(1) or len(calls) > 2)
+                self.assertLess(time.monotonic() - started, 10)
+                self.assertEqual(len(calls), 3)
+
     def test_focus_change_ends_the_wait(self):
         ours, theirs = socket.socketpair()
         self.addCleanup(theirs.close)
@@ -302,7 +378,8 @@ exit 0''',
         sunshift.atomic_json(self.tmp / 'cfg/sunshift/config.json', config(**changes))
         env = dict(PATH=f'{fake}:/usr/bin:/bin', HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
-                   HYPRLAND_INSTANCE_SIGNATURE='test', PYTHONDONTWRITEBYTECODE='1')
+                   HYPRLAND_INSTANCE_SIGNATURE='test', PYTHONDONTWRITEBYTECODE='1',
+                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'))
         process = subprocess.Popen([sys.executable, str(ROOT / 'share/sunshift.py'), 'daemon'], env=env)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
@@ -363,6 +440,56 @@ exit 0''',
                 process.send_signal(signal.SIGTERM)
                 process.wait(15)
                 self.tearDownDaemon()
+
+    def screen(self, percent):
+        """The laptop's own brightness, as the kernel shows it."""
+        device = self.tmp / 'backlight/intel_backlight'
+        device.mkdir(parents=True, exist_ok=True)
+        (device / 'max_brightness').write_text('1000\n')
+        (device / 'brightness.new').write_text(f'{percent * 10}\n')
+        (device / 'brightness.new').replace(device / 'brightness')
+
+    def settled(self):
+        """Wait until the daemon has started a round after now, so it has seen every change made before."""
+        written = time.time()
+        for _ in range(2):
+            self.until(lambda: self.status().get('updated', 0) > written)
+            written = self.status()['updated']
+
+    def gammas(self, since=0):
+        return [c for c in self.calls()[since:] if c.startswith('hyprsunset gamma ')]
+
+    def test_dims_by_day_too(self):
+        now = dt.datetime.now(ZoneInfo('Europe/Zurich'))
+        self.start(morning=(now - dt.timedelta(hours=4)).strftime('%H:%M'),
+                   evening=(now + dt.timedelta(hours=4)).strftime('%H:%M'), brightness=70, gamma_reply='70')
+        self.until(lambda: self.status().get('phase') == 'day')
+        self.until(lambda: self.status().get('brightness') == 70)
+
+    def test_turning_the_screen_up_ends_the_dimming_at_once(self):
+        self.screen(30)
+        self.start(**self.night(), brightness=60, gamma_reply='60')
+        self.until(lambda: self.status().get('brightness') == 60 and 'hyprsunset gamma 60' in self.calls())
+        self.screen(45)   # brighter, but not above half: the dimming stays
+        self.settled()
+        self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 60)
+        mark = len(self.calls())
+        self.screen(80)
+        self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100
+                   and 'hyprsunset gamma 100' in self.calls()[mark:])
+        # At once: no steps in between.
+        self.assertEqual(set(self.gammas(mark)), {'hyprsunset gamma 100'})
+        # The slider stays at 100 % until the user moves it, and then holds while the screen stays bright.
+        sunshift.atomic_json(self.tmp / 'cfg/sunshift/config.json',
+                             sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}) | dict(brightness=50))
+        self.until(lambda: self.status().get('brightness') == 50)
+        self.screen(70)   # darker: nothing changes
+        self.settled()
+        self.assertEqual(self.status()['brightness'], 50)
+        self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 50)
+        self.screen(90)   # brighter again: back to 100 %
+        self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100
+                   and self.status().get('brightness') == 100)
 
     def test_without_dimming_gamma_is_never_set(self):
         process = self.start(**self.night())

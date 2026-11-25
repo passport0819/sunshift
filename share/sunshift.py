@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -25,6 +26,8 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
                brightness=100, pause_apps=[])
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
+BACKLIGHT = Path(os.environ.get('SUNSHIFT_BACKLIGHT', '/sys/class/backlight'))
+MOON = '\U000f0594'  # the panel's night icon, for the on-screen display
 
 
 def atomic_json(path, data):
@@ -175,8 +178,62 @@ def target_temperature(c, is_paused, now):
 
 
 def target_gamma(c, is_paused, now):
-    """Brightness in percent: full by day and while paused, the chosen share at night."""
-    return 100 if is_paused else 100 + (c['brightness'] - 100) * schedule_night(c, now)
+    """Brightness in percent: the chosen one day and night, full while paused."""
+    return 100 if is_paused else c['brightness']
+
+
+def step_brightness(direction):
+    """Super + brightness keys: 5 % brighter or darker, on the 5 % steps of the panel's slider."""
+    if direction not in ('up', 'down'):
+        raise ValueError('Use: sunshift brightness up|down')
+    with config_lock():
+        c = load_config()
+        level = c['brightness']
+        level = min(100, level // 5 * 5 + 5) if direction == 'up' else max(40, -(-level // 5) * 5 - 5)
+        c['brightness'] = level
+        atomic_json(CONFIG / 'config.json', c)
+    osd = shutil.which('omarchy-osd')
+    if osd:
+        try:
+            subprocess.run([osd, '-i', MOON, '-p', str(level)], capture_output=True, timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return c
+
+
+def backlight():
+    """Each built-in screen's own brightness in percent, e.g. {'intel_backlight': 80.0}."""
+    levels = {}
+    try:
+        devices = list(BACKLIGHT.iterdir())
+    except OSError:
+        return levels
+    for device in devices:
+        try:
+            levels[device.name] = 100 * int((device / 'brightness').read_text()) / int((device / 'max_brightness').read_text())
+        except (OSError, ValueError, ZeroDivisionError):
+            pass
+    return levels
+
+
+def turned_up(before, after):
+    """Whether the user turned a screen up to more than half its brightness."""
+    return any(level > 50 and name in before and level > before[name] for name, level in after.items())
+
+
+def undim():
+    """Turning the screen up past half sets the slider back to 100 %, until the user moves it again."""
+    with config_lock():
+        c = load_config()
+        if c['brightness'] != 100:
+            atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
+
+
+def config_stamp():
+    try:
+        return (CONFIG / 'config.json').stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 def solar_settings(c):
@@ -355,13 +412,20 @@ def front_window():
         return None
 
 
-def wait_for_screens(sock, seconds, watch):
-    """Sleep like time.sleep, but wake up when another window comes to the front. Returns the
-    socket (None once Hyprland closed it) and whether a screen was plugged in meanwhile."""
+def wait_for_screens(sock, seconds, watch, check=None):
+    """Sleep like time.sleep, but wake up when another window comes to the front, or when check(),
+    asked every 0.2 seconds, says something changed. Returns the socket (None once Hyprland closed
+    it) and whether a screen was plugged in meanwhile."""
     deadline, added = time.monotonic() + seconds, False
-    while sock and (left := deadline - time.monotonic()) > 0:
-        if not select.select([sock], [], [], left)[0]:
+    while (left := deadline - time.monotonic()) > 0:
+        if check and check():
             break
+        slice_ = min(left, .2) if check else left
+        if not sock:
+            time.sleep(slice_)
+            continue
+        if not select.select([sock], [], [], slice_)[0]:
+            continue
         try:
             data = sock.recv(65536)
         except OSError:
@@ -369,13 +433,11 @@ def wait_for_screens(sock, seconds, watch):
         if not data:
             sock.close()
             sock = None
-            break
+            continue
         plugged, moved = watch.feed(data)
         added = added or plugged
         if moved:
-            return sock, added
-    if not sock:
-        time.sleep(max(0, deadline - time.monotonic()))
+            break
     return sock, added
 
 
@@ -397,6 +459,7 @@ def daemon():
     current, previous, last_sent, neutral = 6500., time.monotonic(), 0, False
     was_paused, quick_transition, warm_sent = False, False, False
     gamma, gamma_sent = 100., 100
+    screens, chosen, stamp = backlight(), None, None
     locator, locate_due = None, 0.
     events, events_due, restart_due = None, 0., 0.
     watch = Watch()
@@ -419,7 +482,16 @@ def daemon():
         while running:
             now = time.time()
             try:
+                levels = backlight()
+                undimmed = turned_up(screens, levels)
+                screens = levels
+                if undimmed:
+                    undim()
+                stamp = config_stamp()
                 c = load_config()
+                if chosen is not None and c['brightness'] != chosen:
+                    quick_transition = True  # the user moved the slider or pressed a key: follow at once
+                chosen = c['brightness']
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator = None
@@ -445,6 +517,8 @@ def daemon():
                 tick = time.monotonic()
                 next_value = ramp(current, goal, tick - previous, 350 if quick_transition else 150)
                 next_gamma = ramp(gamma, gamma_goal, tick - previous, 14 if quick_transition else 6)
+                if undimmed:
+                    next_gamma = gamma_goal  # the user wants it bright now, not after a fade
                 previous = tick
                 value = round(next_value)
                 if restart_due and tick >= restart_due:
@@ -482,7 +556,8 @@ def daemon():
             if not events and time.monotonic() >= events_due:
                 events, events_due = hyprland_events(), time.monotonic() + 10
                 watch = Watch()
-            events, added = wait_for_screens(events, .1 if quick_transition else 1, watch)
+            events, added = wait_for_screens(events, .1 if quick_transition else 1, watch,
+                                             lambda: backlight() != screens or config_stamp() != stamp)
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
@@ -667,8 +742,8 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code')
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up or down')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
@@ -691,6 +766,11 @@ def main():
         try:
             pause_action(args.command, args.minutes)
         except ValueError as error:
+            raise SystemExit(f'sunshift: {error}') from None
+    elif args.command == 'brightness':
+        try:
+            step_brightness(args.value)
+        except (ValueError, TypeError, OSError) as error:
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'status':
         print(json.dumps(snapshot(), indent=2, ensure_ascii=False))
