@@ -19,10 +19,13 @@ MENU=$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
 SHELL_JSON=$CONFIG_HOME/omarchy/shell.json
 BACKUP=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift/install-backup
 REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
-MENU_BEGIN='  // sunshift:begin (removed by Sunshift uninstall.sh)'
-MENU_END='  // sunshift:end'
+COMMANDS=$DATA/omarchy-bin
+# Sunshift 1.2 put its stand-in here, where Omarchy does not look for commands.
 OVERRIDE=$CONFIG_HOME/omarchy/bin-overrides/omarchy-toggle-nightlight
 OVERRIDE_MARK="Sunshift's stand-in for Omarchy's night-light command"
+
+# shellcheck source=installer/common.sh
+. "$SRC/installer/common.sh"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { echo "sunshift install: $*" >&2; exit 1; }
@@ -58,13 +61,18 @@ rm -rf -- "$DATA.new"
 cp -r -- "$SRC/share" "$DATA.new"
 find "$DATA.new" -name __pycache__ -prune -exec rm -rf {} +
 rm -rf -- "$DATA"
+install -D -m 0755 "$SRC/bin/omarchy-toggle-nightlight" "$DATA.new/omarchy-bin/omarchy-toggle-nightlight"
 mv -- "$DATA.new" "$DATA"
-install -m 0755 "$SRC/bin/sunshift" "$BIN/sunshift"
+# The folder is written into the command and the service, so both find it without XDG_DATA_HOME.
+printf '#!/bin/sh\nexec /usr/bin/python3 %s "$@"\n' "$(jq -rn --arg path "$DATA/sunshift.py" '$path | @sh')" > "$BIN/sunshift"
+chmod 0755 "$BIN/sunshift"
 
 # ---------------------------------------------------------------- services
 say "Starting the Sunshift service"
 mkdir -p "$UNITS/hyprsunset.service.d"
-install -m 0644 "$SRC/systemd/sunshift.service" "$UNITS/sunshift.service"
+program=${DATA//%/%%}/sunshift.py
+unit=$(< "$SRC/systemd/sunshift.service")
+printf '%s\n' "${unit//%h\/.local\/share\/sunshift\/sunshift.py/"\"$program\""}" > "$UNITS/sunshift.service"
 install -m 0644 "$SRC/systemd/hyprsunset.service.d/sunshift.conf" "$UNITS/hyprsunset.service.d/sunshift.conf"
 # hyprsunset's own schedule would fight Sunshift; the original stays in the backup.
 mkdir -p "$HYPR"
@@ -83,9 +91,20 @@ say "Adding Sunshift to the bar"
 mkdir -p "$(dirname "$PLUGIN")"
 updating=false
 [[ -e $PLUGIN ]] && updating=true
+# Copied first and then put in place at once, because the bar loads what it finds.
+rm -rf -- "$DATA/panel.new"
+cp -r -- "$SRC/panel/sunshift.panel" "$DATA/panel.new"
 rm -rf -- "$PLUGIN"
-cp -r -- "$SRC/panel/sunshift.panel" "$PLUGIN"
-omarchy-shell shell rescanPlugins >/dev/null
+mv -- "$DATA/panel.new" "$PLUGIN"
+# The bar does not answer while it loads a changed panel, so ask again for a while.
+patiently() {
+  local until=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-20}))
+  until "$@" >/dev/null 2>&1; do
+    (( SECONDS < until )) || return 1
+    sleep 0.3
+  done
+}
+patiently omarchy-shell shell rescanPlugins || true
 for _ in $(seq 40); do
   omarchy plugin list --json | jq -e 'any(.[]; .id == "sunshift.panel")' >/dev/null && break
   sleep 0.05
@@ -93,63 +112,81 @@ done
 # Sunshift takes the night light's place: next to Quattro's indicators, left of the
 # clock. An update leaves the icon wherever it already is in the bar.
 if jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; then
-  omarchy plugin enable sunshift.panel >/dev/null
+  patiently omarchy plugin enable sunshift.panel || bar_note=true
 else
-  omarchy plugin enable sunshift.panel --after omarchy.indicators >/dev/null 2>&1 ||
-    omarchy plugin enable sunshift.panel --after omarchy.tray >/dev/null 2>&1 ||
-    omarchy plugin enable sunshift.panel --section right >/dev/null
+  enable() {
+    omarchy plugin enable sunshift.panel --after omarchy.indicators ||
+      omarchy plugin enable sunshift.panel --after omarchy.tray ||
+      omarchy plugin enable sunshift.panel --section right
+  }
+  patiently enable || bar_note=true
+fi
+if ${bar_note:-false}; then
+  echo "Note: the bar does not answer. Add the icon later with: omarchy plugin enable sunshift.panel"
 fi
 
 # Quattro's night-light indicator would show Sunshift's warm hours as "night light on".
 # No items list means Quattro's defaults; read them from Quattro so none go missing.
-defaults=$(grep -oP 'defaultIndicatorEntries:\s*\[\K[^\]]*' \
-  "${OMARCHY_PATH:-$HOME/.local/share/omarchy}/shell/plugins/bar/widgets/Indicators.qml" 2>/dev/null |
-  jq -Rsc 'split(",") | map(gsub("[\"[:space:]]"; "")) | map(select(length > 0))' 2>/dev/null || true)
-[[ $defaults == \[\"* ]] || defaults='["Dictation","ScreenRecording","Reminder","NightLight","Dnd","StayAwake"]'
+defaults=$(indicator_defaults)
 items=$(jq -c --argjson defaults "$defaults" '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // $defaults) end' "$SHELL_JSON" 2>/dev/null || echo null)
 if [[ $items != null ]] && jq -e 'index("NightLight") != null' <<<"$items" >/dev/null; then
-  omarchy bar set omarchy.indicators items "$(jq -c 'map(select(. != "NightLight"))' <<<"$items")" --json >/dev/null
+  patiently omarchy bar set omarchy.indicators items "$(jq -c 'map(select(. != "NightLight"))' <<<"$items")" --json ||
+    echo "Note: could not hide Quattro's night-light indicator. Run ./install.sh again."
 fi
 
-# ---------------------------------------------------------------- shortcut and menu
-say "Pointing Super+Ctrl+N and the menu's night light at Sunshift"
-cat > "$HYPR/sunshift.lua" <<'EOF'
--- Sunshift takes over Omarchy's night-light shortcut: pause / resume.
+# ---------------------------------------------------------------- shortcut, menu, command
+say "Setting up Super+Alt+N, the menu's night light and Omarchy's night-light command"
+lua() { jq -rn --arg text "$1" '$text | @json'; }  # quoted for Lua
+command=$(jq -rn --arg path "$BIN/sunshift" '$path | @sh')
+shortcut="o.bind(\"SUPER + ALT + N\", \"Sunshift: pause / resume\", $(lua "$command toggle"))"
+# 72 is Super + Alt.
+if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 72 and (.key | ascii_upcase) == "N" and (.description // "" | startswith("Sunshift") | not))' >/dev/null 2>&1; then
+  echo "Note: Super + Alt + N is already used on your desktop, so Sunshift sets no shortcut."
+  shortcut='-- Super + Alt + N was already used when Sunshift was installed.'
+fi
+cat > "$HYPR/sunshift.lua" <<EOF
 -- Written by Sunshift's install.sh, removed by uninstall.sh.
-o.rebind("SUPER + CTRL + N", "Sunshift: pause / resume", os.getenv("HOME") .. "/.local/bin/sunshift toggle")
+$shortcut
+
+-- Omarchy's own night-light script would set the temperature behind Sunshift's back, so
+-- omarchy-toggle-nightlight reaches Sunshift instead. This folder holds only that command;
+-- Omarchy's commands stay in front of everything else, as Omarchy arranges them.
+do
+  local found, paths = pcall(require, "default.hypr.paths")
+  local omarchy = found and paths.omarchy_path or os.getenv("OMARCHY_PATH") or "/usr/share/omarchy"
+  local first = { $(lua "$COMMANDS"), omarchy .. "/bin" }
+  local seen, kept = {}, {}
+  for _, entry in ipairs(first) do
+    seen[entry] = true
+    table.insert(kept, entry)
+  end
+  for entry in (os.getenv("PATH") or "/usr/local/bin:/usr/bin"):gmatch("[^:]+") do
+    if not seen[entry] then table.insert(kept, entry) end
+  end
+  hl.env("PATH", table.concat(kept, ":"))
+end
 EOF
 if [[ -e $HYPR/hyprland.lua ]] && ! grep -qF 'require("hypr.sunshift")' "$HYPR/hyprland.lua"; then
   printf '\n%s\n' "$REQUIRE_LINE" >> "$HYPR/hyprland.lua"
 fi
 
 mkdir -p "$(dirname "$MENU")"
-[[ -s $MENU ]] || printf '{\n}\n' > "$MENU"
-if ! grep -qF "$MENU_BEGIN" "$MENU"; then
-  if grep -q '"trigger.toggle.nightlight"' "$MENU"; then
-    echo "Note: $MENU already changes the night-light entry, so Sunshift leaves the menu alone."
+python3 "$SRC/installer/menu.py" add "$MENU" "$BIN/sunshift" "$COMMANDS/omarchy-toggle-nightlight" \
+  "$(omarchy_file default/omarchy/omarchy-menu.jsonc)" || case $? in
+  3) echo "Note: $MENU already changes the night-light entries, so Sunshift leaves the menu alone." ;;
+  4) echo "Note: $MENU is not a menu file Sunshift understands, so it leaves the menu alone." ;;
+  *) fail "could not change $MENU." ;;
+esac
+
+# Clear the place Sunshift 1.2 used, and give back what it had replaced there.
+if grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null; then
+  if [[ -e $BACKUP/omarchy-toggle-nightlight ]]; then
+    cp -p -- "$BACKUP/omarchy-toggle-nightlight" "$OVERRIDE"
   else
-    entry="  \"trigger.toggle.nightlight\": $(jq -cn --arg action "$BIN/sunshift toggle" '{icon: "\udb81\udda8", label: "Sunshift pause / resume", action: $action}'),"
-    python3 - "$MENU" "$MENU_BEGIN" "$entry" "$MENU_END" <<'EOF'
-import sys
-path, *block = sys.argv[1:]
-text = open(path).read()
-brace = text.index('{') + 1
-open(path, 'w').write(text[:brace] + '\n' + '\n'.join(block) + text[brace:])
-EOF
+    rm -f -- "$OVERRIDE"
   fi
 fi
-
-# Omarchy's own night-light script would set the temperature behind Sunshift's
-# back, so callers that find it through PATH (scripts, terminals) reach Sunshift
-# instead: bin-overrides comes first in the desktop's PATH. `omarchy toggle
-# nightlight` runs Omarchy's script directly; Sunshift re-applies within 10 s.
-say "Handing Omarchy's night-light command to Sunshift"
-mkdir -p "$(dirname "$OVERRIDE")" "$BACKUP"
-if ! grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null &&
-   [[ ! -e $BACKUP/omarchy-toggle-nightlight && ! -e $BACKUP/omarchy-toggle-nightlight.absent ]]; then
-  if [[ -e $OVERRIDE ]]; then cp -p -- "$OVERRIDE" "$BACKUP/omarchy-toggle-nightlight"; else : > "$BACKUP/omarchy-toggle-nightlight.absent"; fi
-fi
-install -m 0755 "$SRC/bin/omarchy-toggle-nightlight" "$OVERRIDE"
+rm -f -- "$BACKUP/omarchy-toggle-nightlight" "$BACKUP/omarchy-toggle-nightlight.absent"
 
 hyprctl reload >/dev/null || true
 if errors=$(hyprctl configerrors 2>/dev/null) && [[ -n ${errors//[[:space:]]/} && $errors != *"no errors"* ]]; then
@@ -165,4 +202,5 @@ fi
 
 say "Sunshift is installed."
 echo "Click the sun or moon icon in the bar to choose your location and schedule."
+echo "Programs that are already open find Omarchy's night-light command in its new place after you log in again."
 echo "Undo everything with: $SRC/uninstall.sh"

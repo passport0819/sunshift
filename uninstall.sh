@@ -7,6 +7,7 @@
 
 set -euo pipefail
 
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 STATE_ROOT=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/sunshift
@@ -20,6 +21,9 @@ BACKUP=$STATE_ROOT/install-backup
 REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
 OVERRIDE=$CONFIG_HOME/omarchy/bin-overrides/omarchy-toggle-nightlight
 OVERRIDE_MARK="Sunshift's stand-in for Omarchy's night-light command"
+
+# shellcheck source=installer/common.sh
+. "$SRC/installer/common.sh"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 purge=false
@@ -56,7 +60,7 @@ omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 # Bring Quattro's night-light indicator back to where it was.
 if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]]; then
   saved=$(cat "$BACKUP/indicator-items.json")
-  [[ $saved == null || -z $saved ]] && saved='["Dictation","ScreenRecording","Reminder","NightLight","Dnd","StayAwake"]'
+  [[ $saved == null || -z $saved ]] && saved=$(indicator_defaults)
   current=$(jq -c '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // null) end' "$SHELL_JSON")
   if [[ $current != null ]] && jq -e --argjson saved "$saved" '($saved | index("NightLight")) != null and index("NightLight") == null' <<<"$current" >/dev/null; then
     items=$(jq -c --argjson saved "$saved" '($saved | index("NightLight")) as $at | .[:$at] + ["NightLight"] + .[$at:]' <<<"$current")
@@ -64,9 +68,12 @@ if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]]; then
   fi
 fi
 
-say "Giving Super+Ctrl+N, the menu and Omarchy's night-light command back to Omarchy"
-grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null && rm -f -- "$OVERRIDE"
-restore "$OVERRIDE" omarchy-toggle-nightlight
+say "Giving the menu and Omarchy's night-light command back to Omarchy"
+# Only version 1.2 left a stand-in here; later ones keep it with the program.
+if grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null; then
+  rm -f -- "$OVERRIDE"
+  restore "$OVERRIDE" omarchy-toggle-nightlight
+fi
 rm -f -- "$HYPR/sunshift.lua"
 if [[ -e $HYPR/hyprland.lua ]] && grep -qxF "$REQUIRE_LINE" "$HYPR/hyprland.lua"; then
   python3 - "$HYPR/hyprland.lua" "$REQUIRE_LINE" <<'EOF'
@@ -81,14 +88,13 @@ EOF
 fi
 
 if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU"; then
-  python3 - "$MENU" <<'EOF'
-import re, sys
-path = sys.argv[1]
-text = open(path).read()
-text = re.sub(r'\n[ \t]*// sunshift:begin.*?// sunshift:end[^\n]*', '', text, count=1, flags=re.S)
-open(path, 'w').write(text)
-EOF
-  [[ -e $BACKUP/omarchy-menu.jsonc.absent ]] && [[ $(tr -d '[:space:]' < "$MENU") == '{}' ]] && rm -f -- "$MENU"
+  python3 "$SRC/installer/menu.py" remove "$MENU"
+  # Sunshift made the file, or added the braces to one that had none.
+  if [[ -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
+    rm -f -- "$MENU"
+  elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n'); then
+    cp -p -- "$BACKUP/omarchy-menu.jsonc" "$MENU"
+  fi
 fi
 hyprctl reload >/dev/null 2>&1 || true
 

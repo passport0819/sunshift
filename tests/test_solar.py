@@ -1,0 +1,243 @@
+import datetime as dt
+import json
+import subprocess
+import threading
+import unittest
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from common import ROOT, TempCase, solar
+
+
+def place(zone, lat=None, lon=None):
+    if lat is None:
+        lat, lon = next((r[1], r[2]) for r in solar._zone_rows() if r[3] == zone)
+    return dict(name=zone, latitude=lat, longitude=lon, timezone=zone)
+
+
+class Offsets(TempCase):
+    def check(self, location, rise=0, set_=0):
+        solar.check_offsets(self.tmp, location, 2026, rise, set_)
+
+    def test_no_offsets_are_fine_everywhere(self):
+        for zone in ('Atlantic/Reykjavik', 'America/Nuuk', 'America/Nome', 'America/Dawson', 'America/Inuvik',
+                     'America/Resolute', 'America/Thule', 'Asia/Srednekolymsk', 'Antarctica/McMurdo',
+                     'Antarctica/Vostok', 'Antarctica/Troll', 'Europe/Zurich', 'Pacific/Kiritimati',
+                     'Pacific/Apia', 'Asia/Urumqi', 'Arctic/Longyearbyen'):
+            with self.subTest(zone=zone):
+                self.check(place(zone))
+
+    def test_travellers_with_another_time_zone(self):
+        for zone, lat, lon in (('Europe/Berlin', 40.71, -74.0), ('Europe/Berlin', 35.68, 139.69),
+                               ('UTC', 21.3, -157.86), ('Asia/Tokyo', 21.3, -157.86), ('Pacific/Kiritimati', 48.2, 16.4)):
+            with self.subTest(zone=zone, lat=lat):
+                self.check(place(zone, lat, lon))
+
+    def test_offsets_that_reverse_day_and_night_are_refused(self):
+        with self.assertRaises(ValueError):
+            self.check(place('Europe/Zurich'), 360, -360)
+        with self.assertRaises(ValueError):
+            self.check(place('Atlantic/Reykjavik'), -120, 120)
+
+    def test_events_alternate_and_belong_to_their_day(self):
+        for zone in ('Atlantic/Reykjavik', 'America/Nome', 'Europe/Zurich', 'Pacific/Kiritimati', 'America/Nuuk'):
+            with self.subTest(zone=zone):
+                location = place(zone)
+                tz = ZoneInfo(zone)
+                stream = []
+                for date in solar.dates(2026):
+                    today = solar.day(self.tmp, location, date)
+                    if None in today.values():
+                        continue
+                    self.assertLess(today['sunrise'], today['sunset'])
+                    noon = (today['sunrise'] + today['sunset']) / 2
+                    self.assertEqual(dt.datetime.fromtimestamp(noon, tz).date(), date)
+                    stream += [today['sunrise'], today['sunset']]
+                self.assertEqual(stream, sorted(stream))
+                self.assertGreater(len(stream), 600)
+
+    def test_known_sun_times_are_unchanged(self):
+        # Zurich on midsummer day 2026: sunrise 05:29, sunset 21:26 by the clock.
+        today = solar.day(self.tmp, place('Europe/Zurich', 47.37, 8.54), dt.date(2026, 6, 21))
+        for key, hour, minute in (('sunrise', 5, 29), ('sunset', 21, 26)):
+            found = dt.datetime.fromtimestamp(today[key], ZoneInfo('Europe/Zurich'))
+            self.assertLess(abs((found - found.replace(hour=hour, minute=minute, second=0)).total_seconds()), 180)
+
+    def test_calendar_survives_the_disk(self):
+        location = place('Atlantic/Reykjavik')
+        first = solar.calendar(self.tmp, location, 2026)
+        solar._calendar.cache_clear()
+        with mock.patch.object(solar, 'build_calendar', side_effect=AssertionError('rebuilt')):
+            self.assertEqual(solar.calendar(self.tmp, location, 2026), first)
+
+    def test_damaged_calendar_is_rebuilt(self):
+        location = place('Europe/Zurich')
+        good = solar.calendar(self.tmp, location, 2026)
+        path = solar.cache_path(self.tmp, location, 2026)
+        for key, value in (('sunset', 0), ('sunrise', 'noon'), ('sunrise', 1e300)):
+            with self.subTest(key=key, value=value):
+                damaged = json.loads(json.dumps(good))
+                damaged['days']['2026-06-21'][key] = value
+                path.write_text(json.dumps(damaged))
+                solar._calendar.cache_clear()
+                self.assertEqual(solar.calendar(self.tmp, location, 2026), good)
+
+
+class OfflineZone(unittest.TestCase):
+    def zone(self, system, lat, lon):
+        with mock.patch.object(solar, 'system_timezone', return_value=system):
+            return solar.zone_near(lat, lon)
+
+    def test_at_home_the_computer_zone_stays(self):
+        self.assertEqual(self.zone('Europe/Vienna', 47.07, 15.44), 'Europe/Vienna')
+        self.assertEqual(self.zone('America/Chicago', 35.2, -101.8), 'America/Chicago')  # Texas panhandle
+        self.assertEqual(self.zone('Asia/Shanghai', 43.8, 87.6), 'Asia/Shanghai')        # Xinjiang
+
+    def test_neighbouring_clock_stays(self):
+        self.assertEqual(self.zone('Europe/Berlin', 51.5, -0.1), 'Europe/Berlin')
+
+    def test_far_away_the_place_decides(self):
+        self.assertEqual(self.zone('Europe/Berlin', 40.71, -74.0), 'America/New_York')
+        self.assertEqual(self.zone('Europe/Berlin', 35.68, 139.69), 'Asia/Tokyo')
+        self.assertEqual(self.zone('America/New_York', 21.3, -157.86), 'Pacific/Honolulu')
+        self.assertEqual(self.zone(None, 48.2, 16.37), 'Europe/Vienna')
+
+
+class Wifi(TempCase):
+    MAC = r'AA\:BB\:CC\:DD\:EE\:0'
+
+    def nearby(self, *lines):
+        done = subprocess.CompletedProcess([], 0, stdout='\n'.join(lines) + '\n', stderr='')
+        with mock.patch.object(solar.subprocess, 'run', return_value=done):
+            return {p['macAddress'] for p in solar.nearby_wifi()}
+
+    def test_nomap_is_skipped_in_any_case(self):
+        found = self.nearby(f'Home_nomap:{self.MAC}1:70', f'Home_NOMAP:{self.MAC}2:70',
+                            f'Home_NoMap:{self.MAC}3:70', f'Home:{self.MAC}4:70')
+        self.assertEqual(found, {'aa:bb:cc:dd:ee:04'})
+
+    def test_escaped_names(self):
+        self.assertEqual(self.nearby(rf'Ends\\:{self.MAC}1:70', rf'Colon\:name:{self.MAC}2:60', rf':{self.MAC}3:50', 'broken', r'a\:b:c'),
+                         {'aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02', 'aa:bb:cc:dd:ee:03'})
+
+    def test_place_abroad_gets_its_own_zone(self):
+        reply = mock.MagicMock()
+        reply.__enter__.return_value.read.return_value = json.dumps(dict(location=dict(lat=40.7123, lng=-74.0061))).encode()
+        points = [dict(macAddress='aa', signalStrength=-50)] * 2
+        with mock.patch.object(solar, 'nearby_wifi', return_value=points), \
+             mock.patch.object(solar.OPENER, 'open', return_value=reply) as sent, \
+             mock.patch.object(solar, 'system_timezone', return_value='Europe/Zurich'):
+            location = solar.locate_wifi()
+        self.assertEqual(location['timezone'], 'America/New_York')
+        self.assertEqual((location['latitude'], location['longitude']), (40.71, -74.01))
+        body = json.loads(sent.call_args.args[0].data)
+        self.assertEqual(set(body), {'considerIp', 'wifiAccessPoints'})
+        self.assertFalse(body['considerIp'])
+
+
+class SearchCache(TempCase):
+    def test_damaged_entries_do_not_break_searches(self):
+        path = self.tmp / 'search-cache.json'
+        for damage in ({'bad': []}, {'bad': None, 'worse': ['x', 1]}, {'bad': [None, []]}, {'bad': [1, 2, 3]}):
+            with self.subTest(damage=damage):
+                path.write_text(json.dumps(damage))
+                solar._cache(self.tmp, 'key', [1])
+                self.assertEqual(solar._cache(self.tmp, 'key'), [1])
+                self.assertEqual(set(json.loads(path.read_text())), {'key'})
+
+    def test_damaged_hit_is_a_miss(self):
+        (self.tmp / 'search-cache.json').write_text(json.dumps({'key': ['yesterday', [1]]}))
+        self.assertIsNone(solar._cache(self.tmp, 'key'))
+
+    def test_keeps_the_hundred_newest(self):
+        for n in range(105):
+            solar._cache(self.tmp, str(n), [n])
+        kept = json.loads((self.tmp / 'search-cache.json').read_text())
+        self.assertEqual(len(kept), 100)
+        self.assertIn('104', kept)
+        self.assertNotIn('0', kept)
+
+
+class Postal(unittest.TestCase):
+    YES = ('8001', '1012 JS', '1012js', 'K1A 0B1', 'SW1A 1AA', '114 55', '8001,')
+    NO = ('', ', ,', 'Zurich', '8001 Zurich', 'Route 66', 'Paris 7e')
+
+    def test_postal_codes(self):
+        for text in self.YES:
+            with self.subTest(text=text):
+                self.assertTrue(solar.is_postal(text))
+
+    def test_other_text(self):
+        for text in self.NO:
+            with self.subTest(text=text):
+                self.assertFalse(solar.is_postal(text))
+
+
+class Nominatim(unittest.TestCase):
+    ITEMS = [dict(lat=str(35 + n), lon='-100', display_name=f'Springfield {n}, USA', address=dict(country_code='us')) for n in range(6)]
+
+    def test_time_zones_are_looked_up_at_the_same_time(self):
+        together = threading.Barrier(6, timeout=10)  # breaks unless all six lookups run at once
+
+        def zone(*_):
+            together.wait()
+            return 'America/Chicago'
+        with mock.patch.object(solar, '_fetch_json', return_value=self.ITEMS), \
+             mock.patch.object(solar, 'timezone_for', side_effect=zone):
+            places = solar._nominatim('Springfield')
+        self.assertEqual([p['name'] for p in places], [f'Springfield {n}, USA' for n in range(6)])
+        self.assertEqual({p['timezone'] for p in places}, {'America/Chicago'})
+
+    def test_same_spot_is_asked_once(self):
+        items = [dict(self.ITEMS[0], display_name=f'Place {n}') for n in range(4)]
+        with mock.patch.object(solar, '_fetch_json', return_value=items), \
+             mock.patch.object(solar, 'timezone_for', return_value='America/Chicago') as asked:
+            self.assertEqual(len(solar._nominatim('Springfield')), 4)
+        self.assertEqual(asked.call_count, 1)
+
+    def test_no_results(self):
+        with mock.patch.object(solar, '_fetch_json', return_value=[]):
+            self.assertEqual(solar._nominatim('Nowhere'), [])
+
+
+class Suggestion(TempCase):
+    def weather(self, value):
+        path = self.tmp / 'xdg/omarchy/settings/weather.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value if isinstance(value, str) else json.dumps(value))
+        self.env(XDG_STATE_HOME=str(self.tmp / 'xdg'))
+
+    def test_weather_place_comes_first(self):
+        self.weather(dict(name='Springfield', latitude=39.78123, longitude=-89.65))
+        with mock.patch.object(solar, 'system_timezone', return_value='America/Chicago'), \
+             mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('network')):
+            found = solar.suggestion()
+        self.assertEqual((found['name'], found['timezone'], found['source']), ('Springfield', 'America/Chicago', 'weather'))
+        self.assertEqual((found['latitude'], found['longitude']), (39.78, -89.65))
+        solar.validate_location(found)
+
+    def test_time_zone_without_a_usable_weather_place(self):
+        for value in ('', 'no json', '[]', {}, dict(name='X'), dict(name='', latitude=1, longitude=1),
+                      dict(name='X', latitude='1', longitude=1), dict(name='X', latitude=95, longitude=1),
+                      dict(name=5, latitude=1, longitude=1)):
+            with self.subTest(value=value):
+                self.weather(value)
+                with mock.patch.object(solar, 'system_timezone', return_value='Europe/Vienna'):
+                    found = solar.suggestion()
+                self.assertEqual((found['name'], found['source']), ('Vienna', 'timezone'))
+
+    def test_nothing_to_suggest(self):
+        self.env(XDG_STATE_HOME=str(self.tmp / 'none'))
+        with mock.patch.object(solar, 'system_timezone', return_value=None):
+            self.assertIsNone(solar.suggestion())
+
+
+class UserAgent(unittest.TestCase):
+    def test_names_the_current_version(self):
+        version = (ROOT / 'share/VERSION').read_text().strip()
+        self.assertTrue(solar.USER_AGENT.startswith(f'Sunshift/{version} '))
+        self.assertNotIn('Sunshift/1', (ROOT / 'share/solar.py').read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()

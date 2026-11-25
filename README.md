@@ -16,17 +16,21 @@ own panels.
 - **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until the next
   sunset, or until tomorrow's sunset. A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
+- **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
+  steps aside while one of them is in front. See [Using it](#using-it).
+- **Dimmer nights, if you like.** "Night brightness" darkens the screen below its own minimum along with
+  the schedule. Off (100 %) by default.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift binds all
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
-  start it again (panel, right-click or `Super + Ctrl + N`) or log in next time.
+  start it again (panel, right-click or `Super + Alt + N`) or log in next time.
 - **Today at a glance.** The panel draws today's temperature curve and marks the current time.
-- **Location without tracking.** On first start Sunshift suggests the main city of your time zone,
-  worked out on your computer. You can search for a city, district or postal code instead (suggestions
+- **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
+  or else the main city of your time zone, worked out on your computer. You can search for a city, district or postal code instead (suggestions
   appear as you type), or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
-- **Takes over Omarchy's night light.** `Super + Ctrl + N` and the menu's night-light entry pause and
+- **Takes over Omarchy's night light.** `Super + Alt + N` and the menu's night-light entries pause and
   resume Sunshift, Quattro's own night-light indicator is hidden, and `omarchy-toggle-nightlight` is
-  handed to Sunshift, so the two don't fight. If something else still changes the temperature (for
+  handed to Sunshift (in programs started from your desktop), so the two don't fight. If something else still changes the temperature (for
   example `omarchy toggle nightlight`, which always runs Omarchy's own script), Sunshift sets it back
   within ten seconds.
 - **Runs offline.** Sunrise and sunset are calculated on your computer for two years ahead.
@@ -46,7 +50,13 @@ cd sunshift
 ```
 
 Run it from your Omarchy desktop session. Then click the new icon left of the clock to choose your
-location and schedule. Running `./install.sh` again updates Sunshift and keeps your settings.
+location and schedule. Running `./install.sh` again updates Sunshift and keeps your settings. Log out and
+in once, so that programs already open find Omarchy's night-light command in its new place.
+
+Why not `omarchy plugin add`? That installs the icon and panel only. Sunshift also needs a background
+service that keeps the schedule while the panel is closed, a setting that stops hyprsunset from following
+a schedule of its own, and the shortcut and menu entries. `install.sh` sets these up together and
+`uninstall.sh` takes them all back.
 
 What the installer does:
 
@@ -58,9 +68,9 @@ What the installer does:
 | `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift |
 | `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock) |
 | Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
-| `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Ctrl + N` pauses and resumes Sunshift |
-| `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entry pauses and resumes Sunshift |
-| `~/.config/omarchy/bin-overrides/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift |
+| `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift (left alone if you already use it); the folder in the next line comes first in the desktop's `PATH` |
+| `~/.local/share/sunshift/omarchy-bin/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift |
+| `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entries pause and resume Sunshift |
 
 Every file it changes is saved first in `~/.local/state/sunshift/install-backup/`.
 
@@ -70,8 +80,8 @@ Every file it changes is saved first in `~/.local/state/sunshift/install-backup/
 ./uninstall.sh
 ```
 
-This stops Sunshift, removes it from the bar, gives `Super + Ctrl + N`, the menu entry and the
-night-light command back to Omarchy, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
+This stops Sunshift, removes it from the bar, gives the menu entries and the
+night-light command back to Omarchy, frees `Super + Alt + N`, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
 in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too.
 
 ## Using it
@@ -98,10 +108,22 @@ sunshift start            # turn it back on
 
 Settings live in `~/.config/sunshift/config.json`; the panel is the easiest way to change them.
 
+To pause while certain apps are in front, list their window classes. This one has no switch in the panel
+yet:
+
+```bash
+hyprctl activewindow -j | jq -r .class                    # the class of the window in front
+sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
+```
+
+Sunshift then compares the class of the window in front with your list, on your computer. Window titles
+are not read or stored.
+
 ## Privacy
 
 Out of the box Sunshift sends nothing anywhere. The suggested location comes from your time zone and the
-time-zone table on your computer. Sunrise and sunset are calculated locally.
+time-zone table on your computer, or from the place Omarchy's weather already uses (read from Omarchy's
+settings on disk; its time zone is looked up in the same table). Sunrise and sunset are calculated locally.
 
 Network access happens only when you ask for it:
 
@@ -116,11 +138,21 @@ Network access happens only when you ask for it:
   or Search, because its usage policy does not allow search-as-you-type.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on. Network
-  names are not sent, networks whose name ends in `_nomap` are skipped, and your IP address is not used
+  names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address is not used
   to guess the location. The result is stored rounded to about 1 km. Choosing a city in the search turns
   Wi-Fi location off.
 
 Like any web request, these services see your IP address. Their own privacy policies apply.
+
+## Tests
+
+```bash
+tests/run.sh               # needs python3; some tests also use jq, lua and node
+tests/run.sh --parallel    # every test class in a process of its own
+```
+
+The tests work in temporary folders with stand-ins for Omarchy's commands. They don't touch your desktop,
+your settings or the network.
 
 ## Credits and license
 

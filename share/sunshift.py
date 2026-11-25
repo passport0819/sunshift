@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Sunshift: night light on a schedule for the Omarchy bar."""
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import fcntl
 import json
@@ -21,7 +22,8 @@ import solar
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'sunshift'
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'sunshift'
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
-               mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False)
+               mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
+               brightness=100, pause_apps=[])
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 
 
@@ -46,6 +48,15 @@ def read_json(path, default):
         return default.copy()
 
 
+@contextmanager
+def config_lock():
+    """Held while settings are read, changed and saved, so no change overwrites another."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / 'config.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def minutes(value):
     if not isinstance(value, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', value):
         raise ValueError('Enter times as HH:MM, e.g. 07:00.')
@@ -59,6 +70,12 @@ def validate(config):
     for key, lo, hi in [('day', 2500, 6500), ('night', 1800, 6500), ('transition', 5, 180)]:
         if type(c[key]) is not int or not lo <= c[key] <= hi:
             raise ValueError(f'{key}: Value must be between {lo} and {hi}.')
+    if type(c['brightness']) is not int or not 40 <= c['brightness'] <= 100:
+        raise ValueError('brightness: Value must be between 40 and 100.')
+    apps = c['pause_apps']
+    if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
+        raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
+    c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
     if c['night'] > c['day']:
         raise ValueError('Night temperature must be lower than or equal to day temperature.')
     if min((evening - morning) % 1440, (morning - evening) % 1440) < c['transition']:
@@ -81,16 +98,15 @@ def load_config():
     return validate(read_json(CONFIG / 'config.json', DEFAULT))
 
 
-def temperature(c, minute):
-    """Smoothstep ramps start at morning/evening and wrap through midnight."""
+def night_share(c, minute):
+    """0 by day, 1 at night; smoothstep ramps start at morning/evening and wrap through midnight."""
     morning, evening = minutes(c['morning']), minutes(c['evening'])
     since_morning, since_evening = (minute - morning) % 1440, (minute - evening) % 1440
     daytime = since_morning < since_evening
     elapsed = since_morning if daytime else since_evening
     progress = min(1., elapsed / c['transition'])
     eased = progress * progress * (3 - 2 * progress)
-    start, end = (c['night'], c['day']) if daytime else (c['day'], c['night'])
-    return start + (end - start) * eased
+    return 1 - eased if daytime else eased
 
 
 def paused(state, now):
@@ -127,32 +143,40 @@ def schedule_events(c, now):
     return sorted(events)
 
 
-def schedule_temperature(c, now):
+def schedule_night(c, now):
     if c.get('mode') != 'solar':
         local = dt.datetime.fromtimestamp(now)
-        return temperature(c, local.hour * 60 + local.minute + local.second / 60)
+        return night_share(c, local.hour * 60 + local.minute + local.second / 60)
     events = schedule_events(c, now)
     previous = max(event for event in events if event[0] <= now)
     following = min(event for event in events if event[0] > now)
     span = min(c['transition'] * 60, following[0] - previous[0])
     progress = min(1., (now - previous[0]) / max(1., span))
     eased = progress * progress * (3 - 2 * progress)
-    start, end = (c['night'], c['day']) if previous[1] == 'sunrise' else (c['day'], c['night'])
-    return start + (end - start) * eased
+    return 1 - eased if previous[1] == 'sunrise' else eased
+
+
+def schedule_temperature(c, now):
+    return c['day'] + (c['night'] - c['day']) * schedule_night(c, now)
 
 
 def phase(c, now):
     """Where the schedule stands: day, sunset (getting warmer), night or sunrise."""
-    goal = schedule_temperature(c, now)
-    if goal >= c['day'] - 1:
+    share = schedule_night(c, now)
+    if share <= .0005:
         return 'day'
-    if goal <= c['night'] + 1:
+    if share >= .9995:
         return 'night'
-    return 'sunset' if schedule_temperature(c, now + 60) < goal else 'sunrise'
+    return 'sunset' if schedule_night(c, now + 60) > share else 'sunrise'
 
 
-def target(c, pause, now):
-    return 6500 if paused(pause, now) else schedule_temperature(c, now)
+def target_temperature(c, is_paused, now):
+    return 6500 if is_paused else schedule_temperature(c, now)
+
+
+def target_gamma(c, is_paused, now):
+    """Brightness in percent: full by day and while paused, the chosen share at night."""
+    return 100 if is_paused else 100 + (c['brightness'] - 100) * schedule_night(c, now)
 
 
 def solar_settings(c):
@@ -163,6 +187,11 @@ def solar_settings(c):
         solar.prepare(STATE, c['location'], year)
         solar.check_offsets(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'])
     return c
+
+
+def pausing_app(c, window):
+    """The window class in front, if the user listed it for pausing."""
+    return window if window and window.lower() in {a.lower() for a in c['pause_apps']} else None
 
 
 def ramp(current, goal, elapsed, rate=150):
@@ -204,8 +233,13 @@ def next_evening(now, config=None):
 
 def tomorrow_evening(now, config=None):
     """Start of the warm transition on the next calendar day, not just the next one."""
-    tomorrow = dt.datetime.combine(dt.datetime.fromtimestamp(now).date() + dt.timedelta(days=1), dt.time())
-    return next_evening(tomorrow.timestamp(), config)
+    c = load_config() if config is None else config
+    zone = schedule_zone(c)
+    date = dt.datetime.fromtimestamp(now, zone).date() + dt.timedelta(days=1)
+    if zone:
+        # By date, not by the clock: in summer a sunset in Iceland falls after midnight.
+        return dated_schedule(c, date)['sunset']
+    return next_evening(dt.datetime.combine(date, dt.time()).timestamp(), c)
 
 
 def read_pause(config=None):
@@ -285,9 +319,41 @@ def hyprland_events():
     return sock
 
 
-def wait_for_screens(sock, seconds):
-    """Sleep like time.sleep. Returns the socket (None once Hyprland closed it) and whether
-    a screen was plugged in meanwhile."""
+class Watch:
+    """Reads Hyprland's events: screens plugged in, and the class of the window in front."""
+
+    def __init__(self):
+        self.rest = b''      # start of an event whose end has not arrived yet
+        self.window = None   # None: not known
+        self.follow = True   # whether the window in front matters
+
+    def feed(self, data):
+        """Take what arrived. Returns whether a screen was added and whether the window changed."""
+        before, added = self.window, False
+        *lines, self.rest = (self.rest + data).split(b'\n')
+        if len(self.rest) > 2 ** 16:
+            self.rest = b''
+        for line in lines:
+            name, _, value = line.partition(b'>>')
+            if name in (b'monitoradded', b'monitoraddedv2'):
+                added = True
+            elif name == b'activewindow' and self.follow:  # CLASS,TITLE; only the class is kept
+                self.window = value.partition(b',')[0].decode(errors='replace')
+        return added, self.window != before
+
+
+def front_window():
+    """Class of the window in front, None if Hyprland does not say."""
+    try:
+        result = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=3)
+        return str(json.loads(result.stdout).get('class') or '')
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        return None
+
+
+def wait_for_screens(sock, seconds, watch):
+    """Sleep like time.sleep, but wake up when another window comes to the front. Returns the
+    socket (None once Hyprland closed it) and whether a screen was plugged in meanwhile."""
     deadline, added = time.monotonic() + seconds, False
     while sock and (left := deadline - time.monotonic()) > 0:
         if not select.select([sock], [], [], left)[0]:
@@ -300,8 +366,10 @@ def wait_for_screens(sock, seconds):
             sock.close()
             sock = None
             break
-        # 'monitoradded>>NAME' and 'monitoraddedv2>>ID,NAME,DESC'; Hyprland writes each event whole.
-        added = added or b'monitoradded' in data
+        plugged, moved = watch.feed(data)
+        added = added or plugged
+        if moved:
+            return sock, added
     if not sock:
         time.sleep(max(0, deadline - time.monotonic()))
     return sock, added
@@ -324,13 +392,22 @@ def daemon():
     signal.signal(signal.SIGINT, stop)
     current, previous, last_sent, neutral = 6500., time.monotonic(), 0, False
     was_paused, quick_transition, warm_sent = False, False, False
+    gamma, gamma_sent = 100., 100
     locator, locate_due = None, 0.
     events, events_due, restart_due = None, 0., 0.
+    watch = Watch()
     try:
         # hyprsunset started with --identity still reports its default 6000 K.
         response = ipc('temperature')
         if response.isdigit() and ipc('identity', 'get') != 'true':
             current = float(response)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        # Left dimmed by a Sunshift that could not clean up: brought back below.
+        response = ipc('gamma')
+        if response.isdigit() and int(response) != 100:
+            gamma, gamma_sent = float(response), None
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         pass
     try:
@@ -348,49 +425,78 @@ def daemon():
                 elif not c['auto_locate']:
                     locate_due = 0.
                 pause = read_pause()
-                is_paused = paused(pause, now)
+                timed = paused(pause, now)
+                watch.follow = bool(c['pause_apps'])
+                if not watch.follow:
+                    watch.window = None
+                elif watch.window is None and events:
+                    watch.window = front_window()
+                app = pausing_app(c, watch.window)
+                is_paused = timed or app is not None
                 if is_paused != was_paused:
                     quick_transition = True
                 was_paused = is_paused
-                goal = target(c, pause, now)
+                goal, gamma_goal = target_temperature(c, is_paused, now), target_gamma(c, is_paused, now)
                 tick = time.monotonic()
                 next_value = ramp(current, goal, tick - previous, 350 if quick_transition else 150)
+                next_gamma = ramp(gamma, gamma_goal, tick - previous, 14 if quick_transition else 6)
                 previous = tick
                 value = round(next_value)
                 if restart_due and tick >= restart_due:
                     restart_due = 0.
                     restart_colors()
-                    last_sent, neutral = 0, False
+                    last_sent, neutral, gamma_sent = 0, False, 100
                 # Reassert every 10 seconds, including after monitor reconnects.
-                if value != round(current) or now - last_sent >= 10 or neutral != (value == 6500):
+                due = now - last_sent >= 10
+                if value != round(current) or due or neutral != (value == 6500):
                     ipc('temperature', value)
                     if value == 6500:
                         ipc('identity')
-                        if warm_sent:
+                        if warm_sent and app is None:
                             # Neutral now, after a pause or in the morning: make sure every screen is,
-                            # not only the ones hyprsunset still knows.
+                            # not only the ones hyprsunset still knows. Not for a listed app, which
+                            # comes and goes: the screens are the same.
                             restart_colors()
-                    last_sent, neutral, warm_sent = now, value == 6500, value < 6500
+                            gamma_sent = 100
+                            warm_sent = False
+                    last_sent, neutral, warm_sent = now, value == 6500, value < 6500 or warm_sent
                 current = next_value
-                if current == goal:
+                # Brightness is left alone until the user dims the night.
+                percent = round(next_gamma)
+                if percent != gamma_sent or due and percent != 100:
+                    ipc('gamma', percent)
+                    gamma_sent = percent
+                gamma = next_gamma
+                if current == goal and gamma == gamma_goal:
                     quick_transition = False
-                status = dict(temperature=value, target=round(goal), paused=paused(pause, now), until=pause.get('until', 0), phase=phase(c, now), error=None)
+                status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
+                              until=pause.get('until', 0), brightness=percent, phase=phase(c, now), error=None)
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
-            atomic_json(STATE / 'status.json', status | dict(updated=now))
+            # The time of writing: restarting the colors above can take seconds.
+            atomic_json(STATE / 'status.json', status | dict(updated=time.time()))
             if not events and time.monotonic() >= events_due:
                 events, events_due = hyprland_events(), time.monotonic() + 10
-            events, added = wait_for_screens(events, .1 if quick_transition else 1)
+                watch = Watch()
+            events, added = wait_for_screens(events, .1 if quick_transition else 1, watch)
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
     finally:
         if events:
             events.close()
-        try:
-            ipc('identity')
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            pass
+        if locator:
+            locator.terminate()
+            try:
+                locator.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                locator.kill()
+                locator.wait()
+        for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 else []):
+            try:
+                ipc(*command)
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                pass
         atomic_json(STATE / 'status.json', dict(updated=time.time(), stopped=True, error=None))
 
 
@@ -409,7 +515,9 @@ def status_text(s):
     if s.get('paused'):
         until = s.get('until', -1)
         return 'Paused · until you resume' if until == -1 else 'Paused · until ' + until_clock(until)
-    return 'Automatic · following your schedule'
+    if s.get('app'):
+        return f"Paused · {s['app']} is in front"
+    return 'Following your schedule'
 
 
 def panel_data():
@@ -430,6 +538,7 @@ def panel_data():
         return dt.datetime.fromtimestamp(stamp, tz).strftime('%H:%M')
 
     effective = dated_schedule(c, date)
+    clock = dt.datetime.fromtimestamp(now, tz)  # what the labels under the curve mean, also when the clocks change
     midnight = dt.datetime.combine(date, dt.time(), tzinfo=tz)
     curve = [round(schedule_temperature(c, (midnight + dt.timedelta(minutes=15 * step)).timestamp())) for step in range(97)]
     sun = None
@@ -441,10 +550,9 @@ def panel_data():
         sun = {key: dt.datetime.fromtimestamp(raw[key], location_tz).strftime('%H:%M') if raw[key] is not None else None
                for key in ('sunrise', 'sunset')}
     try:
-        evening_next = next_evening(now, c)
-        sunset_next = hm(evening_next)
-        sunset_tomorrow = hm(tomorrow_evening(now, c))
-        next_is_today = dt.datetime.fromtimestamp(evening_next).date() == dt.datetime.fromtimestamp(now).date()
+        evening_next, evening_tomorrow = next_evening(now, c), tomorrow_evening(now, c)
+        sunset_next, sunset_tomorrow = hm(evening_next), hm(evening_tomorrow)
+        next_is_today = evening_next < evening_tomorrow
     except ValueError:
         sunset_next, sunset_tomorrow, next_is_today = None, None, False
     return dict(
@@ -453,6 +561,7 @@ def panel_data():
         temperature=s.get('temperature'),
         target=s.get('target'),
         paused=active,
+        app=s.get('app'),
         until=until,
         until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until)),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
@@ -460,10 +569,10 @@ def panel_data():
         config=c,
         schedule=dict(morning=hm(effective['sunrise']), evening=hm(effective['sunset']), fallback=effective['fallback']),
         sun=sun,
-        suggestion=None if c['location'] else solar.timezone_suggestion(),
+        suggestion=None if c['location'] else solar.suggestion(),
         located=read_json(STATE / 'locate.json', {}),
         curve=curve,
-        now_minute=round((now - midnight.timestamp()) / 60, 1),
+        now_minute=round(clock.hour * 60 + clock.minute + clock.second / 60, 1),
         phase=phase(c, now),
         next_sunset=sunset_next,
         next_sunset_today=next_is_today,
@@ -475,14 +584,14 @@ def set_config(changes):
     """Merge validated changes into the saved schedule."""
     if not isinstance(changes, dict) or not changes or not set(changes) <= set(DEFAULT):
         raise ValueError('Unknown setting.')
-    current = load_config()
     if 'location' in changes and 'auto_locate' not in changes:
         # A chosen city wins over Wi-Fi location, which would overwrite it later.
         changes = changes | dict(auto_locate=False)
-    if changes.get('auto_locate') is True and not current['auto_locate']:
+    if changes.get('auto_locate') is True and not load_config()['auto_locate']:
         changes = changes | dict(location=wifi_location(), mode='solar')
-    c = solar_settings(current | changes)
-    atomic_json(CONFIG / 'config.json', c)
+    with config_lock():
+        c = solar_settings(load_config() | changes)
+        atomic_json(CONFIG / 'config.json', c)
     return c
 
 
@@ -503,9 +612,10 @@ def relocate():
         if not load_config()['auto_locate']:
             return
         location = wifi_location()
-        c = load_config()
-        if c['auto_locate'] and c['location'] != location:
-            atomic_json(CONFIG / 'config.json', solar_settings(c | dict(location=location)))
+        with config_lock():
+            c = load_config()
+            if c['auto_locate'] and c['location'] != location:
+                atomic_json(CONFIG / 'config.json', solar_settings(c | dict(location=location)))
     except (ValueError, TypeError, OSError):
         raise SystemExit(1)
 
@@ -557,6 +667,7 @@ def main():
     parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
+    parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
     if args.minutes < 0:
         parser.error('--minutes must be at least 0')

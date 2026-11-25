@@ -1,0 +1,74 @@
+"""The panel's JavaScript, taken out of Panel.qml and run with node, and checks on its text."""
+import json
+import re
+import shutil
+import subprocess
+import unittest
+
+from common import ROOT
+from test_solar import Postal
+
+QML = (ROOT / 'panel/sunshift.panel/Panel.qml').read_text()
+README = (ROOT / 'README.md').read_text()
+
+
+def function(name):
+    """The source of a one-line function in Panel.qml, without its QML types."""
+    line = re.search(rf'^\s*function {name}\((.*?)\)(?:: \w+)? (\{{.*\}})$', QML, re.M)
+    return f'function {name}({re.sub(r": *[a-z]+", "", line[1])}) {line[2]}'
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class Functions(unittest.TestCase):
+    def node(self, script):
+        return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+
+    def test_ipc_pause_minutes(self):
+        # The panel's own pause(minutes) comes first in the file; take the one from ShellIpc.
+        ipc = re.search(r'function pause\(minutes: string\): string (\{.*\})', QML)[1]
+        script = f'const seen = []; const root = {{ pause: m => seen.push(m) }}; function ipc(minutes) {ipc}\n' \
+                 'for (const m of ["0", "15", "", "x", "-5", "90"]) ipc(m); console.log(JSON.stringify(seen))'
+        self.assertEqual(self.node(script), [0, 15, 60, 60, 60, 90])
+
+    def test_postal_agrees_with_the_search(self):
+        script = 'const root = { clean: clean }\n' + function('clean') + '\n' + function('postal') + \
+                 f'\nconsole.log(JSON.stringify({json.dumps(list(Postal.YES + Postal.NO))}.map(postal)))'
+        self.assertEqual(self.node(script), [True] * len(Postal.YES) + [False] * len(Postal.NO))
+
+
+class Text(unittest.TestCase):
+    def block(self, key):
+        return next(b for b in re.findall(r'SliderBlock \{(.*?)\n {10}\}', QML, re.S) if f'key: "{key}"' in b)
+
+    def number(self, key, name):
+        return int(re.search(rf'{name}: (\d+)', self.block(key))[1])
+
+    def test_fade_slider_matches_readme_and_program(self):
+        self.assertIn('(5 to 180 minutes)', README)
+        self.assertEqual((self.number('transition', 'minimum'), self.number('transition', 'maximum'), self.number('transition', 'step')), (5, 180, 5))
+
+    def test_brightness_slider(self):
+        self.assertEqual((self.number('brightness', 'minimum'), self.number('brightness', 'maximum')), (40, 100))
+
+    def test_search_state_is_reset_when_the_command_cannot_start(self):
+        search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
+        self.assertRegex(search, r'onRunningChanged:.*root\.searching = false')
+
+    def test_wifi_lookup_ends_with_its_own_command(self):
+        self.assertNotRegex(QML, r'onRunningChanged: if \(!running\) \{ root\.locating = false')
+        self.assertIn('actionProc.locates', QML)
+
+    def test_now_marker_stays_on_the_curve(self):
+        self.assertRegex(QML, r'Math\.max\(0, Math\.min\(1440, Number\(root\.info\.now_minute\)')
+
+    def test_default_place_in_the_bar(self):
+        manifest = json.loads((ROOT / 'panel/sunshift.panel/manifest.json').read_text())
+        self.assertEqual(manifest['barWidget']['defaultSection'], 'centerBegin')
+
+    def test_readme_names_the_shortcut(self):
+        self.assertNotIn('Ctrl + N', README)
+        self.assertIn('Super + Alt + N', README)
+
+
+if __name__ == '__main__':
+    unittest.main()

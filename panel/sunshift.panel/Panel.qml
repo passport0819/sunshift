@@ -143,8 +143,8 @@ Panel {
 
   // ------------------------------------------------------------ changing
   // One sunshift command at a time; the panel reads everything again after each.
-  function run(args, okText) {
-    root.queue = root.queue.concat([{ args: args, okText: okText || "" }])
+  function run(args, okText, locates) {
+    root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates }])
     root.next()
   }
 
@@ -153,14 +153,15 @@ Panel {
     var job = root.queue[0]
     root.queue = root.queue.slice(1)
     actionProc.okText = job.okText
+    actionProc.locates = job.locates
     actionProc.command = [root.bin].concat(job.args)
     actionProc.running = true
   }
 
   // Shows the change at once; a rejected change comes back with the next read.
-  function change(changes, okText) {
+  function change(changes, okText, locates) {
     root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, changes) })
-    root.run(["set", JSON.stringify(changes)], okText)
+    root.run(["set", JSON.stringify(changes)], okText, locates)
   }
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], "Paused · the filter fades out") }
@@ -176,8 +177,8 @@ Panel {
 
   function clean(text) { return String(text || "").split(/\s+/).filter(function(w) { return w }).join(" ") }
 
-  // Every word has a digit: a postal code. Open-Meteo misses many, so only Enter searches those.
-  function postal(text) { var w = root.clean(text); return w !== "" && w.split(/[ ,]+/).every(function(x) { return x === "" || /\d/.test(x) }) }
+  // Every word has a digit (or the Dutch "1012 JS"): a postal code. Open-Meteo misses many, so only Enter searches those.
+  function postal(text) { var w = root.clean(text).split(/[ ,]+/).filter(function(x) { return x }); return (w.length === 2 && /^\d{4}$/.test(w[0]) && /^[A-Za-z]{2}$/.test(w[1])) || (w.length > 0 && w.every(function(x) { return /\d/.test(x) })) }
 
   function typed() {
     root.live = true
@@ -208,7 +209,7 @@ Panel {
     if (on === !!root.cfg.auto_locate || root.locating) return
     root.locating = on
     if (on) root.say("Finding this place via Wi-Fi …", false)
-    root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept")
+    root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)
   }
 
   function locatedText() {
@@ -230,6 +231,7 @@ Panel {
   Process {
     id: actionProc
     property string okText: ""
+    property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -246,7 +248,7 @@ Panel {
         if (last) root.say(last.replace(/^\w+Error: /, ""), true)
       }
     }
-    onRunningChanged: if (!running) { root.locating = false; root.refresh(); statusFile.reload(); root.next() }
+    onRunningChanged: if (!running) { if (actionProc.locates) root.locating = false; root.refresh(); statusFile.reload(); root.next() }
   }
 
   Process {
@@ -262,6 +264,8 @@ Panel {
         root.say(root.results.length ? "Choose a result. Sun times are then calculated on this computer." : "No results. Try a city name or postal code.", false)
       }
     }
+    // Also when the command could not be started at all.
+    onRunningChanged: if (!running) root.searching = false
   }
 
   Process {
@@ -314,7 +318,7 @@ Panel {
         results: root.results.map(function(r) { return r.name })
       })
     }
-    function pause(minutes: string): string { root.pause(parseInt(minutes, 10) || 60); return "ok" }
+    function pause(minutes: string): string { var m = parseInt(minutes, 10); root.pause(isNaN(m) || m < 0 ? 60 : m); return "ok" }
     function resume(): string { root.run(["resume"], "Filter returns gradually"); return "ok" }
     function evening(which: string): string { root.run([which === "tomorrow" ? "tomorrow" : "evening"], ""); return "ok" }
     function quit(): string { root.run(["quit"], "Sunshift is off · all screens neutral"); return "ok" }
@@ -492,7 +496,7 @@ Panel {
                 ctx.fillStyle = root.css(Color.accent, 0.10)
                 ctx.fill()
 
-                var now = Number(root.info.now_minute) || 0
+                var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
                 var at = Math.min(pts.length - 1, Math.floor(now / 15))
                 var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / 15 - at) : pts[at]
                 ctx.fillStyle = root.css(root.fg, 1)
@@ -537,7 +541,7 @@ Panel {
                 textFormat: Text.PlainText
                 text: root.stopped ? "SUNSHIFT IS OFF" : root.info.paused
                   ? (Number(root.info.until) === -1 ? "UNTIL YOU RESUME" : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
-                  : "FILTER ON"
+                  : (root.info.app ? "WHILE " + String(root.info.app).toUpperCase() + " IS IN FRONT" : "FILTER ON")
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -735,16 +739,26 @@ Panel {
             title: "FADE"
             unit: "min"
             key: "transition"
-            minimum: 10
+            minimum: 5
             maximum: 180
-            step: 10
+            step: 5
             value: Number(root.cfg.transition) || 60
+          }
+
+          SliderBlock {
+            title: "NIGHT BRIGHTNESS"
+            unit: "%"
+            key: "brightness"
+            minimum: 40
+            maximum: 100
+            step: 5
+            value: Number(root.cfg.brightness) || 100
           }
 
           Text {
             width: parent.width
             textFormat: Text.PlainText
-            text: "Lower Kelvin means warmer light. Fade is how long the change takes."
+            text: "Lower Kelvin means warmer light. Fade is how long the change takes. Night brightness dims below the screen's own minimum; 100 % leaves it alone."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -806,7 +820,7 @@ Panel {
                 anchors.rightMargin: Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: root.info.suggestion ? "Suggested from your time zone: " + root.info.suggestion.name : ""
+                text: root.info.suggestion ? (root.info.suggestion.source === "weather" ? "Suggested from Omarchy's weather: " : "Suggested from your time zone: ") + root.info.suggestion.name : ""
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall

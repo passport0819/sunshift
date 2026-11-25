@@ -1,4 +1,5 @@
 """Location sources (time zone, city search, Wi-Fi) and offline yearly solar calendars."""
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 from functools import lru_cache
 import hashlib
@@ -22,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / 'vendor'))
 from astral import Observer
 from astral.sun import sunrise, sunset
 
-VERSION = 'astral-3.2-v1'
+VERSION = 'astral-3.2-v2'  # of the saved calendars
 
 
 def validate_location(value):
@@ -42,7 +43,8 @@ def validate_location(value):
 
 
 NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search'
-USER_AGENT = 'Sunshift/1.0 (Omarchy night light; desktop city search)'
+APP_VERSION = (Path(__file__).resolve().parent / 'VERSION').read_text().strip()
+USER_AGENT = f'Sunshift/{APP_VERSION} (Omarchy night light)'
 SEARCH_CACHE_DAYS = 30
 
 
@@ -103,6 +105,24 @@ def timezone_for(country, lat, lon):
     return min(candidates, key=lambda r: _km(lat, lon, r[1], r[2]))[3]
 
 
+def zone_near(lat, lon):
+    """Time zone for a place without asking the network: this computer's, unless the place is
+    clearly somewhere else (a traveller whose clock still shows home)."""
+    rows = _zone_rows()
+    home = system_timezone()
+    if not rows:
+        return home
+    country, _, _, near = min(rows, key=lambda r: _km(lat, lon, r[1], r[2]))
+    if home:
+        # Next to a border, or far from any listed city, the nearest city can be one zone off.
+        year = dt.date.today().year
+        hours = max(abs((ZoneInfo(home).utcoffset(p) - ZoneInfo(near).utcoffset(p)).total_seconds()) / 3600
+                    for p in (dt.datetime(year, 1, 15, 12), dt.datetime(year, 7, 15, 12)))
+        if hours <= (2 if any(r[0] == country and r[3] == home for r in rows) else 1):
+            return home
+    return near
+
+
 def _fetch_json(url, what):
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     with OPENER.open(request, timeout=10) as response:
@@ -142,7 +162,13 @@ def _nominatim(query, country=None):
             continue
         parts = [p.strip() for p in str(item.get('display_name', '')).split(',') if p.strip()]
         name = ', '.join(parts[:3] + parts[-1:]) if len(parts) > 4 else ', '.join(parts)
-        places.append(dict(name=name, latitude=lat, longitude=lon, timezone=timezone_for(cc, lat, lon), country=cc))
+        places.append(dict(name=name, latitude=lat, longitude=lon, country=cc))
+    # Some countries need a request per place; ask all at once, and each spot only once.
+    spots = list(dict.fromkeys((p['country'], round(p['latitude'], 2), round(p['longitude'], 2)) for p in places))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        zones = dict(zip(spots, pool.map(lambda spot: timezone_for(*spot), spots)))
+    for p in places:
+        p['timezone'] = zones[p['country'], round(p['latitude'], 2), round(p['longitude'], 2)]
     return places
 
 
@@ -156,10 +182,13 @@ def _cache(root, key, value=None):
         cache = cache if isinstance(cache, dict) else {}
     except (OSError, ValueError):
         cache = {}
+    # Leave out entries that were damaged on disk.
+    cache = {k: v for k, v in cache.items() if isinstance(v, list) and len(v) == 2
+             and type(v[0]) in (int, float) and isinstance(v[1], list)}
     now = dt.datetime.now().timestamp()
     if value is None:
         hit = cache.get(key)
-        return hit[1] if isinstance(hit, list) and len(hit) == 2 and now - hit[0] < SEARCH_CACHE_DAYS * 86400 else None
+        return hit[1] if hit and now - hit[0] < SEARCH_CACHE_DAYS * 86400 else None
     cache[key] = [now, value]
     for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
         del cache[old]
@@ -204,8 +233,11 @@ def search_locations(query, cache_root=None):
 
 
 def is_postal(query):
-    """Every word has a digit: a postal code, not a place name."""
-    return all(any(c.isdigit() for c in w) for w in query.replace(',', ' ').split())
+    """Every word has a digit (also '1012 JS', the Dutch form): a postal code, not a place name."""
+    words = query.replace(',', ' ').split()
+    if len(words) == 2 and re.fullmatch(r'[0-9]{4}', words[0]) and re.fullmatch(r'[A-Za-z]{2}', words[1]):
+        return True
+    return bool(words) and all(re.search('[0-9]', w) for w in words)
 
 
 def suggest_locations(query):
@@ -340,6 +372,41 @@ def timezone_suggestion():
     return None
 
 
+def weather_suggestion():
+    """The place set for Omarchy's weather, from Omarchy's settings on disk. No network."""
+    path = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'omarchy/settings/weather.json'
+    try:
+        place = json.loads(path.read_text())
+        location = validate_location(place | dict(timezone='UTC'))
+        location.update(latitude=round(location['latitude'], 2), longitude=round(location['longitude'], 2))
+        return validate_location(location | dict(timezone=zone_near(location['latitude'], location['longitude'])))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def suggestion():
+    """A location to offer when none is chosen yet, and where it comes from."""
+    for source, find in (('weather', weather_suggestion), ('timezone', timezone_suggestion)):
+        location = find()
+        if location:
+            return location | dict(source=source)
+    return None
+
+
+def _nmcli_fields(line):
+    """Split a line of nmcli's terse output, where ':' and '\\' inside a value are escaped."""
+    fields, escaped = [''], False
+    for char in line:
+        if escaped or char not in '\\:':
+            fields[-1] += char
+            escaped = False
+        elif char == ':':
+            fields.append('')
+        else:
+            escaped = True
+    return fields
+
+
 def nearby_wifi():
     """Access points NetworkManager already sees: hardware address and signal in dBm, no names."""
     try:
@@ -349,12 +416,12 @@ def nearby_wifi():
         raise ValueError('Wi-Fi location needs NetworkManager (nmcli), which is not available.') from None
     points = {}
     for line in listing.splitlines():
-        fields = re.split(r'(?<!\\):', line)
+        fields = _nmcli_fields(line)
         if len(fields) != 3:
             continue
-        ssid, bssid, signal = (f.replace('\\:', ':') for f in fields)
+        ssid, bssid, signal = fields
         # Networks named *_nomap have opted out of location services.
-        if ssid.endswith('_nomap') or not re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', bssid) or not signal.isdigit():
+        if ssid.lower().endswith('_nomap') or not re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', bssid) or not signal.isdigit():
             continue
         points[bssid.lower()] = round(int(signal) / 2 - 100)
     return [dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items()]
@@ -363,15 +430,12 @@ def nearby_wifi():
 def locate_wifi():
     """Ask BeaconDB where the nearby access points are. Sends their hardware addresses
     and signal strengths, never network names; the answer is rounded to about 1 km."""
-    zone = system_timezone()
-    if not zone:
-        raise ValueError('Set a time zone for this computer first.')
     points = nearby_wifi()
     if len(points) < 2:
         raise ValueError('Not enough Wi-Fi networks nearby to find this place. Search for your city instead.')
     body = json.dumps(dict(considerIp=False, wifiAccessPoints=points)).encode()
     request = urllib.request.Request(GEOLOCATE_URL, data=body, method='POST', headers={
-        'Content-Type': 'application/json', 'User-Agent': 'Sunshift/1.0 (desktop night light)'})
+        'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
     try:
         with OPENER.open(request, timeout=15) as response:
             payload = json.loads(response.read(64_000))
@@ -386,7 +450,7 @@ def locate_wifi():
     except (KeyError, TypeError, ValueError):
         raise ValueError('Wi-Fi location returned an invalid answer. Your saved location is unchanged.') from None
     return validate_location(dict(name=_wifi_name(lat, lng), latitude=round(lat, 2),
-                                  longitude=round(lng, 2), timezone=zone))
+                                  longitude=round(lng, 2), timezone=zone_near(lat, lng)))
 
 
 def _wifi_name(lat, lng):
@@ -427,19 +491,34 @@ def dates(year):
         day += dt.timedelta(days=1)
 
 
+def sun_day(location, year):
+    """A function giving the local-solar-time date whose noon falls on a calendar date."""
+    solar_tz = dt.timezone(dt.timedelta(minutes=round(location['longitude'] * 4)))
+    # A fixed offset for the whole year: daylight saving must not skip or repeat a solar day.
+    local_tz = dt.timezone(ZoneInfo(location['timezone']).utcoffset(dt.datetime(year, 1, 15, 12)))
+    noon = dt.datetime(year, 1, 15, 12, tzinfo=solar_tz).astimezone(local_tz)
+    shift = noon.date() - dt.date(year, 1, 15)
+    return solar_tz, lambda date: date - shift
+
+
 def build_calendar(location, year):
     location = validate_location(location)
     observer = Observer(location['latitude'], location['longitude'])
-    tz = ZoneInfo(location['timezone'])
+    # Asked by the sun's own clock, sunrise comes before noon and sunset after it on the same
+    # date. By the official clock a sunset can fall after midnight (Iceland, Alaska), and the
+    # pair found for one date would belong to two different days.
+    tz, solar_date = sun_day(location, year)
     days = {}
     for date in dates(year):
         events = {}
         for name, calculate in [('sunrise', sunrise), ('sunset', sunset)]:
             try:
-                events[name] = calculate(observer, date=date, tzinfo=tz).timestamp()
+                events[name] = calculate(observer, date=solar_date(date), tzinfo=tz).timestamp()
             except ValueError:
                 # Polar day/night: preserve missing events explicitly, never invent times.
                 events[name] = None
+        if None not in events.values() and events['sunrise'] >= events['sunset']:
+            events = dict(sunrise=None, sunset=None)
         days[date.isoformat()] = events
     return dict(version=VERSION, year=year, location=location, days=days)
 
@@ -450,19 +529,20 @@ def valid_calendar(value, location, year):
     days = value.get('days')
     if not isinstance(days, dict) or set(days) != {d.isoformat() for d in dates(year)}:
         return False
-    tz = ZoneInfo(location['timezone'])
-    for day, events in days.items():
+    tz, solar_date = sun_day(location, year)
+    for date in dates(year):
+        events = days[date.isoformat()]
         if not isinstance(events, dict) or set(events) != {'sunrise', 'sunset'}:
             return False
-        for stamp in events.values():
+        noon = dt.datetime.combine(solar_date(date), dt.time(12), tzinfo=tz).timestamp()
+        for name, stamp in events.items():
             if stamp is None:
                 continue
             if type(stamp) not in (int, float) or not math.isfinite(stamp):
                 return False
-            try:
-                if dt.datetime.fromtimestamp(stamp, tz).date().isoformat() != day:
-                    return False
-            except (ValueError, OverflowError, OSError):
+            # Sunrise within the half day before the sun's noon, sunset within the half day after.
+            hours = (stamp - noon) / 3600 * (-1 if name == 'sunrise' else 1)
+            if not -1 <= hours <= 13:
                 return False
     return True
 
@@ -498,13 +578,20 @@ def prepare(root, location, year):
 
 
 def check_offsets(root, location, year, rise_offset, set_offset):
+    """Refuse offsets that would swap day and night on some day of the next two years."""
+    shift = dict(sunrise=rise_offset * 60, sunset=set_offset * 60)
+    previous = None
     for selected_year in (year, year + 1):
         for date in dates(selected_year):
             today = day(root, location, date)
             if None in today.values():
+                previous = None
                 continue
-            morning = today['sunrise'] + rise_offset * 60
-            evening = today['sunset'] + set_offset * 60
-            tomorrow = day(root, location, date + dt.timedelta(days=1))['sunrise']
-            if evening - morning < 300 or (tomorrow is not None and tomorrow + rise_offset * 60 - evening < 300):
-                raise ValueError('These offsets would reverse sunrise and sunset on some days. Keep at least 5 minutes between them.')
+            for name in ('sunrise', 'sunset'):
+                if previous:
+                    gap = today[name] - previous[1]
+                    moved = gap + shift[name] - shift[previous[0]]
+                    # Short nights and days near the poles are real; only offsets can be wrong.
+                    if moved < min(300, gap):
+                        raise ValueError('These offsets would reverse sunrise and sunset on some days. Keep at least 5 minutes between them.')
+                previous = (name, today[name])

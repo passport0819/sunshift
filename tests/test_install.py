@@ -1,0 +1,423 @@
+"""install.sh and uninstall.sh in a made-up home directory, with fake desktop tools."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from common import ROOT
+
+DEFAULTS = ['PasswordlessSudo', 'ScreenRecording', 'RemoteSession', 'Reminder', 'NightLight', 'Dnd', 'StayAwake']
+NEW_MENU = '''{
+  "trigger.toggle": {"label":"Toggle"},
+  "trigger.toggle.nightlight-on": {"label":"Nightlight On","when":"x","action":"omarchy-toggle-nightlight"},
+  "trigger.toggle.nightlight-off": {"label":"Nightlight Off","when":"y","action":"omarchy-toggle-nightlight"},
+}
+'''
+OLD_MENU = '{\n  "trigger.toggle.nightlight": {"label":"Nightlight","action":"omarchy-toggle-nightlight"}\n}\n'
+
+TOOLS = {
+    'omarchy': r'''
+S="$HOME/.config/omarchy/shell.json"
+edit() { jq "$@" "$S" > "$S.new" && mv "$S.new" "$S"; }
+case "$1 $2" in
+  "plugin list") echo '[{"id":"sunshift.panel"}]' ;;
+  "plugin enable") omarchy-shell || exit 1; jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$S" >/dev/null || edit '.bar.center += [{"id":"sunshift.panel"}]' ;;
+  "plugin disable") edit '.bar.center |= map(select(.id != "sunshift.panel"))' ;;
+  "bar set") edit --argjson v "$5" '.bar.center |= map(if .id == "omarchy.indicators" then .items = $v else . end)' ;;
+esac''',
+    # Busy for as many calls as the file says, like a bar that is loading a changed plugin.
+    'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
+    'hyprsunset': '',
+    'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"',
+    'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
+}
+
+
+def strip_comments(text):
+    """What Omarchy's menu does to JSONC before it parses it (comments and trailing commas)."""
+    out, i, string = [], 0, False
+    while i < len(text):
+        if string:
+            out.append(text[i])
+            if text[i] == '\\':
+                i += 1
+                out.append(text[i])
+            elif text[i] == '"':
+                string = False
+        elif text.startswith('//', i):
+            i = text.find('\n', i)
+            if i < 0:
+                break
+            continue
+        elif text.startswith('/*', i):
+            i = text.index('*/', i) + 2
+            continue
+        else:
+            string = text[i] == '"'
+            out.append(text[i])
+        i += 1
+    return re.sub(r',(\s*[}\]])', r'\1', ''.join(out))
+
+
+def omarchy_reads(text):
+    """Omarchy's own, simpler rule (MenuModel.js): lines that start with // and trailing commas."""
+    return json.loads(re.sub(r',(\s*[}\]])', r'\1', re.sub(r'^\s*//[^\n]*(\n|$)', '', text, flags=re.M)))
+
+
+class InstallCase(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory(prefix='sunshift-install-')
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name)
+        self.home = self.tmp / 'a home'
+        self.config = self.home / '.config'
+        tools = self.tmp / 'tools'
+        tools.mkdir()
+        for name, body in TOOLS.items():
+            (tools / name).write_text(f'#!/bin/bash\n{body}\n')
+            (tools / name).chmod(0o755)
+        # A copy of the sources, so a test can never write into the repository.
+        self.src = self.tmp / 'src'
+        shutil.copytree(ROOT, self.src, ignore=shutil.ignore_patterns('.git', '__pycache__', 'tests', 'docs'))
+        self.omarchy = self.tmp / 'omarchy'
+        widgets = self.omarchy / 'shell/plugins/bar/widgets'
+        widgets.mkdir(parents=True)
+        (widgets / 'Indicators.qml').write_text('Item {\n  readonly property var defaultIndicatorEntries: ' + json.dumps(DEFAULTS) + '\n}\n')
+        (self.omarchy / 'default/omarchy').mkdir(parents=True)
+        (self.omarchy / 'default/omarchy/omarchy-menu.jsonc').write_text(NEW_MENU)
+        (self.config / 'omarchy/extensions').mkdir(parents=True)
+        (self.config / 'hypr').mkdir()
+        self.shell = self.config / 'omarchy/shell.json'
+        self.shell.write_text(json.dumps(dict(bar=dict(center=[dict(id='omarchy.indicators'), dict(id='omarchy.clock')]))))
+        self.menu = self.config / 'omarchy/extensions/omarchy-menu.jsonc'
+        (self.config / 'hypr/hyprland.lua').write_text('require("default.hypr.omarchy")\n')
+        (self.config / 'hypr/hyprsunset.conf').write_text('profile { time = 7:00 }\n')
+        self.data = self.home / '.local/share/sunshift'
+        self.environment = dict(PATH=f'{tools}:/usr/bin:/bin', HOME=str(self.home), WAYLAND_DISPLAY='test',
+                                OMARCHY_PATH=str(self.omarchy), LC_ALL='C.UTF-8')
+
+    def run_script(self, name, *args, **env):
+        done = subprocess.run([str(self.src / name), *args], env=self.environment | env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def install(self, **env):
+        return self.run_script('install.sh', **env)
+
+    def uninstall(self, *args, **env):
+        return self.run_script('uninstall.sh', *args, **env)
+
+    def menu_items(self):
+        return json.loads(strip_comments(self.menu.read_text()))
+
+    def indicators(self):
+        return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
+
+    def files(self):
+        skip = ('systemctl.log',)
+        return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
+
+
+class Program(InstallCase):
+    def test_service_starts_what_was_installed(self):
+        self.install()
+        self.check_service(self.data)
+
+    def test_service_with_another_data_folder(self):
+        data = self.tmp / 'my 100% data'
+        self.install(XDG_DATA_HOME=str(data))
+        self.check_service(data / 'sunshift')
+        self.assertFalse(self.data.exists())
+        # The command works without the variable too, as under systemd.
+        done = subprocess.run([str(self.home / '.local/bin/sunshift'), '--version'], env=self.environment, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def check_service(self, data):
+        self.assertTrue((data / 'sunshift.py').is_file())
+        unit = (self.config / 'systemd/user/sunshift.service').read_text()
+        line = re.search(r'^ExecStart=(.*)$', unit, re.M)[1]
+        self.assertEqual(line.replace('%%', '%'), f'/usr/bin/python3 "{data}/sunshift.py" daemon')
+
+    def test_version_is_installed(self):
+        self.install()
+        done = subprocess.run([str(self.home / '.local/bin/sunshift'), '--version'], env=self.environment, capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.strip(), 'Sunshift ' + (ROOT / 'share/VERSION').read_text().strip())
+
+
+class Menu(InstallCase):
+    HEADS = dict(
+        missing=None,
+        empty='',
+        plain='{\n  "mine": {"label":"Mine"},\n}\n',
+        line='// Custom entries (format: {"key": {...}})\n{\n  "mine": {"label":"Mine"},\n}\n',
+        block='/* like { this } // or "that */\n{\n  "mine": {"label":"Mine"},\n}\n',
+        both='\n  // a {\n  /* b { */ // c {\n{ "mine": {"label":"// no { comment"} }\n',
+        one_line='{ "mine": {"label":"Mine"} }\n',
+        braces='{}',
+        only_comment='// nothing here yet {}\n',
+    )
+
+    def test_entries_are_added_and_removed_again(self):
+        for name, text in self.HEADS.items():
+            with self.subTest(menu=name):
+                if text is None:
+                    self.menu.unlink(missing_ok=True)
+                else:
+                    self.menu.write_text(text)
+                before = self.menu.read_bytes() if text is not None else None
+                self.install()
+                items = self.menu_items()
+                if text and '"mine"' in text:
+                    self.assertIn('mine', items)
+                for row in ('trigger.toggle.nightlight-on', 'trigger.toggle.nightlight-off'):
+                    self.assertTrue(items[row]['action'].endswith('/.local/bin/sunshift\' toggle'), items[row])
+                    self.assertIn('--status', items[row]['when'])
+                self.assertNotIn('trigger.toggle.nightlight', items)
+                if name not in ('block', 'both'):  # Omarchy itself does not know /* comments */
+                    self.assertEqual(omarchy_reads(self.menu.read_text()), items)
+                self.install()
+                self.assertEqual(self.menu_items(), items)
+                self.assertEqual(self.menu.read_text().count('sunshift:begin'), 1)
+                self.uninstall()
+                if before is None:
+                    self.assertFalse(self.menu.exists())
+                else:
+                    self.assertEqual(self.menu.read_bytes(), before)
+
+    def test_row_conditions_follow_the_status(self):
+        self.install()
+        items = self.menu_items()
+        fake = self.home / '.local/bin/sunshift'
+        for status, on, off in (('{"paused": false, "temperature": 4000, "error": null}', False, True),
+                                ('{"paused": true, "temperature": 6500, "error": null}', True, False),
+                                ('{"stopped": true, "error": null}', True, False)):
+            fake.write_text(f"#!/bin/bash\necho '{status}'\n")
+            for row, shown in (('on', on), ('off', off)):
+                with self.subTest(status=status, row=row):
+                    done = subprocess.run(['bash', '-c', items[f'trigger.toggle.nightlight-{row}']['when']], env=self.environment)
+                    self.assertEqual(done.returncode == 0, shown)
+
+    def test_older_omarchy_with_one_entry(self):
+        (self.omarchy / 'default/omarchy/omarchy-menu.jsonc').write_text(OLD_MENU)
+        self.install()
+        self.assertEqual([k for k in self.menu_items() if 'nightlight' in k], ['trigger.toggle.nightlight'])
+
+    def test_update_replaces_the_entry_of_version_1_2(self):
+        self.menu.write_text('{\n  // sunshift:begin (removed by Sunshift uninstall.sh)\n'
+                             '  "trigger.toggle.nightlight": {"icon":"x","label":"Sunshift pause / resume","action":"sunshift toggle"},\n'
+                             '  // sunshift:end\n  "mine": {"label":"Mine"},\n}\n')
+        self.install()
+        self.assertEqual(set(self.menu_items()), {'trigger.toggle.nightlight-on', 'trigger.toggle.nightlight-off', 'mine'})
+
+    def test_own_night_light_entry_is_left_alone(self):
+        text = '{\n  "trigger.toggle.nightlight-on": {"label":"Mine"},\n}\n'
+        self.menu.write_text(text)
+        self.assertIn('leaves the menu alone', self.install())
+        self.assertEqual(self.menu.read_text(), text)
+
+    def test_entry_in_a_comment_does_not_count(self):
+        self.menu.write_text('{\n  // "trigger.toggle.nightlight-on": {"label":"Example"},\n}\n')
+        self.install()
+        self.assertIn('trigger.toggle.nightlight-on', self.menu_items())
+
+    def test_menu_without_an_object_is_left_alone(self):
+        self.menu.write_text('[]\n')
+        self.assertIn('menu', self.install())
+        self.assertEqual(self.menu.read_text(), '[]\n')
+
+
+class Bar(InstallCase):
+    def in_bar(self):
+        return [e['id'] for e in json.loads(self.shell.read_text())['bar']['center']].count('sunshift.panel')
+
+    def test_busy_bar_is_waited_for(self):
+        (self.home / 'busy').write_text('4')
+        self.install()
+        self.assertEqual(self.in_bar(), 1)
+        self.assertEqual((self.home / 'busy').read_text().strip(), '0')
+
+    def test_update_while_the_bar_is_busy(self):
+        self.install()
+        (self.home / 'busy').write_text('4')
+        self.install()
+        self.assertEqual(self.in_bar(), 1)
+
+    def test_silent_bar_does_not_stop_the_rest(self):
+        (self.home / 'busy').write_text('100000')
+        self.assertIn('omarchy plugin enable sunshift.panel', self.install(SUNSHIFT_BAR_PATIENCE='1'))
+        self.assertTrue((self.config / 'hypr/sunshift.lua').exists())
+        self.assertIn('trigger.toggle.nightlight-on', self.menu_items())
+
+    def test_night_light_comes_back_to_its_place(self):
+        self.install()
+        self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
+    def test_own_indicator_list(self):
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0]['items'] = ['Dnd', 'NightLight', 'Reminder']
+        self.shell.write_text(json.dumps(layout))
+        self.install()
+        self.assertEqual(self.indicators(), ['Dnd', 'Reminder'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), ['Dnd', 'NightLight', 'Reminder'])
+
+    def test_omarchy_path_is_found_without_the_variable(self):
+        script = f'. "{self.src}/installer/common.sh"; OMARCHY_DIRS=("{self.tmp}/nowhere" "{self.omarchy}"); indicator_defaults'
+        environment = {k: v for k, v in self.environment.items() if k != 'OMARCHY_PATH'}
+        done = subprocess.run(['bash', '-c', script], env=environment, capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(done.stdout), DEFAULTS)
+        listed = subprocess.run(['bash', '-c', f'. "{self.src}/installer/common.sh"; printf "%s\\n" "${{OMARCHY_DIRS[@]}}"'],
+                                env=environment, capture_output=True, text=True, check=True)
+        self.assertIn('/usr/share/omarchy', listed.stdout.splitlines())
+
+
+class Shortcut(InstallCase):
+    def lua(self):
+        return (self.config / 'hypr/sunshift.lua').read_text()
+
+    def run_lua(self, path='/usr/bin:/bin'):
+        """Run sunshift.lua with stand-ins for Omarchy's Lua functions; returns shortcuts and PATH."""
+        script = '''
+o = { bind = function(keys, text, command) print("bind|" .. keys .. "|" .. command) end,
+      rebind = function(keys) print("rebind|" .. keys) end }
+hl = { env = function(name, value) print(name .. "|" .. value) end }
+'''
+        (self.tmp / 'run.lua').write_text(script + self.lua())
+        if not shutil.which('lua'):
+            self.skipTest('lua is not installed')
+        done = subprocess.run([shutil.which('lua'), str(self.tmp / 'run.lua')], env=self.environment | dict(PATH=path),
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [line.split('|') for line in done.stdout.splitlines()]
+
+    def test_network_shortcut_stays_with_omarchy(self):
+        self.install()
+        self.assertNotIn('CTRL + N', self.lua())
+        binds = [line for line in self.run_lua() if line[0] != 'PATH']
+        self.assertEqual(binds, [['bind', 'SUPER + ALT + N', f"'{self.home}/.local/bin/sunshift' toggle"]])
+
+    def test_taken_shortcut_is_left_alone(self):
+        (self.home / 'binds.json').write_text(json.dumps([dict(modmask=72, key='n', description='Notes')]))
+        self.assertIn('Super + Alt + N is already used', self.install())
+        self.assertEqual([line for line in self.run_lua() if line[0] != 'PATH'], [])
+
+    def test_own_shortcut_is_not_a_conflict(self):
+        (self.home / 'binds.json').write_text(json.dumps([dict(modmask=72, key='N', description='Sunshift: pause / resume'),
+                                                          dict(modmask=68, key='N', description='Network')]))
+        self.install()
+        self.assertEqual(len([line for line in self.run_lua() if line[0] == 'bind']), 1)
+
+    def test_command_folder_comes_first_once(self):
+        self.install()
+        folder = f'{self.data}/omarchy-bin'
+        for path in ('/usr/bin:/bin', f'{self.omarchy}/bin:/usr/bin:{folder}:/bin'):
+            entries = next(line[1] for line in self.run_lua(path) if line[0] == 'PATH').split(':')
+            self.assertEqual(entries[:2], [folder, f'{self.omarchy}/bin'])
+            self.assertEqual(entries[2:], ['/usr/bin', '/bin'])
+        self.assertEqual(os.listdir(folder), ['omarchy-toggle-nightlight'])
+
+    def test_required_once(self):
+        self.install()
+        self.install()
+        self.assertEqual((self.config / 'hypr/hyprland.lua').read_text().count('hypr.sunshift'), 1)
+
+
+class NightLightCommand(InstallCase):
+    def command(self, *args, status=None):
+        if status is not None:
+            (self.home / '.local/bin/sunshift').write_text(f"#!/bin/bash\n[[ $1 == status ]] && echo '{status}' || echo \"Sunshift $*\"\n")
+        return subprocess.run([str(self.data / 'omarchy-bin/omarchy-toggle-nightlight'), *args], env=self.environment,
+                              capture_output=True, text=True).stdout.strip()
+
+    def test_status(self):
+        self.install()
+        for status, enabled in (('{"temperature": 3500, "paused": false, "error": null}', True),
+                                ('{"temperature": 6500, "paused": true, "error": null}', False),
+                                ('{"stopped": true, "error": null}', False),
+                                ('{"error": "Sunshift is not running."}', False),
+                                ('{"temperature": 3500, "error": "Sunshift is not running."}', False),
+                                ('{"error": "Cannot reach the color service."}', False),
+                                ('{"paused": false, "error": null}', False),
+                                ('not json', False), ('', False)):
+            with self.subTest(status=status):
+                found = json.loads(self.command('--status', status=status))
+                self.assertEqual(found['enabled'], enabled)
+                self.assertEqual(set(found), {'enabled', 'temperature'})
+
+    def test_toggle(self):
+        self.install()
+        self.assertEqual(self.command(status='{}'), 'Sunshift toggle')
+
+    def test_hands_over_when_sunshift_is_gone(self):
+        self.install()
+        (self.home / '.local/bin/sunshift').unlink()
+        (self.omarchy / 'bin').mkdir()
+        target = self.omarchy / 'bin/omarchy-toggle-nightlight'
+        target.write_text('#!/bin/bash\necho "Omarchy $*"\n')
+        target.chmod(0o755)
+        self.assertEqual(self.command('--status'), 'Omarchy --status')
+        self.assertIn('/usr/bin', (ROOT / 'bin/omarchy-toggle-nightlight').read_text())
+
+    def test_update_clears_the_old_override(self):
+        old = self.config / 'omarchy/bin-overrides/omarchy-toggle-nightlight'
+        old.parent.mkdir()
+        old.write_text("#!/bin/bash\n# Sunshift's stand-in for Omarchy's night-light command.\n")
+        (old.parent / 'other').write_text('mine')
+        self.install()
+        self.assertFalse(old.exists())
+        self.assertTrue((old.parent / 'other').exists())
+
+    def test_update_gives_back_a_replaced_override(self):
+        old = self.config / 'omarchy/bin-overrides/omarchy-toggle-nightlight'
+        old.parent.mkdir()
+        old.write_text("#!/bin/bash\n# Sunshift's stand-in for Omarchy's night-light command.\n")
+        backup = self.home / '.local/state/sunshift/install-backup'
+        backup.mkdir(parents=True)
+        (backup / 'omarchy-toggle-nightlight').write_text('the user had this')
+        self.install()
+        self.assertEqual(old.read_text(), 'the user had this')
+        self.install()
+        self.assertEqual(old.read_text(), 'the user had this')
+
+    def test_someone_elses_override_is_left_alone(self):
+        own = self.config / 'omarchy/bin-overrides/omarchy-toggle-nightlight'
+        own.parent.mkdir()
+        own.write_text('mine')
+        self.install()
+        self.uninstall()
+        self.assertEqual(own.read_text(), 'mine')
+
+
+class Roundtrip(InstallCase):
+    def test_everything_is_as_before(self):
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0]['items'] = DEFAULTS
+        self.shell.write_text(json.dumps(layout, indent=2) + '\n')  # as jq writes it
+        self.menu.write_text('// mine {\n{\n  "mine": {"label":"Mine"},\n}\n')
+        before = self.files()
+        self.install()
+        self.install()
+        self.assertNotEqual(self.files(), before)
+        self.uninstall('--purge')
+        self.assertEqual(self.files(), before)
+
+    def test_settings_survive_without_purge(self):
+        settings = self.config / 'sunshift/config.json'
+        settings.parent.mkdir()
+        settings.write_text('{"night": 3000}')
+        self.install()
+        self.uninstall()
+        self.assertEqual(settings.read_text(), '{"night": 3000}')
+
+
+if __name__ == '__main__':
+    unittest.main()

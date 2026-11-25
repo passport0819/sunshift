@@ -1,0 +1,46 @@
+# Changelog
+
+## 1.3.0 (2026-11-25)
+
+New:
+
+- Night brightness: dim the screen below its own minimum along with the schedule (off by default).
+- Pause while listed apps are in front (`pause_apps`).
+- The first location suggestion comes from Omarchy's weather setting when there is one. No network.
+- Tests (`tests/run.sh`), this changelog, `sunshift --version`.
+
+Changed:
+
+- The shortcut is now `Super + Alt + N`. `Super + Ctrl + N` opens Omarchy's network panel again.
+- The fade can be set in steps of 5 minutes, from 5 minutes on.
+
+Fixed:
+
+- Sun times work everywhere: Iceland, Greenland, Alaska and northern Canada were refused, and so were
+  places far from the computer's own time zone. Wi-Fi location abroad takes the time zone of the place.
+- `omarchy-toggle-nightlight` really reaches Sunshift, and its `--status` no longer reports a stopped or
+  failing Sunshift as on.
+- Both night-light entries in the current Omarchy menu lead to Sunshift.
+- The installer copes with comments in the menu file and with another `XDG_DATA_HOME`.
+- A Wi-Fi location refresh and a change in the panel no longer overwrite each other.
+- `omarchy-shell sunshift pause 0` pauses until you resume, not for an hour.
+- The installer waits for a bar that is busy instead of stopping halfway.
+- Uninstalling puts the night-light indicator back in its place.
+- The time marker stays on the curve on days when the clocks change.
+- Networks ending in `_NOMAP` in capitals are skipped too, and names ending in a backslash are understood.
+- A damaged search cache no longer breaks the location search; a search in a country with many time zones
+  asks for all of them at once.
+- No short "not running" warning after a monitor is plugged in; quitting ends a running Wi-Fi lookup.
+- Dutch postal codes are recognized.
+
+## 1.2.0 (2026-11-25)
+
+- Takes the night light's place in the bar and takes over Omarchy's night-light command.
+
+## 1.1.0 (2026-10-26)
+
+- Pausing and plugging in a monitor reset every screen; "Quit Sunshift".
+
+## 1.0.0 (2026-10-05)
+
+- First release.
