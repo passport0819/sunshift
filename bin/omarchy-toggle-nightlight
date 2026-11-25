@@ -1,0 +1,35 @@
+#!/bin/bash
+# Sunshift's stand-in for Omarchy's night-light command.
+# Written by Sunshift's install.sh into ~/.config/omarchy/bin-overrides, which
+# comes first in Omarchy's PATH; uninstall.sh removes it again.
+#
+# Callers that find omarchy-toggle-nightlight through PATH (scripts, terminals)
+# reach Sunshift instead, so the two don't fight over the screen temperature.
+# (`omarchy toggle nightlight` runs Omarchy's own script directly; Sunshift
+# re-applies its temperature within ten seconds after that.)
+#   omarchy-toggle-nightlight           pause or resume Sunshift
+#   omarchy-toggle-nightlight --status  {"enabled": <Sunshift running and not paused>, "temperature": <K>}
+
+SUNSHIFT=$HOME/.local/bin/sunshift
+
+if [[ ! -x $SUNSHIFT ]]; then
+  # Sunshift is gone but this file stayed behind: hand over to Omarchy's own command.
+  self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  for dir in "${OMARCHY_PATH:-$HOME/.local/share/omarchy}/bin" /usr/share/omarchy/bin; do
+    if [[ $dir != "$self_dir" && -x $dir/omarchy-toggle-nightlight ]]; then
+      exec "$dir/omarchy-toggle-nightlight" "$@"
+    fi
+  done
+  echo "omarchy-toggle-nightlight: Sunshift is not installed and Omarchy's own command was not found" >&2
+  exit 1
+fi
+
+if [[ ${1:-} == --status ]]; then
+  "$SUNSHIFT" status 2>/dev/null |
+    jq -c '{enabled: ((.paused // false) == false and (.stopped // false) == false),
+            temperature: (.temperature // null)}' 2>/dev/null ||
+    echo '{"enabled":false,"temperature":null}'
+  exit 0
+fi
+
+exec "$SUNSHIFT" toggle

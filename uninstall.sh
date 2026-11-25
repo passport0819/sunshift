@@ -18,6 +18,8 @@ MENU=$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
 SHELL_JSON=$CONFIG_HOME/omarchy/shell.json
 BACKUP=$STATE_ROOT/install-backup
 REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
+OVERRIDE=$CONFIG_HOME/omarchy/bin-overrides/omarchy-toggle-nightlight
+OVERRIDE_MARK="Sunshift's stand-in for Omarchy's night-light command"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 purge=false
@@ -62,7 +64,9 @@ if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]]; then
   fi
 fi
 
-say "Giving Super+Ctrl+N and the menu back to Omarchy"
+say "Giving Super+Ctrl+N, the menu and Omarchy's night-light command back to Omarchy"
+grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null && rm -f -- "$OVERRIDE"
+restore "$OVERRIDE" omarchy-toggle-nightlight
 rm -f -- "$HYPR/sunshift.lua"
 if [[ -e $HYPR/hyprland.lua ]] && grep -qxF "$REQUIRE_LINE" "$HYPR/hyprland.lua"; then
   python3 - "$HYPR/hyprland.lua" "$REQUIRE_LINE" <<'EOF'

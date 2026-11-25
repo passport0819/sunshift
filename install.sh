@@ -21,6 +21,8 @@ BACKUP=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift/install-backup
 REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
 MENU_BEGIN='  // sunshift:begin (removed by Sunshift uninstall.sh)'
 MENU_END='  // sunshift:end'
+OVERRIDE=$CONFIG_HOME/omarchy/bin-overrides/omarchy-toggle-nightlight
+OVERRIDE_MARK="Sunshift's stand-in for Omarchy's night-light command"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { echo "sunshift install: $*" >&2; exit 1; }
@@ -84,15 +86,27 @@ updating=false
 rm -rf -- "$PLUGIN"
 cp -r -- "$SRC/panel/sunshift.panel" "$PLUGIN"
 omarchy-shell shell rescanPlugins >/dev/null
-for attempt in $(seq 40); do
+for _ in $(seq 40); do
   omarchy plugin list --json | jq -e 'any(.[]; .id == "sunshift.panel")' >/dev/null && break
   sleep 0.05
 done
-omarchy plugin enable sunshift.panel --after omarchy.tray >/dev/null 2>&1 ||
-  omarchy plugin enable sunshift.panel --section right >/dev/null
+# Sunshift takes the night light's place: next to Quattro's indicators, left of the
+# clock. An update leaves the icon wherever it already is in the bar.
+if jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; then
+  omarchy plugin enable sunshift.panel >/dev/null
+else
+  omarchy plugin enable sunshift.panel --after omarchy.indicators >/dev/null 2>&1 ||
+    omarchy plugin enable sunshift.panel --after omarchy.tray >/dev/null 2>&1 ||
+    omarchy plugin enable sunshift.panel --section right >/dev/null
+fi
 
 # Quattro's night-light indicator would show Sunshift's warm hours as "night light on".
-items=$(jq -c '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // ["Dictation","ScreenRecording","Reminder","NightLight","Dnd","StayAwake"]) end' "$SHELL_JSON" 2>/dev/null || echo null)
+# No items list means Quattro's defaults; read them from Quattro so none go missing.
+defaults=$(grep -oP 'defaultIndicatorEntries:\s*\[\K[^\]]*' \
+  "${OMARCHY_PATH:-$HOME/.local/share/omarchy}/shell/plugins/bar/widgets/Indicators.qml" 2>/dev/null |
+  jq -Rsc 'split(",") | map(gsub("[\"[:space:]]"; "")) | map(select(length > 0))' 2>/dev/null || true)
+[[ $defaults == \[\"* ]] || defaults='["Dictation","ScreenRecording","Reminder","NightLight","Dnd","StayAwake"]'
+items=$(jq -c --argjson defaults "$defaults" '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // $defaults) end' "$SHELL_JSON" 2>/dev/null || echo null)
 if [[ $items != null ]] && jq -e 'index("NightLight") != null' <<<"$items" >/dev/null; then
   omarchy bar set omarchy.indicators items "$(jq -c 'map(select(. != "NightLight"))' <<<"$items")" --json >/dev/null
 fi
@@ -124,6 +138,18 @@ open(path, 'w').write(text[:brace] + '\n' + '\n'.join(block) + text[brace:])
 EOF
   fi
 fi
+
+# Omarchy's own night-light script would set the temperature behind Sunshift's
+# back, so callers that find it through PATH (scripts, terminals) reach Sunshift
+# instead: bin-overrides comes first in the desktop's PATH. `omarchy toggle
+# nightlight` runs Omarchy's script directly; Sunshift re-applies within 10 s.
+say "Handing Omarchy's night-light command to Sunshift"
+mkdir -p "$(dirname "$OVERRIDE")" "$BACKUP"
+if ! grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null &&
+   [[ ! -e $BACKUP/omarchy-toggle-nightlight && ! -e $BACKUP/omarchy-toggle-nightlight.absent ]]; then
+  if [[ -e $OVERRIDE ]]; then cp -p -- "$OVERRIDE" "$BACKUP/omarchy-toggle-nightlight"; else : > "$BACKUP/omarchy-toggle-nightlight.absent"; fi
+fi
+install -m 0755 "$SRC/bin/omarchy-toggle-nightlight" "$OVERRIDE"
 
 hyprctl reload >/dev/null || true
 if errors=$(hyprctl configerrors 2>/dev/null) && [[ -n ${errors//[[:space:]]/} && $errors != *"no errors"* ]]; then

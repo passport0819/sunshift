@@ -25,7 +25,10 @@ own panels.
   worked out on your computer. You can search for a city, district or postal code instead (suggestions
   appear as you type), or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
 - **Takes over Omarchy's night light.** `Super + Ctrl + N` and the menu's night-light entry pause and
-  resume Sunshift, and Quattro's own night-light indicator is hidden so the two don't fight.
+  resume Sunshift, Quattro's own night-light indicator is hidden, and `omarchy-toggle-nightlight` is
+  handed to Sunshift, so the two don't fight. If something else still changes the temperature (for
+  example `omarchy toggle nightlight`, which always runs Omarchy's own script), Sunshift sets it back
+  within ten seconds.
 - **Runs offline.** Sunrise and sunset are calculated on your computer for two years ahead.
 
 ## Requirements
@@ -42,7 +45,7 @@ cd sunshift
 ./install.sh
 ```
 
-Run it from your Omarchy desktop session. Then click the new icon next to the tray to choose your
+Run it from your Omarchy desktop session. Then click the new icon left of the clock to choose your
 location and schedule. Running `./install.sh` again updates Sunshift and keeps your settings.
 
 What the installer does:
@@ -53,10 +56,11 @@ What the installer does:
 | `~/.config/systemd/user/sunshift.service` | The background service, started now and at every login |
 | `~/.config/systemd/user/hyprsunset.service.d/sunshift.conf` | hyprsunset starts neutral; Sunshift sets the temperature |
 | `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift |
-| `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, enabled with `omarchy plugin enable` |
+| `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock) |
 | Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
 | `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Ctrl + N` pauses and resumes Sunshift |
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entry pauses and resumes Sunshift |
+| `~/.config/omarchy/bin-overrides/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift |
 
 Every file it changes is saved first in `~/.local/state/sunshift/install-backup/`.
 
@@ -66,8 +70,8 @@ Every file it changes is saved first in `~/.local/state/sunshift/install-backup/
 ./uninstall.sh
 ```
 
-This stops Sunshift, removes it from the bar, gives `Super + Ctrl + N` and the menu entry back to
-Omarchy, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
+This stops Sunshift, removes it from the bar, gives `Super + Ctrl + N`, the menu entry and the
+night-light command back to Omarchy, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
 in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too.
 
 ## Using it
