@@ -411,7 +411,7 @@ def daemon():
         # Left dimmed by a Sunshift that could not clean up: brought back below.
         # hyprsunset 0.4 answers '60'; accept '60.000000' as well.
         found = float(ipc('gamma'))
-        if math.isfinite(found) and 0 < found <= 200 and round(found) != 100:
+        if math.isfinite(found) and 0 <= found <= 200 and round(found) != 100:
             gamma, gamma_sent = found, None
     except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
         pass

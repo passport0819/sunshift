@@ -338,7 +338,7 @@ exit 0''',
         self.assertTrue(self.status()['stopped'])
 
     def test_dimming_left_by_a_crash_is_undone(self):
-        for reply in ('60', '60.000000'):
+        for reply in ('60', '60.000000', '0', '0.000000'):
             with self.subTest(reply=reply):
                 self.tmp_reply = reply
                 process = self.start(gamma_reply=reply)
