@@ -331,6 +331,19 @@ class Brightness(TempCase):
                 sunshift.brightness_key()
                 self.assertIs((sunshift.STATE / 'undim').exists(), asks)
 
+    def test_a_slider_move_while_the_key_looks_at_the_focus_wins(self):
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.screen('intel_backlight', 120000)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60))
+
+        def moved_meanwhile():
+            sunshift.set_config(dict(brightness=50))
+            return 'eDP-1'
+        self.patch(sunshift, 'focused_monitor', moved_meanwhile)
+        sunshift.brightness_key()
+        self.assertFalse((sunshift.STATE / 'undim').exists())
+        self.assertEqual(self.saved(), 50)
+
     def test_a_later_slider_move_wins_over_the_key(self):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         self.screen('intel_backlight', 120000)

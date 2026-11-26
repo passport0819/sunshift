@@ -253,12 +253,14 @@ def brightness_key():
     made before the daemon gets to it wins. Written under the settings lock, like every settings change.
     Omarchy's key turns up the focused screen, so with an external monitor in focus it is left alone, as when
     turning up past half. When Hyprland does not say, Omarchy turns up the laptop's screen, and so does this."""
+    pressed = config_stamp()  # the settings as they were when the key was pressed
     monitor = focused_monitor()
     if monitor and not INTERNAL_SCREEN.match(monitor):
         return
     if any(level >= 99.5 for level in backlight().values()):
         with config_lock():
-            atomic_json(STATE / UNDIM_REQUEST, dict(config=config_stamp()))
+            if config_stamp() == pressed:  # else the slider moved meanwhile, and that later move wins
+                atomic_json(STATE / UNDIM_REQUEST, dict(config=pressed))
 
 
 def undim_on_request():
