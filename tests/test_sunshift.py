@@ -1,6 +1,7 @@
 import datetime as dt
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -298,6 +299,26 @@ class Brightness(TempCase):
         self.assertFalse(sunshift.turned_up({}, {'x': 90}))  # a screen that just appeared
         self.assertFalse(sunshift.turned_up({'x': 90}, {}))
 
+    def test_brightness_key_at_full_ends_the_dimming(self):
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        request = sunshift.STATE / 'undim'
+        for level, ends in ((120000, True), (114000, False)):  # 100 %: the key cannot turn it up any more
+            with self.subTest(level=level):
+                request.unlink(missing_ok=True)
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60, night=3000))
+                self.screen('intel_backlight', level)
+                sunshift.brightness_key()
+                self.assertEqual(self.saved(), 100 if ends else 60)
+                self.assertIs(request.exists(), ends)
+                self.assertEqual(sunshift.load_config()['night'], 3000)
+
+    def test_brightness_key_without_a_laptop_screen(self):
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60))
+        sunshift.brightness_key()
+        self.assertEqual(self.saved(), 60)
+        self.assertFalse((sunshift.STATE / 'undim').exists())
+
     def test_keys_show_the_level(self):
         fake = self.tmp / 'bin'
         fake.mkdir()
@@ -492,6 +513,19 @@ exit 0''',
         self.screen(90)   # brighter again: back to 100 %
         self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100
                    and self.status().get('brightness') == 100)
+
+    def test_brightness_key_at_full_ends_the_dimming_at_once(self):
+        self.screen(100)
+        self.start(**self.night(), brightness=60, gamma_reply='60')
+        self.until(lambda: self.status().get('brightness') == 60 and 'hyprsunset gamma 60' in self.calls())
+        mark = len(self.calls())
+        env = dict(os.environ, XDG_CONFIG_HOME=str(self.tmp / 'cfg'), XDG_STATE_HOME=str(self.tmp / 'st'),
+                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), PYTHONDONTWRITEBYTECODE='1')
+        subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'key'], env=env, check=True)
+        self.until(lambda: self.status().get('brightness') == 100 and 'hyprsunset gamma 100' in self.calls()[mark:])
+        self.assertEqual(set(self.gammas(mark)), {'hyprsunset gamma 100'})  # no fade
+        self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 100)
+        self.until(lambda: not (self.tmp / 'st/sunshift/undim').exists())
 
     def test_without_dimming_gamma_is_never_set(self):
         process = self.start(**self.night())

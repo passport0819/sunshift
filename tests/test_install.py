@@ -350,25 +350,27 @@ hl = { env = function(name, value) print(name .. "|" .. value) end }
         command = f"'{self.home}/.local/bin/sunshift'"
         self.assertEqual(binds, [['bind', 'SUPER + ALT + N', f'{command} toggle'],
                                  ['bind', 'SUPER + XF86MonBrightnessUp', f'{command} brightness up'],
-                                 ['bind', 'SUPER + XF86MonBrightnessDown', f'{command} brightness down']])
+                                 ['bind', 'SUPER + XF86MonBrightnessDown', f'{command} brightness down'],
+                                 ['bind', 'XF86MonBrightnessUp', f'{command} brightness key']])
 
     def test_taken_shortcut_is_left_alone(self):
         (self.home / 'binds.json').write_text(json.dumps([dict(modmask=72, key='n', description='Notes')]))
         self.assertIn('Super + Alt + N is already used', self.install())
         self.assertEqual([line[1] for line in self.run_lua() if line[0] != 'PATH'],
-                         ['SUPER + XF86MonBrightnessUp', 'SUPER + XF86MonBrightnessDown'])
+                         ['SUPER + XF86MonBrightnessUp', 'SUPER + XF86MonBrightnessDown', 'XF86MonBrightnessUp'])
 
     def test_taken_brightness_keys_are_left_alone(self):
         (self.home / 'binds.json').write_text(json.dumps([dict(modmask=64, key='XF86MonBrightnessDown', description='Mine')]))
         self.assertIn('Super + brightness keys are already used', self.install())
-        self.assertEqual([line[1] for line in self.run_lua() if line[0] != 'PATH'], ['SUPER + ALT + N'])
+        # Omarchy's own brightness key stays; Sunshift only listens to it as well.
+        self.assertEqual([line[1] for line in self.run_lua() if line[0] != 'PATH'], ['SUPER + ALT + N', 'XF86MonBrightnessUp'])
 
     def test_own_shortcut_is_not_a_conflict(self):
         (self.home / 'binds.json').write_text(json.dumps([dict(modmask=72, key='N', description='Sunshift: pause / resume'),
                                                           dict(modmask=64, key='XF86MonBrightnessUp', description='Sunshift: brighter'),
                                                           dict(modmask=68, key='N', description='Network')]))
         self.install()
-        self.assertEqual(len([line for line in self.run_lua() if line[0] == 'bind']), 3)
+        self.assertEqual(len([line for line in self.run_lua() if line[0] == 'bind']), 4)
 
     def test_command_folder_comes_first_once(self):
         self.install()

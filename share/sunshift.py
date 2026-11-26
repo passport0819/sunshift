@@ -233,6 +233,27 @@ def undim():
             atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
 
 
+UNDIM_REQUEST = 'undim'
+
+
+def brightness_key():
+    """Omarchy's own brightness-up key, pressed while a laptop screen is already at full brightness: the screen
+    cannot get brighter, so the daemon would not notice. End the dimming here, at once (the daemon skips the fade)."""
+    if any(level >= 99.5 for level in backlight().values()):
+        undim()
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / UNDIM_REQUEST).touch()
+
+
+def undim_requested():
+    """Whether the brightness key asked to end the dimming; the request is used up."""
+    try:
+        (STATE / UNDIM_REQUEST).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
 def config_stamp():
     try:
         return (CONFIG / 'config.json').stat().st_mtime_ns
@@ -464,6 +485,7 @@ def daemon():
     was_paused, quick_transition, warm_sent = False, False, False
     gamma, gamma_sent = 100., 100
     screens, chosen, stamp = backlight(), None, None
+    undim_requested()  # left from a key press while Sunshift was off
     locator, locate_due = None, 0.
     events, events_due, restart_due = None, 0., 0.
     watch = Watch()
@@ -487,7 +509,7 @@ def daemon():
             now = time.time()
             try:
                 levels = backlight()
-                undimmed = turned_up(screens, levels)
+                undimmed = undim_requested() | turned_up(screens, levels)
                 screens = levels
                 if undimmed:
                     undim()
@@ -561,7 +583,8 @@ def daemon():
                 events, events_due = hyprland_events(), time.monotonic() + 10
                 watch = Watch()
             events, added = wait_for_screens(events, .1 if quick_transition else 1, watch,
-                                             lambda: backlight() != screens or config_stamp() != stamp)
+                                             lambda: backlight() != screens or config_stamp() != stamp
+                                             or (STATE / UNDIM_REQUEST).exists())
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
@@ -747,7 +770,7 @@ def open_panel():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up or down')
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key)')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
@@ -771,6 +794,8 @@ def main():
             pause_action(args.command, args.minutes)
         except ValueError as error:
             raise SystemExit(f'sunshift: {error}') from None
+    elif args.command == 'brightness' and args.value == 'key':
+        brightness_key()
     elif args.command == 'brightness':
         try:
             step_brightness(args.value)

@@ -140,6 +140,9 @@ if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 72 and (.key | asc
 fi
 brighter="o.bind(\"SUPER + XF86MonBrightnessUp\", \"Sunshift: brighter\", $(lua "$command brightness up"), { locked = true, repeating = true })"
 darker="o.bind(\"SUPER + XF86MonBrightnessDown\", \"Sunshift: darker\", $(lua "$command brightness down"), { locked = true, repeating = true })"
+# Omarchy's own brightness-up key stays as it is; Sunshift listens to it as well, so pressing it at full
+# brightness ends the dimming (the screen cannot get brighter, so Sunshift would not notice otherwise).
+listen="o.bind(\"XF86MonBrightnessUp\", \"Sunshift: end the dimming at full brightness\", $(lua "$command brightness key"), { locked = true })"
 # 64 is Super alone.
 if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 64 and (.key | test("^XF86MonBrightness(Up|Down)$"; "i")) and (.description // "" | startswith("Sunshift") | not))' >/dev/null 2>&1; then
   echo "Note: Super + brightness keys are already used on your desktop, so Sunshift sets no brightness shortcut."
@@ -152,6 +155,7 @@ $shortcut
 -- Super + brightness keys dim the picture below the screen's own minimum (Sunshift's brightness slider).
 $brighter
 $darker
+$listen
 
 -- Omarchy's own night-light script would set the temperature behind Sunshift's back, so
 -- omarchy-toggle-nightlight reaches Sunshift instead. This folder holds only that command;
