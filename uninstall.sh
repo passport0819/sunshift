@@ -61,7 +61,8 @@ omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]]; then
   saved=$(cat "$BACKUP/indicator-items.json")
   [[ $saved == null || -z $saved ]] && saved=$(indicator_defaults)
-  current=$(jq -c '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // null) end' "$SHELL_JSON")
+  current=$(jq -c '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // null) end' "$SHELL_JSON" 2>/dev/null) ||
+    { current=null; echo "Note: $SHELL_JSON could not be read, so the night-light indicator was not put back. Add \"NightLight\" under omarchy.indicators there."; }
   if [[ $current != null ]] && jq -e --argjson saved "$saved" '($saved | index("NightLight")) != null and index("NightLight") == null' <<<"$current" >/dev/null; then
     items=$(jq -c --argjson saved "$saved" '($saved | index("NightLight")) as $at | .[:$at] + ["NightLight"] + .[$at:]' <<<"$current")
     patiently omarchy bar set omarchy.indicators items "$items" --json || echo "Could not restore the night-light indicator; add it back under omarchy.indicators in $SHELL_JSON."

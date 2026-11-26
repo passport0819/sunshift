@@ -175,7 +175,7 @@ def _nominatim(query, country=None):
 def _cache(root, key, value=None):
     """Nominatim asks clients to cache results; same answer for 30 days, at most 100 searches."""
     if root is None:
-        return None
+        return value  # no cache: hand back what was found, and find nothing when asked
     path = Path(root) / 'search-cache.json'
     try:
         cache = json.loads(path.read_text())
@@ -421,7 +421,7 @@ def nearby_wifi():
             continue
         ssid, bssid, signal = fields
         # Networks named *_nomap have opted out of location services.
-        if ssid.lower().endswith('_nomap') or not re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', bssid) or not signal.isdigit():
+        if ssid.lower().endswith('_nomap') or not re.fullmatch(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', bssid) or not signal.isdigit():
             continue
         points[bssid.lower()] = round(int(signal) / 2 - 100)
     return [dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items()]

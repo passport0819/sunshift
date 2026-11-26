@@ -288,6 +288,16 @@ class Bar(InstallCase):
         self.uninstall()
         self.assertEqual(self.indicators(), DEFAULTS)
 
+    def test_uninstall_finishes_with_a_broken_bar_file(self):
+        # A damaged shell.json must not stop the uninstaller halfway (F-002).
+        self.install()
+        self.shell.write_text('{broken json')
+        out = self.uninstall()
+        self.assertIn('night-light indicator', out)
+        self.assertFalse((self.config / 'hypr/sunshift.lua').exists())
+        self.assertFalse((self.home / '.local/bin/sunshift').exists())
+        self.assertFalse(self.data.exists())
+
     def test_own_indicator_list(self):
         layout = json.loads(self.shell.read_text())
         layout['bar']['center'][0]['items'] = ['Dnd', 'NightLight', 'Reminder']
@@ -389,6 +399,12 @@ hl = { env = function(name, value) print(name .. "|" .. value) end }
             self.assertEqual(entries[:2], [folder, f'{self.omarchy}/bin'])
             self.assertEqual(entries[2:], ['/usr/bin', '/bin'])
         self.assertEqual(os.listdir(folder), ['omarchy-toggle-nightlight'])
+
+    def test_says_so_without_hyprland_lua(self):
+        # Without the user's hyprland.lua nothing loads sunshift.lua: say so instead of staying silent (F-006).
+        (self.config / 'hypr/hyprland.lua').unlink()
+        out = self.install()
+        self.assertIn('require("hypr.sunshift")', out)
 
     def test_required_once(self):
         self.install()

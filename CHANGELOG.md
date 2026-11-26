@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.2 (2026-11-26)
+
+Fixed:
+
+- One broken value in `config.json` (a hand edit, a file from a newer version) no longer blocks every
+  change: the panel, `sunshift set` and the Super + brightness keys can fix it again.
+- `uninstall.sh` finishes when Omarchy's `shell.json` cannot be read, and says what to put back by hand.
+- `install.sh` says so when `~/.config/hypr/hyprland.lua` is missing, since then nothing loads Sunshift's
+  shortcuts.
+- A long place name is cut short in the panel instead of running into the SCHEDULE header.
+- Wi-Fi location also understands access point addresses written in lowercase.
+- The panel and the README say that a postal-code search also sends the country code of your time zone.
+- The tests no longer show Omarchy's on-screen display on the screen of whoever runs them.
+
 ## 1.4.1 (2026-11-26)
 
 Fixed:

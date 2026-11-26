@@ -120,6 +120,11 @@ class Wifi(TempCase):
         self.assertEqual(self.nearby(rf'Ends\\:{self.MAC}1:70', rf'Colon\:name:{self.MAC}2:60', rf':{self.MAC}3:50', 'broken', r'a\:b:c'),
                          {'aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02', 'aa:bb:cc:dd:ee:03'})
 
+    def test_lowercase_addresses_count_too(self):
+        # NetworkManager writes them in capitals today; a lowercase listing must not drop every network (F-006).
+        self.assertEqual(self.nearby(r'Home:aa\:bb\:cc\:dd\:ee\:ff:70', r'Cafe:AA\:BB\:CC\:DD\:EE\:0f:60'),
+                         {'aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:0f'})
+
     def test_place_abroad_gets_its_own_zone(self):
         reply = mock.MagicMock()
         reply.__enter__.return_value.read.return_value = json.dumps(dict(location=dict(lat=40.7123, lng=-74.0061))).encode()
@@ -148,6 +153,11 @@ class SearchCache(TempCase):
     def test_damaged_hit_is_a_miss(self):
         (self.tmp / 'search-cache.json').write_text(json.dumps({'key': ['yesterday', [1]]}))
         self.assertIsNone(solar._cache(self.tmp, 'key'))
+
+    def test_without_a_cache_folder_the_result_comes_back(self):
+        # search_locations() without a cache folder must return what it found, not None (F-006).
+        self.assertEqual(solar._cache(None, 'key', [1]), [1])
+        self.assertIsNone(solar._cache(None, 'key'))
 
     def test_keeps_the_hundred_newest(self):
         for n in range(105):

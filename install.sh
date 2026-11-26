@@ -175,7 +175,9 @@ do
   hl.env("PATH", table.concat(kept, ":"))
 end
 EOF
-if [[ -e $HYPR/hyprland.lua ]] && ! grep -qF 'require("hypr.sunshift")' "$HYPR/hyprland.lua"; then
+if [[ ! -e $HYPR/hyprland.lua ]]; then
+  echo "Note: $HYPR/hyprland.lua does not exist, so nothing loads Sunshift's shortcuts and night-light command. Add this line to your Hyprland configuration: $REQUIRE_LINE"
+elif ! grep -qF 'require("hypr.sunshift")' "$HYPR/hyprland.lua"; then
   printf '\n%s\n' "$REQUIRE_LINE" >> "$HYPR/hyprland.lua"
 fi
 

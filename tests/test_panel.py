@@ -70,6 +70,18 @@ class Text(unittest.TestCase):
         self.assertIn('elide: Text.ElideRight', block)
         self.assertIn('anchors.left: pauseHeader.right', block)
 
+    def test_long_place_names_are_cut(self):
+        # A long place name must not run into the SCHEDULE header (F-005).
+        block = re.search(r'id: scheduleValue(.*?)\n {14}\}', QML, re.S)[1]
+        for line in ('elide: Text.ElideRight', 'anchors.left: scheduleHeader.right', 'horizontalAlignment: Text.AlignRight'):
+            self.assertIn(line, block)
+
+    def test_privacy_note_names_the_country_code(self):
+        # Postal codes are searched within the time zone's country, and the note must say so (F-003).
+        self.assertNotIn('Only the typed text is sent', QML)
+        self.assertIn('country code', QML)
+        self.assertIn('country code', (ROOT / 'README.md').read_text())
+
     def test_readme_names_the_shortcut(self):
         self.assertNotIn('Ctrl + N', README)
         self.assertIn('Super + Alt + N', README)

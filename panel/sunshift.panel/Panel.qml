@@ -659,6 +659,10 @@ Panel {
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight  // a long place name must not run into the header
+                anchors.left: scheduleHeader.right
+                anchors.leftMargin: Style.space(10)
                 anchors.right: parent.right
                 anchors.rightMargin: Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter
@@ -888,7 +892,7 @@ Panel {
               visible: root.editingLocation
               width: parent.width
               textFormat: Text.PlainText
-              text: "Place names get suggestions as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. Only the typed text is sent. Place data © OpenStreetMap contributors."
+              text: "Place names get suggestions as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. The typed text is sent, and for a postal code also the country code of your time zone, so local postal codes come first. Place data © OpenStreetMap contributors."
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption

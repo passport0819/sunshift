@@ -56,6 +56,25 @@ class Settings(TempCase):
         c = sunshift.set_config(dict(location=ZURICH | dict(source='weather'), mode='solar'))
         self.assertEqual(c['location'], ZURICH)
 
+    def test_a_broken_value_can_be_fixed(self):
+        # A hand edit left one value out of range: the fix for it must get through (F-001).
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(night=7000, evening='21:00'))
+        with self.assertRaises(ValueError):
+            sunshift.load_config()
+        self.assertEqual(sunshift.set_config(dict(night=4000))['night'], 4000)
+        self.assertEqual((sunshift.load_config()['night'], sunshift.load_config()['evening']), (4000, '21:00'))
+
+    def test_a_change_elsewhere_keeps_the_broken_value_and_says_so(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(night=7000))
+        with self.assertRaisesRegex(ValueError, 'night'):
+            sunshift.set_config(dict(day=6000))
+        self.assertEqual(sunshift.read_json(sunshift.CONFIG / 'config.json', {}), dict(night=7000))
+
+    def test_wifi_location_on_with_a_broken_file(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(auto_locate='yes'))
+        self.patch(sunshift, 'wifi_location', lambda: ZURICH)
+        self.assertEqual(sunshift.set_config(dict(auto_locate=True))['location'], ZURICH)
+
     def test_reykjavik_can_be_chosen(self):
         self.assertEqual(sunshift.set_config(dict(location=REYKJAVIK, mode='solar'))['mode'], 'solar')
 
@@ -281,6 +300,17 @@ class Brightness(TempCase):
     def test_unknown_direction(self):
         with self.assertRaises(ValueError):
             sunshift.step_brightness('sideways')
+
+    def test_keys_work_with_a_broken_value_elsewhere(self):
+        # The keys only move the brightness; another broken value stays for the panel to report (F-001).
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(night=7000, brightness=80))
+        self.assertEqual(sunshift.step_brightness('down')['brightness'], 75)
+        self.assertEqual(sunshift.read_json(sunshift.CONFIG / 'config.json', {}), dict(night=7000, brightness=75))
+
+    def test_keys_repair_a_broken_brightness(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(brightness=120))
+        self.assertEqual(sunshift.step_brightness('down')['brightness'], 95)
+        self.assertEqual(self.saved(), 95)
 
     def test_tests_never_reach_the_desktop(self):
         # A test that found Omarchy's real display showed it on the user's screen, ten times a run.

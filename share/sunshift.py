@@ -187,10 +187,16 @@ def step_brightness(direction):
     if direction not in ('up', 'down'):
         raise ValueError('Use: sunshift brightness up|down')
     with config_lock():
-        c = load_config()
-        level = c['brightness']
+        saved = read_json(CONFIG / 'config.json', DEFAULT)
+        level = saved.get('brightness', 100)
+        if type(level) is not int or not 40 <= level <= 100:
+            level = 100  # a broken value counts as full brightness, the default
         level = min(100, level // 5 * 5 + 5) if direction == 'up' else max(40, -(-level // 5) * 5 - 5)
-        c['brightness'] = level
+        try:
+            c = validate(saved | dict(brightness=level))
+        except ValueError:
+            # Another value is broken: keep it as it is, for the panel to report, and change only this one.
+            c = saved | dict(brightness=level)
         atomic_json(CONFIG / 'config.json', c)
     osd = shutil.which('omarchy-osd')
     if osd:
@@ -745,10 +751,12 @@ def set_config(changes):
     if 'location' in changes and 'auto_locate' not in changes:
         # A chosen city wins over Wi-Fi location, which would overwrite it later.
         changes = changes | dict(auto_locate=False)
-    if changes.get('auto_locate') is True and not load_config()['auto_locate']:
+    # The saved file is checked only together with the change, so a change that fixes a broken value
+    # (a hand edit, a newer version's file) gets through instead of failing on that same value.
+    if changes.get('auto_locate') is True and read_json(CONFIG / 'config.json', DEFAULT).get('auto_locate') is not True:
         changes = changes | dict(location=wifi_location(), mode='solar')
     with config_lock():
-        c = solar_settings(load_config() | changes)
+        c = solar_settings(read_json(CONFIG / 'config.json', DEFAULT) | changes)
         atomic_json(CONFIG / 'config.json', c)
     return c
 

@@ -133,7 +133,9 @@ Network access happens only when you ask for it:
 
 - **Location search** sends the text you type to
   [OpenStreetMap Nominatim](https://nominatim.org) and [Open-Meteo](https://open-meteo.com)'s geocoding
-  service. Results are cached for 30 days, as Nominatim's usage policy asks. For a result in a country
+  service. For a postal code, the two-letter country code of your computer's time zone goes to Nominatim
+  as well, so that postal codes in your own country come first. Results are cached for 30 days, as
+  Nominatim's usage policy asks. For a result in a country
   with several time zones (for example the USA), the coordinates of that result also go to Open-Meteo to
   find its time zone.
   While you type a place name, suggestions come from Open-Meteo alone: once you stop typing for a
