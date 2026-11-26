@@ -70,7 +70,7 @@ What the installer does:
 | `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift |
 | `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock) |
 | Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
-| `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift (left alone if you already use it); the folder in the next line comes first in the desktop's `PATH` |
+| `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift, `Super` + brightness keys change the Brightness slider (each left alone if you already use it); the brightness-up key also ends the dimming at full brightness, next to Omarchy's own binding; the folder in the next line comes first in the desktop's `PATH` |
 | `~/.local/share/sunshift/omarchy-bin/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift |
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entries pause and resume Sunshift |
 
@@ -83,7 +83,8 @@ Every file it changes is saved first in `~/.local/state/sunshift/install-backup/
 ```
 
 This stops Sunshift, removes it from the bar, gives the menu entries and the
-night-light command back to Omarchy, frees `Super + Alt + N`, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
+night-light command back to Omarchy, frees `Super + Alt + N` and the `Super` + brightness keys, stops listening to
+the brightness-up key, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
 in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too.
 
 ## Using it

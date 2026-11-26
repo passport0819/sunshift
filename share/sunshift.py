@@ -241,7 +241,10 @@ def focused_monitor():
     """Name of the monitor that has the focus, e.g. 'eDP-1'; None if Hyprland does not say."""
     try:
         result = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=3)
-        return next((str(m['name']) for m in json.loads(result.stdout) if m.get('focused')), None)
+        if result.returncode:
+            return None
+        name = next((m.get('name') for m in json.loads(result.stdout) if m.get('focused')), None)
+        return name if isinstance(name, str) and name else None
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired):
         return None
 
@@ -300,10 +303,13 @@ def undim_on_request():
 
 
 def config_stamp():
+    """Which saved settings these are: time and file number, as every save writes a new file. The number tells two
+    saves apart even when a coarse or reset clock gives both the same time. A list, so it survives JSON."""
     try:
-        return (CONFIG / 'config.json').stat().st_mtime_ns
+        found = (CONFIG / 'config.json').stat()
     except OSError:
         return None
+    return [found.st_mtime_ns, found.st_ino]
 
 
 def solar_settings(c):
@@ -841,7 +847,10 @@ def main():
         except ValueError as error:
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'brightness' and args.value == 'key':
-        brightness_key()
+        try:
+            brightness_key()
+        except OSError as error:
+            raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'brightness':
         try:
             step_brightness(args.value)

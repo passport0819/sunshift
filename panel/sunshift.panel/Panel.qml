@@ -762,7 +762,7 @@ Panel {
           Text {
             width: parent.width
             textFormat: Text.PlainText
-            text: "Lower Kelvin means warmer light. Fade is how long the change takes. Brightness dims below the screen's own minimum, day and night (also Super + brightness keys); turning a laptop screen above half brightness sets it back to 100 %."
+            text: "Lower Kelvin means warmer light. Fade is how long the change takes. Brightness dims below the screen's own minimum, day and night (also Super + brightness keys); turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption

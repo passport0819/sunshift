@@ -357,6 +357,27 @@ class Brightness(TempCase):
         self.assertFalse((sunshift.STATE / 'undim').exists())
         self.assertEqual(self.saved(), 50)
 
+    def test_settings_stamp_tells_two_saves_apart_with_the_same_time(self):
+        path = sunshift.CONFIG / 'config.json'
+        sunshift.atomic_json(path, config(brightness=60))
+        first = sunshift.config_stamp()
+        sunshift.atomic_json(path, config(brightness=50))
+        os.utime(path, ns=(first[0], first[0]))  # a coarse clock, or one set back
+        self.assertNotEqual(sunshift.config_stamp(), first)
+        self.assertEqual(json.loads(json.dumps(first)), first)  # the request file keeps it as it is
+
+    def test_request_without_settings_file_or_broken(self):
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.screen('intel_backlight', 120000)
+        sunshift.brightness_key()  # no settings saved yet: the defaults count
+        self.assertTrue(sunshift.undim_on_request())
+        self.assertEqual(self.saved(), 100)
+        for broken in ('{', '[]', '{"other": 1}', '{"config": "x"}'):
+            with self.subTest(broken=broken):
+                (sunshift.STATE / 'undim').write_text(broken)
+                self.assertFalse(sunshift.undim_on_request())
+                self.assertFalse((sunshift.STATE / 'undim').exists())
+
     def test_a_later_slider_move_wins_over_the_key(self):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         self.screen('intel_backlight', 120000)
@@ -415,15 +436,20 @@ class FocusedMonitor(TempCase):
     def test_focused_monitor(self):
         fake = self.tmp / 'bin'
         fake.mkdir()
-        (fake / 'hyprctl').write_text('#!/bin/bash\n[[ $* == "monitors -j" ]] && cat "$(dirname "$0")/answer"\n')
+        (fake / 'hyprctl').write_text('#!/bin/bash\n[[ $* == "monitors -j" ]] && cat "$(dirname "$0")/answer"\n'
+                                      'exit "$(cat "$(dirname "$0")/code" 2>/dev/null || echo 0)"\n')
         (fake / 'hyprctl').chmod(0o755)
         self.env(PATH=f'{fake}:/usr/bin:/bin')
         for answer, name in (('[{"name": "eDP-1", "focused": false}, {"name": "DP-1", "focused": true}]', 'DP-1'),
                              ('[{"name": "eDP-1", "focused": true}]', 'eDP-1'), ('[]', None), ('', None),
-                             ('{"error": 1}', None)):
+                             ('{"error": 1}', None), ('[{"name": null, "focused": true}]', None),
+                             ('[{"name": "", "focused": true}]', None), ('[{"name": 7, "focused": true}]', None)):
             with self.subTest(answer=answer):
                 (fake / 'answer').write_text(answer)
                 self.assertEqual(sunshift.focused_monitor(), name)
+        (fake / 'answer').write_text('[{"name": "DP-1", "focused": true}]')
+        (fake / 'code').write_text('1')
+        self.assertIsNone(sunshift.focused_monitor())  # hyprctl failed: its answer does not count
 
 
 class PanelDevice(TempCase):
@@ -431,7 +457,8 @@ class PanelDevice(TempCase):
         fake = self.tmp / 'bin'
         fake.mkdir()
         (fake / 'omarchy-hw-display').write_text('#!/bin/bash\necho "$OMARCHY_BACKLIGHT_PATH" > "$(dirname "$0")/asked"\n'
-                                                 'cat "$(dirname "$0")/answer"\n')
+                                                 'cat "$(dirname "$0")/answer"\n'
+                                                 'exit "$(cat "$(dirname "$0")/code" 2>/dev/null || echo 0)"\n')
         (fake / 'omarchy-hw-display').chmod(0o755)
         self.env(PATH=f'{fake}:/usr/bin:/bin')
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
@@ -440,6 +467,9 @@ class PanelDevice(TempCase):
                 (fake / 'answer').write_text(answer)
                 self.assertEqual(sunshift.panel_device(), name)
         self.assertEqual((fake / 'asked').read_text().strip(), str(self.tmp / 'backlight'))
+        (fake / 'answer').write_text('intel_backlight\n')
+        (fake / 'code').write_text('1')
+        self.assertIsNone(sunshift.panel_device())  # failed: its answer does not count
         (fake / 'omarchy-hw-display').unlink()
         self.assertIsNone(sunshift.panel_device())  # not Omarchy, or an older one
 
@@ -484,7 +514,7 @@ class Daemon(TempCase):
             shutil.rmtree(self.tmp / name, ignore_errors=True)
             (self.tmp / name).unlink(missing_ok=True)
 
-    def start(self, gamma_reply='100', **changes):
+    def start(self, gamma_reply='100', prepare=None, **changes):
         fake, self.log = self.tmp / 'bin', self.tmp / 'calls'
         fake.mkdir()
         self.log.touch()
@@ -503,6 +533,8 @@ exit 0''',
             (fake / name).write_text(f'#!/bin/bash\n{body}\n')
             (fake / name).chmod(0o755)
         sunshift.atomic_json(self.tmp / 'cfg/sunshift/config.json', config(**changes))
+        if prepare:
+            prepare()
         env = dict(PATH=f'{fake}:/usr/bin:/bin', HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
                    HYPRLAND_INSTANCE_SIGNATURE='test', PYTHONDONTWRITEBYTECODE='1',
@@ -630,6 +662,17 @@ exit 0''',
         self.assertEqual(set(self.gammas(mark)), {'hyprsunset gamma 100'})  # no fade
         self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 100)
         self.until(lambda: not (self.tmp / 'st/sunshift/undim').exists())
+
+    def test_a_request_left_while_sunshift_was_off_is_dropped(self):
+        def left_over():
+            found = (self.tmp / 'cfg/sunshift/config.json').stat()
+            sunshift.atomic_json(self.tmp / 'st/sunshift/undim', dict(config=[found.st_mtime_ns, found.st_ino]))
+        self.screen(100)
+        self.start(**self.night(), brightness=60, gamma_reply='60', prepare=left_over)
+        self.until(lambda: self.status().get('brightness') == 60)
+        self.settled()
+        self.assertFalse((self.tmp / 'st/sunshift/undim').exists())
+        self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 60)
 
     def test_without_dimming_gamma_is_never_set(self):
         process = self.start(**self.night())

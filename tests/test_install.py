@@ -328,10 +328,10 @@ class Shortcut(InstallCase):
     def lua(self):
         return (self.config / 'hypr/sunshift.lua').read_text()
 
-    def run_lua(self, path='/usr/bin:/bin'):
+    def run_lua(self, path='/usr/bin:/bin', bind='function(keys, text, command) print("bind|" .. keys .. "|" .. command) end'):
         """Run sunshift.lua with stand-ins for Omarchy's Lua functions; returns shortcuts and PATH."""
         script = '''
-o = { bind = function(keys, text, command) print("bind|" .. keys .. "|" .. command) end,
+o = { bind = ''' + bind + ''',
       rebind = function(keys) print("rebind|" .. keys) end }
 hl = { env = function(name, value) print(name .. "|" .. value) end }
 '''
@@ -352,6 +352,15 @@ hl = { env = function(name, value) print(name .. "|" .. value) end }
                                  ['bind', 'SUPER + XF86MonBrightnessUp', f'{command} brightness up'],
                                  ['bind', 'SUPER + XF86MonBrightnessDown', f'{command} brightness down'],
                                  ['bind', 'XF86MonBrightnessUp', f'{command} brightness key']])
+
+    def test_brightness_keys_options(self):
+        """Locked: they work on the lock screen. Only Super + keys repeat: holding the plain key runs Sunshift once."""
+        self.install()
+        options = 'function(keys, text, command, opts) print("bind|" .. keys .. "|" .. tostring(opts and opts.locked) .. "|" .. tostring(opts and opts.repeating)) end'
+        binds = {line[1]: line[2:] for line in self.run_lua(bind=options) if line[0] == 'bind'}
+        self.assertEqual(binds['XF86MonBrightnessUp'], ['true', 'nil'])
+        self.assertEqual(binds['SUPER + XF86MonBrightnessUp'], ['true', 'true'])
+        self.assertEqual(binds['SUPER + XF86MonBrightnessDown'], ['true', 'true'])
 
     def test_taken_shortcut_is_left_alone(self):
         (self.home / 'binds.json').write_text(json.dumps([dict(modmask=72, key='n', description='Notes')]))
