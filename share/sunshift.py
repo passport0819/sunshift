@@ -234,13 +234,28 @@ def undim():
 
 
 UNDIM_REQUEST = 'undim'
+INTERNAL_SCREEN = re.compile(r'(eDP|LVDS|DSI)-')  # how Omarchy tells a laptop's own screen from a monitor
+
+
+def focused_monitor():
+    """Name of the monitor that has the focus, e.g. 'eDP-1'; None if Hyprland does not say."""
+    try:
+        result = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=3)
+        return next((str(m['name']) for m in json.loads(result.stdout) if m.get('focused')), None)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired):
+        return None
 
 
 def brightness_key():
     """Omarchy's own brightness-up key, pressed while a laptop screen is already at full brightness: the screen
     cannot get brighter, so the daemon would not notice. Ask the daemon to end the dimming at once: it resets the
     slider and skips the fade in the same round. The request names the settings as they are now, so a slider move
-    made before the daemon gets to it wins. Written under the settings lock, like every settings change."""
+    made before the daemon gets to it wins. Written under the settings lock, like every settings change.
+    Omarchy's key turns up the focused screen, so with an external monitor in focus it is left alone, as when
+    turning up past half. When Hyprland does not say, Omarchy turns up the laptop's screen, and so does this."""
+    monitor = focused_monitor()
+    if monitor and not INTERNAL_SCREEN.match(monitor):
+        return
     if any(level >= 99.5 for level in backlight().values()):
         with config_lock():
             atomic_json(STATE / UNDIM_REQUEST, dict(config=config_stamp()))

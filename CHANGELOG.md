@@ -6,7 +6,8 @@ Fixed:
 
 - The brightness-up key ends the dimming also when the laptop screen is already at full brightness. Before, it
   only did so from 50 to 95 %, because at 100 % the screen cannot get brighter and Sunshift did not notice the key.
-  Omarchy's own key stays as it is; Sunshift listens to it as well. Run `./install.sh` again to get it.
+  Omarchy's own key stays as it is; Sunshift listens to it as well. Not while an external monitor has the focus,
+  since the key then turns up that monitor. Run `./install.sh` again to get it.
 
 ## 1.4.0 (2026-11-26)
 

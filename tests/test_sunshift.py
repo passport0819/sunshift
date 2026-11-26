@@ -256,6 +256,10 @@ class Events(unittest.TestCase):
 
 
 class Brightness(TempCase):
+    def setUp(self):
+        super().setUp()
+        self.patch(sunshift, 'focused_monitor', lambda: 'eDP-1')  # the laptop's own screen has the focus
+
     def saved(self):
         return sunshift.load_config()['brightness']
 
@@ -315,6 +319,18 @@ class Brightness(TempCase):
                 self.assertEqual(self.saved(), 100 if asks else 60)
                 self.assertFalse(request.exists())  # used up
 
+    def test_brightness_key_on_an_external_monitor_leaves_the_dimming(self):
+        """Omarchy's key turns up the focused monitor; on an external one the laptop's 100 % says nothing."""
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.screen('intel_backlight', 120000)
+        for monitor, asks in (('DP-1', False), ('HDMI-A-1', False), ('eDP-1', True), ('LVDS-1', True),
+                              ('DSI-1', True), (None, True)):  # None: Hyprland did not say, Omarchy uses the laptop
+            with self.subTest(monitor=monitor):
+                (sunshift.STATE / 'undim').unlink(missing_ok=True)
+                self.patch(sunshift, 'focused_monitor', lambda: monitor)
+                sunshift.brightness_key()
+                self.assertIs((sunshift.STATE / 'undim').exists(), asks)
+
     def test_a_later_slider_move_wins_over_the_key(self):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         self.screen('intel_backlight', 120000)
@@ -369,6 +385,21 @@ class Brightness(TempCase):
         self.assertNotEqual(wrong.returncode, 0)
 
 
+class FocusedMonitor(TempCase):
+    def test_focused_monitor(self):
+        fake = self.tmp / 'bin'
+        fake.mkdir()
+        (fake / 'hyprctl').write_text('#!/bin/bash\n[[ $* == "monitors -j" ]] && cat "$(dirname "$0")/answer"\n')
+        (fake / 'hyprctl').chmod(0o755)
+        self.env(PATH=f'{fake}:/usr/bin:/bin')
+        for answer, name in (('[{"name": "eDP-1", "focused": false}, {"name": "DP-1", "focused": true}]', 'DP-1'),
+                             ('[{"name": "eDP-1", "focused": true}]', 'eDP-1'), ('[]', None), ('', None),
+                             ('{"error": 1}', None)):
+            with self.subTest(answer=answer):
+                (fake / 'answer').write_text(answer)
+                self.assertEqual(sunshift.focused_monitor(), name)
+
+
 class WaitForScreens(unittest.TestCase):
     def test_check_ends_the_wait(self):
         ours, theirs = socket.socketpair()
@@ -416,6 +447,7 @@ class Daemon(TempCase):
         tools = dict(
             hyprctl=f'''echo "$*" >> {self.log}
 [[ $1 == activewindow ]] && {{ cat {self.tmp}/window 2>/dev/null || echo '{{}}'; exit; }}
+[[ $* == "monitors -j" ]] && {{ echo '[{{"name": "eDP-1", "focused": true}}]'; exit; }}
 (( $# == 2 )) && [[ $2 == temperature ]] && echo 6000
 (( $# == 2 )) && [[ $2 == gamma ]] && echo {gamma_reply}
 [[ $* == "hyprsunset identity get" ]] && echo true
@@ -431,6 +463,7 @@ exit 0''',
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
                    HYPRLAND_INSTANCE_SIGNATURE='test', PYTHONDONTWRITEBYTECODE='1',
                    SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'))
+        self.daemon_env = env
         process = subprocess.Popen([sys.executable, str(ROOT / 'share/sunshift.py'), 'daemon'], env=env)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
@@ -547,9 +580,8 @@ exit 0''',
         self.start(**self.night(), brightness=60, gamma_reply='60')
         self.until(lambda: self.status().get('brightness') == 60 and 'hyprsunset gamma 60' in self.calls())
         mark = len(self.calls())
-        env = dict(os.environ, XDG_CONFIG_HOME=str(self.tmp / 'cfg'), XDG_STATE_HOME=str(self.tmp / 'st'),
-                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), PYTHONDONTWRITEBYTECODE='1')
-        subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'key'], env=env, check=True)
+        subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'key'], env=self.daemon_env,
+                       check=True)
         self.until(lambda: self.status().get('brightness') == 100 and 'hyprsunset gamma 100' in self.calls()[mark:])
         self.assertEqual(set(self.gammas(mark)), {'hyprsunset gamma 100'})  # no fade
         self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 100)
