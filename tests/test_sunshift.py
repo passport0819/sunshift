@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -281,6 +282,12 @@ class Brightness(TempCase):
         with self.assertRaises(ValueError):
             sunshift.step_brightness('sideways')
 
+    def test_tests_never_reach_the_desktop(self):
+        # A test that found Omarchy's real display showed it on the user's screen, ten times a run.
+        self.assertTrue(Path(shutil.which('omarchy-osd')).is_relative_to(self.tmp))
+        sunshift.step_brightness('down')
+        self.assertEqual(self.desktop_calls(), [f'omarchy-osd -i {sunshift.MOON} -p 95'])
+
     def screen(self, name, level, maximum=120000):
         device = self.tmp / 'backlight' / name
         device.mkdir(parents=True, exist_ok=True)
@@ -415,7 +422,7 @@ class Brightness(TempCase):
         fake.mkdir()
         (fake / 'omarchy-osd').write_text(f'#!/bin/bash\necho "$*" > {self.tmp}/osd\n')
         (fake / 'omarchy-osd').chmod(0o755)
-        env = dict(PATH=f'{fake}:/usr/bin:/bin', HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
+        env = dict(PATH=self.path(fake), HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), PYTHONDONTWRITEBYTECODE='1')
         for args, level in ((['down'], 95), (['down'], 90), (['up'], 95)):
             done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', *args], env=env,
@@ -424,9 +431,11 @@ class Brightness(TempCase):
             self.assertEqual((self.tmp / 'osd').read_text().split()[-2:], ['-p', str(level)])
         self.assertEqual(json.loads((self.tmp / 'cfg/sunshift/config.json').read_text())['brightness'], 95)
         (fake / 'omarchy-osd').unlink()  # without Omarchy's display the keys still work
-        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'down'], env=env,
+        alone = env | dict(PATH=str(fake))  # not even the system's: that one is Omarchy's real display
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'down'], env=alone,
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.desktop_calls(), [])
         wrong = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'sideways'], env=env,
                                capture_output=True, text=True)
         self.assertNotEqual(wrong.returncode, 0)
@@ -439,7 +448,7 @@ class FocusedMonitor(TempCase):
         (fake / 'hyprctl').write_text('#!/bin/bash\n[[ $* == "monitors -j" ]] && cat "$(dirname "$0")/answer"\n'
                                       'exit "$(cat "$(dirname "$0")/code" 2>/dev/null || echo 0)"\n')
         (fake / 'hyprctl').chmod(0o755)
-        self.env(PATH=f'{fake}:/usr/bin:/bin')
+        self.env(PATH=self.path(fake))
         for answer, name in (('[{"name": "eDP-1", "focused": false}, {"name": "DP-1", "focused": true}]', 'DP-1'),
                              ('[{"name": "eDP-1", "focused": true}]', 'eDP-1'), ('[]', None), ('', None),
                              ('{"error": 1}', None), ('[{"name": null, "focused": true}]', None),
@@ -460,7 +469,7 @@ class PanelDevice(TempCase):
                                                  'cat "$(dirname "$0")/answer"\n'
                                                  'exit "$(cat "$(dirname "$0")/code" 2>/dev/null || echo 0)"\n')
         (fake / 'omarchy-hw-display').chmod(0o755)
-        self.env(PATH=f'{fake}:/usr/bin:/bin')
+        self.env(PATH=self.path(fake))
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         for answer, name in (('gmux_backlight\n', 'gmux_backlight'), ('', None), ('../x\n', None)):
             with self.subTest(answer=answer):
@@ -535,7 +544,7 @@ exit 0''',
         sunshift.atomic_json(self.tmp / 'cfg/sunshift/config.json', config(**changes))
         if prepare:
             prepare()
-        env = dict(PATH=f'{fake}:/usr/bin:/bin', HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
+        env = dict(PATH=self.path(fake), HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
                    HYPRLAND_INSTANCE_SIGNATURE='test', PYTHONDONTWRITEBYTECODE='1',
                    SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'))
