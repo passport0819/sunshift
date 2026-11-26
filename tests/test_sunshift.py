@@ -259,6 +259,7 @@ class Brightness(TempCase):
     def setUp(self):
         super().setUp()
         self.patch(sunshift, 'focused_monitor', lambda: 'eDP-1')  # the laptop's own screen has the focus
+        self.patch(sunshift, 'panel_device', lambda: None)  # Omarchy did not say: every laptop backlight counts
 
     def saved(self):
         return sunshift.load_config()['brightness']
@@ -328,6 +329,18 @@ class Brightness(TempCase):
             with self.subTest(monitor=monitor):
                 (sunshift.STATE / 'undim').unlink(missing_ok=True)
                 self.patch(sunshift, 'focused_monitor', lambda: monitor)
+                sunshift.brightness_key()
+                self.assertIs((sunshift.STATE / 'undim').exists(), asks)
+
+    def test_brightness_key_looks_at_the_backlight_omarchy_turns_up(self):
+        """Dual-GPU Macs: the backlight of the GPU that no longer drives the screen may stay at 100 %."""
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.screen('gmux_backlight', 30, maximum=100)
+        self.screen('intel_backlight', 120000)
+        for device, asks in (('gmux_backlight', False), ('intel_backlight', True), ('gone', True), (None, True)):
+            with self.subTest(device=device):
+                (sunshift.STATE / 'undim').unlink(missing_ok=True)
+                self.patch(sunshift, 'panel_device', lambda: device)
                 sunshift.brightness_key()
                 self.assertIs((sunshift.STATE / 'undim').exists(), asks)
 
@@ -411,6 +424,24 @@ class FocusedMonitor(TempCase):
             with self.subTest(answer=answer):
                 (fake / 'answer').write_text(answer)
                 self.assertEqual(sunshift.focused_monitor(), name)
+
+
+class PanelDevice(TempCase):
+    def test_asks_omarchy_with_sunshifts_backlight_folder(self):
+        fake = self.tmp / 'bin'
+        fake.mkdir()
+        (fake / 'omarchy-hw-display').write_text('#!/bin/bash\necho "$OMARCHY_BACKLIGHT_PATH" > "$(dirname "$0")/asked"\n'
+                                                 'cat "$(dirname "$0")/answer"\n')
+        (fake / 'omarchy-hw-display').chmod(0o755)
+        self.env(PATH=f'{fake}:/usr/bin:/bin')
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        for answer, name in (('gmux_backlight\n', 'gmux_backlight'), ('', None), ('../x\n', None)):
+            with self.subTest(answer=answer):
+                (fake / 'answer').write_text(answer)
+                self.assertEqual(sunshift.panel_device(), name)
+        self.assertEqual((fake / 'asked').read_text().strip(), str(self.tmp / 'backlight'))
+        (fake / 'omarchy-hw-display').unlink()
+        self.assertIsNone(sunshift.panel_device())  # not Omarchy, or an older one
 
 
 class WaitForScreens(unittest.TestCase):

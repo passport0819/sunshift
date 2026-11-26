@@ -246,6 +246,18 @@ def focused_monitor():
         return None
 
 
+def panel_device():
+    """The backlight Omarchy turns up with its key, e.g. 'intel_backlight'; None if Omarchy does not say. On
+    dual-GPU Macs the backlight of the GPU that no longer drives the screen can stay where it was."""
+    try:
+        result = subprocess.run(['omarchy-hw-display'], capture_output=True, text=True, timeout=3,
+                                env=os.environ | dict(OMARCHY_BACKLIGHT_PATH=str(BACKLIGHT)))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    name = result.stdout.strip()
+    return name if result.returncode == 0 and re.fullmatch(r'[\w.:-]+', name) and name not in ('.', '..') else None
+
+
 def brightness_key():
     """Omarchy's own brightness-up key, pressed while a laptop screen is already at full brightness: the screen
     cannot get brighter, so the daemon would not notice. Ask the daemon to end the dimming at once: it resets the
@@ -257,7 +269,11 @@ def brightness_key():
     monitor = focused_monitor()
     if monitor and not INTERNAL_SCREEN.match(monitor):
         return
-    if any(level >= 99.5 for level in backlight().values()):
+    levels = backlight()
+    device = panel_device()
+    if device in levels:
+        levels = {device: levels[device]}
+    if any(level >= 99.5 for level in levels.values()):
         with config_lock():
             if config_stamp() == pressed:  # else the slider moved meanwhile, and that later move wins
                 atomic_json(STATE / UNDIM_REQUEST, dict(config=pressed))
