@@ -240,19 +240,30 @@ def brightness_key():
     """Omarchy's own brightness-up key, pressed while a laptop screen is already at full brightness: the screen
     cannot get brighter, so the daemon would not notice. Ask the daemon to end the dimming at once: it resets the
     slider and skips the fade in the same round. The request names the settings as they are now, so a slider move
-    made before the daemon gets to it wins."""
+    made before the daemon gets to it wins. Written under the settings lock, like every settings change."""
     if any(level >= 99.5 for level in backlight().values()):
-        atomic_json(STATE / UNDIM_REQUEST, dict(config=config_stamp()))
+        with config_lock():
+            atomic_json(STATE / UNDIM_REQUEST, dict(config=config_stamp()))
 
 
-def undim_requested():
-    """Whether the brightness key asked to end the dimming, with no settings change since; the request is used up."""
-    request = read_json(STATE / UNDIM_REQUEST, {})
-    try:
-        (STATE / UNDIM_REQUEST).unlink()
-    except FileNotFoundError:
-        return False
-    return 'config' in request and request['config'] == config_stamp()
+def undim_on_request():
+    """If the brightness key asked to end the dimming and the settings have not changed since, set the slider back
+    to 100 % and say so. The request is used up. Under the settings lock, so no slider move or key press slips in
+    between reading the request and saving the slider."""
+    if not (STATE / UNDIM_REQUEST).exists():
+        return False  # the usual case: no lock taken every round
+    with config_lock():
+        request = read_json(STATE / UNDIM_REQUEST, {})
+        try:
+            (STATE / UNDIM_REQUEST).unlink()
+        except FileNotFoundError:
+            return False
+        if 'config' not in request or request['config'] != config_stamp():
+            return False
+        c = load_config()
+        if c['brightness'] != 100:
+            atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
+        return True
 
 
 def config_stamp():
@@ -486,7 +497,7 @@ def daemon():
     was_paused, quick_transition, warm_sent = False, False, False
     gamma, gamma_sent = 100., 100
     screens, chosen, stamp = backlight(), None, None
-    undim_requested()  # left from a key press while Sunshift was off
+    (STATE / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     locator, locate_due = None, 0.
     events, events_due, restart_due = None, 0., 0.
     watch = Watch()
@@ -510,9 +521,10 @@ def daemon():
             now = time.time()
             try:
                 levels = backlight()
-                undimmed = undim_requested() | turned_up(screens, levels)
+                requested = undim_on_request()
+                undimmed = requested or turned_up(screens, levels)
                 screens = levels
-                if undimmed:
+                if undimmed and not requested:
                     undim()
                 stamp = config_stamp()
                 c = load_config()

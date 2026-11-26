@@ -311,7 +311,8 @@ class Brightness(TempCase):
                 # Only the daemon resets the slider, in the same round as the jump to full brightness.
                 self.assertEqual(self.saved(), 60)
                 self.assertIs(request.exists(), asks)
-                self.assertIs(sunshift.undim_requested(), asks)
+                self.assertIs(sunshift.undim_on_request(), asks)
+                self.assertEqual(self.saved(), 100 if asks else 60)
                 self.assertFalse(request.exists())  # used up
 
     def test_a_later_slider_move_wins_over_the_key(self):
@@ -320,9 +321,24 @@ class Brightness(TempCase):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60))
         sunshift.brightness_key()
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=50))
-        self.assertFalse(sunshift.undim_requested())
+        self.assertFalse(sunshift.undim_on_request())
+        self.assertEqual(self.saved(), 50)
         self.assertFalse((sunshift.STATE / 'undim').exists())
-        self.assertFalse(sunshift.undim_requested())  # nothing asked
+        self.assertFalse(sunshift.undim_on_request())  # nothing asked
+
+    def test_the_key_waits_for_the_daemon_and_the_daemon_for_the_key(self):
+        """Request and slider share the settings lock: while one holds it, the other waits."""
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.screen('intel_backlight', 120000)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60))
+        done = threading.Event()
+        with sunshift.config_lock():
+            key = threading.Thread(target=lambda: (sunshift.brightness_key(), done.set()))
+            key.start()
+            self.assertFalse(done.wait(.3))
+            self.assertFalse((sunshift.STATE / 'undim').exists())
+        key.join(5)
+        self.assertTrue(sunshift.undim_on_request())
 
     def test_brightness_key_without_a_laptop_screen(self):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
