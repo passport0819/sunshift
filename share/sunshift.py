@@ -238,20 +238,21 @@ UNDIM_REQUEST = 'undim'
 
 def brightness_key():
     """Omarchy's own brightness-up key, pressed while a laptop screen is already at full brightness: the screen
-    cannot get brighter, so the daemon would not notice. End the dimming here, at once (the daemon skips the fade)."""
+    cannot get brighter, so the daemon would not notice. Ask the daemon to end the dimming at once: it resets the
+    slider and skips the fade in the same round. The request names the settings as they are now, so a slider move
+    made before the daemon gets to it wins."""
     if any(level >= 99.5 for level in backlight().values()):
-        undim()
-        STATE.mkdir(parents=True, exist_ok=True)
-        (STATE / UNDIM_REQUEST).touch()
+        atomic_json(STATE / UNDIM_REQUEST, dict(config=config_stamp()))
 
 
 def undim_requested():
-    """Whether the brightness key asked to end the dimming; the request is used up."""
+    """Whether the brightness key asked to end the dimming, with no settings change since; the request is used up."""
+    request = read_json(STATE / UNDIM_REQUEST, {})
     try:
         (STATE / UNDIM_REQUEST).unlink()
-        return True
     except FileNotFoundError:
         return False
+    return 'config' in request and request['config'] == config_stamp()
 
 
 def config_stamp():

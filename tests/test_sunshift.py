@@ -299,18 +299,30 @@ class Brightness(TempCase):
         self.assertFalse(sunshift.turned_up({}, {'x': 90}))  # a screen that just appeared
         self.assertFalse(sunshift.turned_up({'x': 90}, {}))
 
-    def test_brightness_key_at_full_ends_the_dimming(self):
+    def test_brightness_key_at_full_asks_the_daemon(self):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         request = sunshift.STATE / 'undim'
-        for level, ends in ((120000, True), (114000, False)):  # 100 %: the key cannot turn it up any more
+        for level, asks in ((120000, True), (114000, False)):  # 100 %: the key cannot turn it up any more
             with self.subTest(level=level):
                 request.unlink(missing_ok=True)
-                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60, night=3000))
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60))
                 self.screen('intel_backlight', level)
                 sunshift.brightness_key()
-                self.assertEqual(self.saved(), 100 if ends else 60)
-                self.assertIs(request.exists(), ends)
-                self.assertEqual(sunshift.load_config()['night'], 3000)
+                # Only the daemon resets the slider, in the same round as the jump to full brightness.
+                self.assertEqual(self.saved(), 60)
+                self.assertIs(request.exists(), asks)
+                self.assertIs(sunshift.undim_requested(), asks)
+                self.assertFalse(request.exists())  # used up
+
+    def test_a_later_slider_move_wins_over_the_key(self):
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.screen('intel_backlight', 120000)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60))
+        sunshift.brightness_key()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=50))
+        self.assertFalse(sunshift.undim_requested())
+        self.assertFalse((sunshift.STATE / 'undim').exists())
+        self.assertFalse(sunshift.undim_requested())  # nothing asked
 
     def test_brightness_key_without_a_laptop_screen(self):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
