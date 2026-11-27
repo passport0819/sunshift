@@ -85,7 +85,20 @@ class Functions(unittest.TestCase):
         # Typing on makes the pick stale: Enter then searches for the new text (CodeRabbit, 27.11.).
         typed = re.search(r'function typed\(\) \{(.*?)\n  \}', QML, re.S)[1]
         self.assertTrue(typed.strip().startswith('root.picked = -1'))
-        self.assertIn('hasCursor: resultMouse.containsMouse || resultRow.index === root.picked', QML)
+        # One row lit at a time: the mouse picks the row it enters, like the arrow keys (Antigravity F-004, 27.11.).
+        self.assertIn('hasCursor: resultRow.index === root.picked', QML)
+        self.assertIn('onEntered: root.picked = resultRow.index', QML)
+        # Esc gives the keys back to the panel, so a second Esc closes it (F-004).
+        self.assertIn('Keys.onEscapePressed: { root.editingLocation = false; keyCatcher.forceActiveFocus() }', QML)
+        # A new lookup waits for the typing pause too, also after a running one (F-006).
+        self.assertIn('root.liveQuery !== root.clean(locationField.text)) liveTimer.restart()', QML)
+
+    def test_the_picked_result_scrolls_into_view(self):
+        # F-004: rows below or above the visible part scroll in; a visible row leaves the view where it is.
+        script = function('scrollFor') + '\nconsole.log(JSON.stringify([[500, 40, 0, 400], [10, 40, 100, 400], ' \
+                 '[150, 40, 100, 400], [0, 40, 0, 400]].map(a => scrollFor(...a))))'
+        self.assertEqual(self.node(script), [140, 10, 100, 0])
+        self.assertIn('onIsPickedChanged: if (isPicked)', QML)
 
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)

@@ -10,8 +10,15 @@ New:
 
 Changed:
 
-- `install.sh` waits up to a minute for a busy bar. If the icon is saved but the bar has not answered yet, it says
-  so calmly instead of reporting that the bar does not answer.
+- `install.sh` waits up to a minute in all for a busy bar. If the icon is saved but the bar has not answered yet, it
+  says so calmly instead of reporting that the bar does not answer.
+- The mouse over a search result picks it like the arrow keys, so only one row is lit; the list scrolls to the
+  picked result, and Esc in the search hands the keys back to the panel.
+
+Fixed:
+
+- Moving the Brightness slider while Candlelight or Late night was being chosen could end the new profile's dimming.
+- Suggestions while typing wait for the typing pause also right after a lookup, instead of asking again at once.
 
 ## 1.5.0 (2026-11-27)
 

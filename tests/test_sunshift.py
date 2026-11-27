@@ -349,6 +349,29 @@ class Profiles(TempCase):
         sunshift.set_config(dict(morning='05:30'), now=at('Europe/Zurich', 2026, 11, 27, 6, 0))
         self.assertIsNone(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 0)))
 
+    def test_a_morning_moved_before_the_profiles_start_ends_it(self):
+        # Antigravity F-001 (27.11.): chosen at 06:00 for the 07:00 morning, moved to 05:45 or 06:00 at 06:15: over,
+        # not until tomorrow's morning.
+        for morning in ('05:45', '06:00'):
+            with self.subTest(morning=morning):
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00'))
+                sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 27, 6, 0))
+                sunshift.set_config(dict(morning=morning), now=at('Europe/Zurich', 2026, 11, 27, 6, 15))
+                self.assertIsNone(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 15)))
+                self.assertEqual(json.loads((sunshift.STATE / 'profile.json').read_text()), {})
+
+    def test_an_earlier_sunrise_just_before_it_ends_the_profile(self):
+        # Sun times: chosen 17 minutes before sunrise, the morning moved 30 minutes earlier: over at once (F-001).
+        sunshift.set_config(dict(location=ZURICH, mode='solar'), now=at('Europe/Zurich', 2026, 11, 26, 12, 0))
+        sunrise = sunshift.next_morning(at('Europe/Zurich', 2026, 11, 27, 3, 0))
+        sunshift.profile_action('reading', sunrise - 17 * 60)
+        sunshift.set_config(dict(sunrise_offset=-30), now=sunrise - 12 * 60)
+        self.assertIsNone(sunshift.active_profile(sunrise - 12 * 60))
+        # Later instead: it follows to the new sunrise of the same morning, not a day on.
+        sunshift.profile_action('reading', sunrise - 50 * 60 - 17 * 60)
+        sunshift.set_config(dict(sunrise_offset=0), now=sunrise - 60 * 60)
+        self.assertAlmostEqual(sunshift.active_profile(sunrise - 60 * 60)['until'], sunrise, delta=120)
+
     def test_an_ended_profile_does_not_come_back(self):
         # Over at 07:00; moving the morning to 08:00 at 07:30 must not bring it back.
         sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))
@@ -404,6 +427,28 @@ class Profiles(TempCase):
             sunshift.step_brightness('down')
         profile = sunshift.active_profile(time.time())
         self.assertEqual((profile['key'], profile['brightness']), ('late-night', 45))
+
+    def test_the_slider_lets_go_only_of_the_profile_it_saw(self):
+        # Late night chosen while the slider was saved keeps its own 45 % (Antigravity F-002, 27.11.).
+        sunshift.profile_action('candlelight', time.time())
+        real = sunshift.atomic_json
+
+        def meanwhile(path, data):
+            real(path, data)
+            if path.name == 'config.json':
+                real(sunshift.STATE / 'profile.json', dict(key='late-night', until=sunshift.next_morning(time.time()),
+                                                           started=time.time() + 1))
+        with mock.patch.object(sunshift, 'atomic_json', meanwhile):
+            sunshift.set_config(dict(brightness=70))
+        profile = sunshift.active_profile(time.time())
+        self.assertEqual((profile['key'], profile['brightness']), ('late-night', 45))
+
+    def test_the_slider_lets_go_also_when_the_morning_moves_with_it(self):
+        # The end moved, the choice is the same: the slider still rules the brightness again.
+        sunshift.profile_action('candlelight', time.time())
+        sunshift.set_config(dict(morning='08:00', brightness=70))
+        profile = sunshift.active_profile(time.time())
+        self.assertEqual((profile['key'], profile['brightness']), ('candlelight', None))
 
     def test_the_same_profile_chosen_again_meanwhile_keeps_its_brightness(self):
         # Each choice is one of its own, even with the same name and the same morning (CodeRabbit, 27.11.).

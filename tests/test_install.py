@@ -332,6 +332,13 @@ class Bar(InstallCase):
     def test_the_bar_gets_a_minute(self):
         self.assertIn('${SUNSHIFT_BAR_PATIENCE:-60}', (ROOT / 'installer/common.sh').read_text())
 
+    def test_the_minute_is_shared_by_all_bar_steps(self):
+        # A hung bar costs one minute in all, not one per step (Antigravity F-003, 27.11.): once it is used up,
+        # each later step asks only once.
+        script = f'source {ROOT / "installer/common.sh"}; SUNSHIFT_BAR_PATIENCE=1; patiently false; SECONDS=100; ' \
+                 'n=0; count() { n=$((n + 1)); return 1; }; patiently count; echo $n'
+        self.assertEqual(subprocess.run(['bash', '-c', script], capture_output=True, text=True).stdout.strip(), '1')
+
     def test_night_light_comes_back_to_its_place(self):
         self.install()
         self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])

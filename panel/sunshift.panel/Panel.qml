@@ -210,6 +210,9 @@ Panel {
   function stepPick(picked: int, count: int, delta: int): int { return count ? Math.max(-1, Math.min(count - 1, picked + delta)) : -1 }
 
   // Enter takes the result picked with the arrow keys, else it searches for the text.
+  // How far the panel scrolls so a row from top to top + height is in view; a row already in view leaves it.
+  function scrollFor(top: real, height: real, view: real, size: real): real { return top < view ? top : (top + height > view + size ? top + height - size : view) }
+
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
   function search(text) {
@@ -317,7 +320,7 @@ Panel {
         if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results = d.results || []
       }
     }
-    onRunningChanged: if (!running && root.live && root.liveQuery !== root.clean(locationField.text)) root.suggest(locationField.text)
+    onRunningChanged: if (!running && root.live && root.liveQuery !== root.clean(locationField.text)) liveTimer.restart()
   }
 
   // ------------------------------------------------------------ ipc
@@ -981,7 +984,7 @@ Panel {
                 onTextEdited: root.typed()
                 Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
                 Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
-                Keys.onEscapePressed: root.editingLocation = false
+                Keys.onEscapePressed: { root.editingLocation = false; keyCatcher.forceActiveFocus() }
                 onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
               }
 
@@ -1024,10 +1027,12 @@ Panel {
                 id: resultRow
                 required property var modelData
                 required property int index
+                readonly property bool isPicked: index === root.picked
+                onIsPickedChanged: if (isPicked) { var f = scrollArea.contentItem; f.contentY = root.scrollFor(resultRow.mapToItem(panelColumn, 0, 0).y, height, f.contentY, f.height) }
                 width: panelColumn.width
                 implicitHeight: resultText.implicitHeight + Style.spacing.lg
                 foreground: root.fg
-                hasCursor: resultMouse.containsMouse || resultRow.index === root.picked
+                hasCursor: resultRow.index === root.picked
 
                 Text {
                   id: resultText
@@ -1049,6 +1054,7 @@ Panel {
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
+                  onEntered: root.picked = resultRow.index
                   onClicked: root.choose(resultRow.modelData)
                 }
               }

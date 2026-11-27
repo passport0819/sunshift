@@ -28,10 +28,11 @@ indicator_defaults() {
 }
 
 # patiently <command...>: the bar does not answer while it loads a changed panel, so ask again for a while.
+# All bar steps of one run share that while: a hung bar costs a minute in all, then each step asks only once.
 patiently() {
-  local until=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-60}))
+  : "${BAR_DEADLINE:=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-60}))}"
   until "$@" >/dev/null 2>&1; do
-    (( SECONDS < until )) || return 1
+    (( SECONDS < BAR_DEADLINE )) || return 1
     sleep 0.3
   done
 }

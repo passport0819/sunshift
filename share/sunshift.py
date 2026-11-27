@@ -487,7 +487,9 @@ def end_profile_brightness(now, seen=None):
         profile = active_profile(now)
         if not profile or profile['brightness'] is None:
             return None
-        if seen and [seen[k] for k in ('key', 'until', 'started')] != [profile[k] for k in ('key', 'until', 'started')]:
+        # One choice: the same profile and start. Its end may have moved with the morning meanwhile.
+        same = ('key', 'started') if seen and seen['started'] is not None else ('key', 'until', 'started')
+        if seen and [seen[k] for k in same] != [profile[k] for k in same]:
             return None
         atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], started=profile['started'],
                                                   slider=True))
@@ -495,18 +497,22 @@ def end_profile_brightness(now, seen=None):
 
 
 def profile_follows_morning(now, config):
-    """Under the settings lock, after the schedule changed: a running profile ends at the next morning after it was
-    chosen under the new schedule, or now if that one has passed. A profile already over stays over."""
+    """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
+    schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one
+    after half a day before the old end: a morning moved before the profile's start ends it, not a day later."""
     profile = active_profile(now)
     if not profile or profile['started'] is None:
         return
     try:
-        until = next_morning(profile['started'], config)
+        until = next_morning(profile['until'] - 12 * 3600, config)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
     if until == profile['until']:
         return
-    state = dict(key=profile['key'], until=max(until, now), started=profile['started'])
+    if until <= now:
+        atomic_json(STATE / 'profile.json', {})
+        return
+    state = dict(key=profile['key'], until=until, started=profile['started'])
     if profile['brightness'] is None and PROFILES[profile['key']]['brightness'] is not None:
         state['slider'] = True
     atomic_json(STATE / 'profile.json', state)
@@ -908,10 +914,11 @@ def set_config(changes, now=None):
     with config_lock():
         saved = read_json(CONFIG / 'config.json', DEFAULT)
         c = solar_settings(saved | changes)
+        seen = active_profile(time.time())  # the profile the slider moved in: only that one lets go
         atomic_json(CONFIG / 'config.json', c)
         profile_follows_morning(time.time() if now is None else now, c)
-    if 'brightness' in changes and changes['brightness'] != saved.get('brightness'):
-        end_profile_brightness(time.time())  # the slider moved: it rules the brightness again, also in Candlelight
+    if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
+        end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
 
 
