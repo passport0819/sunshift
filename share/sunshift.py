@@ -233,7 +233,7 @@ def step_brightness(direction):
             c = saved | dict(brightness=level)
         atomic_json(CONFIG / 'config.json', c)
     if ended is not None:
-        end_profile_brightness(time.time())
+        end_profile_brightness(time.time(), seen=profile)
     osd = shutil.which('omarchy-osd')
     if osd:
         try:
@@ -379,6 +379,13 @@ def pausing_app(c, window):
     return window if window and window.lower() in {a.lower() for a in c['pause_apps']} else None
 
 
+def read_round(now):
+    """What one round of the daemon goes by: the files' stamps first (a change after them wakes the next round),
+    then the profile, then the settings. The keys and the slider save the settings before a profile lets go of its
+    brightness, so in this order the daemon never pairs the old slider with a released profile."""
+    return watched_files(), active_profile(now), load_config()
+
+
 def transition_state(is_paused, profile):
     """What starts a quick fade when it changes: a pause, a profile, or the end of a profile's own brightness."""
     return is_paused, profile and profile['key'], profile and profile['brightness']
@@ -469,15 +476,19 @@ def active_profile(now):
     return profile
 
 
-def end_profile_brightness(now):
+def end_profile_brightness(now, seen=None):
     """Turning the screen up during a profile with its own brightness (Candlelight, Late night) ends only that
-    brightness: the colour stays until the morning, the slider rules the brightness again. Returns the brightness
-    that ended, or None."""
-    profile = active_profile(now)
-    if not profile or profile['brightness'] is None:
-        return None
-    atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], slider=True))
-    return profile['brightness']
+    brightness: the colour stays until the morning, the slider rules the brightness again. With seen, only that
+    profile lets go: one chosen meanwhile keeps its own. Under the settings lock, like choosing a profile.
+    Returns the brightness that ended, or None."""
+    with config_lock():
+        profile = active_profile(now)
+        if not profile or profile['brightness'] is None:
+            return None
+        if seen and (seen['key'], seen['until']) != (profile['key'], profile['until']):
+            return None
+        atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], slider=True))
+        return profile['brightness']
 
 
 def profile_action(key, now=None):
@@ -486,7 +497,8 @@ def profile_action(key, now=None):
         raise ValueError('Use: sunshift profile ' + '|'.join([*PROFILES, 'off']))
     now = time.time() if now is None else now
     state = {} if key == 'off' else dict(key=key, until=next_morning(now))
-    atomic_json(STATE / 'profile.json', state)
+    with config_lock():
+        atomic_json(STATE / 'profile.json', state)
     return state
 
 
@@ -679,8 +691,7 @@ def daemon():
                     undim()
                 if undimmed:
                     end_profile_brightness(now)  # a profile's own dimming ends too; its colour stays
-                stamp = watched_files()
-                c = load_config()
+                stamp, profile, c = read_round(now)
                 if chosen is not None and chosen_values(c) != chosen:
                     quick_transition = True  # the user moved a slider or pressed a key: follow at once
                 chosen = chosen_values(c)
@@ -704,7 +715,6 @@ def daemon():
                     watch.window = front_window()
                 app = pausing_app(c, watch.window)
                 is_paused = timed or app is not None
-                profile = active_profile(now)
                 if transition_state(is_paused, profile) != was_paused:
                     quick_transition = True  # a pause or profile began or ended
                 was_paused = transition_state(is_paused, profile)

@@ -343,6 +343,30 @@ class Profiles(TempCase):
         self.assertEqual(written, ['config.json', 'profile.json'])
         self.assertEqual(sunshift.load_config()['brightness'], 55)
 
+    def test_keys_let_go_only_of_the_profile_they_saw(self):
+        # Late night chosen while the key was at work keeps its own 45 % (CodeRabbit, 27.11.).
+        sunshift.profile_action('candlelight', time.time())
+        real = sunshift.atomic_json
+
+        def meanwhile(path, data):
+            real(path, data)
+            if path.name == 'config.json':  # chosen meanwhile (written directly: the key holds the lock here)
+                real(sunshift.STATE / 'profile.json', dict(key='late-night', until=sunshift.next_morning(time.time())))
+        with mock.patch.object(sunshift, 'atomic_json', meanwhile):
+            sunshift.step_brightness('down')
+        profile = sunshift.active_profile(time.time())
+        self.assertEqual((profile['key'], profile['brightness']), ('late-night', 45))
+
+    def test_the_daemon_reads_the_profile_before_the_settings(self):
+        # The keys and the slider save the settings first and then let go of the profile's brightness; reading in
+        # the other order, the daemon always sees a pair that belongs together (CodeRabbit, 27.11.).
+        order = []
+        with mock.patch.object(sunshift, 'watched_files', lambda: order.append('stamp')), \
+             mock.patch.object(sunshift, 'active_profile', lambda now: order.append('profile')), \
+             mock.patch.object(sunshift, 'load_config', lambda: order.append('settings') or {}):
+            sunshift.read_round(time.time())
+        self.assertEqual(order, ['stamp', 'profile', 'settings'])
+
     def test_ending_the_profiles_brightness_is_a_quick_change(self):
         # With the slider at 100 % nothing else changes, so the fade must know (F-003).
         sunshift.profile_action('late-night', time.time())
