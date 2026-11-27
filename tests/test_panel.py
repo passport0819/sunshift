@@ -89,6 +89,8 @@ class Functions(unittest.TestCase):
         self.assertIn('hasCursor: resultRow.index === root.picked', QML)
         self.assertIn('onPositionChanged: function(mouse) { var g = resultMouse.mapToGlobal(mouse.x, mouse.y); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }', QML)
         self.assertNotIn('onEntered: root.picked', QML)
+        # Entering a row and resting there counts as a move too (CodeRabbit, 27.11.).
+        self.assertIn('onEntered: { var g = resultMouse.mapToGlobal(resultMouse.mouseX, resultMouse.mouseY); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }', QML)
 
     def test_only_a_moving_pointer_picks(self):
         # A list scrolled by the arrow keys moves rows under a resting pointer: that must not pick (CodeRabbit, 27.11.).

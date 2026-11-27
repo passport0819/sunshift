@@ -382,6 +382,18 @@ class Profiles(TempCase):
         self.assertEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 15))['until'],
                          at('Europe/Zurich', 2026, 11, 27, 7, 0))
 
+    def test_the_same_day_is_the_places_day(self):
+        # CodeRabbit (27.11.): computer in Los Angeles, sun times for Zurich. A sunrise moved two hours later still
+        # ends the profile on that Zurich morning, not on the day before it.
+        self.env(TZ='America/Los_Angeles')
+        time.tzset()
+        sunshift.set_config(dict(location=ZURICH, mode='solar'), now=at('Europe/Zurich', 2026, 11, 26, 12, 0))
+        sunrise = sunshift.next_morning(at('Europe/Zurich', 2026, 11, 27, 3, 0))
+        sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 27, 1, 0))
+        sunshift.set_config(dict(sunrise_offset=120), now=at('Europe/Zurich', 2026, 11, 27, 6, 0))
+        self.assertAlmostEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 0))['until'],
+                               sunrise + 120 * 60, delta=120)
+
     def test_an_ended_profile_does_not_come_back(self):
         # Over at 07:00; moving the morning to 08:00 at 07:30 must not bring it back.
         sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))

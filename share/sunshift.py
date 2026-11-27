@@ -504,8 +504,9 @@ def profile_follows_morning(now, config):
     if not profile or profile['started'] is None:
         return
     try:
-        day = dt.datetime.fromtimestamp(profile['until']).date()
-        until = next_morning(dt.datetime.combine(day, dt.time()).timestamp() - 1, config)
+        zone = schedule_zone(config)  # the place's day with sun times, the computer's with fixed times
+        day = dt.datetime.fromtimestamp(profile['until'], zone).date()
+        until = next_morning(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
     if until == profile['until']:
