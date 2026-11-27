@@ -213,7 +213,10 @@ def step_brightness(direction):
         return read_json(CONFIG / 'config.json', DEFAULT)
     if direction == 'down' and paused(read_pause(), time.time()):
         pause_action('resume')
-    ended = end_profile_brightness(time.time())  # during Candlelight the screen shows the profile's, not the slider's
+    # During Candlelight the screen shows the profile's brightness, not the slider's. The profile lets go of it only
+    # after the new slider value is saved, so the screen never shows the old slider value in between.
+    profile = active_profile(time.time())
+    ended = profile and profile['brightness']
     with config_lock():
         saved = read_json(CONFIG / 'config.json', DEFAULT)
         level = saved.get('brightness', 100)
@@ -229,6 +232,8 @@ def step_brightness(direction):
             # Another value is broken: keep it as it is, for the panel to report, and change only this one.
             c = saved | dict(brightness=level)
         atomic_json(CONFIG / 'config.json', c)
+    if ended is not None:
+        end_profile_brightness(time.time())
     osd = shutil.which('omarchy-osd')
     if osd:
         try:
@@ -683,7 +688,7 @@ def daemon():
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator = None
                 if c['auto_locate'] and not locator and now >= locate_due:
-                    locate_due = next_wifi_lookup(now, read_json(STATE / 'locate.json', {}))
+                    locate_due = wifi_due(locate_due, now, read_json(STATE / 'locate.json', {}))
                 if c['auto_locate'] and not locator and now >= locate_due:
                     # Network lookups run in their own process so the colour ramp never waits.
                     locator = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'relocate'],
@@ -885,6 +890,12 @@ def next_wifi_lookup(now, located):
     if type(found) in (int, float) and now - RELOCATE_EVERY < found <= now:
         return found + RELOCATE_EVERY
     return now
+
+
+def wifi_due(locate_due, now, located):
+    """The daemon's next Wi-Fi lookup. Not planned yet (0: the service started or the switch was turned on): skip
+    one the panel just made. Planned, as after a failed save: keep that time."""
+    return locate_due if locate_due else next_wifi_lookup(now, located)
 
 
 def wifi_location():

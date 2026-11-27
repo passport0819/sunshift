@@ -334,6 +334,15 @@ class Profiles(TempCase):
         self.assertEqual((profile['key'], profile['brightness']), ('candlelight', None))
         self.assertEqual(sunshift.target_gamma(sunshift.load_config(), False, time.time(), profile), 50)
 
+    def test_keys_save_the_slider_before_the_profile_lets_go(self):
+        # Else the daemon could show the slider's old 90 % for a moment between 60 % and 55 % (CodeRabbit, 27.11.).
+        sunshift.profile_action('candlelight', time.time())
+        written, real = [], sunshift.atomic_json
+        with mock.patch.object(sunshift, 'atomic_json', lambda path, data: (written.append(path.name), real(path, data))):
+            sunshift.step_brightness('down')
+        self.assertEqual(written, ['config.json', 'profile.json'])
+        self.assertEqual(sunshift.load_config()['brightness'], 55)
+
     def test_ending_the_profiles_brightness_is_a_quick_change(self):
         # With the slider at 100 % nothing else changes, so the fade must know (F-003).
         sunshift.profile_action('late-night', time.time())
@@ -986,6 +995,14 @@ exit 0''',
                              (dict(time=now + 60, error=None), now), (dict(time='x', error=None), now), ([], now)):
             with self.subTest(located=located):
                 self.assertEqual(sunshift.next_wifi_lookup(now, located), due)
+
+    def test_a_retry_after_a_failed_save_keeps_its_time(self):
+        # A lookup that found the place but could not save it is tried again in 15 minutes, not 12 hours.
+        now, every = 1_800_000_000., sunshift.RELOCATE_EVERY
+        found = dict(time=now - 60, error=None)
+        self.assertEqual(sunshift.wifi_due(0., now, found), now - 60 + every)  # just switched on: once is enough
+        retry = now - 1
+        self.assertEqual(sunshift.wifi_due(retry, now, found), retry)
 
     def test_fade_speed_is_normal_unless_a_test_sets_it(self):
         for value, speed in ((None, 1), ('20', 20), ('0', 1), ('1000', 100), ('x', 1), ('nan', 1), ('inf', 1)):
