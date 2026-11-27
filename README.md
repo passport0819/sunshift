@@ -128,13 +128,13 @@ sunshift start            # turn it back on
 
 Settings live in `~/.config/sunshift/config.json`; the panel is the easiest way to change them.
 
-To pause while certain apps are in front, list their window classes. This one has no switch in the panel
-yet:
+The apps that pause Sunshift and the full-screen pause can also be set from a terminal:
 
 ```bash
 hyprctl activewindow -j | jq -r .class                    # the class of the window in front
 sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
 sunshift app add                                          # adds the app in front, as the panel does
+sunshift app remove mpv                                   # takes one app off the list
 sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
 ```
 

@@ -117,11 +117,10 @@ class Functions(unittest.TestCase):
 
     def test_pause_apps_in_the_panel(self):
         # FEAT-001 (H2): the list, one Remove per app, and Add for the app in front.
-        script = function('withoutApp') + '\nconsole.log(JSON.stringify([withoutApp(["mpv", "Gimp"], "gimp"), ' \
-                 'withoutApp(["mpv"], "foot"), withoutApp([], "mpv")]))'
-        self.assertEqual(self.node(script), [['mpv'], ['mpv'], []])
         self.assertIn('model: root.cfg.pause_apps || []', QML)
-        self.assertIn('root.change({ pause_apps: root.withoutApp(root.cfg.pause_apps, appRow.modelData) }', QML)
+        # One app at a time, in Sunshift under its lock: an app added meanwhile stays (Antigravity F-002, 27.11.).
+        self.assertIn('root.run(["app", "remove", appRow.modelData], appRow.modelData + " removed")', QML)
+        self.assertNotIn('pause_apps: root.', QML)
         self.assertIn('root.run(["app", "add"], "App added · true colours while it is in front")', QML)
 
     def test_bar_names_the_profile(self):

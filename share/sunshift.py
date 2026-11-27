@@ -381,9 +381,10 @@ NOT_FOR_FULLSCREEN = {'org.omarchy.screensaver'}
 
 
 def fullscreen_app(c, window, mode):
-    """The window class in front, if it fills the screen (Hyprland's mode 2, Super + F; 1 is full width) and the user
-    wants true colours then."""
-    return window if c.get('pause_fullscreen') and mode == 2 and window and window not in NOT_FOR_FULLSCREEN else None
+    """The window class in front, if it fills the screen (Hyprland's full-screen bit 2, Super + F, also together with
+    1, full width, as 3) and the user wants true colours then."""
+    return (window if c.get('pause_fullscreen') and mode & 2 and window and window.lower() not in NOT_FOR_FULLSCREEN
+            else None)
 
 
 def pausing_app(c, window):
@@ -651,6 +652,8 @@ def front_info():
     """Class and full-screen mode of the window in front, (None, 0) if Hyprland does not say. No title."""
     try:
         result = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=3)
+        if result.returncode:
+            return None, 0
         found = json.loads(result.stdout)
         mode = found.get('fullscreen')
         return str(found.get('class') or ''), mode if type(mode) is int else 0
@@ -757,6 +760,9 @@ def daemon():
                 pause = read_pause()
                 timed = paused(pause, now)
                 watch.follow = bool(c['pause_apps']) or c['pause_fullscreen']
+                if watch.ask != c['pause_fullscreen']:
+                    # The full-screen state known so far may be old: ask again, or forget it.
+                    watch.window, watch.mode = None, 0
                 watch.ask = c['pause_fullscreen']
                 if not watch.follow:
                     watch.window = None
@@ -925,7 +931,7 @@ def panel_data():
 def add_front_app():
     """Add the class of the window in front to the apps that pause Sunshift. From the panel, that is the window used
     last before it opened. Asked only on this click; no title is read."""
-    window = front_info()[0]
+    window = (front_info()[0] or '').strip()
     if not window:
         raise ValueError('No app is in front.')
     with config_lock():
@@ -935,6 +941,20 @@ def add_front_app():
         c = solar_settings(saved | dict(pause_apps=apps if known else [*apps, window]))
         atomic_json(CONFIG / 'config.json', c)
     return dict(config=c, added=window)
+
+
+def remove_app(name):
+    """Take one app off the list that pauses Sunshift, under the settings lock, so an app added meanwhile stays."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError('Name the app to remove.')
+    with config_lock():
+        saved = read_json(CONFIG / 'config.json', DEFAULT)
+        apps = saved.get('pause_apps') if isinstance(saved.get('pause_apps'), list) else []
+        kept = [a for a in apps if not (isinstance(a, str) and a.strip().lower() == name.strip().lower())]
+        c = solar_settings(saved | dict(pause_apps=kept))
+        if kept != apps:
+            atomic_json(CONFIG / 'config.json', c)
+    return dict(config=c, removed=name.strip())
 
 
 def set_config(changes, now=None):
@@ -1045,7 +1065,8 @@ def open_panel():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'app'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift)')
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift) or remove')
+    parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
@@ -1070,9 +1091,12 @@ def main():
         except ValueError as error:
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'app':
-        if args.value != 'add':
-            parser.error('Use: sunshift app add')
-        answer(add_front_app)
+        if args.value == 'add' and args.name is None:
+            answer(add_front_app)
+        elif args.value == 'remove' and args.name is not None:
+            answer(lambda: remove_app(args.name))
+        else:
+            parser.error('Use: sunshift app add, or: sunshift app remove <window class>')
     elif args.command == 'profile':
         try:
             profile_action(args.value or '')

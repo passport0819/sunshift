@@ -73,6 +73,29 @@ class Settings(TempCase):
             with mock.patch.object(sunshift, 'front_info', lambda: nothing), self.assertRaises(ValueError):
                 sunshift.add_front_app()
 
+    def test_removing_one_app(self):
+        # Antigravity F-002 (27.11.): one app goes, under the lock; one added meanwhile stays.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(pause_apps=['mpv', 'Gimp', 'darktable']))
+        self.assertEqual(sunshift.remove_app('gimp')['config']['pause_apps'], ['mpv', 'darktable'])
+        self.assertEqual(sunshift.remove_app('foot')['config']['pause_apps'], ['mpv', 'darktable'])  # not there: no change
+        with self.assertRaises(ValueError):
+            sunshift.remove_app('')
+        cli = self.tmp / 'xc/sunshift/config.json'
+        sunshift.atomic_json(cli, config(pause_apps=['mpv', 'darktable']))
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'app', 'remove', 'mpv'],
+                              env=os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs')),
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(cli.read_text())['pause_apps'], ['darktable'])
+
+    def test_the_app_in_front_is_cleaned(self):
+        # F-005: spaces around the class go; a failed hyprctl says nothing.
+        with mock.patch.object(sunshift, 'front_info', lambda: (' mpv ', 0)):
+            self.assertEqual(sunshift.add_front_app()['added'], 'mpv')
+        failed = subprocess.CompletedProcess([], 1, stdout='{"class": "mpv", "fullscreen": 2}', stderr='')
+        with mock.patch.object(sunshift.subprocess, 'run', lambda *a, **k: failed):
+            self.assertEqual(sunshift.front_info(), (None, 0))
+
     def test_choosing_a_suggestion_drops_its_source(self):
         c = sunshift.set_config(dict(location=ZURICH | dict(source='weather'), mode='solar'))
         self.assertEqual(c['location'], ZURICH)
@@ -595,6 +618,8 @@ class Fullscreen(unittest.TestCase):
         self.assertIsNone(sunshift.fullscreen_app(on, 'mpv', 0))
         self.assertIsNone(sunshift.fullscreen_app(off, 'mpv', 2))
         self.assertIsNone(sunshift.fullscreen_app(on, 'org.omarchy.screensaver', 2))  # it would light up the night
+        self.assertIsNone(sunshift.fullscreen_app(on, 'Org.Omarchy.Screensaver', 2))
+        self.assertEqual(sunshift.fullscreen_app(on, 'mpv', 3), 'mpv')  # maximized and full screen (Antigravity F-003)
         for window in ('', None):
             self.assertIsNone(sunshift.fullscreen_app(on, window, 2))
 
@@ -1169,6 +1194,35 @@ exit 0''',
             connection.sendall(b'fullscreen>>%d\n' % (mode > 0))
             self.until(lambda: (self.status().get('target') == 6500) == paused
                        and (self.status().get('app') is not None) == paused)
+
+    def test_turning_full_screen_on_asks_again(self):
+        # Antigravity F-001 (27.11.): with an app list, the full-screen state from before must not count.
+        (self.tmp / 'window').write_text(json.dumps({'class': 'mpv', 'fullscreen': 2}))
+        (self.tmp / 'run/hypr/test').mkdir(parents=True)
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.bind(str(self.tmp / 'run/hypr/test/.socket2.sock'))
+        server.listen()
+        server.settimeout(20)
+        self.start(**self.night(), pause_apps=['gimp'], pause_fullscreen=True)
+        connection, _ = server.accept()
+        self.addCleanup(connection.close)
+        self.until(lambda: self.status().get('app') == 'mpv')
+        cfg = self.tmp / 'cfg/sunshift/config.json'
+        sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(pause_fullscreen=False))
+        self.until(lambda: self.status().get('app') is None and self.status().get('target') == 4000)
+        (self.tmp / 'window').write_text(json.dumps({'class': 'foot', 'fullscreen': 0}))
+        connection.sendall(b'fullscreen>>0\nactivewindow>>foot,shell\n')
+        self.settled()  # the events above are all Hyprland says; turning the setting on must ask again
+        sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(pause_fullscreen=True))
+        self.settled()
+        self.assertEqual((self.status()['app'], self.status()['target']), (None, 4000))
+        # and the other way round: on while a window is already in full screen
+        sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(pause_fullscreen=False))
+        (self.tmp / 'window').write_text(json.dumps({'class': 'foot', 'fullscreen': 2}))
+        connection.sendall(b'fullscreen>>1\n')
+        sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(pause_fullscreen=True))
+        self.until(lambda: self.status().get('app') == 'foot' and self.status().get('target') == 6500)
 
     def test_windows_are_not_looked_at_without_a_list(self):
         self.start(**self.night())

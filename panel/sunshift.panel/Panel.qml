@@ -217,9 +217,6 @@ Panel {
   // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
   function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
 
-  // The apps that pause Sunshift without one, the same app in any case.
-  function withoutApp(apps, name: string) { return apps.filter(function(a) { return a.toLowerCase() !== name.toLowerCase() }) }
-
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
   function search(text) {
@@ -1167,7 +1164,7 @@ Panel {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Remove"
-                  onClicked: root.change({ pause_apps: root.withoutApp(root.cfg.pause_apps, appRow.modelData) }, appRow.modelData + " removed")
+                  onClicked: root.run(["app", "remove", appRow.modelData], appRow.modelData + " removed")
                 }
               }
             }

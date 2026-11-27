@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.0 (unreleased)
+## 1.7.0 (2026-11-27)
 
 New:
 
@@ -9,6 +9,7 @@ New:
   full-screen state are read.
 - Pause for apps in the panel: the list, a Remove for each app, and "Add the app in front" (also `sunshift app add`),
   which adds the app used last before the panel opened. Its window class is read only on that click.
+  `sunshift app remove <class>` takes one app off the list.
 
 ## 1.6.0 (2026-11-27)
 
