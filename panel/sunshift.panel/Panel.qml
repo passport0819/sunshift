@@ -39,6 +39,7 @@ Panel {
   property var results: []
   property bool live: false          // results are suggestions while typing, not a full search
   property string liveQuery: ""      // text the running suggestion lookup asked for
+  property int picked: -1            // result chosen with the arrow keys, -1 while typing
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
 
@@ -204,6 +205,12 @@ Panel {
     liveProc.running = true
   }
 
+  // Arrow keys in the location field: down from the text picks the first result, up from the first goes back.
+  function stepPick(picked: int, count: int, delta: int): int { return count ? Math.max(-1, Math.min(count - 1, picked + delta)) : -1 }
+
+  // Enter takes the result picked with the arrow keys, else it searches for the text.
+  function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
+
   function search(text) {
     if (searchProc.running) return
     liveTimer.stop()
@@ -349,7 +356,8 @@ Panel {
         editing: root.editingLocation,
         live: root.live,
         postalHint: root.editingLocation && root.live && root.postal(locationField.text),
-        results: root.results.map(function(r) { return r.name })
+        results: root.results.map(function(r) { return r.name }),
+        picked: root.picked
       })
     }
     function pause(minutes: string): string { var m = parseInt(minutes, 10); root.pause(isNaN(m) || m < 0 ? 60 : m); return "ok" }
@@ -360,6 +368,12 @@ Panel {
     // Types into the location search as a user would, for scripts and checks without a screenshot.
     function typeLocation(text: string): string {
       root.open(); root.editingLocation = true; locationField.text = text; root.typed(); return "ok"
+    }
+    // Presses Down, Up or Enter in the location search, the way the field's own key handlers do.
+    function locationKey(name: string): string {
+      if (name === "down" || name === "up") { root.picked = root.stepPick(root.picked, root.results.length, name === "down" ? 1 : -1); return "ok" }
+      if (name === "enter") { root.accept(locationField.text); return "ok" }
+      return "Use: down, up or enter"
     }
     function open() { root.open() }
     function close() { root.close() }
@@ -372,6 +386,7 @@ Panel {
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: if (opened) { root.refresh(); root.note = "" } else root.editingLocation = false
+  onResultsChanged: root.picked = -1
   onEditingLocationChanged: if (!editingLocation) { liveTimer.stop(); root.live = false; root.results = [] }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
@@ -961,8 +976,10 @@ Panel {
                 foreground: root.fg
                 horizontalPadding: Style.spacing.controlGap
                 verticalPadding: Style.spacing.controlPaddingY
-                onAccepted: root.search(text)
+                onAccepted: root.accept(text)
                 onTextEdited: root.typed()
+                Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
+                Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
                 Keys.onEscapePressed: root.editingLocation = false
                 onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
               }
@@ -1005,10 +1022,11 @@ Panel {
               CursorSurface {
                 id: resultRow
                 required property var modelData
+                required property int index
                 width: panelColumn.width
                 implicitHeight: resultText.implicitHeight + Style.spacing.lg
                 foreground: root.fg
-                hasCursor: resultMouse.containsMouse
+                hasCursor: resultMouse.containsMouse || resultRow.index === root.picked
 
                 Text {
                   id: resultText

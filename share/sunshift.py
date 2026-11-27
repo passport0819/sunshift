@@ -494,12 +494,30 @@ def end_profile_brightness(now, seen=None):
         return profile['brightness']
 
 
+def profile_follows_morning(now, config):
+    """Under the settings lock, after the schedule changed: a running profile ends at the next morning after it was
+    chosen under the new schedule, or now if that one has passed. A profile already over stays over."""
+    profile = active_profile(now)
+    if not profile or profile['started'] is None:
+        return
+    try:
+        until = next_morning(profile['started'], config)
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return
+    if until == profile['until']:
+        return
+    state = dict(key=profile['key'], until=max(until, now), started=profile['started'])
+    if profile['brightness'] is None and PROFILES[profile['key']]['brightness'] is not None:
+        state['slider'] = True
+    atomic_json(STATE / 'profile.json', state)
+
+
 def profile_action(key, now=None):
     """Use a quick profile until the next morning, or end it with 'off'. The schedule is not changed."""
     if key != 'off' and key not in PROFILES:
         raise ValueError('Use: sunshift profile ' + '|'.join([*PROFILES, 'off']))
     now = time.time() if now is None else now
-    state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=time.time())
+    state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
     with config_lock():
         atomic_json(STATE / 'profile.json', state)
     return state
@@ -876,7 +894,7 @@ def panel_data():
     )
 
 
-def set_config(changes):
+def set_config(changes, now=None):
     """Merge validated changes into the saved schedule."""
     if not isinstance(changes, dict) or not changes or not set(changes) <= set(DEFAULT):
         raise ValueError('Unknown setting.')
@@ -891,6 +909,7 @@ def set_config(changes):
         saved = read_json(CONFIG / 'config.json', DEFAULT)
         c = solar_settings(saved | changes)
         atomic_json(CONFIG / 'config.json', c)
+        profile_follows_morning(time.time() if now is None else now, c)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness'):
         end_profile_brightness(time.time())  # the slider moved: it rules the brightness again, also in Candlelight
     return c
@@ -931,7 +950,9 @@ def relocate():
         with config_lock():
             c = load_config()
             if c['auto_locate'] and c['location'] != location:
-                atomic_json(CONFIG / 'config.json', solar_settings(c | dict(location=location)))
+                c = solar_settings(c | dict(location=location))
+                atomic_json(CONFIG / 'config.json', c)
+                profile_follows_morning(time.time(), c)
     except (ValueError, TypeError, OSError):
         raise SystemExit(1)
 

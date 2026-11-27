@@ -334,6 +334,39 @@ class Profiles(TempCase):
         self.assertEqual((profile['key'], profile['brightness']), ('candlelight', None))
         self.assertEqual(sunshift.target_gamma(sunshift.load_config(), False, time.time(), profile), 50)
 
+    def test_a_moved_morning_moves_the_profiles_end(self):
+        # FEAT-002 (G1): chosen at 22:00, the morning moved from 07:00 to 08:00 at 06:00: it lasts until 08:00.
+        sunshift.profile_action('candlelight', at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        sunshift.set_config(dict(morning='08:00'), now=at('Europe/Zurich', 2026, 11, 27, 6, 0))
+        self.assertEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 7, 30))['key'], 'candlelight')
+        self.assertEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 7, 30))['until'],
+                         at('Europe/Zurich', 2026, 11, 27, 8, 0))
+        self.assertIsNone(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 8, 0)))
+
+    def test_a_morning_moved_behind_us_ends_the_profile(self):
+        sunshift.profile_action('late-night', at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        sunshift.set_config(dict(morning='05:30'), now=at('Europe/Zurich', 2026, 11, 27, 6, 0))
+        self.assertIsNone(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 0)))
+
+    def test_an_ended_profile_does_not_come_back(self):
+        # Over at 07:00; moving the morning to 08:00 at 07:30 must not bring it back.
+        sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        sunshift.set_config(dict(morning='08:00'), now=at('Europe/Zurich', 2026, 11, 27, 7, 30))
+        self.assertIsNone(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 7, 30)))
+
+    def test_other_settings_leave_the_profiles_end(self):
+        state = sunshift.profile_action('candlelight', at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        sunshift.set_config(dict(night=3000), now=at('Europe/Zurich', 2026, 11, 26, 23, 0))
+        profile = sunshift.active_profile(at('Europe/Zurich', 2026, 11, 26, 23, 0))
+        self.assertEqual((profile['until'], profile['brightness']), (state['until'], 60))
+
+    def test_a_moved_morning_keeps_the_released_brightness(self):
+        sunshift.profile_action('candlelight', at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        sunshift.end_profile_brightness(at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        sunshift.set_config(dict(morning='08:00'), now=at('Europe/Zurich', 2026, 11, 27, 6, 0))
+        profile = sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 7, 30))
+        self.assertEqual((profile['key'], profile['brightness']), ('candlelight', None))
+
     def test_keys_save_the_slider_before_the_profile_lets_go(self):
         # Else the daemon could show the slider's old 90 % for a moment between 60 % and 55 % (CodeRabbit, 27.11.).
         sunshift.profile_action('candlelight', time.time())

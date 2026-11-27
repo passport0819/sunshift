@@ -66,6 +66,24 @@ class Functions(unittest.TestCase):
         self.assertNotIn('root.say(actionProc.okText', block)
         self.assertIn('onExited', block)
 
+    def test_arrow_keys_pick_a_result(self):
+        # FEAT-001 (G2): down from the text field picks the first result, up from the first goes back to the text.
+        script = function('stepPick') + '\nconsole.log(JSON.stringify([[-1, 3, 1], [0, 3, 1], [2, 3, 1], [0, 3, -1], ' \
+                 '[-1, 3, -1], [1, 0, 1], [5, 2, -1]].map(a => stepPick(...a))))'
+        self.assertEqual(self.node(script), [0, 1, 2, -1, -1, -1, 1])
+
+    def test_enter_takes_the_picked_result(self):
+        script = 'const seen = []; const root = { results: [{name: "A"}, {name: "B"}], ' \
+                 'choose: r => seen.push(r.name), search: t => seen.push("search " + t) }\n' + function('accept') + \
+                 '\nroot.picked = 1; accept("x"); root.picked = -1; accept("y"); root.picked = 7; accept("z")' \
+                 '\nconsole.log(JSON.stringify(seen))'
+        self.assertEqual(self.node(script), ['B', 'search y', 'search z'])
+        self.assertIn('onAccepted: root.accept(text)', QML)
+        self.assertIn('Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)', QML)
+        self.assertIn('Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)', QML)
+        self.assertIn('onResultsChanged: root.picked = -1', QML)
+        self.assertIn('hasCursor: resultMouse.containsMouse || resultRow.index === root.picked', QML)
+
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
         self.assertIn('root.barProfile = fresh && s.profile', QML)

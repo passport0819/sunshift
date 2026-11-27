@@ -29,7 +29,7 @@ indicator_defaults() {
 
 # patiently <command...>: the bar does not answer while it loads a changed panel, so ask again for a while.
 patiently() {
-  local until=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-20}))
+  local until=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-60}))
   until "$@" >/dev/null 2>&1; do
     (( SECONDS < until )) || return 1
     sleep 0.3

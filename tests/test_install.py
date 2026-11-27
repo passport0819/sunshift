@@ -320,6 +320,18 @@ class Bar(InstallCase):
         self.assertTrue((self.config / 'hypr/sunshift.lua').exists())
         self.assertIn('trigger.toggle.nightlight-on', self.menu_items())
 
+    def test_a_slow_bar_with_the_icon_saved_gets_a_calm_note(self):
+        # Under load the bar answers late, but the icon is already in its settings (G3, 27.11.).
+        self.install()
+        (self.home / 'busy').write_text('100000')
+        out = self.install(SUNSHIFT_BAR_PATIENCE='1')
+        self.assertNotIn('does not answer', out)
+        self.assertIn('The bar is still busy. The Sunshift icon is saved and appears once the bar has loaded.', out)
+        self.assertNotIn('omarchy plugin enable sunshift.panel', out)
+
+    def test_the_bar_gets_a_minute(self):
+        self.assertIn('${SUNSHIFT_BAR_PATIENCE:-60}', (ROOT / 'installer/common.sh').read_text())
+
     def test_night_light_comes_back_to_its_place(self):
         self.install()
         self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])

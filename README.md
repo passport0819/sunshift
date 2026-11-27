@@ -25,7 +25,7 @@ own panels.
   the brightness keys, the laptop's own screen turned up past half, or the brightness key at full) ends only the
   profile's dimming: the colour stays until the morning, and your Brightness slider rules again. `Super` + the
   brightness keys step from what the screen shows, so brighter is always brighter and darker always darker. The bar icon shows a light bulb and the tooltip names
-  the profile while one is in use.
+  the profile while one is in use. Moving the morning time while a profile runs moves its end, too.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys change it in 5 % steps; turning a laptop's own screen up past half
   brightness, or pressing the brightness-up key when it is already at full, sets it back to 100 % at once
@@ -39,7 +39,7 @@ own panels.
 - **Today at a glance.** The panel draws today's temperature curve and marks the current time.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
   or else the main city of your time zone, worked out on your computer. You can search for a city, district or postal code instead (suggestions
-  appear as you type), or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
+  appear as you type; pick one with the arrow keys and Enter), or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
 - **Takes over Omarchy's night light.** `Super + Alt + N` and the menu's night-light entries pause and
   resume Sunshift, Quattro's own night-light indicator is hidden, and `omarchy-toggle-nightlight` is
   handed to Sunshift (in programs started from your desktop), so the two don't fight. If something else still changes the temperature (for

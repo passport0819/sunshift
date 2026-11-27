@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0 (2026-11-27)
+
+New:
+
+- Location search in the panel: Down and Up pick a result, Enter takes it, without the mouse.
+- A quick profile follows a moved morning: change the morning time (or the place, with sun times) while it runs,
+  and it ends at the new morning, or at once if that has passed. A profile that is already over stays over.
+
+Changed:
+
+- `install.sh` waits up to a minute for a busy bar. If the icon is saved but the bar has not answered yet, it says
+  so calmly instead of reporting that the bar does not answer.
+
 ## 1.5.0 (2026-11-27)
 
 New:

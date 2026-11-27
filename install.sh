@@ -121,7 +121,12 @@ else
   patiently enable || bar_note=true
 fi
 if ${bar_note:-false}; then
-  echo "Note: the bar does not answer. Add the icon later with: omarchy plugin enable sunshift.panel"
+  # Under load the bar answers late, though the icon is often in its settings already.
+  if jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; then
+    echo "Note: The bar is still busy. The Sunshift icon is saved and appears once the bar has loaded."
+  else
+    echo "Note: The bar is still busy. If the Sunshift icon does not appear, add it with: omarchy plugin enable sunshift.panel"
+  fi
 fi
 
 # Quattro's night-light indicator would show Sunshift's warm hours as "night light on".
