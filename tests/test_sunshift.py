@@ -357,6 +357,16 @@ class Profiles(TempCase):
         profile = sunshift.active_profile(time.time())
         self.assertEqual((profile['key'], profile['brightness']), ('late-night', 45))
 
+    def test_the_same_profile_chosen_again_meanwhile_keeps_its_brightness(self):
+        # Each choice is one of its own, even with the same name and the same morning (CodeRabbit, 27.11.).
+        sunshift.profile_action('candlelight', time.time())
+        seen = sunshift.active_profile(time.time())
+        real = sunshift.atomic_json
+        real(sunshift.STATE / 'profile.json', dict(key='candlelight', until=seen['until'], started=seen['started'] + 1))
+        self.assertIsNone(sunshift.end_profile_brightness(time.time(), seen=seen))
+        self.assertEqual(sunshift.active_profile(time.time())['brightness'], 60)
+        self.assertEqual(sunshift.end_profile_brightness(time.time(), seen=sunshift.active_profile(time.time())), 60)
+
     def test_the_daemon_reads_the_profile_before_the_settings(self):
         # The keys and the slider save the settings first and then let go of the profile's brightness; reading in
         # the other order, the daemon always sees a pair that belongs together (CodeRabbit, 27.11.).

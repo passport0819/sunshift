@@ -470,7 +470,9 @@ def active_profile(now):
     until = state.get('until')
     if type(until) not in (int, float) or until <= now:
         return None
-    profile = PROFILES[state['key']] | dict(key=state['key'], until=until)
+    # When it was chosen: tells two choices of the same profile apart. Files from before have none.
+    started = state.get('started') if type(state.get('started')) in (int, float) else None
+    profile = PROFILES[state['key']] | dict(key=state['key'], until=until, started=started)
     if state.get('slider') is True:
         profile['brightness'] = None  # the user turned it up: the colour stays, the slider rules the brightness
     return profile
@@ -485,9 +487,10 @@ def end_profile_brightness(now, seen=None):
         profile = active_profile(now)
         if not profile or profile['brightness'] is None:
             return None
-        if seen and (seen['key'], seen['until']) != (profile['key'], profile['until']):
+        if seen and [seen[k] for k in ('key', 'until', 'started')] != [profile[k] for k in ('key', 'until', 'started')]:
             return None
-        atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], slider=True))
+        atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], started=profile['started'],
+                                                  slider=True))
         return profile['brightness']
 
 
@@ -496,7 +499,7 @@ def profile_action(key, now=None):
     if key != 'off' and key not in PROFILES:
         raise ValueError('Use: sunshift profile ' + '|'.join([*PROFILES, 'off']))
     now = time.time() if now is None else now
-    state = {} if key == 'off' else dict(key=key, until=next_morning(now))
+    state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=time.time())
     with config_lock():
         atomic_json(STATE / 'profile.json', state)
     return state
