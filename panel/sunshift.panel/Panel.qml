@@ -54,6 +54,8 @@ Panel {
 
   // ------------------------------------------------------------ helpers
   function parse(text) { try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null } }
+  // What to say once a command's output, error text and exit code are all in; null while one is missing.
+  function outcome(o, okText) { if (!("out" in o && "err" in o && "code" in o)) return null; var d = root.parse(o.out); var lines = String(o.err || "").trim().split("\n"); var last = lines[lines.length - 1].replace(/^\w+Error: /, ""); if (d && d.ok === false) return { text: String(d.error), error: true }; if (last || o.code !== 0) return { text: last || "Sunshift could not do that.", error: true }; return { text: okText || "", error: false } }
   function pad(n) { return (n < 10 ? "0" : "") + n }
   function clock(seconds) {
     var s = Math.max(0, Math.round(seconds))
@@ -156,11 +158,12 @@ Panel {
   }
 
   function next() {
-    if (actionProc.running || root.queue.length === 0) return
+    if (actionProc.running || !actionProc.parts.done || root.queue.length === 0) return
     var job = root.queue[0]
     root.queue = root.queue.slice(1)
     actionProc.okText = job.okText
     actionProc.locates = job.locates
+    actionProc.parts = ({})
     actionProc.command = [root.bin].concat(job.args)
     actionProc.running = true
   }
@@ -239,23 +242,44 @@ Panel {
     id: actionProc
     property string okText: ""
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
+    // The command's output, error text and exit code come in any order: the message waits for all three, so a
+    // failure is never covered by the success text, and the next command waits for the message.
+    property var parts: ({ done: true })
+    function arrived(part, value) {
+      if (actionProc.parts.done) return
+      var o = Object.assign({}, actionProc.parts)
+      o[part] = value
+      actionProc.parts = o
+      var said = root.outcome(o, actionProc.okText)
+      if (!said) return
+      actionProc.parts = ({ done: true })
+      settleTimer.stop()
+      if (said.text) root.say(said.text, said.error)
+      if (actionProc.locates) root.locating = false
+      root.refresh()
+      statusFile.reload()
+      root.next()
+    }
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: {
-        var d = root.parse(text)
-        if (d && d.ok === false) root.say(d.error, true)
-        else if (actionProc.okText) root.say(actionProc.okText, false)
-      }
+      onStreamFinished: actionProc.arrived("out", text)
     }
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: {
-        var lines = String(text || "").trim().split("\n")
-        var last = lines[lines.length - 1]
-        if (last) root.say(last.replace(/^\w+Error: /, ""), true)
-      }
+      onStreamFinished: actionProc.arrived("err", text)
     }
-    onRunningChanged: if (!running) { if (actionProc.locates) root.locating = false; root.refresh(); statusFile.reload(); root.next() }
+    onExited: function(exitCode) { actionProc.arrived("code", exitCode) }
+    // A command that could not start leaves parts out: fill them in after a while, so the queue goes on.
+    onRunningChanged: if (!running && !actionProc.parts.done) settleTimer.restart()
+  }
+
+  Timer {
+    id: settleTimer
+    interval: 2000
+    onTriggered: {
+      for (const [part, value] of [["out", ""], ["err", ""], ["code", -1]])
+        if (!actionProc.parts.done && !(part in actionProc.parts)) actionProc.arrived(part, value)
+    }
   }
 
   Process {

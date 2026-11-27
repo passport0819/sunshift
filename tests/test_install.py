@@ -541,9 +541,6 @@ class Roundtrip(InstallCase):
         self.assertEqual(settings.read_text(), '{"night": 3000}')
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class _Recorder:
     """Keeps what one test reports, to hand it on to the real result later, in order."""
@@ -594,3 +591,7 @@ def load_tests(loader, standard, pattern):
         if type(test).setUpClass.__func__ is not unittest.TestCase.setUpClass.__func__:
             raise TypeError(f'{type(test).__name__}.setUpClass does not run side by side')
     return _SideBySide(flat)
+
+
+if __name__ == '__main__':
+    unittest.main()

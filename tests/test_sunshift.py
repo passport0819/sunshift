@@ -310,12 +310,37 @@ class Profiles(TempCase):
 
     def test_super_brighter_ends_the_profiles_own_brightness(self):
         sunshift.profile_action('candlelight', time.time())
-        sunshift.step_brightness('down')  # darker: the profile's 60 % stays
-        self.assertEqual(sunshift.active_profile(time.time())['brightness'], 60)
         sunshift.step_brightness('up')
         self.assertIsNone(sunshift.active_profile(time.time())['brightness'])
         self.assertEqual(sunshift.active_profile(time.time())['key'], 'candlelight')
-        self.assertEqual(sunshift.load_config()['brightness'], 90)  # 90 % - 5 + 5
+        self.assertEqual(sunshift.load_config()['brightness'], 95)  # the slider's 90 % + 5
+
+    def test_super_darker_dims_from_the_profiles_brightness(self):
+        # Darker means darker than what the screen shows now, the profile's 60 %, not the slider's 90 % (F-001).
+        sunshift.profile_action('candlelight', time.time())
+        self.assertEqual(sunshift.step_brightness('down')['brightness'], 55)
+        self.assertIsNone(sunshift.active_profile(time.time())['brightness'])
+        self.assertEqual(sunshift.active_profile(time.time())['temperature'], 2300)
+
+    def test_the_panels_slider_rules_during_a_profile(self):
+        # Moving the Brightness slider during Candlelight changes the screen (F-001); other changes leave it.
+        sunshift.profile_action('candlelight', time.time())
+        sunshift.set_config(dict(transition=90))
+        self.assertEqual(sunshift.active_profile(time.time())['brightness'], 60)
+        sunshift.set_config(dict(brightness=90))  # the same value as saved: not a move
+        self.assertEqual(sunshift.active_profile(time.time())['brightness'], 60)
+        sunshift.set_config(dict(brightness=50))
+        profile = sunshift.active_profile(time.time())
+        self.assertEqual((profile['key'], profile['brightness']), ('candlelight', None))
+        self.assertEqual(sunshift.target_gamma(sunshift.load_config(), False, time.time(), profile), 50)
+
+    def test_ending_the_profiles_brightness_is_a_quick_change(self):
+        # With the slider at 100 % nothing else changes, so the fade must know (F-003).
+        sunshift.profile_action('late-night', time.time())
+        before = sunshift.transition_state(False, sunshift.active_profile(time.time()))
+        sunshift.end_profile_brightness(time.time())
+        self.assertNotEqual(sunshift.transition_state(False, sunshift.active_profile(time.time())), before)
+        self.assertEqual(sunshift.transition_state(False, None), sunshift.transition_state(False, None))
 
     def test_super_brighter_never_gets_darker(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=40))
@@ -952,6 +977,15 @@ exit 0''',
             before = sunshift.watched_files()
             change()
             self.assertNotEqual(sunshift.watched_files(), before)
+
+    def test_switching_wifi_location_on_asks_once(self):
+        # The switch has just looked the place up: the daemon waits its 12 hours instead of asking again (F-004).
+        now, every = 1_800_000_000., sunshift.RELOCATE_EVERY
+        for located, due in (({}, now), (dict(time=now - 2, error=None), now - 2 + every),
+                             (dict(time=now - 2, error='No Wi-Fi'), now), (dict(time=now - every - 1, error=None), now),
+                             (dict(time=now + 60, error=None), now), (dict(time='x', error=None), now), ([], now)):
+            with self.subTest(located=located):
+                self.assertEqual(sunshift.next_wifi_lookup(now, located), due)
 
     def test_fade_speed_is_normal_unless_a_test_sets_it(self):
         for value, speed in ((None, 1), ('20', 20), ('0', 1), ('1000', 100), ('x', 1), ('nan', 1), ('inf', 1)):

@@ -21,9 +21,10 @@ own panels.
 - **Quick profiles.** One click in the panel for Reading (3400 K), Movie (4500 K), Candlelight (2300 K, 60 %
   brightness) or Late night (2700 K, 45 %), at any time of day, until the next morning. Reading and Movie keep
   your Brightness slider. Your schedule stays as it is; a pause still wins while it lasts, and a second click on
-  the profile ends it. Turning the screen up during Candlelight or Late night (the laptop's own screen past
-  half, the brightness key at full, or `Super` + brightness up) ends only the profile's dimming: the colour stays
-  until the morning, and your Brightness slider rules again. The bar icon shows a light bulb and the tooltip names
+  the profile ends it. Changing the brightness during Candlelight or Late night (the Brightness slider, `Super` +
+  the brightness keys, the laptop's own screen turned up past half, or the brightness key at full) ends only the
+  profile's dimming: the colour stays until the morning, and your Brightness slider rules again. `Super` + the
+  brightness keys step from what the screen shows, so brighter is always brighter and darker always darker. The bar icon shows a light bulb and the tooltip names
   the profile while one is in use.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys change it in 5 % steps; turning a laptop's own screen up past half

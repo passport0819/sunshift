@@ -250,9 +250,6 @@ class UserAgent(unittest.TestCase):
         self.assertNotIn('Sunshift/1', (ROOT / 'share/solar.py').read_text())
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class QuickStart(unittest.TestCase):
     def test_network_modules_load_only_when_going_online(self):
@@ -270,3 +267,7 @@ class QuickStart(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     solar.OPENER.open('not a url')
             self.assertEqual(build.call_count, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

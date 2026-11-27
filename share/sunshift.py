@@ -205,21 +205,23 @@ def target_gamma(c, is_paused, now, profile=None):
 def step_brightness(direction):
     """Super + brightness keys: 5 % brighter or darker, on the 5 % steps of the panel's slider.
     Darker also ends a timed pause, which would keep the screen bright; a pause for an app stays until the app
-    goes. Brighter also ends a profile's own dimming. While Sunshift is quit, the keys do nothing."""
+    goes. Both keys end a profile's own dimming and step from what the screen shows. While Sunshift is quit, the
+    keys do nothing."""
     if direction not in ('up', 'down'):
         raise ValueError('Use: sunshift brightness up|down')
     if read_json(STATE / 'status.json', {}).get('stopped'):
         return read_json(CONFIG / 'config.json', DEFAULT)
     if direction == 'down' and paused(read_pause(), time.time()):
         pause_action('resume')
-    ended = end_profile_brightness(time.time()) if direction == 'up' else None  # also during Candlelight
+    ended = end_profile_brightness(time.time())  # during Candlelight the screen shows the profile's, not the slider's
     with config_lock():
         saved = read_json(CONFIG / 'config.json', DEFAULT)
         level = saved.get('brightness', 100)
         if type(level) is not int or not 40 <= level <= 100:
             level = 100  # a broken value counts as full brightness, the default
         if ended is not None:
-            level = max(level, ended)  # brighter never gets darker, even with the slider below the profile
+            # From what the screen shows: brighter never gets darker, darker never brighter.
+            level = max(level, ended) if direction == 'up' else min(level, ended)
         level = min(100, level // 5 * 5 + 5) if direction == 'up' else max(40, -(-level // 5) * 5 - 5)
         try:
             c = validate(saved | dict(brightness=level))
@@ -370,6 +372,11 @@ def solar_settings(c):
 def pausing_app(c, window):
     """The window class in front, if the user listed it for pausing."""
     return window if window and window.lower() in {a.lower() for a in c['pause_apps']} else None
+
+
+def transition_state(is_paused, profile):
+    """What starts a quick fade when it changes: a pause, a profile, or the end of a profile's own brightness."""
+    return is_paused, profile and profile['key'], profile and profile['brightness']
 
 
 def chosen_values(c):
@@ -632,7 +639,7 @@ def daemon():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     current, previous, last_sent, neutral = 6500., time.monotonic(), 0, False
-    was_paused, quick_transition, warm_sent = (False, None), False, False
+    was_paused, quick_transition, warm_sent = transition_state(False, None), False, False
     gamma, gamma_sent = 100., 100
     speed = fade_speed()
     screens, chosen, stamp = backlight(), None, None
@@ -676,6 +683,8 @@ def daemon():
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator = None
                 if c['auto_locate'] and not locator and now >= locate_due:
+                    locate_due = next_wifi_lookup(now, read_json(STATE / 'locate.json', {}))
+                if c['auto_locate'] and not locator and now >= locate_due:
                     # Network lookups run in their own process so the colour ramp never waits.
                     locator = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'relocate'],
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -691,9 +700,9 @@ def daemon():
                 app = pausing_app(c, watch.window)
                 is_paused = timed or app is not None
                 profile = active_profile(now)
-                if (is_paused, profile and profile['key']) != was_paused:
+                if transition_state(is_paused, profile) != was_paused:
                     quick_transition = True  # a pause or profile began or ended
-                was_paused = is_paused, profile and profile['key']
+                was_paused = transition_state(is_paused, profile)
                 goal = target_temperature(c, is_paused, now, profile)
                 gamma_goal = target_gamma(c, is_paused, now, profile)
                 tick = time.monotonic()
@@ -861,9 +870,21 @@ def set_config(changes):
     if changes.get('auto_locate') is True and read_json(CONFIG / 'config.json', DEFAULT).get('auto_locate') is not True:
         changes = changes | dict(location=wifi_location(), mode='solar')
     with config_lock():
-        c = solar_settings(read_json(CONFIG / 'config.json', DEFAULT) | changes)
+        saved = read_json(CONFIG / 'config.json', DEFAULT)
+        c = solar_settings(saved | changes)
         atomic_json(CONFIG / 'config.json', c)
+    if 'brightness' in changes and changes['brightness'] != saved.get('brightness'):
+        end_profile_brightness(time.time())  # the slider moved: it rules the brightness again, also in Candlelight
     return c
+
+
+def next_wifi_lookup(now, located):
+    """When the daemon looks the place up via Wi-Fi next: now, unless a lookup found it within the last 12 hours,
+    as the panel's switch does when it is turned on. Then 12 hours after that one, so the place is asked once."""
+    found = located.get('time') if isinstance(located, dict) and located.get('error') is None else None
+    if type(found) in (int, float) and now - RELOCATE_EVERY < found <= now:
+        return found + RELOCATE_EVERY
+    return now
 
 
 def wifi_location():

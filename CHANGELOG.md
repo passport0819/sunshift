@@ -5,8 +5,9 @@
 New:
 
 - Quick profiles: Reading, Movie, Candlelight and Late night, from the panel or `sunshift profile`, until the
-  next morning, without changing the schedule. The bar icon and tooltip show the profile in use. Turning the
-  screen up during Candlelight or Late night ends only the profile's dimming; its colour stays.
+  next morning, without changing the schedule. The bar icon and tooltip show the profile in use. Changing the
+  brightness during Candlelight or Late night (slider, keys, turning the screen up) ends only the profile's
+  dimming; its colour stays.
 - The bar icon's tooltip names the brightness while it is below 100 %.
 - Moving the Day or Night temperature slider is followed at once, like the Brightness slider.
 
@@ -22,6 +23,8 @@ Changed:
 Fixed:
 
 - `install.sh` works when the data folder's path contains a backslash, a double quote or a `$`.
+- A failed panel action (for example extending a pause that just ended) shows its error, never the success text.
+- Turning Wi-Fi location on asks BeaconDB once, not twice within a second.
 
 Tests:
 

@@ -45,6 +45,27 @@ class Functions(unittest.TestCase):
                  '{temperature: 2300, brightness: 60}].map(profileTip)))'
         self.assertEqual(self.node(script), ['3400 K until the morning', '2300 K · 60 % brightness until the morning'])
 
+    def test_a_failure_is_never_covered_by_the_success_text(self):
+        # Output, error text and exit code are judged together, in whatever order they come (F-002, 27.11.).
+        cases = [dict(out='', err='sunshift: No pause is running.\n', code=1),
+                 dict(out='', err='', code=1),
+                 dict(out='{"ok": false, "error": "Unknown setting."}', err='', code=0),
+                 dict(out='{"ok": true}', err='', code=0),
+                 dict(out='', err='', code=0),
+                 dict(out='', code=0)]
+        script = function('parse') + '\nconst root = { parse: parse }\n' + function('outcome') + \
+                 f'\nconsole.log(JSON.stringify({json.dumps(cases)}.map(o => outcome(o, "Pause extended"))))'
+        self.assertEqual(self.node(script), [
+            dict(text='sunshift: No pause is running.', error=True),
+            dict(text='Sunshift could not do that.', error=True),
+            dict(text='Unknown setting.', error=True),
+            dict(text='Pause extended', error=False),
+            dict(text='Pause extended', error=False),
+            None])  # not all three in yet
+        block = re.search(r'id: actionProc(.*?)\n  \}\n', QML, re.S)[1]
+        self.assertNotIn('root.say(actionProc.okText', block)
+        self.assertIn('onExited', block)
+
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
         self.assertIn('root.barProfile = fresh && s.profile', QML)
