@@ -192,6 +192,7 @@ Panel {
   function postal(text) { var w = root.clean(text).split(/[ ,]+/).filter(function(x) { return x }); return (w.length === 2 && /^\d{4}$/.test(w[0]) && /^[A-Za-z]{2}$/.test(w[1])) || (w.length > 0 && w.every(function(x) { return /\d/.test(x) })) }
 
   function typed() {
+    root.picked = -1  // the pick belonged to the text before: Enter searches for the new one
     root.live = true
     if (root.clean(locationField.text).length < 3 || root.postal(locationField.text)) { liveTimer.stop(); root.results = []; return }
     liveTimer.restart()

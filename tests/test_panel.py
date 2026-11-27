@@ -82,6 +82,9 @@ class Functions(unittest.TestCase):
         self.assertIn('Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)', QML)
         self.assertIn('Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)', QML)
         self.assertIn('onResultsChanged: root.picked = -1', QML)
+        # Typing on makes the pick stale: Enter then searches for the new text (CodeRabbit, 27.11.).
+        typed = re.search(r'function typed\(\) \{(.*?)\n  \}', QML, re.S)[1]
+        self.assertTrue(typed.strip().startswith('root.picked = -1'))
         self.assertIn('hasCursor: resultMouse.containsMouse || resultRow.index === root.picked', QML)
 
     def test_bar_names_the_profile(self):

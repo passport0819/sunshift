@@ -517,8 +517,8 @@ def profile_action(key, now=None):
     if key != 'off' and key not in PROFILES:
         raise ValueError('Use: sunshift profile ' + '|'.join([*PROFILES, 'off']))
     now = time.time() if now is None else now
-    state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
-    with config_lock():
+    with config_lock():  # the morning is read under the lock, so one saved meanwhile is not missed
+        state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
         atomic_json(STATE / 'profile.json', state)
     return state
 

@@ -1,4 +1,5 @@
 import datetime as dt
+import contextlib
 import fcntl
 import json
 import os
@@ -353,6 +354,20 @@ class Profiles(TempCase):
         sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))
         sunshift.set_config(dict(morning='08:00'), now=at('Europe/Zurich', 2026, 11, 27, 7, 30))
         self.assertIsNone(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 7, 30)))
+
+    def test_choosing_a_profile_reads_the_morning_under_the_lock(self):
+        # Else a morning saved meanwhile could leave the profile with the old end (CodeRabbit, 27.11.).
+        order, lock, morning = [], sunshift.config_lock, sunshift.next_morning
+
+        @contextlib.contextmanager
+        def noted():
+            with lock():
+                order.append('lock')
+                yield
+        with mock.patch.object(sunshift, 'config_lock', noted), \
+             mock.patch.object(sunshift, 'next_morning', lambda *a: order.append('morning') or morning(*a)):
+            sunshift.profile_action('reading', time.time())
+        self.assertEqual(order, ['lock', 'morning'])
 
     def test_other_settings_leave_the_profiles_end(self):
         state = sunshift.profile_action('candlelight', at('Europe/Zurich', 2026, 11, 26, 22, 0))
