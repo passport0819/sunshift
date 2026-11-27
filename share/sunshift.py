@@ -922,6 +922,21 @@ def panel_data():
     )
 
 
+def add_front_app():
+    """Add the class of the window in front to the apps that pause Sunshift. From the panel, that is the window used
+    last before it opened. Asked only on this click; no title is read."""
+    window = front_info()[0]
+    if not window:
+        raise ValueError('No app is in front.')
+    with config_lock():
+        saved = read_json(CONFIG / 'config.json', DEFAULT)
+        apps = saved.get('pause_apps') if isinstance(saved.get('pause_apps'), list) else []
+        known = any(isinstance(a, str) and a.strip().lower() == window.lower() for a in apps)  # keeps the order
+        c = solar_settings(saved | dict(pause_apps=apps if known else [*apps, window]))
+        atomic_json(CONFIG / 'config.json', c)
+    return dict(config=c, added=window)
+
+
 def set_config(changes, now=None):
     """Merge validated changes into the saved schedule."""
     if not isinstance(changes, dict) or not changes or not set(changes) <= set(DEFAULT):
@@ -1029,8 +1044,8 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']))
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'app'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift)')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
@@ -1054,6 +1069,10 @@ def main():
             pause_action(args.command, args.minutes)
         except ValueError as error:
             raise SystemExit(f'sunshift: {error}') from None
+    elif args.command == 'app':
+        if args.value != 'add':
+            parser.error('Use: sunshift app add')
+        answer(add_front_app)
     elif args.command == 'profile':
         try:
             profile_action(args.value or '')

@@ -7,6 +7,8 @@ New:
 - Pause in full screen: turned on in the panel (or `"pause_fullscreen": true`), the filter steps aside while a window
   fills the screen (`Super` + `F`). Full width and Omarchy's screensaver do not count. Only the window's class and
   full-screen state are read.
+- Pause for apps in the panel: the list, a Remove for each app, and "Add the app in front" (also `sunshift app add`),
+  which adds the app used last before the panel opened. Its window class is read only on that click.
 
 ## 1.6.0 (2026-11-27)
 

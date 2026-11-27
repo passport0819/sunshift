@@ -17,7 +17,8 @@ own panels.
   sunset, or until tomorrow's sunset. A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
-  steps aside while one of them is in front. See [Using it](#using-it).
+  steps aside while one of them is in front. In the panel, "Add the app in front" adds the app you used last
+  before opening it, and each app has its own Remove. See [Using it](#using-it).
 - **Pause in full screen, if you like.** Turned on in the panel, the filter steps aside while a window fills the
   screen (`Super` + `F`), for films and games. Full width (`Super` + `Alt` + `F`) and Omarchy's screensaver do not
   count. Only the window's class and its full-screen state are read, never its title.
@@ -133,6 +134,7 @@ yet:
 ```bash
 hyprctl activewindow -j | jq -r .class                    # the class of the window in front
 sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
+sunshift app add                                          # adds the app in front, as the panel does
 sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
 ```
 

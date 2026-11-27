@@ -217,6 +217,9 @@ Panel {
   // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
   function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
 
+  // The apps that pause Sunshift without one, the same app in any case.
+  function withoutApp(apps, name: string) { return apps.filter(function(a) { return a.toLowerCase() !== name.toLowerCase() }) }
+
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
   function search(text) {
@@ -360,6 +363,7 @@ Panel {
         wifiSwitch: wifiRow.visible,
         fullscreenSwitch: fullscreenRow.visible,
         fullscreenOn: !!root.cfg.pause_fullscreen,
+        pauseApps: appsRepeater.count,
         wifiSwitchHeight: wifiRow.height,
         wifiOn: !!root.cfg.auto_locate,
         locating: root.locating,
@@ -1116,8 +1120,74 @@ Panel {
             }
           }
 
-          // ---------- True colours in full screen ----------
+          // ---------- True colours: apps and full screen ----------
           PanelSeparator { visible: !root.stopped; foreground: root.fg }
+
+          Column {
+            id: appsBlock
+            visible: !root.stopped
+            width: parent.width
+            spacing: Style.space(6)
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Pause for apps"
+              color: root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+            }
+
+            Repeater {
+              id: appsRepeater
+              model: root.cfg.pause_apps || []
+
+              Item {
+                id: appRow
+                required property var modelData
+                width: appsBlock.width
+                implicitHeight: Math.max(appName.implicitHeight, removeButton.implicitHeight)
+
+                Text {
+                  id: appName
+                  anchors.left: parent.left
+                  anchors.right: removeButton.left
+                  anchors.rightMargin: Style.space(6)
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: appRow.modelData
+                  color: root.fg
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  elide: Text.ElideRight
+                }
+
+                PanelButton {
+                  id: removeButton
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Remove"
+                  onClicked: root.change({ pause_apps: root.withoutApp(root.cfg.pause_apps, appRow.modelData) }, appRow.modelData + " removed")
+                }
+              }
+            }
+
+            PanelButton {
+              width: parent.width
+              text: "Add the app in front"
+              onClicked: root.run(["app", "add"], "App added · true colours while it is in front")
+            }
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "True colours while one of these apps is in front, for photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
 
           Column {
             id: fullscreenRow

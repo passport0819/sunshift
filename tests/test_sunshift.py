@@ -61,6 +61,18 @@ class Settings(TempCase):
                 config(pause_fullscreen=value)
         self.assertIs(config(pause_fullscreen=True)['pause_fullscreen'], True)
 
+    def test_adding_the_app_in_front(self):
+        # FEAT-001 (H2): one click adds the class of the window used last; nothing else changes, nothing twice.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000, pause_apps=['mpv']))
+        with mock.patch.object(sunshift, 'front_info', lambda: ('org.kde.krita', 0)):
+            self.assertEqual(sunshift.add_front_app()['added'], 'org.kde.krita')
+        with mock.patch.object(sunshift, 'front_info', lambda: ('MPV', 0)):
+            sunshift.add_front_app()
+        self.assertEqual((sunshift.load_config()['pause_apps'], sunshift.load_config()['night']), (['mpv', 'org.kde.krita'], 3000))
+        for nothing in (('', 0), (None, 0)):
+            with mock.patch.object(sunshift, 'front_info', lambda: nothing), self.assertRaises(ValueError):
+                sunshift.add_front_app()
+
     def test_choosing_a_suggestion_drops_its_source(self):
         c = sunshift.set_config(dict(location=ZURICH | dict(source='weather'), mode='solar'))
         self.assertEqual(c['location'], ZURICH)

@@ -115,6 +115,15 @@ class Functions(unittest.TestCase):
         self.assertIn('root.change({ pause_fullscreen: true }, "Full-screen pause on · true colours in full screen")', QML)
         self.assertIn('active: !!root.cfg.pause_fullscreen', QML)
 
+    def test_pause_apps_in_the_panel(self):
+        # FEAT-001 (H2): the list, one Remove per app, and Add for the app in front.
+        script = function('withoutApp') + '\nconsole.log(JSON.stringify([withoutApp(["mpv", "Gimp"], "gimp"), ' \
+                 'withoutApp(["mpv"], "foot"), withoutApp([], "mpv")]))'
+        self.assertEqual(self.node(script), [['mpv'], ['mpv'], []])
+        self.assertIn('model: root.cfg.pause_apps || []', QML)
+        self.assertIn('root.change({ pause_apps: root.withoutApp(root.cfg.pause_apps, appRow.modelData) }', QML)
+        self.assertIn('root.run(["app", "add"], "App added · true colours while it is in front")', QML)
+
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
         self.assertIn('root.barProfile = fresh && s.profile', QML)
