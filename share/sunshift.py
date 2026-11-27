@@ -24,7 +24,7 @@ CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'sun
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'sunshift'
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
-               brightness=100, pause_apps=[])
+               brightness=100, pause_apps=[], pause_fullscreen=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 BACKLIGHT = Path(os.environ.get('SUNSHIFT_BACKLIGHT', '/sys/class/backlight'))
 MOON = '\U000f0594'  # the panel's night icon, for the on-screen display
@@ -95,6 +95,8 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
+    if type(c['pause_fullscreen']) is not bool:
+        raise ValueError('pause_fullscreen: Use true or false.')
     if c['night'] > c['day']:
         raise ValueError('Night temperature must be lower than or equal to day temperature.')
     if min((evening - morning) % 1440, (morning - evening) % 1440) < c['transition']:
@@ -374,6 +376,16 @@ def solar_settings(c):
     return c
 
 
+# Full screen by design: pausing for them would light the screen up at night.
+NOT_FOR_FULLSCREEN = {'org.omarchy.screensaver'}
+
+
+def fullscreen_app(c, window, mode):
+    """The window class in front, if it fills the screen (Hyprland's mode 2, Super + F; 1 is full width) and the user
+    wants true colours then."""
+    return window if c.get('pause_fullscreen') and mode == 2 and window and window not in NOT_FOR_FULLSCREEN else None
+
+
 def pausing_app(c, window):
     """The window class in front, if the user listed it for pausing."""
     return window if window and window.lower() in {a.lower() for a in c['pause_apps']} else None
@@ -615,10 +627,12 @@ class Watch:
         self.rest = b''      # start of an event whose end has not arrived yet
         self.window = None   # None: not known
         self.follow = True   # whether the window in front matters
+        self.ask = False     # whether its full screen matters: then each change is asked from Hyprland
+        self.mode = 0        # its full-screen mode, when asked
 
     def feed(self, data):
         """Take what arrived. Returns whether a screen was added and whether the window changed."""
-        before, added = self.window, False
+        before, added, asked = self.window, False, False
         *lines, self.rest = (self.rest + data).split(b'\n')
         if len(self.rest) > 2 ** 16:
             self.rest = b''
@@ -626,18 +640,23 @@ class Watch:
             name, _, value = line.partition(b'>>')
             if name in (b'monitoradded', b'monitoraddedv2'):
                 added = True
+            elif name in (b'activewindow', b'fullscreen') and self.ask:  # which window, and how, is asked
+                self.window, asked = None, True
             elif name == b'activewindow' and self.follow:  # CLASS,TITLE; only the class is kept
                 self.window = value.partition(b',')[0].decode(errors='replace')
-        return added, self.window != before
+        return added, self.window != before or asked
 
 
-def front_window():
-    """Class of the window in front, None if Hyprland does not say."""
+def front_info():
+    """Class and full-screen mode of the window in front, (None, 0) if Hyprland does not say. No title."""
     try:
         result = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=3)
-        return str(json.loads(result.stdout).get('class') or '')
+        found = json.loads(result.stdout)
+        mode = found.get('fullscreen')
+        return str(found.get('class') or ''), mode if type(mode) is int else 0
     except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        return None
+        return None, 0
+
 
 
 def wait_for_screens(sock, seconds, watch, check=None):
@@ -737,12 +756,13 @@ def daemon():
                     locate_due = 0.
                 pause = read_pause()
                 timed = paused(pause, now)
-                watch.follow = bool(c['pause_apps'])
+                watch.follow = bool(c['pause_apps']) or c['pause_fullscreen']
+                watch.ask = c['pause_fullscreen']
                 if not watch.follow:
                     watch.window = None
                 elif watch.window is None and events:
-                    watch.window = front_window()
-                app = pausing_app(c, watch.window)
+                    watch.window, watch.mode = front_info()
+                app = pausing_app(c, watch.window) or fullscreen_app(c, watch.window, watch.mode)
                 is_paused = timed or app is not None
                 if transition_state(is_paused, profile) != was_paused:
                     quick_transition = True  # a pause or profile began or ended

@@ -53,6 +53,14 @@ class Settings(TempCase):
                 config(pause_apps=value)
         self.assertEqual(config(pause_apps=['Gimp', ' gimp ', 'mpv'])['pause_apps'], ['Gimp', 'mpv'])
 
+    def test_pause_fullscreen(self):
+        # FEAT-002 (H1): off out of the box, and only true or false.
+        self.assertIs(sunshift.DEFAULT['pause_fullscreen'], False)
+        for value in (1, 'yes', None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                config(pause_fullscreen=value)
+        self.assertIs(config(pause_fullscreen=True)['pause_fullscreen'], True)
+
     def test_choosing_a_suggestion_drops_its_source(self):
         c = sunshift.set_config(dict(location=ZURICH | dict(source='weather'), mode='solar'))
         self.assertEqual(c['location'], ZURICH)
@@ -563,6 +571,34 @@ class Events(unittest.TestCase):
         self.assertEqual(sunshift.pausing_app(c, 'org.kde.krita'), 'org.kde.krita')
         for other in ('gimp2', '', None):
             self.assertIsNone(sunshift.pausing_app(c, other))
+
+
+class Fullscreen(unittest.TestCase):
+    """FEAT-002 (H1): true colours while the window in front fills the screen (Super + F)."""
+
+    def test_only_true_full_screen_counts(self):
+        on, off = dict(pause_fullscreen=True), dict(pause_fullscreen=False)
+        self.assertEqual(sunshift.fullscreen_app(on, 'mpv', 2), 'mpv')
+        self.assertIsNone(sunshift.fullscreen_app(on, 'mpv', 1))  # full width (Super + Alt + F)
+        self.assertIsNone(sunshift.fullscreen_app(on, 'mpv', 0))
+        self.assertIsNone(sunshift.fullscreen_app(off, 'mpv', 2))
+        self.assertIsNone(sunshift.fullscreen_app(on, 'org.omarchy.screensaver', 2))  # it would light up the night
+        for window in ('', None):
+            self.assertIsNone(sunshift.fullscreen_app(on, window, 2))
+
+    def test_a_full_screen_change_asks_again(self):
+        # Hyprland's events do not say which window went full screen: the daemon asks, once per change.
+        watch = sunshift.Watch()
+        watch.window, watch.ask = 'mpv', True
+        self.assertEqual(watch.feed(b'fullscreen>>1\n'), (False, True))
+        self.assertIsNone(watch.window)
+        watch.window = 'mpv'
+        self.assertEqual(watch.feed(b'activewindow>>foot,shell\n'), (False, True))
+        self.assertIsNone(watch.window)
+        # Without the setting, as before: the class from the event, no question.
+        watch = sunshift.Watch()
+        self.assertEqual(watch.feed(b'fullscreen>>1\nactivewindow>>foot,x\n'), (False, True))
+        self.assertEqual(watch.window, 'foot')
 
 
 class Brightness(TempCase):
@@ -1102,6 +1138,25 @@ exit 0''',
                 self.assertEqual(self.status()['temperature'], 2300)
                 process.send_signal(signal.SIGTERM)
                 process.wait(15)
+
+    def test_full_screen_pause(self):
+        (self.tmp / 'window').write_text(json.dumps({'class': 'mpv', 'title': 'private title', 'fullscreen': 2}))
+        (self.tmp / 'run/hypr/test').mkdir(parents=True)
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.bind(str(self.tmp / 'run/hypr/test/.socket2.sock'))
+        server.listen()
+        server.settimeout(20)
+        self.start(**self.night(), pause_fullscreen=True)
+        connection, _ = server.accept()
+        self.addCleanup(connection.close)
+        self.until(lambda: self.status().get('app') == 'mpv' and self.status().get('target') == 6500)
+        self.assertNotIn('private', (self.tmp / 'st/sunshift/status.json').read_text())
+        for window, mode, paused in (('mpv', 1, False), ('mpv', 2, True), ('org.omarchy.screensaver', 2, False)):
+            (self.tmp / 'window').write_text(json.dumps({'class': window, 'fullscreen': mode}))
+            connection.sendall(b'fullscreen>>%d\n' % (mode > 0))
+            self.until(lambda: (self.status().get('target') == 6500) == paused
+                       and (self.status().get('app') is not None) == paused)
 
     def test_windows_are_not_looked_at_without_a_list(self):
         self.start(**self.night())

@@ -358,6 +358,8 @@ Panel {
         suggestionShown: suggestionRow.visible,
         suggestionHeight: suggestionRow.height,
         wifiSwitch: wifiRow.visible,
+        fullscreenSwitch: fullscreenRow.visible,
+        fullscreenOn: !!root.cfg.pause_fullscreen,
         wifiSwitchHeight: wifiRow.height,
         wifiOn: !!root.cfg.auto_locate,
         locating: root.locating,
@@ -1107,6 +1109,55 @@ Panel {
               width: parent.width
               textFormat: Text.PlainText
               text: root.locatedText()
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          // ---------- True colours in full screen ----------
+          PanelSeparator { visible: !root.stopped; foreground: root.fg }
+
+          Column {
+            id: fullscreenRow
+            visible: !root.stopped
+            width: parent.width
+            spacing: Style.space(6)
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Pause in full screen"
+              color: root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+            }
+
+            Row {
+              id: fullscreenButtons
+              width: parent.width
+              spacing: Style.space(6)
+              readonly property real cellWidth: (width - spacing) / 2
+
+              PanelButton {
+                width: fullscreenButtons.cellWidth
+                text: "Off"
+                active: !root.cfg.pause_fullscreen
+                onClicked: root.change({ pause_fullscreen: false }, "Full-screen pause off")
+              }
+              PanelButton {
+                width: fullscreenButtons.cellWidth
+                text: "On"
+                active: !!root.cfg.pause_fullscreen
+                onClicked: root.change({ pause_fullscreen: true }, "Full-screen pause on · true colours in full screen")
+              }
+            }
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "On: true colours while a window fills the screen (Super + F), for films and games. Full width and the screensaver do not count."
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption

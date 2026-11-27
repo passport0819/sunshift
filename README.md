@@ -18,6 +18,9 @@ own panels.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. See [Using it](#using-it).
+- **Pause in full screen, if you like.** Turned on in the panel, the filter steps aside while a window fills the
+  screen (`Super` + `F`), for films and games. Full width (`Super` + `Alt` + `F`) and Omarchy's screensaver do not
+  count. Only the window's class and its full-screen state are read, never its title.
 - **Quick profiles.** One click in the panel for Reading (3400 K), Movie (4500 K), Candlelight (2300 K, 60 %
   brightness) or Late night (2700 K, 45 %), at any time of day, until the next morning. Reading and Movie keep
   your Brightness slider. Your schedule stays as it is; a pause still wins while it lasts, and a second click on
@@ -130,6 +133,7 @@ yet:
 ```bash
 hyprctl activewindow -j | jq -r .class                    # the class of the window in front
 sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
+sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
 ```
 
 Sunshift then compares the class of the window in front with your list, on your computer. Window titles

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0 (unreleased)
+
+New:
+
+- Pause in full screen: turned on in the panel (or `"pause_fullscreen": true`), the filter steps aside while a window
+  fills the screen (`Super` + `F`). Full width and Omarchy's screensaver do not count. Only the window's class and
+  full-screen state are read.
+
 ## 1.6.0 (2026-11-27)
 
 New:

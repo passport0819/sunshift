@@ -109,6 +109,12 @@ class Functions(unittest.TestCase):
         self.assertEqual(self.node(script), [140, 10, 100, 0])
         self.assertIn('onIsPickedChanged: if (isPicked)', QML)
 
+    def test_full_screen_switch(self):
+        # FEAT-002 (H1): Off and On in the panel, saved like the other settings.
+        self.assertIn('root.change({ pause_fullscreen: false }, "Full-screen pause off")', QML)
+        self.assertIn('root.change({ pause_fullscreen: true }, "Full-screen pause on · true colours in full screen")', QML)
+        self.assertIn('active: !!root.cfg.pause_fullscreen', QML)
+
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
         self.assertIn('root.barProfile = fresh && s.profile', QML)
