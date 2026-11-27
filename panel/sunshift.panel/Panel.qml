@@ -1164,7 +1164,7 @@ Panel {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Remove"
-                  onClicked: root.run(["app", "remove", appRow.modelData], appRow.modelData + " removed")
+                  onClicked: root.run(["app", "remove", "--", appRow.modelData], appRow.modelData + " removed")
                 }
               }
             }

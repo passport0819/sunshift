@@ -87,6 +87,13 @@ class Settings(TempCase):
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(cli.read_text())['pause_apps'], ['darktable'])
+        # CodeRabbit (27.11.): a class that looks like an option goes too, after the panel's '--'.
+        sunshift.atomic_json(cli, config(pause_apps=['--help', 'darktable']))
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'app', 'remove', '--', '--help'],
+                              env=os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs')),
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(cli.read_text())['pause_apps'], ['darktable'])
 
     def test_the_app_in_front_is_cleaned(self):
         # F-005: spaces around the class go; a failed hyprctl says nothing.

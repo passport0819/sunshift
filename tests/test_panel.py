@@ -119,7 +119,7 @@ class Functions(unittest.TestCase):
         # FEAT-001 (H2): the list, one Remove per app, and Add for the app in front.
         self.assertIn('model: root.cfg.pause_apps || []', QML)
         # One app at a time, in Sunshift under its lock: an app added meanwhile stays (Antigravity F-002, 27.11.).
-        self.assertIn('root.run(["app", "remove", appRow.modelData], appRow.modelData + " removed")', QML)
+        self.assertIn('root.run(["app", "remove", "--", appRow.modelData], appRow.modelData + " removed")', QML)
         self.assertNotIn('pause_apps: root.', QML)
         self.assertIn('root.run(["app", "add"], "App added · true colours while it is in front")', QML)
 
