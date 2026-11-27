@@ -498,13 +498,14 @@ def end_profile_brightness(now, seen=None):
 
 def profile_follows_morning(now, config):
     """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
-    schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one
-    after half a day before the old end: a morning moved before the profile's start ends it, not a day later."""
+    schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
+    the old end's day: a morning moved before the profile's start ends it, not a day later."""
     profile = active_profile(now)
     if not profile or profile['started'] is None:
         return
     try:
-        until = next_morning(profile['until'] - 12 * 3600, config)
+        day = dt.datetime.fromtimestamp(profile['until']).date()
+        until = next_morning(dt.datetime.combine(day, dt.time()).timestamp() - 1, config)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
     if until == profile['until']:

@@ -372,6 +372,16 @@ class Profiles(TempCase):
         sunshift.set_config(dict(sunrise_offset=0), now=sunrise - 60 * 60)
         self.assertAlmostEqual(sunshift.active_profile(sunrise - 60 * 60)['until'], sunrise, delta=120)
 
+    def test_a_far_moved_morning_keeps_the_same_day(self):
+        # CodeRabbit (27.11.): morning 20:00, chosen at 06:00 for that evening's 20:00; moved to 07:00 at 06:15, it
+        # ends at 07:00 the same day, not tomorrow. The same morning is the one on the old end's day.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='20:00', evening='22:00'))
+        state = sunshift.profile_action('movie', at('Europe/Zurich', 2026, 11, 27, 6, 0))
+        self.assertEqual(state['until'], at('Europe/Zurich', 2026, 11, 27, 20, 0))
+        sunshift.set_config(dict(morning='07:00'), now=at('Europe/Zurich', 2026, 11, 27, 6, 15))
+        self.assertEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 15))['until'],
+                         at('Europe/Zurich', 2026, 11, 27, 7, 0))
+
     def test_an_ended_profile_does_not_come_back(self):
         # Over at 07:00; moving the morning to 08:00 at 07:30 must not bring it back.
         sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))

@@ -87,7 +87,14 @@ class Functions(unittest.TestCase):
         self.assertTrue(typed.strip().startswith('root.picked = -1'))
         # One row lit at a time: the mouse picks the row it enters, like the arrow keys (Antigravity F-004, 27.11.).
         self.assertIn('hasCursor: resultRow.index === root.picked', QML)
-        self.assertIn('onEntered: root.picked = resultRow.index', QML)
+        self.assertIn('onPositionChanged: function(mouse) { var g = resultMouse.mapToGlobal(mouse.x, mouse.y); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }', QML)
+        self.assertNotIn('onEntered: root.picked', QML)
+
+    def test_only_a_moving_pointer_picks(self):
+        # A list scrolled by the arrow keys moves rows under a resting pointer: that must not pick (CodeRabbit, 27.11.).
+        script = 'const root = { pointer: null }\n' + function('pointerMoved') + \
+                 '\nconsole.log(JSON.stringify([[5, 5], [5, 5], [6, 5], [6, 5], [6, 9]].map(a => pointerMoved(...a))))'
+        self.assertEqual(self.node(script), [True, False, True, False, True])
         # Esc gives the keys back to the panel, so a second Esc closes it (F-004).
         self.assertIn('Keys.onEscapePressed: { root.editingLocation = false; keyCatcher.forceActiveFocus() }', QML)
         # A new lookup waits for the typing pause too, also after a running one (F-006).

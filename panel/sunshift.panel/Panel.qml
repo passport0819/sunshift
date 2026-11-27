@@ -40,6 +40,7 @@ Panel {
   property bool live: false          // results are suggestions while typing, not a full search
   property string liveQuery: ""      // text the running suggestion lookup asked for
   property int picked: -1            // result chosen with the arrow keys, -1 while typing
+  property var pointer: null         // where the pointer was last seen over a result, on the screen
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
 
@@ -212,6 +213,9 @@ Panel {
   // Enter takes the result picked with the arrow keys, else it searches for the text.
   // How far the panel scrolls so a row from top to top + height is in view; a row already in view leaves it.
   function scrollFor(top: real, height: real, view: real, size: real): real { return top < view ? top : (top + height > view + size ? top + height - size : view) }
+
+  // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
+  function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
 
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
@@ -1054,7 +1058,7 @@ Panel {
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: root.picked = resultRow.index
+                  onPositionChanged: function(mouse) { var g = resultMouse.mapToGlobal(mouse.x, mouse.y); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
                   onClicked: root.choose(resultRow.modelData)
                 }
               }
