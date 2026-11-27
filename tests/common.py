@@ -1,6 +1,8 @@
 """Shared helpers. Every test gets its own temporary directory, so tests can run in parallel."""
+import atexit
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'share'))
 import solar  # noqa: E402
 import sunshift  # noqa: E402
+
+# The programs the tests start keep their compiled code in a folder of this run, not in the repository: compiling
+# Sunshift and Astral anew for each of them took a good part of a second each time.
+_PYCACHE = tempfile.mkdtemp(prefix='sunshift-pycache-')
+atexit.register(shutil.rmtree, _PYCACHE, True)
+PYTHON_ENV = dict(PYTHONPYCACHEPREFIX=_PYCACHE)
+os.environ.pop('PYTHONDONTWRITEBYTECODE', None)
+os.environ.update(PYTHON_ENV)
 
 # Programs that act on the running desktop. A test must never reach the real ones: Omarchy's display would
 # show up on the user's screen, hyprctl and systemctl would change the real night light.

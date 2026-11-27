@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from common import ROOT, TempCase, solar, sunshift
+from common import PYTHON_ENV, ROOT, TempCase, solar, sunshift
 
 ZURICH = dict(name='Zurich', latitude=47.37, longitude=8.54, timezone='Europe/Zurich')
 REYKJAVIK = dict(name='Reykjavik', latitude=64.15, longitude=-21.85, timezone='Atlantic/Reykjavik')
@@ -240,6 +240,113 @@ class Pause(TempCase):
         self.assertEqual(sunshift.read_pause()['until'], -1)
 
 
+class Profiles(TempCase):
+    """Quick profiles: one click sets colour (and for some, brightness) until the morning, the schedule stays."""
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00', brightness=90))
+        self.env(TZ='Europe/Zurich')
+        time.tzset()
+        self.addCleanup(time.tzset)
+
+    def test_the_four_profiles(self):
+        self.assertEqual({k: (p['temperature'], p['brightness']) for k, p in sunshift.PROFILES.items()},
+                         {'reading': (3400, None), 'movie': (4500, None), 'candlelight': (2300, 60), 'late-night': (2700, 45)})
+
+    def test_lasts_until_the_morning(self):
+        for clock, morning in (((2026, 11, 26, 15, 0), (2026, 11, 27, 7, 0)), ((2026, 11, 27, 3, 0), (2026, 11, 27, 7, 0)),
+                               ((2026, 11, 26, 22, 0), (2026, 11, 27, 7, 0))):
+            with self.subTest(clock=clock):
+                now = at('Europe/Zurich', *clock)
+                state = sunshift.profile_action('reading', now)
+                self.assertEqual(state['until'], at('Europe/Zurich', *morning))
+                self.assertEqual(sunshift.active_profile(now)['key'], 'reading')
+                self.assertIsNone(sunshift.active_profile(state['until']))
+
+    def test_off_ends_it_and_the_schedule_is_unchanged(self):
+        before = (sunshift.CONFIG / 'config.json').read_bytes()
+        now = time.time()
+        sunshift.profile_action('candlelight', now)
+        sunshift.profile_action('off', now)
+        self.assertIsNone(sunshift.active_profile(now))
+        self.assertEqual((sunshift.CONFIG / 'config.json').read_bytes(), before)
+
+    def test_unknown_profile(self):
+        with self.assertRaises(ValueError):
+            sunshift.profile_action('disco', time.time())
+
+    def test_targets(self):
+        c, now = sunshift.load_config(), at('Europe/Zurich', 2026, 11, 26, 15, 0)
+        for key, temperature, gamma in (('reading', 3400, 90), ('movie', 4500, 90), ('candlelight', 2300, 60),
+                                        ('late-night', 2700, 45)):
+            with self.subTest(key=key):
+                profile = sunshift.PROFILES[key] | dict(key=key)
+                self.assertEqual(sunshift.target_temperature(c, False, now, profile), temperature)
+                self.assertEqual(sunshift.target_gamma(c, False, now, profile), gamma)
+                # A pause still wins: neutral and full brightness.
+                self.assertEqual((sunshift.target_temperature(c, True, now, profile), sunshift.target_gamma(c, True, now, profile)), (6500, 100))
+        self.assertEqual(sunshift.target_temperature(c, False, now), 6500)  # without a profile: the schedule
+
+    def test_turning_up_ends_only_the_profiles_own_brightness(self):
+        # Wanting it brighter during Candlelight or Late night: the colour stays, the slider rules again (P8).
+        c, now = sunshift.load_config(), time.time()
+        for key in ('candlelight', 'late-night'):
+            with self.subTest(key=key):
+                sunshift.profile_action(key, now)
+                self.assertEqual(sunshift.end_profile_brightness(now), sunshift.PROFILES[key]['brightness'])
+                profile = sunshift.active_profile(now)
+                self.assertEqual(profile['key'], key)
+                self.assertEqual(sunshift.target_temperature(c, False, now, profile), sunshift.PROFILES[key]['temperature'])
+                self.assertEqual(sunshift.target_gamma(c, False, now, profile), 90)  # the slider's
+                self.assertIsNone(sunshift.end_profile_brightness(now))  # already ended
+        for key in ('reading', 'movie'):
+            with self.subTest(key=key):
+                sunshift.profile_action(key, now)
+                self.assertIsNone(sunshift.end_profile_brightness(now))  # no own brightness to end
+        sunshift.profile_action('off', now)
+        self.assertIsNone(sunshift.end_profile_brightness(now))
+        self.assertEqual(json.loads((sunshift.STATE / 'profile.json').read_text()), {})
+
+    def test_super_brighter_ends_the_profiles_own_brightness(self):
+        sunshift.profile_action('candlelight', time.time())
+        sunshift.step_brightness('down')  # darker: the profile's 60 % stays
+        self.assertEqual(sunshift.active_profile(time.time())['brightness'], 60)
+        sunshift.step_brightness('up')
+        self.assertIsNone(sunshift.active_profile(time.time())['brightness'])
+        self.assertEqual(sunshift.active_profile(time.time())['key'], 'candlelight')
+        self.assertEqual(sunshift.load_config()['brightness'], 90)  # 90 % - 5 + 5
+
+    def test_super_brighter_never_gets_darker(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=40))
+        sunshift.profile_action('candlelight', time.time())
+        self.assertEqual(sunshift.step_brightness('up')['brightness'], 65)  # above the profile's 60 %, not 45 %
+        sunshift.profile_action('late-night', time.time())
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=80))
+        self.assertEqual(sunshift.step_brightness('up')['brightness'], 85)  # the slider was above the profile anyway
+
+    def test_broken_file_means_no_profile(self):
+        for text in ('{', '[]', '{"key": "disco", "until": 9999999999}', '{"key": "reading", "until": "x"}'):
+            with self.subTest(text=text):
+                sunshift.STATE.mkdir(parents=True, exist_ok=True)
+                (sunshift.STATE / 'profile.json').write_text(text)
+                self.assertIsNone(sunshift.active_profile(time.time()))
+
+    def test_panel_and_status_name_it(self):
+        sunshift.profile_action('movie', time.time())
+        data = sunshift.panel_data()
+        self.assertEqual(data['profile']['key'], 'movie')
+        self.assertEqual([p['key'] for p in data['profiles']], ['reading', 'movie', 'candlelight', 'late-night'])
+        self.assertIn('Movie', sunshift.status_text(dict(profile='Movie')))
+
+    def test_command(self):
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'profile', 'late-night'],
+                              env=os.environ | dict(XDG_STATE_HOME=str(self.tmp / 'xs'), XDG_CONFIG_HOME=str(self.tmp / 'xc')),
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads((self.tmp / 'xs/sunshift/profile.json').read_text())['key'], 'late-night')
+
+
 class Events(unittest.TestCase):
     def test_screens_and_windows(self):
         watch = sunshift.Watch()
@@ -311,6 +418,32 @@ class Brightness(TempCase):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(brightness=120))
         self.assertEqual(sunshift.step_brightness('down')['brightness'], 95)
         self.assertEqual(self.saved(), 95)
+
+    def test_darker_ends_a_timed_pause(self):
+        # The user wants it darker now: a pause that keeps the screen bright would hide that (F-004).
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=80))
+        for pause in (-1, time.time() + 600):
+            with self.subTest(pause=pause):
+                sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=pause))
+                sunshift.step_brightness('down')
+                self.assertFalse(sunshift.paused(sunshift.read_pause(), time.time()))
+
+    def test_brighter_keeps_the_pause(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=80))
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+        self.assertEqual(sunshift.step_brightness('up')['brightness'], 85)
+        self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
+
+    def test_keys_do_nothing_while_sunshift_is_quit(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=80))
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time(), stopped=True, error=None))
+        for direction in ('down', 'up'):
+            with self.subTest(direction=direction):
+                sunshift.step_brightness(direction)
+                self.assertEqual(self.saved(), 80)
+                self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
+        self.assertEqual(self.desktop_calls(), [])  # no display either
 
     def test_tests_never_reach_the_desktop(self):
         # A test that found Omarchy's real display showed it on the user's screen, ten times a run.
@@ -453,7 +586,7 @@ class Brightness(TempCase):
         (fake / 'omarchy-osd').write_text(f'#!/bin/bash\necho "$*" > {self.tmp}/osd\n')
         (fake / 'omarchy-osd').chmod(0o755)
         env = dict(PATH=self.path(fake), HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
-                   XDG_STATE_HOME=str(self.tmp / 'st'), PYTHONDONTWRITEBYTECODE='1')
+                   XDG_STATE_HOME=str(self.tmp / 'st'), **PYTHON_ENV)
         for args, level in ((['down'], 95), (['down'], 90), (['up'], 95)):
             done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', *args], env=env,
                                   capture_output=True, text=True)
@@ -576,8 +709,8 @@ exit 0''',
             prepare()
         env = dict(PATH=self.path(fake), HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
-                   HYPRLAND_INSTANCE_SIGNATURE='test', PYTHONDONTWRITEBYTECODE='1',
-                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'))
+                   HYPRLAND_INSTANCE_SIGNATURE='test', **PYTHON_ENV,
+                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20')
         self.daemon_env = env
         process = subprocess.Popen([sys.executable, str(ROOT / 'share/sunshift.py'), 'daemon'], env=env)
         self.addCleanup(process.wait)
@@ -742,6 +875,51 @@ exit 0''',
         self.until(lambda: self.status().get('app') == 'mpv' and self.status().get('temperature') == 6500)
         self.assertEqual([c for c in self.calls() if c.startswith('systemctl')], [])  # no hyprsunset restart
 
+    def test_profile_is_followed_and_ends(self):
+        def reading():
+            sunshift.atomic_json(self.tmp / 'st/sunshift/profile.json', dict(key='candlelight', until=time.time() + 3600))
+        now = dt.datetime.now(ZoneInfo('Europe/Zurich'))
+        # By day, so the schedule alone would stay at 6500 K.
+        process = self.start(morning=(now - dt.timedelta(hours=4)).strftime('%H:%M'),
+                             evening=(now + dt.timedelta(hours=4)).strftime('%H:%M'), prepare=reading)
+        self.until(lambda: self.status().get('temperature') == 2300 and self.status().get('brightness') == 60)
+        self.assertEqual(self.status()['profile'], 'Candlelight')
+        sunshift.atomic_json(self.tmp / 'st/sunshift/profile.json', {})
+        self.until(lambda: self.status().get('temperature') == 6500 and self.status().get('brightness') == 100)
+        self.assertIsNone(self.status()['profile'])
+        process.send_signal(signal.SIGTERM)
+        process.wait(15)
+
+    def test_turning_up_during_a_profile_ends_only_its_brightness(self):
+        def candlelight():
+            sunshift.atomic_json(self.tmp / 'st/sunshift/profile.json', dict(key='candlelight', until=time.time() + 3600))
+        now = dt.datetime.now(ZoneInfo('Europe/Zurich'))
+        day = dict(morning=(now - dt.timedelta(hours=4)).strftime('%H:%M'),
+                   evening=(now + dt.timedelta(hours=4)).strftime('%H:%M'))
+        for how in ('screen', 'key'):
+            with self.subTest(how=how):
+                self.tearDownDaemon()
+                self.screen(30 if how == 'screen' else 100)
+                process = self.start(**day, brightness=80, prepare=candlelight)
+                self.until(lambda: self.status().get('temperature') == 2300 and self.status().get('brightness') == 60)
+                mark = len(self.calls())
+                if how == 'screen':
+                    self.screen(80)
+                else:
+                    subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'brightness', 'key'],
+                                   env=self.daemon_env, check=True)
+                # Turning up resets the slider to 100 %, as always; the profile's colour stays.
+                self.until(lambda: self.status().get('brightness') == 100 and 'hyprsunset gamma 100' in self.calls()[mark:])
+                self.assertEqual(set(self.gammas(mark)), {'hyprsunset gamma 100'})  # at once
+                self.assertEqual((self.status()['temperature'], self.status()['profile']), (2300, 'Candlelight'))
+                # From now on the slider rules the brightness.
+                sunshift.atomic_json(self.tmp / 'cfg/sunshift/config.json',
+                                     sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}) | dict(brightness=70))
+                self.until(lambda: self.status().get('brightness') == 70)
+                self.assertEqual(self.status()['temperature'], 2300)
+                process.send_signal(signal.SIGTERM)
+                process.wait(15)
+
     def test_windows_are_not_looked_at_without_a_list(self):
         self.start(**self.night())
         self.until(lambda: self.status().get('temperature', 6500) < 6400)
@@ -755,6 +933,33 @@ exit 0''',
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(15), 0)
         self.assertFalse(lookup.exists())
+
+    def test_slider_and_colour_changes_are_followed_at_once(self):
+        before = config()
+        for key, value in (('brightness', 70), ('day', 5000), ('night', 3000)):
+            with self.subTest(key=key):
+                self.assertNotEqual(sunshift.chosen_values(before), sunshift.chosen_values(before | {key: value}))
+        # Times and places keep the gentle pace.
+        self.assertEqual(sunshift.chosen_values(before), sunshift.chosen_values(before | dict(evening='21:00', transition=90)))
+
+    def test_a_pause_or_profile_wakes_the_daemon(self):
+        # A click in the panel is followed within a fifth of a second, not at the next round a second later.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        for change in (lambda: sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1)),
+                       lambda: sunshift.profile_action('reading'),
+                       lambda: sunshift.profile_action('off'),
+                       lambda: sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=70))):
+            before = sunshift.watched_files()
+            change()
+            self.assertNotEqual(sunshift.watched_files(), before)
+
+    def test_fade_speed_is_normal_unless_a_test_sets_it(self):
+        for value, speed in ((None, 1), ('20', 20), ('0', 1), ('1000', 100), ('x', 1), ('nan', 1), ('inf', 1)):
+            with self.subTest(value=value):
+                with mock.patch.dict(os.environ, {} if value is None else dict(SUNSHIFT_FADE_SPEED=value)):
+                    if value is None:
+                        os.environ.pop('SUNSHIFT_FADE_SPEED', None)
+                    self.assertEqual(sunshift.fade_speed(), speed)
 
     def test_status_time_is_taken_when_it_is_written(self):
         self.assertIsNone(re.search(r'dict\(updated=now\)', (ROOT / 'share/sunshift.py').read_text()))

@@ -1,9 +1,7 @@
 """Location sources (time zone, city search, Wi-Fi) and offline yearly solar calendars."""
-from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 from functools import lru_cache
 import hashlib
-import http.client
 import json
 import math
 import os
@@ -14,9 +12,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'vendor'))
@@ -97,7 +93,7 @@ def timezone_for(country, lat, lon):
             zone = _fetch_json('https://api.open-meteo.com/v1/forecast?' + params, 'Open-Meteo').get('timezone')
             ZoneInfo(zone)
             return zone
-        except (OSError, ValueError, TypeError, AttributeError, urllib.error.URLError, ZoneInfoNotFoundError):
+        except (OSError, ValueError, TypeError, AttributeError, ZoneInfoNotFoundError):
             pass
     candidates = own or rows
     if not candidates:
@@ -124,6 +120,7 @@ def zone_near(lat, lon):
 
 
 def _fetch_json(url, what):
+    import urllib.request
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     with OPENER.open(request, timeout=10) as response:
         payload = json.loads(response.read(512_000))
@@ -165,6 +162,7 @@ def _nominatim(query, country=None):
         places.append(dict(name=name, latitude=lat, longitude=lon, country=cc))
     # Some countries need a request per place; ask all at once, and each spot only once.
     spots = list(dict.fromkeys((p['country'], round(p['latitude'], 2), round(p['longitude'], 2)) for p in places))
+    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=6) as pool:
         zones = dict(zip(spots, pool.map(lambda spot: timezone_for(*spot), spots)))
     for p in places:
@@ -217,14 +215,14 @@ def search_locations(query, cache_root=None):
                 time.sleep(1.1)  # Nominatim allows one request per second.
             osm = _nominatim(query)
         found += osm
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError):
         failures += 1
     # A postal code found in this computer's country is the answer; Open-Meteo would only add
     # the same digits abroad, because several countries use five-digit codes.
     if not local_postal:
         try:
             found += _open_meteo(query)
-        except (OSError, ValueError, urllib.error.URLError):
+        except (OSError, ValueError):
             failures += 1
     if failures == 2:
         raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
@@ -249,7 +247,7 @@ def suggest_locations(query):
         return []
     try:
         found = _open_meteo(query)
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError):
         raise ValueError('Suggestions are unavailable right now. Press Enter to search.') from None
     return _best(found, system_country())
 
@@ -293,18 +291,34 @@ def _connect_ipv4_first(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_
     raise error
 
 
-class _HTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._create_connection = _connect_ipv4_first  # http.client sets this per instance
+def _build_opener():
+    import http.client
+    import urllib.request
+
+    class HTTPSConnection(http.client.HTTPSConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._create_connection = _connect_ipv4_first  # http.client sets this per instance
+
+    class HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(HTTPSConnection, req, context=self._context)
+
+    return urllib.request.build_opener(HTTPSHandler)
 
 
-class _HTTPSHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req):
-        return self.do_open(_HTTPSConnection, req, context=self._context)
+class _LazyOpener:
+    """urllib's opener, built on first use. Its modules take a good part of a second to load on a busy laptop,
+    and most calls (the panel, the keys) never go online."""
+    real = None
+
+    def open(self, *args, **kwargs):
+        if _LazyOpener.real is None:
+            _LazyOpener.real = _build_opener()
+        return _LazyOpener.real.open(*args, **kwargs)
 
 
-OPENER = urllib.request.build_opener(_HTTPSHandler)
+OPENER = _LazyOpener()
 
 
 ZONE_TABLES = ('/usr/share/zoneinfo/zone.tab', '/usr/share/zoneinfo/zone1970.tab')
@@ -434,6 +448,8 @@ def locate_wifi():
     if len(points) < 2:
         raise ValueError('Not enough Wi-Fi networks nearby to find this place. Search for your city instead.')
     body = json.dumps(dict(considerIp=False, wifiAccessPoints=points)).encode()
+    import urllib.error
+    import urllib.request
     request = urllib.request.Request(GEOLOCATE_URL, data=body, method='POST', headers={
         'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
     try:
@@ -443,7 +459,7 @@ def locate_wifi():
         if error.code == 404:
             raise ValueError('BeaconDB does not know the Wi-Fi networks here yet. Search for your city instead.') from None
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError):
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
     try:
         lat, lng = float(payload['location']['lat']), float(payload['location']['lng'])

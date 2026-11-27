@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import subprocess
+import sys
 import threading
 import unittest
 from unittest import mock
@@ -251,3 +252,21 @@ class UserAgent(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class QuickStart(unittest.TestCase):
+    def test_network_modules_load_only_when_going_online(self):
+        # They took about a third of a second on every call: each key press, each panel refresh.
+        heavy = ['http.client', 'urllib.request', 'concurrent.futures', 'email']
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import sunshift; '
+                f'print([m for m in {heavy!r} if m in sys.modules])')
+        done = subprocess.run([sys.executable, '-c', code, str(ROOT / 'share')], capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.strip(), '[]')
+
+    def test_the_opener_is_built_once_on_first_use(self):
+        with mock.patch.object(solar._LazyOpener, 'real', None), \
+             mock.patch.object(solar, '_build_opener', wraps=solar._build_opener) as build:
+            for _ in range(2):
+                with self.assertRaises(ValueError):
+                    solar.OPENER.open('not a url')
+            self.assertEqual(build.call_count, 1)

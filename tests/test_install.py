@@ -23,6 +23,7 @@ OLD_MENU = '{\n  "trigger.toggle.nightlight": {"label":"Nightlight","action":"om
 
 TOOLS = {
     'omarchy': r'''
+echo "$*" >> "$HOME/omarchy.log"
 S="$HOME/.config/omarchy/shell.json"
 edit() { jq "$@" "$S" > "$S.new" && mv "$S.new" "$S"; }
 case "$1 $2" in
@@ -69,6 +70,33 @@ def strip_comments(text):
 def omarchy_reads(text):
     """Omarchy's own, simpler rule (MenuModel.js): lines that start with // and trailing commas."""
     return json.loads(re.sub(r',(\s*[}\]])', r'\1', re.sub(r'^\s*//[^\n]*(\n|$)', '', text, flags=re.M)))
+
+
+def systemd_words(line):
+    """Split an ExecStart= line the way systemd does (quotes, backslashes, %% and $$)."""
+    words, word, quoted, i = [], None, False, 0
+    while i < len(line):
+        c = line[i]
+        if c in '%$' and line[i + 1:i + 2] == c:
+            word, i = (word or '') + c, i + 2
+            continue
+        if c in '%$':
+            raise AssertionError(f'unescaped {c} in {line!r}')
+        if c == '\\':
+            word, i = (word or '') + line[i + 1], i + 2
+            continue
+        if c == '"':
+            quoted, word = not quoted, word or ''
+        elif c == ' ' and not quoted:
+            if word is not None:
+                words.append(word)
+            word = None
+        else:
+            word = (word or '') + c
+        i += 1
+    if word is not None:
+        words.append(word)
+    return words
 
 
 class InstallCase(unittest.TestCase):
@@ -121,7 +149,7 @@ class InstallCase(unittest.TestCase):
         return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
 
     def files(self):
-        skip = ('systemctl.log',)
+        skip = ('systemctl.log', 'omarchy.log')
         return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
 
@@ -140,11 +168,16 @@ class Program(InstallCase):
         done = subprocess.run([str(self.home / '.local/bin/sunshift'), '--version'], env=self.environment, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_service_with_quotes_and_backslashes_in_the_folder(self):
+        data = self.tmp / 'odd \\ "name" $HOME'
+        self.install(XDG_DATA_HOME=str(data))
+        self.check_service(data / 'sunshift')
+
     def check_service(self, data):
         self.assertTrue((data / 'sunshift.py').is_file())
         unit = (self.config / 'systemd/user/sunshift.service').read_text()
         line = re.search(r'^ExecStart=(.*)$', unit, re.M)[1]
-        self.assertEqual(line.replace('%%', '%'), f'/usr/bin/python3 "{data}/sunshift.py" daemon')
+        self.assertEqual(systemd_words(line), ['/usr/bin/python3', f'{data}/sunshift.py', 'daemon'])
 
     def test_version_is_installed(self):
         self.install()
@@ -166,32 +199,37 @@ class Menu(InstallCase):
         comment_without_line_end='// local settings',
     )
 
-    def test_entries_are_added_and_removed_again(self):
-        for name, text in self.HEADS.items():
-            with self.subTest(menu=name):
-                if text is None:
-                    self.menu.unlink(missing_ok=True)
-                else:
-                    self.menu.write_text(text)
-                before = self.menu.read_bytes() if text is not None else None
-                self.install()
-                items = self.menu_items()
-                if text and '"mine"' in text:
-                    self.assertIn('mine', items)
-                for row in ('trigger.toggle.nightlight-on', 'trigger.toggle.nightlight-off'):
-                    self.assertTrue(items[row]['action'].endswith('/.local/bin/sunshift\' toggle'), items[row])
-                    self.assertIn('--status', items[row]['when'])
-                self.assertNotIn('trigger.toggle.nightlight', items)
-                if name not in ('block', 'both'):  # Omarchy itself does not know /* comments */
-                    self.assertEqual(omarchy_reads(self.menu.read_text()), items)
-                self.install()
-                self.assertEqual(self.menu_items(), items)
-                self.assertEqual(self.menu.read_text().count('sunshift:begin'), 1)
-                self.uninstall()
-                if before is None:
-                    self.assertFalse(self.menu.exists())
-                else:
-                    self.assertEqual(self.menu.read_bytes(), before)
+    def check_entries_are_added_and_removed_again(self, name):
+        text = self.HEADS[name]
+        if text is None:
+            self.menu.unlink(missing_ok=True)
+        else:
+            self.menu.write_text(text)
+        before = self.menu.read_bytes() if text is not None else None
+        self.install()
+        items = self.menu_items()
+        if text and '"mine"' in text:
+            self.assertIn('mine', items)
+        for row in ('trigger.toggle.nightlight-on', 'trigger.toggle.nightlight-off'):
+            self.assertTrue(items[row]['action'].endswith('/.local/bin/sunshift\' toggle'), items[row])
+            self.assertIn('--status', items[row]['when'])
+        self.assertNotIn('trigger.toggle.nightlight', items)
+        if name not in ('block', 'both'):  # Omarchy itself does not know /* comments */
+            self.assertEqual(omarchy_reads(self.menu.read_text()), items)
+        self.install()
+        self.assertEqual(self.menu_items(), items)
+        self.assertEqual(self.menu.read_text().count('sunshift:begin'), 1)
+        self.uninstall()
+        if before is None:
+            self.assertFalse(self.menu.exists())
+        else:
+            self.assertEqual(self.menu.read_bytes(), before)
+
+    # One test per kind of menu file, each in a home of its own, so they can run side by side (P9).
+    for _name in HEADS:
+        locals()[f'test_entries_are_added_and_removed_again_{_name}'] = \
+            lambda self, name=_name: self.check_entries_are_added_and_removed_again(name)
+    del _name
 
     def test_linked_menu_file_stays_linked(self):
         elsewhere = self.tmp / 'dotfiles/omarchy-menu.jsonc'
@@ -292,8 +330,11 @@ class Bar(InstallCase):
         # A damaged shell.json must not stop the uninstaller halfway (F-002).
         self.install()
         self.shell.write_text('{broken json')
+        (self.home / 'omarchy.log').write_text('')
         out = self.uninstall()
         self.assertIn('night-light indicator', out)
+        # Asked once, not again and again for 20 s: asking again does not mend a broken file (P9).
+        self.assertEqual((self.home / 'omarchy.log').read_text().splitlines(), ['plugin disable sunshift.panel'])
         self.assertFalse((self.config / 'hypr/sunshift.lua').exists())
         self.assertFalse((self.home / '.local/bin/sunshift').exists())
         self.assertFalse(self.data.exists())
@@ -502,3 +543,54 @@ class Roundtrip(InstallCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class _Recorder:
+    """Keeps what one test reports, to hand it on to the real result later, in order."""
+
+    def __init__(self):
+        self.calls, self.shouldStop, self.failfast, self.buffer = [], False, False, False
+        self.tb_locals = False
+
+    def __getattr__(self, name):
+        if not name.startswith(('start', 'stop', 'add')):
+            raise AttributeError(name)
+        return lambda *args: self.calls.append((name, args))
+
+
+class _SideBySide(unittest.TestSuite):
+    """Runs the install tests side by side: each has a home of its own and the time goes into waiting for the
+    scripts (P9). What each test reports is handed on in the usual order, so the output looks as always."""
+
+    def run(self, result, debug=False):
+        from concurrent.futures import ThreadPoolExecutor
+        tests = list(self)
+
+        def one(test):
+            recorder = _Recorder()
+            test(recorder)
+            return recorder
+
+        with ThreadPoolExecutor(min(len(tests), os.cpu_count() or 2) or 1) as pool:
+            for recorder in pool.map(one, tests):
+                if result.shouldStop:
+                    break
+                for name, args in recorder.calls:
+                    getattr(result, name)(*args)
+        return result
+
+
+def load_tests(loader, standard, pattern):
+    """`python3 -m unittest test_install` and discovery run the tests side by side. Naming one class or test
+    (as `tests/run.sh --parallel` does) runs it the usual way."""
+    flat = []
+
+    def collect(suite):
+        for test in suite:
+            collect(test) if isinstance(test, unittest.TestSuite) else flat.append(test)
+    collect(standard)
+    for test in flat:
+        # Shared set-ups would be skipped here: the classes must not have any.
+        if type(test).setUpClass.__func__ is not unittest.TestCase.setUpClass.__func__:
+            raise TypeError(f'{type(test).__name__}.setUpClass does not run side by side')
+    return _SideBySide(flat)

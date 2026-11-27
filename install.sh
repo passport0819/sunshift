@@ -71,7 +71,12 @@ chmod 0755 "$BIN/sunshift"
 # ---------------------------------------------------------------- services
 say "Starting the Sunshift service"
 mkdir -p "$UNITS/hyprsunset.service.d"
-program=${DATA//%/%%}/sunshift.py
+# systemd reads backslash, quote, % and $ specially, also inside quotes.
+program=$DATA/sunshift.py
+program=${program//\\/\\\\}
+program=${program//\"/\\\"}
+program=${program//%/%%}
+program=${program//\$/\$\$}
 unit=$(< "$SRC/systemd/sunshift.service")
 printf '%s\n' "${unit//%h\/.local\/share\/sunshift\/sunshift.py/"\"$program\""}" > "$UNITS/sunshift.service"
 install -m 0644 "$SRC/systemd/hyprsunset.service.d/sunshift.conf" "$UNITS/hyprsunset.service.d/sunshift.conf"

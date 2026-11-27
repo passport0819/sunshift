@@ -53,7 +53,12 @@ else
 fi
 
 say "Removing Sunshift from the bar"
-patiently omarchy plugin disable sunshift.panel || true
+if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1; then
+  # A broken bar file: asking again does not mend it, so ask once and go on.
+  omarchy plugin disable sunshift.panel >/dev/null 2>&1 || true
+else
+  patiently omarchy plugin disable sunshift.panel || true
+fi
 rm -rf -- "$PLUGIN"
 omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 

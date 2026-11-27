@@ -18,10 +18,19 @@ own panels.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. See [Using it](#using-it).
+- **Quick profiles.** One click in the panel for Reading (3400 K), Movie (4500 K), Candlelight (2300 K, 60 %
+  brightness) or Late night (2700 K, 45 %), at any time of day, until the next morning. Reading and Movie keep
+  your Brightness slider. Your schedule stays as it is; a pause still wins while it lasts, and a second click on
+  the profile ends it. Turning the screen up during Candlelight or Late night (the laptop's own screen past
+  half, the brightness key at full, or `Super` + brightness up) ends only the profile's dimming: the colour stays
+  until the morning, and your Brightness slider rules again. The bar icon shows a light bulb and the tooltip names
+  the profile while one is in use.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys change it in 5 % steps; turning a laptop's own screen up past half
   brightness, or pressing the brightness-up key when it is already at full, sets it back to 100 % at once
-  (external monitors do not). Off (100 %) by default.
+  (external monitors do not). `Super` + brightness down during a timed pause ends the pause and dims; during a
+  pause for an app it only moves the slider. After "Quit Sunshift" the keys do nothing. While dimmed, the bar
+  icon's tooltip says how bright the screen is. Off (100 %) by default.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift binds all
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
@@ -105,6 +114,8 @@ sunshift evening          # pause until the next sunset
 sunshift tomorrow         # pause until tomorrow's sunset
 sunshift extend --minutes 5
 sunshift brightness down  # 5 % darker (Super + brightness down); up for brighter
+sunshift profile reading  # also movie, candlelight, late-night; until the morning
+sunshift profile off      # back to your schedule
 sunshift status           # current temperature and pause state as JSON
 sunshift quit             # turn Sunshift off until you start it or log in again
 sunshift start            # turn it back on

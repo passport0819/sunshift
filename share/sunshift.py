@@ -28,6 +28,22 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 BACKLIGHT = Path(os.environ.get('SUNSHIFT_BACKLIGHT', '/sys/class/backlight'))
 MOON = '\U000f0594'  # the panel's night icon, for the on-screen display
+# Quick profiles: a colour, and for some a brightness, until the next morning. None keeps the slider's brightness.
+PROFILES = {
+    'reading': dict(name='Reading', temperature=3400, brightness=None),
+    'movie': dict(name='Movie', temperature=4500, brightness=None),
+    'candlelight': dict(name='Candlelight', temperature=2300, brightness=60),
+    'late-night': dict(name='Late night', temperature=2700, brightness=45),
+}
+
+
+def fade_speed():
+    """How many times faster colours fade. Only the tests set it, so they need not wait half a minute per fade."""
+    try:
+        value = float(os.environ.get('SUNSHIFT_FADE_SPEED', 1))
+    except ValueError:
+        return 1.
+    return min(100., max(1., value)) if math.isfinite(value) else 1.
 
 
 def atomic_json(path, data):
@@ -173,24 +189,37 @@ def phase(c, now):
     return 'sunset' if schedule_night(c, now + 60) > share else 'sunrise'
 
 
-def target_temperature(c, is_paused, now):
-    return 6500 if is_paused else schedule_temperature(c, now)
+def target_temperature(c, is_paused, now, profile=None):
+    if is_paused:
+        return 6500
+    return profile['temperature'] if profile else schedule_temperature(c, now)
 
 
-def target_gamma(c, is_paused, now):
-    """Brightness in percent: the chosen one day and night, full while paused."""
-    return 100 if is_paused else c['brightness']
+def target_gamma(c, is_paused, now, profile=None):
+    """Brightness in percent: the chosen one day and night, full while paused, or the profile's own."""
+    if is_paused:
+        return 100
+    return profile['brightness'] if profile and profile['brightness'] is not None else c['brightness']
 
 
 def step_brightness(direction):
-    """Super + brightness keys: 5 % brighter or darker, on the 5 % steps of the panel's slider."""
+    """Super + brightness keys: 5 % brighter or darker, on the 5 % steps of the panel's slider.
+    Darker also ends a timed pause, which would keep the screen bright; a pause for an app stays until the app
+    goes. Brighter also ends a profile's own dimming. While Sunshift is quit, the keys do nothing."""
     if direction not in ('up', 'down'):
         raise ValueError('Use: sunshift brightness up|down')
+    if read_json(STATE / 'status.json', {}).get('stopped'):
+        return read_json(CONFIG / 'config.json', DEFAULT)
+    if direction == 'down' and paused(read_pause(), time.time()):
+        pause_action('resume')
+    ended = end_profile_brightness(time.time()) if direction == 'up' else None  # also during Candlelight
     with config_lock():
         saved = read_json(CONFIG / 'config.json', DEFAULT)
         level = saved.get('brightness', 100)
         if type(level) is not int or not 40 <= level <= 100:
             level = 100  # a broken value counts as full brightness, the default
+        if ended is not None:
+            level = max(level, ended)  # brighter never gets darker, even with the slider below the profile
         level = min(100, level // 5 * 5 + 5) if direction == 'up' else max(40, -(-level // 5) * 5 - 5)
         try:
             c = validate(saved | dict(brightness=level))
@@ -308,14 +337,24 @@ def undim_on_request():
         return True
 
 
-def config_stamp():
-    """Which saved settings these are: time and file number, as every save writes a new file. The number tells two
+def file_stamp(path):
+    """Which saved file this is: time and file number, as every save writes a new file. The number tells two
     saves apart even when a coarse or reset clock gives both the same time. A list, so it survives JSON."""
     try:
-        found = (CONFIG / 'config.json').stat()
+        found = path.stat()
     except OSError:
         return None
     return [found.st_mtime_ns, found.st_ino]
+
+
+def config_stamp():
+    """Which saved settings these are."""
+    return file_stamp(CONFIG / 'config.json')
+
+
+def watched_files():
+    """What the daemon wakes up for at once: the settings, a pause and a profile, from the panel or a key."""
+    return config_stamp(), file_stamp(STATE / 'pause.json'), file_stamp(STATE / 'profile.json')
 
 
 def solar_settings(c):
@@ -331,6 +370,11 @@ def solar_settings(c):
 def pausing_app(c, window):
     """The window class in front, if the user listed it for pausing."""
     return window if window and window.lower() in {a.lower() for a in c['pause_apps']} else None
+
+
+def chosen_values(c):
+    """What the user sets with the panel's sliders or the keys. A change there is followed at once."""
+    return c['brightness'], c['day'], c['night']
 
 
 def ramp(current, goal, elapsed, rate=150):
@@ -383,6 +427,55 @@ def tomorrow_evening(now, config=None):
         return dated_schedule(c, date + dt.timedelta(days=1))['sunset']
     # A second before tomorrow starts, so an evening set to 00:00 counts as tomorrow's.
     return next_evening(dt.datetime.combine(date + dt.timedelta(days=1), dt.time()).timestamp() - 1, c)
+
+
+def next_morning(now, config=None):
+    """Next start of the user's morning transition, in the system's local timezone."""
+    c = load_config() if config is None else config
+    if c.get('mode') == 'solar':
+        return min(stamp for stamp, kind in schedule_events(c, now) if kind == 'sunrise' and stamp > now)
+    hour, minute = map(int, c['morning'].split(':'))
+    today = dt.datetime.fromtimestamp(now).date()
+    for offset in (0, 1, 2):
+        when = dt.datetime.combine(today + dt.timedelta(days=offset), dt.time(hour, minute)).timestamp()
+        if when > now:
+            return when
+    raise ValueError('Could not determine the next morning transition.')
+
+
+def active_profile(now):
+    """The quick profile in use now, with its key, or None."""
+    state = read_json(STATE / 'profile.json', {})
+    if not isinstance(state, dict) or state.get('key') not in PROFILES:
+        return None
+    until = state.get('until')
+    if type(until) not in (int, float) or until <= now:
+        return None
+    profile = PROFILES[state['key']] | dict(key=state['key'], until=until)
+    if state.get('slider') is True:
+        profile['brightness'] = None  # the user turned it up: the colour stays, the slider rules the brightness
+    return profile
+
+
+def end_profile_brightness(now):
+    """Turning the screen up during a profile with its own brightness (Candlelight, Late night) ends only that
+    brightness: the colour stays until the morning, the slider rules the brightness again. Returns the brightness
+    that ended, or None."""
+    profile = active_profile(now)
+    if not profile or profile['brightness'] is None:
+        return None
+    atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], slider=True))
+    return profile['brightness']
+
+
+def profile_action(key, now=None):
+    """Use a quick profile until the next morning, or end it with 'off'. The schedule is not changed."""
+    if key != 'off' and key not in PROFILES:
+        raise ValueError('Use: sunshift profile ' + '|'.join([*PROFILES, 'off']))
+    now = time.time() if now is None else now
+    state = {} if key == 'off' else dict(key=key, until=next_morning(now))
+    atomic_json(STATE / 'profile.json', state)
+    return state
 
 
 def read_pause(config=None):
@@ -539,8 +632,9 @@ def daemon():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     current, previous, last_sent, neutral = 6500., time.monotonic(), 0, False
-    was_paused, quick_transition, warm_sent = False, False, False
+    was_paused, quick_transition, warm_sent = (False, None), False, False
     gamma, gamma_sent = 100., 100
+    speed = fade_speed()
     screens, chosen, stamp = backlight(), None, None
     (STATE / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     locator, locate_due = None, 0.
@@ -558,7 +652,7 @@ def daemon():
         # hyprsunset 0.4 answers '60'; accept '60.000000' as well.
         found = float(ipc('gamma'))
         if math.isfinite(found) and 0 <= found <= 200 and round(found) != 100:
-            gamma, gamma_sent = found, None
+            gamma, gamma_sent, quick_transition = found, None, True
     except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
         pass
     try:
@@ -571,11 +665,13 @@ def daemon():
                 screens = levels
                 if undimmed and not requested:
                     undim()
-                stamp = config_stamp()
+                if undimmed:
+                    end_profile_brightness(now)  # a profile's own dimming ends too; its colour stays
+                stamp = watched_files()
                 c = load_config()
-                if chosen is not None and c['brightness'] != chosen:
-                    quick_transition = True  # the user moved the slider or pressed a key: follow at once
-                chosen = c['brightness']
+                if chosen is not None and chosen_values(c) != chosen:
+                    quick_transition = True  # the user moved a slider or pressed a key: follow at once
+                chosen = chosen_values(c)
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator = None
@@ -594,13 +690,15 @@ def daemon():
                     watch.window = front_window()
                 app = pausing_app(c, watch.window)
                 is_paused = timed or app is not None
-                if is_paused != was_paused:
-                    quick_transition = True
-                was_paused = is_paused
-                goal, gamma_goal = target_temperature(c, is_paused, now), target_gamma(c, is_paused, now)
+                profile = active_profile(now)
+                if (is_paused, profile and profile['key']) != was_paused:
+                    quick_transition = True  # a pause or profile began or ended
+                was_paused = is_paused, profile and profile['key']
+                goal = target_temperature(c, is_paused, now, profile)
+                gamma_goal = target_gamma(c, is_paused, now, profile)
                 tick = time.monotonic()
-                next_value = ramp(current, goal, tick - previous, 350 if quick_transition else 150)
-                next_gamma = ramp(gamma, gamma_goal, tick - previous, 14 if quick_transition else 6)
+                next_value = ramp(current, goal, tick - previous, (350 if quick_transition else 150) * speed)
+                next_gamma = ramp(gamma, gamma_goal, tick - previous, (14 if quick_transition else 6) * speed)
                 if undimmed:
                     next_gamma = gamma_goal  # the user wants it bright now, not after a fade
                 previous = tick
@@ -632,6 +730,7 @@ def daemon():
                 if current == goal and gamma == gamma_goal:
                     quick_transition = False
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
+                              profile=profile['name'] if profile else None,
                               until=pause.get('until', 0), brightness=percent, phase=phase(c, now), error=None)
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
@@ -641,8 +740,8 @@ def daemon():
                 events, events_due = hyprland_events(), time.monotonic() + 10
                 watch = Watch()
             events, added = wait_for_screens(events, .1 if quick_transition else 1, watch,
-                                             lambda: backlight() != screens or config_stamp() != stamp
-                                             or (STATE / UNDIM_REQUEST).exists())
+                                             lambda: not running or backlight() != screens
+                                             or watched_files() != stamp or (STATE / UNDIM_REQUEST).exists())
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
@@ -681,6 +780,8 @@ def status_text(s):
         return 'Paused · until you resume' if until == -1 else 'Paused · until ' + until_clock(until)
     if s.get('app'):
         return f"Paused · {s['app']} is in front"
+    if s.get('profile'):
+        return f"{s['profile']} · until the morning"
     return 'Following your schedule'
 
 
@@ -695,6 +796,7 @@ def panel_data():
     pause = read_pause(c)
     active = paused(pause, now)
     until = pause.get('until', 0) if active else 0
+    profile = active_profile(now)
     tz = schedule_zone(c)
     date = dt.datetime.fromtimestamp(now, tz).date()
 
@@ -729,7 +831,10 @@ def panel_data():
         until=until,
         until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until)),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
-        status=status_text(s | dict(paused=active, until=until)),
+        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'])),
+        profile=profile and dict(key=profile['key'], name=profile['name'], until_text='until ' + hm(profile['until'])),
+        profiles=[dict(key=key, name=p['name'], temperature=p['temperature'], brightness=p['brightness'])
+                  for key, p in PROFILES.items()],
         config=c,
         schedule=dict(morning=hm(effective['sunrise']), evening=hm(effective['sunset']), fallback=effective['fallback']),
         sun=sun,
@@ -829,8 +934,8 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key)')
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']))
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
@@ -853,6 +958,11 @@ def main():
         try:
             pause_action(args.command, args.minutes)
         except ValueError as error:
+            raise SystemExit(f'sunshift: {error}') from None
+    elif args.command == 'profile':
+        try:
+            profile_action(args.value or '')
+        except (ValueError, OSError) as error:
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'brightness' and args.value == 'key':
         try:

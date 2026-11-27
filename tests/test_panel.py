@@ -35,6 +35,21 @@ class Functions(unittest.TestCase):
                  f'\nconsole.log(JSON.stringify({json.dumps(list(Postal.YES + Postal.NO))}.map(postal)))'
         self.assertEqual(self.node(script), [True] * len(Postal.YES) + [False] * len(Postal.NO))
 
+    def test_tooltip_names_the_brightness_when_dimmed(self):
+        script = function('brightnessTip') + '\nconsole.log(JSON.stringify([100, 75, 40, 0].map(brightnessTip)))'
+        self.assertEqual(self.node(script), ['', ' · 75 % brightness', ' · 40 % brightness', ''])
+        self.assertIn('+ root.brightnessTip(root.barBrightness)', QML)
+
+    def test_profile_buttons_say_what_they_do(self):
+        script = function('profileTip') + '\nconsole.log(JSON.stringify([{temperature: 3400, brightness: null}, ' \
+                 '{temperature: 2300, brightness: 60}].map(profileTip)))'
+        self.assertEqual(self.node(script), ['3400 K until the morning', '2300 K · 60 % brightness until the morning'])
+
+    def test_bar_names_the_profile(self):
+        self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
+        self.assertIn('root.barProfile = fresh && s.profile', QML)
+        self.assertIn('root.run(["profile", "off"]', QML)
+
 
 class Text(unittest.TestCase):
     def block(self, key):

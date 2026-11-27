@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.5.0 (2026-11-27)
+
+New:
+
+- Quick profiles: Reading, Movie, Candlelight and Late night, from the panel or `sunshift profile`, until the
+  next morning, without changing the schedule. The bar icon and tooltip show the profile in use. Turning the
+  screen up during Candlelight or Late night ends only the profile's dimming; its colour stays.
+- The bar icon's tooltip names the brightness while it is below 100 %.
+- Moving the Day or Night temperature slider is followed at once, like the Brightness slider.
+
+Changed:
+
+- `Super` + brightness down during a timed pause ends the pause and dims. After "Quit Sunshift" the
+  Super + brightness keys do nothing (before, they changed the slider and showed the display).
+- Sunshift stops within a fraction of a second, and dimming left behind by a crash is undone at once.
+- A pause or profile chosen in the panel is followed within a fifth of a second instead of up to a second.
+- Each `sunshift` call starts quicker: the network modules load only for a place search or Wi-Fi location.
+- `uninstall.sh` no longer waits 20 seconds for the bar when `shell.json` is broken.
+
+Fixed:
+
+- `install.sh` works when the data folder's path contains a backslash, a double quote or a `$`.
+
+Tests:
+
+- The service tests take about 23 s instead of about two minutes (`SUNSHIFT_FADE_SPEED`, set only by the tests).
+- The install tests run side by side, each in a home of its own, and the programs the tests start keep their
+  compiled code in a folder of the test run.
+
 ## 1.4.2 (2026-11-26)
 
 Fixed:

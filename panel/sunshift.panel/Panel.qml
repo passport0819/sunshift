@@ -29,6 +29,8 @@ Panel {
   property bool stopped: false       // quit from the panel: off until started again or the next login
   property int barTemperature: 0
   property string barPhase: ""
+  property int barBrightness: 100     // what the screen shows now, in percent
+  property string barProfile: ""      // the quick profile in use, by name
   property string note: ""
   property bool noteError: false
   property bool editingLocation: false
@@ -78,6 +80,9 @@ Panel {
     if (phase === "sunrise") return "\udb81\udd9c"
     return "\udb81\udd94"
   }
+  // Dimming is easy to forget by day: the tooltip says why the screen is darker than usual.
+  function brightnessTip(percent: int): string { return percent > 0 && percent < 100 ? " · " + percent + " % brightness" : "" }
+  function profileTip(p) { return p.temperature + " K" + (p.brightness ? " · " + p.brightness + " % brightness" : "") + " until the morning" }
   function phaseName(phase) {
     return ({ day: "day", sunset: "evening fade", night: "night", sunrise: "morning fade" })[phase] || ""
   }
@@ -102,6 +107,8 @@ Panel {
     root.barPaused = fresh && !!s.paused
     root.barTemperature = fresh && s.temperature !== undefined ? Number(s.temperature) : 0
     root.barPhase = fresh && s.phase ? String(s.phase) : ""
+    root.barBrightness = fresh && s.brightness !== undefined ? Number(s.brightness) : 100
+    root.barProfile = fresh && s.profile ? String(s.profile) : ""
   }
 
   function refresh() {
@@ -304,6 +311,9 @@ Panel {
         eveningButtons: eveningRow.visible ? (eveningRow.today ? 2 : 1) : 0,
         untilText: String(root.info.until_text || ""),
         barPhase: root.barPhase,
+        barBrightness: root.barBrightness,
+        barProfile: root.barProfile,
+        profileButtons: profileGrid.visible ? profileRepeater.count : 0,
         barIcon: button.text.codePointAt(0).toString(16),
         suggestion: root.info.suggestion ? String(root.info.suggestion.name) : "",
         suggestionShown: suggestionRow.visible,
@@ -346,9 +356,9 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.phaseIcon(root.barPhase))
+    text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "")))
+    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit.
@@ -627,6 +637,72 @@ Panel {
                 text: "Resume"
                 active: true
                 onClicked: root.run(["resume"], "Filter returns gradually")
+              }
+            }
+          }
+
+          // ---------- Profiles ----------
+          // One click: a colour (and for some a brightness) until the morning; the schedule stays as it is.
+          PanelSeparator { foreground: root.fg; visible: profileGrid.visible }
+
+          Column {
+            width: parent.width
+            spacing: Style.space(10)
+            visible: profileGrid.visible
+
+            Item {
+              width: parent.width
+              implicitHeight: Math.max(profileHeader.implicitHeight, profileValue.implicitHeight)
+
+              PanelSectionHeader {
+                id: profileHeader
+                text: "PROFILE"
+                foreground: root.fg
+                fontFamily: root.fontFamily
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Text {
+                id: profileValue
+                textFormat: Text.PlainText
+                text: root.info.profile ? String(root.info.profile.until_text).toUpperCase() : "OFF"
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
+                anchors.left: profileHeader.right
+                anchors.leftMargin: Style.space(10)
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(6)
+                anchors.verticalCenter: parent.verticalCenter
+              }
+            }
+
+            Grid {
+              id: profileGrid
+              visible: !root.stopped && (root.info.profiles || []).length > 0
+              width: parent.width
+              columns: 2
+              spacing: Style.space(6)
+              readonly property real cellWidth: (width - spacing) / 2
+
+              Repeater {
+                id: profileRepeater
+                model: root.info.profiles || []
+
+                PanelButton {
+                  required property var modelData
+                  readonly property bool chosen: !!root.info.profile && root.info.profile.key === modelData.key
+                  width: profileGrid.cellWidth
+                  text: modelData.name
+                  active: chosen
+                  tooltipText: chosen ? "Back to your schedule" : root.profileTip(modelData)
+                  onClicked: chosen ? root.run(["profile", "off"], "Back to your schedule")
+                                    : root.run(["profile", modelData.key], modelData.name + " until the morning")
+                }
               }
             }
           }
