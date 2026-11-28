@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.7.2 (2026-11-28)
+
+Fixed:
+
+- An invalid value in the settings file no longer keeps a processor core busy; the panel shows the error.
+- A settings file with a JSON syntax error is reported instead of being read as the defaults and overwritten.
+- After a crash, the panel offers "Start Sunshift", and the shortcut and right-click start it again; "Quit" always
+  leaves Sunshift stopped.
+- A changed system time zone is noticed by the running daemon.
+- The pause for apps and full screen also works while Hyprland's event socket is missing.
+- Sunrise and sunset alternate next to polar day and night, also with a fixed evening after midnight or an early
+  fixed morning.
+- The one day a year without sun times between about 40° and 135° east (Astral missing a sunrise that crosses
+  midnight UTC) has sun times again.
+- A postal code is searched again in another country instead of coming from the cache.
+- Scrolling the panel cannot leave its top cut off when a message goes away.
+- Panel: clicks wait for the first load, a closed location search says nothing later, a search text starting with
+  "-" is a text, and a process that ends after its message no longer blocks later clicks.
+- uninstall.sh removes the require line however it is formatted, brings back Omarchy's night light indicator on a
+  fresh install, and goes on when systemd cannot reload. install.sh refuses to run from its own program folder.
+- Empty XDG_CONFIG_HOME and XDG_STATE_HOME mean the default folders; a linked settings file stays a link.
+- Failing commands exit with code 1; odd answers from web services give a message, not a traceback.
+- A pause lasts at most 7 days (0 minutes: until you resume).
+
+Faster:
+
+- The status file is written when it changes and every 5 seconds, not every second. The backlight is read five times
+  a second only while there is dimming to end. Slow fades call hyprctl about a quarter as often.
+- Commands start about 12 ms faster: the sun calculation is loaded only to build a new calendar.
+- Old calendars and search entries older than 30 days are removed.
+
+Tests:
+
+- The daemon tests run on GitHub Actions too, and the workflow runs shellcheck.
+
 ## 1.7.1 (2026-11-28)
 
 New:
