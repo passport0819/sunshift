@@ -1021,6 +1021,21 @@ exit 0''',
         return dict(evening=(now - dt.timedelta(hours=4)).strftime('%H:%M'),
                     morning=(now + dt.timedelta(hours=4)).strftime('%H:%M'))
 
+    def test_invalid_settings_do_not_keep_it_busy(self):
+        # All four reviews of 28.11.: with a value out of range the stamps never advanced, so the daemon woke up at
+        # once, every round, at nearly a full core and thousands of status writes a second.
+        def broken():
+            path = self.tmp / 'cfg/sunshift/config.json'
+            path.write_text(json.dumps(json.loads(path.read_text()) | dict(night=7000)))
+        process = self.start(prepare=broken)
+        self.until(lambda: 'night' in str(self.status().get('error')))
+        def cpu():
+            fields = Path(f'/proc/{process.pid}/stat').read_text().rsplit(')', 1)[1].split()
+            return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+        before, start = cpu(), time.monotonic()
+        threading.Event().wait(1.5)  # a measuring window, not a wait for something to happen
+        self.assertLess((cpu() - before) / (time.monotonic() - start), .25)
+
     def test_warms_dims_and_comes_back(self):
         process = self.start(**self.night(), brightness=70)
         self.until(lambda: self.status().get('target') == 4000 and 'hyprsunset gamma 70' in self.calls())

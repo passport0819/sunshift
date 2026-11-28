@@ -2,6 +2,7 @@
 """Sunshift: night light on a schedule for the Omarchy bar."""
 import argparse
 from contextlib import contextmanager
+import contextlib
 import datetime as dt
 import fcntl
 import json
@@ -813,8 +814,13 @@ def daemon():
                               until=pause.get('until', 0), brightness=percent, phase=phase(c, now), error=None)
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
-            # The time of writing: restarting the colors above can take seconds.
-            atomic_json(STATE / 'status.json', status | dict(updated=time.time()))
+                # Wake again for the next change only: with the old stamps a broken settings file woke every round
+                # at once and kept a core busy (all four reviews of 28.11.).
+                with contextlib.suppress(OSError):
+                    stamp = watched_files()
+            # The time of writing: restarting the colors above can take seconds. A full disk must not end the daemon.
+            with contextlib.suppress(OSError):
+                atomic_json(STATE / 'status.json', status | dict(updated=time.time()))
             if not events and time.monotonic() >= events_due:
                 events, events_due = hyprland_events(), time.monotonic() + 10
                 watch = Watch()
