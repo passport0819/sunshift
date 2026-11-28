@@ -53,6 +53,8 @@ Panel {
   readonly property var located: info.located || ({})
   readonly property bool solar: cfg.mode === "solar"
   readonly property bool loaded: info.ok === true
+  // A service that died leaves no "stopped" mark: the start button must show for it too.
+  readonly property bool canStart: root.stopped || root.barError === "Sunshift is not running."
   readonly property int temperature: info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : barTemperature
 
   // ------------------------------------------------------------ helpers
@@ -173,12 +175,14 @@ Panel {
 
   // Shows the change at once; a rejected change comes back with the next read.
   function change(changes, okText, locates) {
+    if (!root.loaded) return  // cfg is still empty: a click would save made-up values
     root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, changes) })
     root.run(["set", JSON.stringify(changes)], okText, locates)
   }
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], "Paused · the filter fades out") }
   function chooseMode(mode) {
+    if (!root.loaded) return
     if (mode === root.cfg.mode) return
     if (mode === "solar" && !root.cfg.location) {
       root.editingLocation = true
@@ -204,7 +208,7 @@ Panel {
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < 3 || root.postal(query) || liveProc.running) return
     root.liveQuery = query
-    liveProc.command = [root.bin, "locate", "--live", query]
+    liveProc.command = [root.bin, "locate", "--live", "--", query]
     liveProc.running = true
   }
 
@@ -227,7 +231,7 @@ Panel {
     root.searching = true
     root.results = []
     root.say("Searching …", false)
-    searchProc.command = [root.bin, "locate", String(text || "")]
+    searchProc.command = [root.bin, "locate", "--", String(text || "")]
     searchProc.running = true
   }
 
@@ -286,7 +290,8 @@ Panel {
     }
     onExited: function(exitCode) { actionProc.arrived("code", exitCode) }
     // A command that could not start leaves parts out: fill them in after a while, so the queue goes on.
-    onRunningChanged: if (!running && !actionProc.parts.done) settleTimer.restart()
+    // When everything came in before `running` turned false, next() found the process still running: go on now.
+    onRunningChanged: if (!running) { if (actionProc.parts.done) root.next(); else settleTimer.restart() }
   }
 
   Timer {
@@ -304,6 +309,7 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         root.searching = false
+        if (!root.editingLocation) return  // the search was closed meanwhile
         var d = root.parse(text)
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
@@ -399,7 +405,7 @@ Panel {
 
   onOpenedChanged: if (opened) { root.refresh(); root.note = "" } else root.editingLocation = false
   onResultsChanged: root.picked = -1
-  onEditingLocationChanged: if (!editingLocation) { liveTimer.stop(); root.live = false; root.results = [] }
+  onEditingLocationChanged: if (!editingLocation) { searchProc.running = false; liveTimer.stop(); root.live = false; root.results = [] }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
 
@@ -655,7 +661,7 @@ Panel {
             }
 
             PanelButton {
-              visible: root.stopped
+              visible: root.canStart
               width: parent.width
               text: "Start Sunshift"
               active: true
@@ -861,8 +867,8 @@ Panel {
                 ? (root.info.sun && root.info.sun.sunrise ? "sunrise " + root.info.sun.sunrise + " · " + root.offsetText(root.cfg.sunrise_offset) : "no sunrise today · fixed time used")
                 : ""
               step: root.solar ? 30 : 15
-              canDown: !root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360
-              canUp: !root.solar || Number(root.cfg.sunrise_offset) + 30 <= 360
+              canDown: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360)
+              canUp: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) + 30 <= 360)
               onMoved: function(delta) {
                 if (root.solar) root.change({ sunrise_offset: Number(root.cfg.sunrise_offset) + delta, mode: "solar" }, "Morning offset saved")
                 else root.change({ morning: root.shiftTime(root.cfg.morning, delta) }, "Day start saved")
@@ -876,8 +882,8 @@ Panel {
                 ? (root.info.sun && root.info.sun.sunset ? "sunset " + root.info.sun.sunset + " · " + root.offsetText(root.cfg.sunset_offset) : "no sunset today · fixed time used")
                 : ""
               step: root.solar ? 30 : 15
-              canDown: !root.solar || Number(root.cfg.sunset_offset) - 30 >= -360
-              canUp: !root.solar || Number(root.cfg.sunset_offset) + 30 <= 360
+              canDown: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) - 30 >= -360)
+              canUp: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) + 30 <= 360)
               onMoved: function(delta) {
                 if (root.solar) root.change({ sunset_offset: Number(root.cfg.sunset_offset) + delta, mode: "solar" }, "Evening offset saved")
                 else root.change({ evening: root.shiftTime(root.cfg.evening, delta) }, "Evening start saved")
@@ -1416,6 +1422,7 @@ Panel {
 
     width: parent ? parent.width : 0
     spacing: Style.space(6)
+    enabled: root.loaded  // until the first answer the sliders would save made-up values
 
     Item {
       width: parent.width

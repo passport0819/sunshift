@@ -211,6 +211,35 @@ class Text(unittest.TestCase):
         self.assertIn('country code', QML)
         self.assertIn('country code', (ROOT / 'README.md').read_text())
 
+    def test_queue_goes_on_when_the_process_ends_after_its_message(self):
+        # Output, error and exit code can all be in before `running` turns false: next() then found the process
+        # still running and nothing called it again (Antigravity F-002).
+        block = re.search(r'id: actionProc(.*?)\n  \}\n', QML, re.S)[1]
+        self.assertRegex(block, r'onRunningChanged: if \(!running\) \{ if \(actionProc\.parts\.done\) root\.next\(\); else settleTimer\.restart\(\) \}')
+
+    def test_search_text_cannot_be_read_as_an_option(self):
+        # A text starting with "-" must reach `locate` as text (Antigravity F-005).
+        self.assertIn('[root.bin, "locate", "--live", "--", query]', QML)
+        self.assertIn('[root.bin, "locate", "--", String(text || "")]', QML)
+
+    def test_start_button_also_for_a_service_that_is_not_running(self):
+        # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
+        self.assertRegex(QML, r'readonly property bool canStart: root\.stopped \|\| root\.barError === "Sunshift is not running\."')
+        block = re.search(r'PanelButton \{\s*visible: root\.canStart(.*?)\n {12}\}', QML, re.S)[1]
+        self.assertIn('root.run(["start"]', block)
+
+    def test_buttons_wait_for_the_first_load(self):
+        # Before the first answer cfg is empty: a click would save 00:15 or a default as the user's setting (F-006, F-020).
+        self.assertEqual(QML.count('root.loaded && (!root.solar'), 4)
+        self.assertRegex(QML, re.compile(r'component SliderBlock: Column \{.*?enabled: root\.loaded', re.S))
+        self.assertRegex(QML, r'function change\(changes, okText, locates\) \{\s*if \(!root\.loaded\) return')
+
+    def test_a_closed_location_search_says_nothing_later(self):
+        # Closing the search aborts the command, and an answer that still comes in is dropped (Antigravity F-020).
+        self.assertIn('searchProc.running = false', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
+        search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
+        self.assertRegex(search, r'onStreamFinished: \{\s*root\.searching = false\s*if \(!root\.editingLocation\) return')
+
     def test_readme_names_the_shortcut(self):
         self.assertNotIn('Ctrl + N', README)
         self.assertIn('Super + Alt + N', README)
