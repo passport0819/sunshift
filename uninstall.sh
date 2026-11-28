@@ -45,7 +45,8 @@ systemctl --user disable --now sunshift.service 2>/dev/null || true
 rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 restore "$HYPR/hyprsunset.conf" hyprsunset.conf
-systemctl --user daemon-reload
+# Without the user's systemd bus (su, ssh) these fail; the rest must still be removed (Fable R-010).
+systemctl --user daemon-reload || echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."
 if [[ -e $BACKUP/hyprsunset-was-active || ! -e $BACKUP/done ]]; then
   systemctl --user restart hyprsunset.service || true
 else
@@ -81,15 +82,27 @@ if grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null; then
   restore "$OVERRIDE" omarchy-toggle-nightlight
 fi
 rm -f -- "$HYPR/sunshift.lua"
-if [[ -e $HYPR/hyprland.lua ]] && grep -qxF "$REQUIRE_LINE" "$HYPR/hyprland.lua"; then
+if [[ -e $HYPR/hyprland.lua ]]; then
+  # Also a line that lost its final newline or was indented (Neon F-007, Fable R-009).
   python3 - "$HYPR/hyprland.lua" "$REQUIRE_LINE" <<'EOF'
-import sys
+import os, sys, tempfile
 path, line = sys.argv[1:]
-text = open(path).read()
-# install.sh appended a newline and the require line; take both away again.
-tail = '\n' + line + '\n'
-text = text[:-len(tail)] if text.endswith(tail) else text.replace(line + '\n', '', 1)
-open(path, 'w').write(text)
+real = os.path.realpath(path)
+text = open(real).read()
+lines = text.split('\n')
+at = [i for i, one in enumerate(lines) if one.strip() == line]
+if at:
+    i = at[-1]
+    del lines[i]
+    # install.sh added a blank line before its own line; take it away again.
+    if i > 0 and lines[i - 1] == '' and lines[i:] in ([], ['']):
+        del lines[i - 1]
+    # Written next to the file and moved in, so a link stays a link and a crash leaves it whole.
+    handle, temporary = tempfile.mkstemp(dir=os.path.dirname(real))
+    with os.fdopen(handle, 'w') as out:
+        out.write('\n'.join(lines))
+    os.chmod(temporary, os.stat(real).st_mode & 0o7777)
+    os.replace(temporary, real)
 EOF
 fi
 

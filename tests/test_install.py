@@ -28,7 +28,7 @@ S="$HOME/.config/omarchy/shell.json"
 edit() { jq "$@" "$S" > "$S.new" && mv "$S.new" "$S"; }
 case "$1 $2" in
   "plugin list") echo '[{"id":"sunshift.panel"}]' ;;
-  "plugin enable") omarchy-shell || exit 1; jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$S" >/dev/null || edit '.bar.center += [{"id":"sunshift.panel"}]' ;;
+  "plugin enable") [[ -e $S ]] || echo '{"bar":{"center":[{"id":"omarchy.indicators"},{"id":"omarchy.clock"}]}}' > "$S"; omarchy-shell || exit 1; jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$S" >/dev/null || edit '.bar.center += [{"id":"sunshift.panel"}]' ;;
   "plugin disable") edit '.bar.center |= map(select(.id != "sunshift.panel"))' ;;
   "bar set") omarchy-shell || exit 1; edit --argjson v "$5" '.bar.center |= map(if .id == "omarchy.indicators" then .items = $v else . end)' ;;
 esac''',
@@ -36,7 +36,8 @@ esac''',
     'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
     'hyprsunset': '',
     'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
-    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
+    'mv': 'echo "$*" >> "$HOME/mv.log"; exec /usr/bin/mv "$@"',
     'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
 }
 
@@ -150,7 +151,7 @@ class InstallCase(unittest.TestCase):
         return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
 
     def files(self):
-        skip = ('systemctl.log', 'omarchy.log')
+        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails')
         return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
 
@@ -472,6 +473,74 @@ hl = { env = function(name, value) print(name .. "|" .. value) end }
         self.install()
         self.install()
         self.assertEqual((self.config / 'hypr/hyprland.lua').read_text().count('hypr.sunshift'), 1)
+
+
+class Uninstall(InstallCase):
+    def lua(self):
+        return self.config / 'hypr/hyprland.lua'
+
+    def test_require_line_without_final_newline_is_removed(self):
+        # Neon F-007, Fable R-009: an editor that drops the last newline must not leave the line behind.
+        self.install()
+        self.lua().write_text(self.lua().read_text().rstrip('\n'))
+        self.uninstall()
+        self.assertNotIn('hypr.sunshift', self.lua().read_text())
+        self.assertIn('default.hypr.omarchy', self.lua().read_text())
+
+    def test_indented_require_line_is_removed(self):
+        self.install()
+        self.lua().write_text(self.lua().read_text().replace('require("hypr', '  require("hypr'))
+        self.uninstall()
+        self.assertNotIn('hypr.sunshift', self.lua().read_text())
+
+    def test_linked_hyprland_lua_stays_linked(self):
+        self.install()
+        real = self.tmp / 'dotfiles-hyprland.lua'
+        real.write_text(self.lua().read_text())
+        self.lua().unlink()
+        self.lua().symlink_to(real)
+        self.uninstall()
+        self.assertTrue(self.lua().is_symlink())
+        self.assertNotIn('hypr.sunshift', real.read_text())
+
+    def test_fresh_omarchy_gets_its_night_light_indicator_back(self):
+        # Neon F-014: no shell.json before the install, so no saved list; the defaults must come back.
+        self.shell.unlink()
+        self.install()
+        self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
+    def test_failing_systemd_does_not_stop_the_removal(self):
+        # Fable R-010: without the user's systemd bus the rest must still be removed.
+        self.install()
+        (self.home / 'systemctl-fails').write_text('')
+        self.uninstall()
+        self.assertFalse((self.config / 'hypr/sunshift.lua').exists())
+        self.assertNotIn('hypr.sunshift', self.lua().read_text())
+        self.assertFalse(self.data.exists())
+        self.assertFalse((self.config / 'omarchy/plugins/sunshift.panel').exists())
+
+
+class Sources(InstallCase):
+    def test_sources_in_the_program_folder_are_not_deleted(self):
+        # Fable R-003: cloned to ~/.local/share/sunshift, the install used to delete its own sources.
+        self.data.parent.mkdir(parents=True)
+        shutil.copytree(self.src, self.data)
+        done = subprocess.run([str(self.data / 'install.sh')], env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('would be deleted', done.stderr)
+        self.assertTrue((self.data / 'uninstall.sh').exists())
+        self.assertTrue((self.data / 'systemd/sunshift.service').exists())
+        self.assertFalse((self.home / '.local/state/sunshift').exists())
+
+    def test_panel_is_staged_on_the_file_system_of_the_plugins(self):
+        # Neon F-011: moving across mount points is not one step; the copy waits beside the plugin folder.
+        self.install()
+        moves = [line for line in (self.home / 'mv.log').read_text().splitlines() if 'sunshift.panel' in line]
+        self.assertEqual(len(moves), 1)
+        self.assertIn(str(self.config / 'omarchy/.sunshift.panel.new'), moves[0])
+        self.assertFalse((self.config / 'omarchy/.sunshift.panel.new').exists())
 
 
 class NightLightCommand(InstallCase):
