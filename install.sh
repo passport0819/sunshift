@@ -30,6 +30,13 @@ OVERRIDE_MARK="Sunshift's stand-in for Omarchy's night-light command"
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { echo "sunshift install: $*" >&2; exit 1; }
 
+# Cloned to the program folder itself (next to Omarchy's own clone): the update below would delete the sources
+# it is still reading from (Fable R-003). Stop before anything is touched.
+src_real=$(realpath -e -- "$SRC"); data_real=$(realpath -m -- "$DATA")
+if [[ $src_real == "$data_real" || $src_real == "$data_real"/* ]]; then
+  fail "these sources are in $DATA, the folder the program is installed into, and would be deleted. Move or clone them somewhere else (for example ~/sunshift) and run ./install.sh from there."
+fi
+
 for tool in python3 jq omarchy omarchy-shell hyprsunset systemctl hyprctl; do
   command -v "$tool" >/dev/null || fail "$tool is missing. Sunshift needs Omarchy with its Quattro shell."
 done
@@ -48,8 +55,11 @@ if [[ ! -e $BACKUP/done ]]; then
   save "$HYPR/hyprland.lua" hyprland.lua
   systemctl --user is-active --quiet hyprsunset.service && : > "$BACKUP/hyprsunset-was-active"
   # Where Quattro's own night-light indicator sat, so it can come back to the same place.
+  # A fresh Omarchy has no shell.json yet: "null" means the defaults, so uninstall.sh puts them back (Neon F-014).
   if [[ -e $SHELL_JSON ]]; then
     jq -c '[.. | objects | select(.id? == "omarchy.indicators")][0].items // null' "$SHELL_JSON" > "$BACKUP/indicator-items.json" || true
+  else
+    echo null > "$BACKUP/indicator-items.json"
   fi
   date -Is > "$BACKUP/done"
 fi
@@ -98,11 +108,13 @@ mkdir -p "$(dirname "$PLUGIN")"
 updating=false
 [[ -e $PLUGIN ]] && updating=true
 # Copied first and then put in place at once, because the bar loads what it finds.
-rm -rf -- "$DATA/panel.new"
-cp -r -- "$SRC/panel/sunshift.panel" "$DATA/panel.new"
-chmod -R u+w -- "$DATA/panel.new"
+# The copy waits next to the plugin folder, on the same file system, so the move is one step (Neon F-011).
+staged=$CONFIG_HOME/omarchy/.sunshift.panel.new
+rm -rf -- "$staged"
+cp -r -- "$SRC/panel/sunshift.panel" "$staged"
+chmod -R u+w -- "$staged"
 rm -rf -- "$PLUGIN"
-mv -- "$DATA/panel.new" "$PLUGIN"
+mv -- "$staged" "$PLUGIN"
 patiently omarchy-shell shell rescanPlugins || true
 for _ in $(seq 40); do
   omarchy plugin list --json | jq -e 'any(.[]; .id == "sunshift.panel")' >/dev/null && break

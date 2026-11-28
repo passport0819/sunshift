@@ -959,7 +959,6 @@ class WaitForScreens(unittest.TestCase):
         self.assertEqual(sunshift.wait_for_screens(ours, .05, sunshift.Watch()), (None, False))
 
 
-@unittest.skipIf(os.environ.get('CI'), 'needs local sockets, skipped in CI')
 class Daemon(TempCase):
     """The real daemon process, with fake hyprctl, systemctl and nmcli."""
 
