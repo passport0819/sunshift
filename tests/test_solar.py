@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -82,6 +83,29 @@ class Offsets(TempCase):
                 path.write_text(json.dumps(damaged))
                 solar._calendar.cache_clear()
                 self.assertEqual(solar.calendar(self.tmp, location, 2026), good)
+
+    def test_sunrise_across_midnight_utc_is_found(self):
+        # Astral 3.2 finds no sunrise on the day it moves back across 00:00 UTC; Delhi lost 17 May 2026 (Fable R-005).
+        zone = ZoneInfo('Asia/Kolkata')
+        delhi = place('Asia/Kolkata', 28.61, 77.21)
+        days = [solar.day(self.tmp, delhi, dt.date(2026, 5, d)) for d in (16, 17, 18)]
+        self.assertNotIn(None, days[1].values())
+        sunrise = dt.datetime.fromtimestamp(days[1]['sunrise'], zone)
+        self.assertLess(abs((sunrise - sunrise.replace(hour=5, minute=30, second=0)).total_seconds()), 180)
+        self.assertLess(days[0]['sunrise'] + 86400 - 60, days[1]['sunrise'])
+        self.assertLess(days[1]['sunrise'], days[2]['sunrise'] - 86400 + 60)
+
+    def test_every_day_has_sun_times_away_from_the_poles(self):
+        for lat in (-50, 0, 30, 45, 60):
+            for lon in range(40, 140, 10):
+                with self.subTest(lat=lat, lon=lon):
+                    days = solar.build_calendar(place('UTC', lat, lon), 2026)['days']
+                    self.assertEqual([d for d, events in days.items() if None in events.values()], [])
+
+    def test_polar_days_stay_without_sun_times(self):
+        days = solar.calendar(self.tmp, place('Arctic/Longyearbyen', 78.22, 15.65), 2026)['days']
+        self.assertEqual(days['2026-06-21'], dict(sunrise=None, sunset=None))
+        self.assertEqual(days['2026-12-21'], dict(sunrise=None, sunset=None))
 
 
 class OfflineZone(unittest.TestCase):
@@ -176,6 +200,47 @@ class SearchCache(TempCase):
         self.assertIn('104', kept)
         self.assertNotIn('0', kept)
 
+    def test_old_entries_leave_on_the_next_write(self):
+        # The README promises 30 days; typed searches stayed until a hundred newer ones pushed them out (Fable R-012).
+        old = dt.datetime.now().timestamp() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)
+        (self.tmp / 'search-cache.json').write_text(json.dumps({'old': [old, [1]], 'recent': [old + 7200, [2]]}))
+        solar._cache(self.tmp, 'new', [3])
+        self.assertEqual(set(json.loads((self.tmp / 'search-cache.json').read_text())), {'recent', 'new'})
+
+    def test_postal_code_is_asked_again_in_another_country(self):
+        # The cache key left out the country the postal code was looked up in (Neon F-008).
+        def nominatim(query, country=None):
+            return [dict(name=f'{query} {country}', latitude=47.0 if country == 'CH' else 50.0, longitude=8.0,
+                         timezone='Europe/Zurich' if country == 'CH' else 'Europe/Berlin', country=country)]
+        found = []
+        for country in ('CH', 'DE', 'CH'):
+            with mock.patch.object(solar, 'system_country', return_value=country), \
+                 mock.patch.object(solar, '_nominatim', side_effect=nominatim) as asked, \
+                 mock.patch.object(solar, '_open_meteo', return_value=[]):
+                found.append(solar.search_locations('8001', self.tmp)[0]['name'])
+                found.append(asked.call_count)
+        self.assertEqual(found, ['8001 CH', 1, '8001 DE', 1, '8001 CH', 0])
+
+
+class Calendars(TempCase):
+    def test_other_places_and_old_years_are_removed(self):
+        # Every place and year kept its own file for ever, about 25 KB each (Fable R-012).
+        home, away = place('Europe/Zurich'), place('Atlantic/Reykjavik')
+        solar.calendar(self.tmp, away, 2026)
+        for year in (2022, 2024, 2025, 2026):
+            solar.calendar(self.tmp, home, year)
+        (solar.cache_path(self.tmp, home, 2026).parent / 'notes.txt').write_text('not a calendar')
+        solar.calendar(self.tmp, home, 2027)
+        folders = list((self.tmp / 'calendars').iterdir())
+        self.assertEqual(folders, [solar.cache_path(self.tmp, home, 2027).parent])
+        self.assertEqual(sorted(p.name for p in folders[0].iterdir()), ['2025.json', '2026.json', '2027.json', 'notes.txt'])
+
+    def test_a_calendar_that_cannot_be_saved_is_still_used(self):
+        # The saved file is only a cache: a full disk, or a folder another process just removed, must not stop Sunshift.
+        with mock.patch.object(solar, '_write', side_effect=OSError('No space left on device')):
+            days = solar.calendar(self.tmp, place('Europe/Zurich'), 2026)['days']
+        self.assertEqual(len(days), 365)
+
 
 class Postal(unittest.TestCase):
     YES = ('8001', '1012 JS', '1012js', 'K1A 0B1', 'SW1A 1AA', '114 55', '8001,')
@@ -266,6 +331,23 @@ class QuickStart(unittest.TestCase):
         code = ('import sys; sys.path.insert(0, sys.argv[1]); import sunshift; '
                 f'print([m for m in {heavy!r} if m in sys.modules])')
         done = subprocess.run([sys.executable, '-c', code, str(ROOT / 'share')], capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.strip(), '[]')
+
+    def test_astral_loads_only_for_a_new_calendar(self):
+        # Astral took a good part of the start of every key press and panel refresh (Neon F-004, Carbon F-019,
+        # Fable R-016). Reading settings with a location, and a saved calendar, do without it.
+        code = ('import sys, datetime; sys.path.insert(0, sys.argv[1]); import sunshift, solar; '
+                'c = sunshift.validate(dict(mode="solar", location=dict(name="Zurich", latitude=47.37, longitude=8.54, '
+                'timezone="Europe/Zurich"))); sunshift.STATE = sys.argv[2]; '
+                'solar.day(sys.argv[2], c["location"], datetime.date(2026, 6, 21)); '
+                'print("astral" in sys.modules)')
+        with tempfile.TemporaryDirectory() as state:
+            runs = [subprocess.run([sys.executable, '-c', code, str(ROOT / 'share'), state], capture_output=True,
+                                   text=True, check=True).stdout.strip() for _ in range(2)]
+        self.assertEqual(runs, ['True', 'False'])
+        done = subprocess.run([sys.executable, '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import sunshift; '
+                               'print([m for m in ("astral", "urllib.parse") if m in sys.modules])',
+                               str(ROOT / 'share')], capture_output=True, text=True, check=True)
         self.assertEqual(done.stdout.strip(), '[]')
 
     def test_the_opener_is_built_once_on_first_use(self):

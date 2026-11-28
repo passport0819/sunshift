@@ -1,25 +1,22 @@
 """Location sources (time zone, city search, Wi-Fi) and offline yearly solar calendars."""
 import datetime as dt
 from functools import lru_cache
-import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 from pathlib import Path
 import sys
 import tempfile
 import time
-import urllib.parse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / 'vendor'))
-from astral import Observer
-from astral.sun import sunrise, sunset
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'vendor'))  # Astral, imported in build_calendar
 
-VERSION = 'astral-3.2-v2'  # of the saved calendars
+VERSION = 'astral-3.2-v3'  # of the saved calendars; v3 fills the day Astral 3.2 misses (Fable R-005)
 
 
 def validate_location(value):
@@ -89,7 +86,8 @@ def timezone_for(country, lat, lon):
         # Several clocks in one country (USA, Canada, Russia, ...): only Open-Meteo knows the
         # borders. It gets the coordinates of this search result, nothing else.
         try:
-            params = urllib.parse.urlencode(dict(latitude=round(lat, 2), longitude=round(lon, 2), timezone='auto', forecast_days=1))
+            from urllib.parse import urlencode
+            params = urlencode(dict(latitude=round(lat, 2), longitude=round(lon, 2), timezone='auto', forecast_days=1))
             zone = _fetch_json('https://api.open-meteo.com/v1/forecast?' + params, 'Open-Meteo').get('timezone')
             ZoneInfo(zone)
             return zone
@@ -133,7 +131,8 @@ def _open_meteo(name, country=None):
     params = dict(name=name, count=6, language='en', format='json')
     if country:
         params['countryCode'] = country
-    payload = _fetch_json('https://geocoding-api.open-meteo.com/v1/search?' + urllib.parse.urlencode(params), 'Open-Meteo')
+    from urllib.parse import urlencode  # here, like Astral: commands that stay offline load neither (Neon F-004)
+    payload = _fetch_json('https://geocoding-api.open-meteo.com/v1/search?' + urlencode(params), 'Open-Meteo')
     results = payload.get('results', []) if isinstance(payload, dict) else []
     places = []
     for item in results if isinstance(results, list) else []:
@@ -149,7 +148,8 @@ def _nominatim(query, country=None):
     params = {'q': query, 'format': 'jsonv2', 'limit': 6, 'addressdetails': 1, 'accept-language': 'en'}
     if country:
         params['countrycodes'] = country.lower()
-    payload = _fetch_json(NOMINATIM_URL + '?' + urllib.parse.urlencode(params), 'OpenStreetMap')
+    from urllib.parse import urlencode
+    payload = _fetch_json(NOMINATIM_URL + '?' + urlencode(params), 'OpenStreetMap')
     places = []
     for item in payload if isinstance(payload, list) else []:
         try:
@@ -187,6 +187,8 @@ def _cache(root, key, value=None):
     if value is None:
         hit = cache.get(key)
         return hit[1] if hit and now - hit[0] < SEARCH_CACHE_DAYS * 86400 else None
+    # The README promises 30 days: older entries leave on every write, not only when read (Fable R-012).
+    cache = {k: v for k, v in cache.items() if now - v[0] < SEARCH_CACHE_DAYS * 86400}
     cache[key] = [now, value]
     for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
         del cache[old]
@@ -200,11 +202,12 @@ def search_locations(query, cache_root=None):
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
-    key = '2:' + query.lower()  # '2:' leaves out answers cached before postal codes stayed local
+    country = system_country()
+    # The country is part of the question: a postal code is looked up there first (Neon F-008).
+    key = f'3:{country or ""}:{query.lower()}'
     cached = _cache(cache_root, key)
     if cached is not None:
         return cached
-    country = system_country()
     postal_only = is_postal(query)
     found, failures, local_postal = [], 0, False
     try:
@@ -496,6 +499,7 @@ def _write(path, value):
 
 
 def cache_path(root, location, year):
+    import hashlib  # only commands that need sun times get here (Neon F-004)
     digest = hashlib.sha256((VERSION + location_key(location)).encode()).hexdigest()[:20]
     return Path(root) / 'calendars' / digest / f'{year}.json'
 
@@ -517,7 +521,28 @@ def sun_day(location, year):
     return solar_tz, lambda date: date - shift
 
 
+def _event(calculate, observer, date, tz):
+    """The time of one sunrise or sunset, or None on polar day or night."""
+    try:
+        return calculate(observer, date=date, tzinfo=tz).timestamp()
+    except ValueError as error:
+        if 'Unable to find' not in str(error):
+            return None  # polar day/night: preserve missing events explicitly, never invent times
+    # Astral 3.2 moves a sunrise just before 00:00 UTC to the end of that UTC day and then finds none for
+    # this date (once a year between about 40 and 135 degrees east, Delhi on 17 May 2026). Halfway between
+    # the days before and after is within seconds of the real time (Fable R-005).
+    try:
+        before, after = (calculate(observer, date=date + dt.timedelta(days=step), tzinfo=tz).timestamp()
+                         for step in (-1, 1))
+    except ValueError:
+        return None
+    return (before + after) / 2
+
+
 def build_calendar(location, year):
+    # Astral and what it loads take a good part of every command's start; only a new calendar needs it.
+    from astral import Observer
+    from astral.sun import sunrise, sunset
     location = validate_location(location)
     observer = Observer(location['latitude'], location['longitude'])
     # Asked by the sun's own clock, sunrise comes before noon and sunset after it on the same
@@ -526,13 +551,8 @@ def build_calendar(location, year):
     tz, solar_date = sun_day(location, year)
     days = {}
     for date in dates(year):
-        events = {}
-        for name, calculate in [('sunrise', sunrise), ('sunset', sunset)]:
-            try:
-                events[name] = calculate(observer, date=solar_date(date), tzinfo=tz).timestamp()
-            except ValueError:
-                # Polar day/night: preserve missing events explicitly, never invent times.
-                events[name] = None
+        events = {name: _event(calculate, observer, solar_date(date), tz)
+                  for name, calculate in [('sunrise', sunrise), ('sunset', sunset)]}
         if None not in events.values() and events['sunrise'] >= events['sunset']:
             events = dict(sunrise=None, sunset=None)
         days[date.isoformat()] = events
@@ -574,8 +594,26 @@ def _calendar(root, key, year):
     except (OSError, ValueError):
         pass
     value = build_calendar(location, year)
-    _write(path, value)
+    # The file only saves building it again: a full disk, or a folder another process just tidied away, must not
+    # stop Sunshift.
+    try:
+        _write(path, value)
+        _tidy(path, year)
+    except OSError:
+        pass
     return value
+
+
+def _tidy(path, year):
+    """Keep the calendars of this place only, and of the years still needed (Fable R-012). A sun time near New Year
+    looks two days back, and next year's calendar is made in advance, so two years before the newest stay."""
+    folder = path.parent
+    for other in folder.parent.iterdir():
+        if other != folder and other.is_dir() and re.fullmatch('[0-9a-f]{20}', other.name):
+            shutil.rmtree(other, ignore_errors=True)
+    for old in folder.iterdir():
+        if re.fullmatch(r'[0-9]{4}\.json', old.name) and int(old.name[:4]) < year - 2:
+            old.unlink(missing_ok=True)
 
 
 def calendar(root, location, year):
