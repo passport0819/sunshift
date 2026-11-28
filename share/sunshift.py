@@ -168,26 +168,44 @@ def schedule_zone(c):
 def dated_schedule(c, date):
     """Actual timestamps, including offsets crossing midnight and local DST."""
     tz = schedule_zone(c)
-    def manual(key):
+    def manual(key, days=0):
         hour, minute = map(int, c[key].split(':'))
-        return dt.datetime.combine(date, dt.time(hour, minute), tzinfo=tz).timestamp()
+        return dt.datetime.combine(date + dt.timedelta(days=days), dt.time(hour, minute), tzinfo=tz).timestamp()
+    def fixed(fallback):
+        # An evening at or before the morning (01:00 and 08:00) ends this date's day after midnight, as in
+        # night_share(); on the same date it came before the sunrise and swapped day and night (Carbon F-015).
+        sunrise = manual('morning')
+        sunset = manual('evening') if c['evening'] > c['morning'] else manual('evening', 1)
+        return dict(sunrise=sunrise, sunset=sunset, fallback=fallback)
     if c.get('mode') != 'solar':
-        return dict(sunrise=manual('morning'), sunset=manual('evening'), fallback=False)
+        return fixed(False)
     raw = solar.day(STATE, c['location'], date)
     if None in raw.values():
-        return dict(sunrise=manual('morning'), sunset=manual('evening'), fallback=True)
+        return fixed(True)
     return dict(sunrise=raw['sunrise'] + c['sunrise_offset'] * 60,
                 sunset=raw['sunset'] + c['sunset_offset'] * 60, fallback=False,
                 raw_sunrise=raw['sunrise'], raw_sunset=raw['sunset'])
 
 
 def schedule_events(c, now):
+    """Sunrises and sunsets around now, strictly alternating. Next to polar day or night a real sunset after
+    midnight can fall after the next day's fixed morning; overlapping days then count as one long day
+    (Carbon F-015)."""
     date = dt.datetime.fromtimestamp(now, schedule_zone(c)).date()
-    events = []
-    for offset in range(-2, 3):
+    days = []
+    for offset in range(-3, 4):
         schedule = dated_schedule(c, date + dt.timedelta(days=offset))
-        events.extend((schedule[key], key) for key in ('sunrise', 'sunset'))
-    return sorted(events)
+        sunrise, sunset = schedule['sunrise'], schedule['sunset']
+        if sunrise > sunset:  # offsets that leave no day at all, which check_offsets refuses: an empty day
+            sunrise = sunset = (sunrise + sunset) / 2
+        days.append([sunrise, sunset])
+    merged = []
+    for sunrise, sunset in sorted(days):
+        if merged and sunrise <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], sunset)
+        else:
+            merged.append([sunrise, sunset])
+    return [event for sunrise, sunset in merged for event in ((sunrise, 'sunrise'), (sunset, 'sunset'))]
 
 
 def schedule_night(c, now):
