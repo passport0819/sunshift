@@ -1,6 +1,7 @@
 import datetime as dt
 import contextlib
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -1326,6 +1327,172 @@ exit 0''',
 
     def test_status_time_is_taken_when_it_is_written(self):
         self.assertIsNone(re.search(r'dict\(updated=now\)', (ROOT / 'share/sunshift.py').read_text()))
+
+    def test_app_pause_without_the_event_socket(self):
+        # DeepSeek R-002, Neon F-011, Carbon F-016: no Hyprland event socket must not switch the app pause off;
+        # the window in front is asked once a round instead.
+        (self.tmp / 'window').write_text(json.dumps({'class': 'mpv'}))
+        self.start(**self.night(), pause_apps=['mpv'])
+        self.until(lambda: self.status().get('app') == 'mpv' and self.status().get('temperature') == 6500)
+        (self.tmp / 'window').write_text(json.dumps({'class': 'foot'}))
+        self.until(lambda: self.status().get('app') is None and self.status().get('target') == 4000)
+
+    def test_status_is_not_rewritten_while_nothing_changes(self):
+        # DeepSeek R-005, Neon F-003, Carbon F-019, Fable R-015: a new status file every second, around the clock.
+        self.start(day=6500, night=6500)
+        self.until(lambda: self.status().get('updated'))
+        path = self.tmp / 'st/sunshift/status.json'
+        writes, last = 0, path.stat().st_ino
+        deadline = time.monotonic() + 3  # a measuring window
+        while time.monotonic() < deadline:
+            threading.Event().wait(.05)
+            if path.stat().st_ino != last:
+                writes, last = writes + 1, path.stat().st_ino
+        self.assertLessEqual(writes, 1)
+
+
+class Robustness(TempCase):
+    CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
+
+    def cli(self, *args):
+        env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))
+        return subprocess.run([*self.CLI, *args], env=env, capture_output=True, text=True, cwd=self.tmp)
+
+    def test_empty_xdg_variables_mean_the_default(self):
+        # DeepSeek R-003
+        code = 'import sys; sys.path.insert(0, sys.argv[1]); import sunshift; print(sunshift.CONFIG); print(sunshift.STATE)'
+        env = os.environ | dict(XDG_CONFIG_HOME='', XDG_STATE_HOME='', HOME=str(self.tmp))
+        done = subprocess.run([sys.executable, '-c', code, str(ROOT / 'share')], env=env, capture_output=True, text=True)
+        self.assertEqual(done.stdout.split('\n')[:2], [str(self.tmp / '.config/sunshift'), str(self.tmp / '.local/state/sunshift')],
+                         done.stderr)
+
+    def test_a_linked_settings_file_stays_linked(self):
+        # DeepSeek R-004: dotfiles setups link config.json; a save must write through the link.
+        target = self.tmp / 'dotfiles/sunshift.json'
+        sunshift.atomic_json(target, config(night=3000))
+        link = sunshift.CONFIG / 'config.json'
+        link.parent.mkdir(parents=True)
+        link.symlink_to(target)
+        sunshift.set_config(dict(day=6000))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(json.loads(target.read_text())['day'], 6000)
+
+    def test_a_syntax_error_in_the_settings_is_reported_not_overwritten(self):
+        # Fable R-006
+        path = sunshift.CONFIG / 'config.json'
+        path.parent.mkdir(parents=True)
+        broken = '{"night": 3000,, "mode": "manual"}'
+        path.write_text(broken)
+        for call in (sunshift.load_config, lambda: sunshift.set_config(dict(day=6400)), lambda: sunshift.step_brightness('down'),
+                     lambda: sunshift.remove_app('mpv')):
+            with self.assertRaises(ValueError) as caught:
+                call()
+            self.assertIn('config.json', str(caught.exception))
+        with mock.patch.object(sunshift, 'front_info', lambda: ('mpv', 0)), self.assertRaises(ValueError):
+            sunshift.add_front_app()
+        self.assertEqual(path.read_text(), broken)
+        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time(), error=None))
+        self.assertIn('config.json', sunshift.panel_data()['error'])
+        path.unlink()  # no file at all is the first start: the defaults
+        self.assertEqual(sunshift.load_config(), sunshift.DEFAULT)
+
+    def test_odd_web_answers_give_a_clean_error(self):
+        # Fable R-011
+        import http.client
+        for error in (KeyError(('AT', float('nan'), 16.3)), http.client.BadStatusLine('x'), http.client.IncompleteRead(b'')):
+            def work():
+                raise error
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                sunshift.answer(work)
+            shown = json.loads(out.getvalue())
+            self.assertIs(shown['ok'], False)
+            self.assertTrue(shown['error'])
+
+    def test_commands_that_fail_exit_non_zero(self):
+        # Carbon F-018: the answer is still the JSON the panel reads; the exit code is for scripts.
+        done = self.cli('set', '{"night": 9999}')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIs(json.loads(done.stdout)['ok'], False)
+        done = self.cli('set', '{"day": 6400}')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIs(json.loads(done.stdout)['ok'], True)
+
+    def test_a_pause_has_an_upper_limit(self):
+        # Fable R-014
+        for minutes_ in (10 ** 11, 7 * 24 * 60 + 1):
+            with self.assertRaises(ValueError):
+                sunshift.pause_action('pause', minutes_)
+        sunshift.pause_action('pause', 7 * 24 * 60)
+        with self.assertRaises(ValueError):
+            sunshift.pause_action('extend', 60)
+        self.assertNotEqual(self.cli('pause', '--minutes', '100000000000').returncode, 0)
+
+    def test_quit_leaves_the_stopped_state_even_if_the_daemon_was_dead(self):
+        # Carbon F-013
+        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time() - 500, error=None))
+        self.assertEqual(sunshift.snapshot()['error'], 'Sunshift is not running.')
+        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors'):
+            sunshift.quit_sunshift()
+        self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=None))
+
+    def test_toggle_starts_sunshift_that_is_not_running(self):
+        # Carbon F-013: the shortcut and the right click start the service when the panel says it is not running.
+        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time() - 500, error=None))
+        with mock.patch.object(sys, 'argv', ['sunshift', 'toggle']), mock.patch.object(sunshift, 'start_sunshift', return_value={}) as start, \
+                mock.patch.object(sunshift, 'pause_action') as pause, contextlib.redirect_stdout(io.StringIO()):
+            sunshift.main()
+        start.assert_called_once()
+        pause.assert_not_called()
+        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time(), error=None))
+        with mock.patch.object(sys, 'argv', ['sunshift', 'toggle']), mock.patch.object(sunshift, 'start_sunshift', return_value={}) as start, \
+                mock.patch.object(sunshift, 'pause_action') as pause:
+            sunshift.main()
+        start.assert_not_called()
+        pause.assert_called_once()
+
+    def test_a_changed_time_zone_is_noticed(self):
+        # Fable R-002: the running daemon must call time.tzset() when the system zone changes.
+        zones = self.tmp / 'zones'
+        zones.mkdir()
+        (zones / 'a').write_text('a')
+        (zones / 'b').write_text('b')
+        localtime = self.tmp / 'localtime'
+        localtime.symlink_to(zones / 'a')
+        self.patch(sunshift, 'LOCALTIME', localtime)
+        with mock.patch.object(sunshift.time, 'tzset') as tzset:
+            known = sunshift.notice_zone_change(None)
+            self.assertEqual(sunshift.notice_zone_change(known), known)
+            tzset.assert_not_called()
+            localtime.unlink()
+            localtime.symlink_to(zones / 'b')
+            self.assertNotEqual(sunshift.notice_zone_change(known), known)
+            tzset.assert_called_once()
+
+    def test_status_is_written_when_it_changes_or_as_a_heartbeat(self):
+        # Neon F-003 and others: the panel calls a status older than 12 seconds "not running".
+        status = dict(temperature=4000, error=None)
+        self.assertTrue(sunshift.status_due(None, status, 0, 100))
+        self.assertFalse(sunshift.status_due(status, dict(status), 100, 102))
+        self.assertTrue(sunshift.status_due(status, dict(status), 100, 100 + sunshift.HEARTBEAT))
+        self.assertTrue(sunshift.status_due(status, status | dict(temperature=3999), 100, 100.1))
+        self.assertLess(sunshift.HEARTBEAT, 12 / 2)
+
+    def test_small_colour_steps_wait_during_a_slow_fade(self):
+        # Fable R-008: one hyprctl call per Kelvin in a scheduled fade. The goal and quick changes are exact.
+        self.assertFalse(sunshift.send_temperature(5000, 5001, 4000, False))
+        self.assertTrue(sunshift.send_temperature(5000, 5004, 4000, False))
+        self.assertTrue(sunshift.send_temperature(4001, 4000, 4000, False))
+        self.assertTrue(sunshift.send_temperature(5000, 5001, 4000, True))
+        self.assertFalse(sunshift.send_temperature(5000, 5000, 4000, True))
+        self.assertTrue(sunshift.send_temperature(None, 5000, 4000, False))
+
+    def test_the_backlight_matters_only_with_something_to_undim(self):
+        # Fewer sysfs reads: only a dimmed slider or a profile's own brightness can be ended by turning the screen up.
+        self.assertFalse(sunshift.dimming_to_end(config(), None))
+        self.assertTrue(sunshift.dimming_to_end(config(brightness=70), None))
+        self.assertTrue(sunshift.dimming_to_end(config(), dict(brightness=60)))
+        self.assertFalse(sunshift.dimming_to_end(config(), dict(brightness=None)))
 
 
 class Version(unittest.TestCase):
