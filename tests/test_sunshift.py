@@ -67,8 +67,10 @@ class Settings(TempCase):
         with mock.patch.object(sunshift, 'front_info', lambda: ('org.kde.krita', 0)):
             done = sunshift.add_front_app()
             self.assertEqual((done['added'], done['known']), ('org.kde.krita', False))
+            self.assertEqual(done['note'], 'org.kde.krita added · true colours while it is in front')
         with mock.patch.object(sunshift, 'front_info', lambda: ('MPV', 0)):
-            self.assertIs(sunshift.add_front_app()['known'], True)  # the panel says it is already there
+            done = sunshift.add_front_app()
+            self.assertEqual((done['known'], done['note']), (True, 'MPV is already on the list'))  # the panel shows it
         self.assertEqual((sunshift.load_config()['pause_apps'], sunshift.load_config()['night']), (['mpv', 'org.kde.krita'], 3000))
         for nothing in (('', 0), (None, 0)):
             with mock.patch.object(sunshift, 'front_info', lambda: nothing), self.assertRaises(ValueError):

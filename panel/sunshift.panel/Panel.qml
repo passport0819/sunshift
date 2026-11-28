@@ -57,7 +57,7 @@ Panel {
   // ------------------------------------------------------------ helpers
   function parse(text) { try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null } }
   // What to say once a command's output, error text and exit code are all in; null while one is missing.
-  function outcome(o, okText) { if (!("out" in o && "err" in o && "code" in o)) return null; var d = root.parse(o.out); var lines = String(o.err || "").trim().split("\n"); var last = lines[lines.length - 1].replace(/^\w+Error: /, ""); if (d && d.ok === false) return { text: String(d.error), error: true }; if (last || o.code !== 0) return { text: last || "Sunshift could not do that.", error: true }; return { text: (typeof okText === "function" ? okText(d || {}) : okText) || "", error: false } }
+  function outcome(o, okText) { if (!("out" in o && "err" in o && "code" in o)) return null; var d = root.parse(o.out); var lines = String(o.err || "").trim().split("\n"); var last = lines[lines.length - 1].replace(/^\w+Error: /, ""); if (d && d.ok === false) return { text: String(d.error), error: true }; if (last || o.code !== 0) return { text: last || "Sunshift could not do that.", error: true }; return { text: (d && typeof d.note === "string" && d.note) || okText || "", error: false } }
   function pad(n) { return (n < 10 ? "0" : "") + n }
   function clock(seconds) {
     var s = Math.max(0, Math.round(seconds))
@@ -255,7 +255,7 @@ Panel {
 
   Process {
     id: actionProc
-    property var okText: ""  // a text, or a function that words it from the command's answer
+    property string okText: ""  // shown on success, unless the command's answer brings its own "note"
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
     // The command's output, error text and exit code come in any order: the message waits for all three, so a
     // failure is never covered by the success text, and the next command waits for the message.
@@ -426,7 +426,7 @@ Panel {
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(380))
     // No cap of our own: the panel grows to its content and only the screen limits it.
-    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -434,9 +434,31 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
+      // ---------- What just happened ----------
+      // Below the scrolling part, so a message is seen however far down the panel reaches (seen 28.11.: at the
+      // end of the list it sat under the screen's edge).
+      Text {
+        id: noteText
+        visible: root.note !== ""
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        textFormat: Text.PlainText
+        text: root.note
+        color: root.noteError ? Color.urgent : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+        wrapMode: Text.WordWrap
+      }
+
       ScrollView {
         id: scrollArea
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: noteText.visible ? noteText.top : parent.bottom
+        anchors.bottomMargin: noteText.visible ? Style.space(8) : 0
         clip: true
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ScrollBar.vertical.policy: panelColumn.implicitHeight > height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
@@ -1172,9 +1194,7 @@ Panel {
             PanelButton {
               width: parent.width
               text: "Add the app in front"
-              onClicked: root.run(["app", "add"], function(d) {
-                return d.known ? d.added + " is already on the list" : (d.added || "App") + " added · true colours while it is in front"
-              })
+              onClicked: root.run(["app", "add"], "App added · true colours while it is in front")
             }
 
             Text {
@@ -1263,19 +1283,6 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
             }
-          }
-
-          // ---------- What just happened ----------
-          Text {
-            visible: root.note !== ""
-            width: parent.width
-            textFormat: Text.PlainText
-            text: root.note
-            color: root.noteError ? Color.urgent : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-            wrapMode: Text.WordWrap
           }
 
           Item {

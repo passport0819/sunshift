@@ -9,6 +9,8 @@ New:
 Changed:
 
 - After "Add the app in front", the message names the app that was added, or says it is already on the list.
+- The panel's messages stay at its lower edge, outside the scrolling part. They used to sit at the end of the list,
+  below the screen's edge on a tall panel, so a click seemed to get no answer.
 
 Fixed:
 

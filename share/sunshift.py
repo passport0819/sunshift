@@ -940,7 +940,8 @@ def add_front_app():
         known = any(isinstance(a, str) and a.strip().lower() == window.lower() for a in apps)  # keeps the order
         c = solar_settings(saved | dict(pause_apps=apps if known else [*apps, window]))
         atomic_json(CONFIG / 'config.json', c)
-    return dict(config=c, added=window, known=known)
+    note = f'{window} is already on the list' if known else f'{window} added · true colours while it is in front'
+    return dict(config=c, added=window, known=known, note=note)
 
 
 def remove_app(name):

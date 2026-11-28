@@ -122,10 +122,18 @@ class Functions(unittest.TestCase):
         self.assertIn('root.run(["app", "remove", "--", appRow.modelData], appRow.modelData + " removed")', QML)
         self.assertNotIn('pause_apps: root.', QML)
         # 1.7.1: the message names the app that was added, or says it was there already.
-        self.assertIn('root.run(["app", "add"], function(d) {', QML)
-        self.assertIn('d.known ? d.added + " is already on the list" : (d.added || "App") + " added · true colours while it is in front"', QML)
-        self.assertIn('typeof okText === "function" ? okText(d || {}) : okText', QML)
-        self.assertIn('property var okText: ""', QML)
+        # Sunshift words the message ("note"); the panel shows it instead of its own text.
+        self.assertIn('root.run(["app", "add"], "App added · true colours while it is in front")', QML)
+        self.assertIn('(d && typeof d.note === "string" && d.note) || okText', QML)
+        self.assertNotIn('function(d)', QML)
+
+    def test_message_stays_in_sight(self):
+        # 28.11.: the message sat at the end of the scrolling list, under the screen's edge, so no click seemed to answer.
+        pinned = QML.index('id: noteText')
+        self.assertLess(pinned, QML.index('id: scrollArea'))
+        self.assertIn('anchors.bottom: noteText.visible ? noteText.top : parent.bottom', QML)
+        self.assertNotIn('anchors.fill: parent\n        clip: true', QML)
+        self.assertIn('panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0)', QML)
 
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
