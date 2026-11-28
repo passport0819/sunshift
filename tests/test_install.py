@@ -99,6 +99,7 @@ def systemd_words(line):
     return words
 
 
+@unittest.skipIf(os.environ.get('CI'), 'needs an Omarchy system, skipped in CI')
 class InstallCase(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory(prefix='sunshift-install-')
