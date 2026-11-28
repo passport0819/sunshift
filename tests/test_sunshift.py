@@ -1552,7 +1552,7 @@ class PolarTransitions(TempCase):
                     whole = sorted(whole)
                     stamps = [stamp for stamp, _ in whole]
                     kinds = [kind for _, kind in whole]
-                    self.assertTrue(all(a != b for a, b in zip(kinds, kinds[1:])), 'two equal events in a row')
+                    self.assertTrue(all(a != b for a, b in zip(kinds, kinds[1:])), 'two equal events in a row')  # noqa: B905
                     for hours in range(0, 366 * 24, 5):
                         now = dt.datetime(2026, 1, 1, tzinfo=tz).timestamp() + hours * 3600 + 1
                         events = sunshift.schedule_events(c, now)

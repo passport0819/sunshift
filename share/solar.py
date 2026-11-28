@@ -119,7 +119,7 @@ def zone_near(lat, lon):
 
 def _fetch_json(url, what):
     import urllib.request
-    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})  # noqa: S310
     with OPENER.open(request, timeout=10) as response:
         payload = json.loads(response.read(512_000))
     if not isinstance(payload, (dict, list)):
@@ -164,7 +164,7 @@ def _nominatim(query, country=None):
     spots = list(dict.fromkeys((p['country'], round(p['latitude'], 2), round(p['longitude'], 2)) for p in places))
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=6) as pool:
-        zones = dict(zip(spots, pool.map(lambda spot: timezone_for(*spot), spots)))
+        zones = dict(zip(spots, pool.map(lambda spot: timezone_for(*spot), spots)))  # noqa: B905
     for p in places:
         p['timezone'] = zones[p['country'], round(p['latitude'], 2), round(p['longitude'], 2)]
     return places

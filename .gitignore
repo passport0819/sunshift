@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 config.json
 .claude/
+
+# mutmut works in this folder
+mutants/
