@@ -1339,5 +1339,82 @@ class Version(unittest.TestCase):
         self.assertEqual(shown.stdout.strip(), f'Sunshift {version}')
 
 
+# Package Q2: sun times at polar day and night transitions (Carbon F-015), checked across whole years.
+import bisect  # noqa: E402
+TROMSO = dict(name='Tromso', latitude=69.65, longitude=18.96, timezone='Europe/Oslo')
+INUVIK = dict(name='Inuvik', latitude=68.36, longitude=-133.72, timezone='America/Inuvik')
+SUN_PLACES = (ZURICH, REYKJAVIK, TROMSO, INUVIK,
+              dict(name='Longyearbyen', latitude=78.22, longitude=15.65, timezone='Arctic/Longyearbyen'),
+              dict(name='Delhi', latitude=28.61, longitude=77.21, timezone='Asia/Kolkata'),
+              dict(name='Tokyo', latitude=35.68, longitude=139.69, timezone='Asia/Tokyo'),
+              dict(name='McMurdo', latitude=-77.85, longitude=166.67, timezone='Antarctica/McMurdo'))
+
+
+class PolarTransitions(TempCase):
+    def test_late_fallback_evening_keeps_the_night_after_polar_night(self):
+        # The last polar night day used 08:00 and 01:00 on the same date: the 01:00 sunset came first, and the
+        # night after 08:00 was taken for day until the next real sunrise, 28 hours on.
+        c = config(mode='solar', location=TROMSO, morning='08:00', evening='01:00', day=6500, night=3000)
+        self.assertEqual(round(sunshift.schedule_temperature(c, at('Europe/Oslo', 2026, 1, 16, 2, 0))), 3000)
+        self.assertEqual(round(sunshift.schedule_temperature(c, at('Europe/Oslo', 2026, 1, 15, 12, 0))), 6500)
+
+    def test_early_fallback_morning_keeps_the_midnight_sun(self):
+        # The last real sunset (24 May, 02:34) fell after the first fixed morning (01:00) and turned noon into night.
+        c = config(mode='solar', location=INUVIK, morning='01:00', evening='20:00', day=6500, night=3000)
+        self.assertEqual(round(sunshift.schedule_temperature(c, at('America/Inuvik', 2026, 5, 24, 12, 0))), 6500)
+        self.assertEqual(round(sunshift.schedule_temperature(c, at('America/Inuvik', 2026, 5, 24, 23, 0))), 3000)
+
+    def test_events_alternate_all_year_everywhere(self):
+        settings = (dict(), dict(morning='08:00', evening='01:00'), dict(morning='01:00', evening='20:00'),
+                    dict(sunrise_offset=60, sunset_offset=-60))
+        for location in SUN_PLACES:
+            tz = ZoneInfo(location['timezone'])
+            for changes in settings:
+                c = config(mode='solar', location=location, **changes)
+                with self.subTest(place=location['name'], **changes):
+                    try:
+                        solar.check_offsets(sunshift.STATE, location, 2026, c['sunrise_offset'], c['sunset_offset'])
+                    except ValueError:
+                        continue  # the settings refuse these offsets here
+                    # The truth: every event of the year and a bit, each taken from the middle of a window,
+                    # where the days before and after it are known.
+                    whole = set()
+                    start = dt.date(2025, 12, 25)
+                    for n in range(380):
+                        noon = dt.datetime.combine(start + dt.timedelta(days=n), dt.time(12), tzinfo=tz).timestamp()
+                        whole.update(e for e in sunshift.schedule_events(c, noon) if abs(e[0] - noon) <= 18 * 3600)
+                    whole = sorted(whole)
+                    stamps = [stamp for stamp, _ in whole]
+                    kinds = [kind for _, kind in whole]
+                    self.assertTrue(all(a != b for a, b in zip(kinds, kinds[1:])), 'two equal events in a row')
+                    for hours in range(0, 366 * 24, 5):
+                        now = dt.datetime(2026, 1, 1, tzinfo=tz).timestamp() + hours * 3600 + 1
+                        events = sunshift.schedule_events(c, now)
+                        previous = max(e for e in events if e[0] <= now)
+                        following = min(e for e in events if e[0] > now)
+                        at_now = bisect.bisect_right(stamps, now)
+                        self.assertEqual((previous, following), (whole[at_now - 1], whole[at_now]))
+                        self.assertNotEqual(previous[1], following[1])
+
+    def test_real_sun_decides_on_days_that_have_one(self):
+        # Halfway between a real sunrise and sunset it is day; halfway between a sunset and the next sunrise, night.
+        settings = (dict(), dict(morning='08:00', evening='01:00'), dict(morning='01:00', evening='20:00'))
+        for location in SUN_PLACES:
+            for changes in settings:
+                c = config(mode='solar', location=location, day=6500, night=3000, **changes)
+                with self.subTest(place=location['name'], **changes):
+                    for date in solar.dates(2026):
+                        today = solar.day(sunshift.STATE, location, date)
+                        tomorrow = solar.day(sunshift.STATE, location, date + dt.timedelta(days=1))
+                        if None in today.values():
+                            continue
+                        noon = (today['sunrise'] + today['sunset']) / 2
+                        if today['sunset'] - today['sunrise'] > 2 * 3600 + 60:
+                            self.assertEqual(round(sunshift.schedule_temperature(c, noon)), 6500, date)
+                        if None not in tomorrow.values() and tomorrow['sunrise'] - today['sunset'] > 2 * 3600 + 60:
+                            midnight = (today['sunset'] + tomorrow['sunrise']) / 2
+                            self.assertEqual(round(sunshift.schedule_temperature(c, midnight)), 3000, date)
+
+
 if __name__ == '__main__':
     unittest.main()
