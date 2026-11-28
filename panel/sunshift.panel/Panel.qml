@@ -347,7 +347,7 @@ Panel {
         stopped: root.stopped,
         note: root.note,
         panelHeight: panel.height,
-        contentHeight: panelColumn.implicitHeight,
+        contentHeight: panel.wantedHeight,
         eveningButtons: eveningRow.visible ? (eveningRow.today ? 2 : 1) : 0,
         untilText: String(root.info.until_text || ""),
         barPhase: root.barPhase,
@@ -427,7 +427,9 @@ Panel {
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(380))
     // No cap of our own: the panel grows to its content and only the screen limits it.
-    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0))
+    // One sum for the panel and for state(), the message below the list included (Antigravity WIP F-004).
+    readonly property real wantedHeight: panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0)
+    contentHeight: panel.fittedContentHeight(panel.wantedHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -467,6 +469,19 @@ Panel {
           target: scrollArea.contentItem
           property: "interactive"
           value: panelColumn.implicitHeight > scrollArea.height
+        }
+        // When the message goes and the list grows (or the list shrinks), a scrolled list could stay cut off at the
+        // top with no scroll bar left to fix it: bring it back into bounds (Antigravity WIP F-002).
+        function keepInBounds() {
+          const flick = scrollArea.contentItem
+          if (!flick || flick.contentY === undefined) return
+          const y = Math.max(0, Math.min(flick.contentY, panelColumn.implicitHeight - scrollArea.height))
+          if (y !== flick.contentY) flick.contentY = y
+        }
+        onHeightChanged: scrollArea.keepInBounds()
+        Connections {
+          target: panelColumn
+          function onImplicitHeightChanged() { scrollArea.keepInBounds() }
         }
 
         Column {

@@ -147,6 +147,18 @@ class Functions(unittest.TestCase):
         self.assertNotIn('anchors.fill: parent\n        clip: true', QML)
         self.assertIn('panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0)', QML)
 
+    def test_message_height_is_counted_once(self):
+        # Antigravity WIP 28.11. F-004: the panel and the state() report must count the message the same way.
+        self.assertEqual(QML.count('noteText.implicitHeight + Style.space(8)'), 1)
+        self.assertIn('contentHeight: panel.fittedContentHeight(panel.wantedHeight)', QML)
+        self.assertIn('contentHeight: panel.wantedHeight,', QML)
+
+    def test_scroll_position_returns_into_bounds(self):
+        # Antigravity WIP 28.11. F-002: when the message goes and the list grows, a scrolled list must not stay cut off.
+        self.assertIn('onHeightChanged: scrollArea.keepInBounds()', QML)
+        self.assertIn('function onImplicitHeightChanged() { scrollArea.keepInBounds() }', QML)
+        self.assertIn('Math.max(0, Math.min(flick.contentY, panelColumn.implicitHeight - scrollArea.height))', QML)
+
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
         self.assertIn('root.barProfile = fresh && s.profile', QML)
