@@ -121,7 +121,11 @@ class Functions(unittest.TestCase):
         # One app at a time, in Sunshift under its lock: an app added meanwhile stays (Antigravity F-002, 27.11.).
         self.assertIn('root.run(["app", "remove", "--", appRow.modelData], appRow.modelData + " removed")', QML)
         self.assertNotIn('pause_apps: root.', QML)
-        self.assertIn('root.run(["app", "add"], "App added · true colours while it is in front")', QML)
+        # 1.7.1: the message names the app that was added, or says it was there already.
+        self.assertIn('root.run(["app", "add"], function(d) {', QML)
+        self.assertIn('d.known ? d.added + " is already on the list" : (d.added || "App") + " added · true colours while it is in front"', QML)
+        self.assertIn('typeof okText === "function" ? okText(d || {}) : okText', QML)
+        self.assertIn('property var okText: ""', QML)
 
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)

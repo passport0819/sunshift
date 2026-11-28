@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.1 (2026-11-28)
+
+New:
+
+- `sunshift app list` prints the apps that pause Sunshift, one window class a line.
+
+Changed:
+
+- After "Add the app in front", the message names the app that was added, or says it is already on the list.
+
+Fixed:
+
+- The distance check between two places cannot fail on points at opposite ends of the earth.
+
 ## 1.7.0 (2026-11-27)
 
 New:

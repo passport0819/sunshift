@@ -65,9 +65,10 @@ class Settings(TempCase):
         # FEAT-001 (H2): one click adds the class of the window used last; nothing else changes, nothing twice.
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000, pause_apps=['mpv']))
         with mock.patch.object(sunshift, 'front_info', lambda: ('org.kde.krita', 0)):
-            self.assertEqual(sunshift.add_front_app()['added'], 'org.kde.krita')
+            done = sunshift.add_front_app()
+            self.assertEqual((done['added'], done['known']), ('org.kde.krita', False))
         with mock.patch.object(sunshift, 'front_info', lambda: ('MPV', 0)):
-            sunshift.add_front_app()
+            self.assertIs(sunshift.add_front_app()['known'], True)  # the panel says it is already there
         self.assertEqual((sunshift.load_config()['pause_apps'], sunshift.load_config()['night']), (['mpv', 'org.kde.krita'], 3000))
         for nothing in (('', 0), (None, 0)):
             with mock.patch.object(sunshift, 'front_info', lambda: nothing), self.assertRaises(ValueError):
@@ -94,6 +95,22 @@ class Settings(TempCase):
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(cli.read_text())['pause_apps'], ['darktable'])
+
+    def test_listing_the_apps(self):
+        # 1.7.1: sunshift app list prints one window class a line; an empty list says how to add one.
+        cli = self.tmp / 'xc/sunshift/config.json'
+        env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'))
+        sunshift.atomic_json(cli, config(pause_apps=['mpv', 'org.kde.krita']))
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'app', 'list'], env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, 'mpv\norg.kde.krita\n', ''))
+        sunshift.atomic_json(cli, config(pause_apps=[]))
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'app', 'list'], env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, ''))
+        self.assertIn('sunshift app add', done.stderr)
+        cli.write_text('{"pause_apps": "mpv"}')  # a broken hand edit: a message, no traceback
+        done = subprocess.run([sys.executable, str(ROOT / 'share/sunshift.py'), 'app', 'list'], env=env, capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue(done.stderr.startswith('sunshift: '), done.stderr)
 
     def test_the_app_in_front_is_cleaned(self):
         # F-005: spaces around the class go; a failed hyprctl says nothing.

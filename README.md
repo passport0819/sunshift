@@ -135,6 +135,7 @@ hyprctl activewindow -j | jq -r .class                    # the class of the win
 sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
 sunshift app add                                          # adds the app in front, as the panel does
 sunshift app remove mpv                                   # takes one app off the list
+sunshift app list                                         # prints the apps that pause Sunshift
 sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
 ```
 

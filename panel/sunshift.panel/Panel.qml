@@ -57,7 +57,7 @@ Panel {
   // ------------------------------------------------------------ helpers
   function parse(text) { try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null } }
   // What to say once a command's output, error text and exit code are all in; null while one is missing.
-  function outcome(o, okText) { if (!("out" in o && "err" in o && "code" in o)) return null; var d = root.parse(o.out); var lines = String(o.err || "").trim().split("\n"); var last = lines[lines.length - 1].replace(/^\w+Error: /, ""); if (d && d.ok === false) return { text: String(d.error), error: true }; if (last || o.code !== 0) return { text: last || "Sunshift could not do that.", error: true }; return { text: okText || "", error: false } }
+  function outcome(o, okText) { if (!("out" in o && "err" in o && "code" in o)) return null; var d = root.parse(o.out); var lines = String(o.err || "").trim().split("\n"); var last = lines[lines.length - 1].replace(/^\w+Error: /, ""); if (d && d.ok === false) return { text: String(d.error), error: true }; if (last || o.code !== 0) return { text: last || "Sunshift could not do that.", error: true }; return { text: (typeof okText === "function" ? okText(d || {}) : okText) || "", error: false } }
   function pad(n) { return (n < 10 ? "0" : "") + n }
   function clock(seconds) {
     var s = Math.max(0, Math.round(seconds))
@@ -255,7 +255,7 @@ Panel {
 
   Process {
     id: actionProc
-    property string okText: ""
+    property var okText: ""  // a text, or a function that words it from the command's answer
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
     // The command's output, error text and exit code come in any order: the message waits for all three, so a
     // failure is never covered by the success text, and the next command waits for the message.
@@ -1172,7 +1172,9 @@ Panel {
             PanelButton {
               width: parent.width
               text: "Add the app in front"
-              onClicked: root.run(["app", "add"], "App added · true colours while it is in front")
+              onClicked: root.run(["app", "add"], function(d) {
+                return d.known ? d.added + " is already on the list" : (d.added || "App") + " added · true colours while it is in front"
+              })
             }
 
             Text {

@@ -65,7 +65,7 @@ def _km(lat1, lon1, lat2, lon2):
     rad = math.radians
     a = (math.sin(rad(lat2 - lat1) / 2) ** 2
          + math.cos(rad(lat1)) * math.cos(rad(lat2)) * math.sin(rad(lon2 - lon1) / 2) ** 2)
-    return 6371 * 2 * math.asin(math.sqrt(a))
+    return 6371 * 2 * math.asin(math.sqrt(min(1.0, a)))  # rounding can push a just past 1 for opposite points
 
 
 def _same_clock(zones):

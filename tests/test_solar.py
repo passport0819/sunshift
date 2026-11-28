@@ -104,6 +104,14 @@ class OfflineZone(unittest.TestCase):
         self.assertEqual(self.zone(None, 48.2, 16.37), 'Europe/Vienna')
 
 
+class Distance(unittest.TestCase):
+    def test_opposite_points(self):
+        # Antigravity I-003: rounding may push the haversine term just past 1; that is half the earth, not an error.
+        self.assertAlmostEqual(solar._km(0, 0, 0, 180), 6371 * 3.141592653589793, places=3)
+        with mock.patch.object(solar.math, 'sin', lambda x: 1.0000000000000002):
+            self.assertAlmostEqual(solar._km(0, 0, 0, 180), 6371 * 3.141592653589793, places=3)
+
+
 class Wifi(TempCase):
     MAC = r'AA\:BB\:CC\:DD\:EE\:0'
 

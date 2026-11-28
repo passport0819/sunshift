@@ -940,7 +940,7 @@ def add_front_app():
         known = any(isinstance(a, str) and a.strip().lower() == window.lower() for a in apps)  # keeps the order
         c = solar_settings(saved | dict(pause_apps=apps if known else [*apps, window]))
         atomic_json(CONFIG / 'config.json', c)
-    return dict(config=c, added=window)
+    return dict(config=c, added=window, known=known)
 
 
 def remove_app(name):
@@ -955,6 +955,15 @@ def remove_app(name):
         if kept != apps:
             atomic_json(CONFIG / 'config.json', c)
     return dict(config=c, removed=name.strip())
+
+
+def list_apps():
+    """Print the apps that pause Sunshift, one window class a line, for the command line."""
+    apps = load_config()['pause_apps']
+    if not apps:
+        print('sunshift: no app pauses Sunshift yet. Add the app in front with: sunshift app add', file=sys.stderr)
+    for app in apps:
+        print(app)
 
 
 def set_config(changes, now=None):
@@ -1065,7 +1074,7 @@ def open_panel():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'app'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift) or remove')
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift), list or remove')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list')
     parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
@@ -1095,8 +1104,13 @@ def main():
             answer(add_front_app)
         elif args.value == 'remove' and args.name is not None:
             answer(lambda: remove_app(args.name))
+        elif args.value == 'list' and args.name is None:
+            try:
+                list_apps()
+            except (ValueError, OSError) as error:
+                raise SystemExit(f'sunshift: {error}') from None
         else:
-            parser.error('Use: sunshift app add, or: sunshift app remove <window class>')
+            parser.error('Use: sunshift app add, sunshift app list, or: sunshift app remove <window class>')
     elif args.command == 'profile':
         try:
             profile_action(args.value or '')
