@@ -147,6 +147,14 @@ class Functions(unittest.TestCase):
         self.assertNotIn('anchors.fill: parent\n        clip: true', QML)
         self.assertIn('panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0)', QML)
 
+    def test_wifi_switch_waits_for_the_first_load(self):
+        # CodeRabbit 28.11.: a click before the first load set "locating" and the rejected change never cleared it.
+        self.assertIn('if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return', QML)
+
+    def test_an_old_error_counts_as_not_running(self):
+        # CodeRabbit 28.11.: an error the daemon wrote before it died hid the Start button for good.
+        self.assertIn('root.barError = s.stopped ? "" : !fresh ? "Sunshift is not running." : s.error ? String(s.error) : ""', QML)
+
     def test_message_height_is_counted_once(self):
         # Antigravity WIP 28.11. F-004: the panel and the state() report must count the message the same way.
         self.assertEqual(QML.count('noteText.implicitHeight + Style.space(8)'), 1)

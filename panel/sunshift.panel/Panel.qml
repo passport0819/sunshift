@@ -110,7 +110,8 @@ Panel {
     var s = root.parse(text) || {}
     var fresh = s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= 12
     root.stopped = !!s.stopped
-    root.barError = s.stopped ? "" : s.error ? String(s.error) : (fresh ? "" : "Sunshift is not running.")
+    // An old status is a dead daemon, whatever error it last wrote: then the Start button shows (CodeRabbit).
+    root.barError = s.stopped ? "" : !fresh ? "Sunshift is not running." : s.error ? String(s.error) : ""
     root.barPaused = fresh && !!s.paused
     root.barTemperature = fresh && s.temperature !== undefined ? Number(s.temperature) : 0
     root.barPhase = fresh && s.phase ? String(s.phase) : ""
@@ -236,7 +237,7 @@ Panel {
   }
 
   function setAutoLocate(on) {
-    if (on === !!root.cfg.auto_locate || root.locating) return
+    if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return  // before the first load a click would stay "locating" (CodeRabbit)
     root.locating = on
     if (on) root.say("Finding this place via Wi-Fi …", false)
     root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)
