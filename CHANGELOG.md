@@ -15,6 +15,8 @@ Changed:
 Fixed:
 
 - The distance check between two places cannot fail on points at opposite ends of the earth.
+- The profile buttons show in the panel. Since 1.5.0 the section could hide itself for good when the panel's first
+  read was still empty, so the quick profiles were reachable only from the command line.
 
 ## 1.7.0 (2026-11-27)
 

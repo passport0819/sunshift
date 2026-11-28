@@ -23,6 +23,7 @@ Panel {
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sunshift"
 
   property var info: ({})            // what `sunshift panel` said
+  readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0
   property int remaining: 0          // seconds of pause left, counted down here between reads
   property string barError: ""
   property bool barPaused: false
@@ -352,7 +353,7 @@ Panel {
         barPhase: root.barPhase,
         barBrightness: root.barBrightness,
         barProfile: root.barProfile,
-        profileButtons: profileGrid.visible ? profileRepeater.count : 0,
+        profileButtons: root.showProfiles ? profileRepeater.count : 0,
         barIcon: button.text.codePointAt(0).toString(16),
         suggestion: root.info.suggestion ? String(root.info.suggestion.name) : "",
         suggestionShown: suggestionRow.visible,
@@ -449,7 +450,7 @@ Panel {
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         font.bold: true
-        wrapMode: Text.WordWrap
+        wrapMode: Text.WrapAtWordBoundaryOrAnywhere  // a window class can be long and without spaces (Antigravity F-001)
       }
 
       ScrollView {
@@ -715,12 +716,14 @@ Panel {
 
           // ---------- Profiles ----------
           // One click: a colour (and for some a brightness) until the morning; the schedule stays as it is.
-          PanelSeparator { foreground: root.fg; visible: profileGrid.visible }
+          // Not bound to profileGrid.visible: the grid sits inside this column, so an empty list once (before the first
+          // read) hid both for good, and no profile button was ever shown (seen 28.11.).
+          PanelSeparator { foreground: root.fg; visible: root.showProfiles }
 
           Column {
             width: parent.width
             spacing: Style.space(10)
-            visible: profileGrid.visible
+            visible: root.showProfiles
 
             Item {
               width: parent.width
@@ -755,7 +758,6 @@ Panel {
 
             Grid {
               id: profileGrid
-              visible: !root.stopped && (root.info.profiles || []).length > 0
               width: parent.width
               columns: 2
               spacing: Style.space(6)

@@ -52,7 +52,9 @@ class Functions(unittest.TestCase):
                  dict(out='{"ok": false, "error": "Unknown setting."}', err='', code=0),
                  dict(out='{"ok": true}', err='', code=0),
                  dict(out='', err='', code=0),
-                 dict(out='', code=0)]
+                 dict(out='', code=0),
+                 dict(out='{"ok": true, "note": "mpv is already on the list"}', err='', code=0),  # Antigravity F-003, 28.11.
+                 dict(out='{"ok": false, "error": "No app is in front.", "note": "x"}', err='', code=0)]
         script = function('parse') + '\nconst root = { parse: parse }\n' + function('outcome') + \
                  f'\nconsole.log(JSON.stringify({json.dumps(cases)}.map(o => outcome(o, "Pause extended"))))'
         self.assertEqual(self.node(script), [
@@ -61,7 +63,9 @@ class Functions(unittest.TestCase):
             dict(text='Unknown setting.', error=True),
             dict(text='Pause extended', error=False),
             dict(text='Pause extended', error=False),
-            None])  # not all three in yet
+            None,  # not all three in yet
+            dict(text='mpv is already on the list', error=False),  # Sunshift's own words win over the panel's
+            dict(text='No app is in front.', error=True)])
         block = re.search(r'id: actionProc(.*?)\n  \}\n', QML, re.S)[1]
         self.assertNotIn('root.say(actionProc.okText', block)
         self.assertIn('onExited', block)
@@ -127,11 +131,19 @@ class Functions(unittest.TestCase):
         self.assertIn('(d && typeof d.note === "string" && d.note) || okText', QML)
         self.assertNotIn('function(d)', QML)
 
+    def test_profiles_are_not_hidden_by_their_own_grid(self):
+        # 28.11.: the profile column showed only when its own grid was visible, and the grid only inside a visible
+        # column; one empty read hid both for good. Nothing may take its visibility from an item it contains.
+        self.assertIn('readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0', QML)
+        self.assertNotRegex(QML, r'visible: \w+\.visible')
+        self.assertEqual(QML.count('visible: root.showProfiles'), 2)
+
     def test_message_stays_in_sight(self):
         # 28.11.: the message sat at the end of the scrolling list, under the screen's edge, so no click seemed to answer.
         pinned = QML.index('id: noteText')
         self.assertLess(pinned, QML.index('id: scrollArea'))
         self.assertIn('anchors.bottom: noteText.visible ? noteText.top : parent.bottom', QML)
+        self.assertIn('wrapMode: Text.WrapAtWordBoundaryOrAnywhere', QML)  # a long class without spaces (Antigravity F-001)
         self.assertNotIn('anchors.fill: parent\n        clip: true', QML)
         self.assertIn('panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0)', QML)
 
