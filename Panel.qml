@@ -44,6 +44,15 @@ Panel {
   property var pointer: null         // where the pointer was last seen over a result, on the screen
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
+  // Added with `omarchy plugin add`, this folder is the whole repository, and its check says whether ./install.sh
+  // still has to run: running, failed, setup, update, twice or "" (installer/panel-check.sh). A panel that
+  // ./install.sh put in place has no such check, so it stays "".
+  readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
+  property string setup: ""
+  property bool setupChecked: false
+  property bool setupStarting: false  // between the click and setup.sh's end no check starts
+  property int setupSeq: 0  // counts clicks: a check started before the last click is stale (Antigravity F-003)
+  readonly property bool unready: root.setup === "setup" || root.setup === "running" || root.setup === "failed"
 
   readonly property color fg: root.bar ? root.bar.foreground : Color.foreground
   readonly property color dim: Qt.darker(fg, 1.4)
@@ -57,7 +66,7 @@ Panel {
   property int searchSeq: 0
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
-  readonly property bool canStart: root.stopped || root.barError === "Sunshift is not running."
+  readonly property bool canStart: (root.stopped || root.barError === "Sunshift is not running.") && !root.unready
   readonly property int temperature: info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : barTemperature
 
   // ------------------------------------------------------------ helpers
@@ -140,9 +149,35 @@ Panel {
   Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: statusFile.reload() }
   Timer { interval: 3000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
+  // Asked once when the bar loads the panel, and again every few seconds while something is left to do.
+  Timer { interval: 3000; running: !root.setupChecked || root.setup !== ""; repeat: true; triggeredOnStart: true; onTriggered: root.checkSetup() }
+  // `omarchy plugin update` does not reload the panel: opening it asks again (Antigravity F-002).
+  function checkSetup() { if (!setupCheck.running && !root.setupStarting) { setupCheck.seq = root.setupSeq; setupCheck.running = true } }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
   // Suggestions start once typing pauses, so not every keystroke leaves the computer.
   Timer { id: liveTimer; interval: 400; onTriggered: root.suggest(locationField.text) }
+
+  Process {
+    id: setupCheck
+    property int seq: 0
+    // A check that was stale when it ended makes way for a fresh one.
+    onRunningChanged: if (!running && setupCheck.seq !== root.setupSeq) root.checkSetup()
+    command: ["bash", root.here + "installer/panel-check.sh"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { if (root.setupStarting || setupCheck.seq !== root.setupSeq) return; root.setup = text.trim(); root.setupChecked = true }
+    }
+  }
+
+  Process {
+    id: setupProc
+    command: ["bash", root.here + "installer/setup.sh"]
+    onExited: function(exitCode) { if (exitCode !== 0) root.say("Setup could not start (systemd-run failed).", true) }
+    // Also when it could not be started at all.
+    onRunningChanged: if (!running) { root.setupStarting = false; root.checkSetup() }
+  }
+
+  function setupText(state: string): string { return state === "setup" ? "Sunshift is not set up yet. Set up starts its background service and puts it in the place of Omarchy's night light: the menu entry, the night-light command and the bar indicator. Undo it with uninstall.sh in ~/.local/share/sunshift." : state === "update" ? "The panel was updated. Set up brings the background service to the same version; your settings stay." : state === "twice" ? "Sunshift is in the bar twice. Set up keeps this copy and removes the one from an earlier install.sh." : state === "failed" ? "Setup did not finish. What went wrong is in ~/.local/state/sunshift/setup.log." : state === "running" ? "Setting up … the bar may restart." : "" }
 
   Process {
     id: infoProc
@@ -162,6 +197,8 @@ Panel {
   // ------------------------------------------------------------ changing
   // One sunshift command at a time; the panel reads everything again after each.
   function run(args, okText, locates) {
+    // Before the setup there is no sunshift command: say so instead of a failure (Antigravity F-006).
+    if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates }])
     root.next()
   }
@@ -209,6 +246,7 @@ Panel {
   }
 
   function suggest(text) {
+    if (root.unready) return
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < 3 || root.postal(query) || liveProc.running) return
     root.liveQuery = query
@@ -240,6 +278,7 @@ Panel {
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
   function search(text) {
+    if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     if (searchProc.running) return
     liveTimer.stop()
     root.live = false
@@ -252,7 +291,8 @@ Panel {
   }
 
   function setAutoLocate(on) {
-    if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return  // before the first load a click would stay "locating" (CodeRabbit)
+    // Before the first load, or while the setup is not done (run() refuses then), a click would stay "locating" (CodeRabbit).
+    if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return
     root.locating = on
     if (on) root.say("Finding this place via Wi-Fi …", false)
     root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)
@@ -432,7 +472,7 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) { root.refresh(); root.note = "" } else root.editingLocation = false
+  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = "" } else root.editingLocation = false
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
   onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveTimer.stop(); root.live = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
@@ -445,11 +485,12 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit or died.
-      if (b === Qt.RightButton) root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")
+      // Before the setup there is no sunshift command yet: both buttons open the panel with its Set up button (F-006).
+      if (b === Qt.RightButton && !root.unready) root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")
       else root.toggle()
     }
   }
@@ -524,6 +565,32 @@ Panel {
           id: panelColumn
           width: scrollArea.availableWidth
           spacing: Style.space(12)
+
+          // ---------- Set up (only after `omarchy plugin add`) ----------
+          Column {
+            visible: root.setup !== ""
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.setupText(root.setup)
+              color: root.setup === "failed" ? Color.urgent : root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+
+            PanelButton {
+              visible: root.setup !== "running"
+              width: parent.width
+              text: root.setup === "failed" ? "Try again" : "Set up Sunshift"
+              active: true
+              tooltipText: "Runs install.sh from " + root.here
+              onClicked: { root.setupSeq++; root.setupStarting = true; root.setup = "running"; setupProc.running = true }
+            }
+          }
 
           // ---------- Hero: moon or sun · title/status · Kelvin ----------
           Item {

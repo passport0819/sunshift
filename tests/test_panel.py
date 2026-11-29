@@ -8,7 +8,7 @@ import unittest
 from common import ROOT
 import test_solar
 
-QML = (ROOT / 'panel/sunshift.panel/Panel.qml').read_text()
+QML = (ROOT / 'Panel.qml').read_text()
 README = (ROOT / 'README.md').read_text()
 
 
@@ -149,7 +149,7 @@ class Functions(unittest.TestCase):
 
     def test_wifi_switch_waits_for_the_first_load(self):
         # CodeRabbit 28.11.: a click before the first load set "locating" and the rejected change never cleared it.
-        self.assertIn('if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return', QML)
+        self.assertIn('if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return', QML)
 
     def test_an_old_error_counts_as_not_running(self):
         # CodeRabbit 28.11.: an error the daemon wrote before it died hid the Start button for good.
@@ -265,8 +265,38 @@ class Text(unittest.TestCase):
     def test_now_marker_stays_on_the_curve(self):
         self.assertRegex(QML, r'Math\.max\(0, Math\.min\(1440, Number\(root\.info\.now_minute\)')
 
+    def test_the_repository_is_an_omarchy_plugin(self):
+        # `omarchy plugin add` takes the whole repository: one panel at the top, under a name of its own (account.name, as the marketplace asks), so it does
+        # not collide with the panel install.sh puts in place (sunshift.panel).
+        self.assertEqual(json.loads((ROOT / 'manifest.json').read_text())['id'], 'passport0819.sunshift')
+        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml'])
+        if shutil.which('omarchy-plugin-validate'):
+            done = subprocess.run(['omarchy-plugin-validate', str(ROOT)], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_set_up_button_only_where_the_check_is(self):
+        # The panel install.sh puts in place has no installer folder next to it: no check, no button.
+        self.assertIn('command: ["bash", root.here + "installer/panel-check.sh"]', QML)
+        self.assertIn('command: ["bash", root.here + "installer/setup.sh"]', QML)
+        self.assertIn('visible: root.setup !== ""', QML)
+
+    def test_set_up_is_asked_again_and_a_stale_answer_dropped(self):
+        # Antigravity F-002: opening the panel asks again after `omarchy plugin update`; F-003: an answer that was
+        # on its way when the button was clicked must not bring the button back.
+        self.assertIn('onOpenedChanged: if (opened) { root.refresh(); root.checkSetup();', QML)
+        self.assertIn('onStreamFinished: { if (root.setupStarting || setupCheck.seq !== root.setupSeq) return;', QML)
+        self.assertIn('onClicked: { root.setupSeq++; root.setupStarting = true;', QML)
+
+    def test_before_the_setup_the_icon_only_opens_the_panel(self):
+        # Antigravity F-006: there is no sunshift command to run yet.
+        self.assertIn('if (b === Qt.RightButton && !root.unready)', QML)
+        self.assertIn('if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return', QML)
+        # Reaudit: the panel's own buttons say so too, instead of failing after two seconds.
+        for name in ('run', 'search'):
+            self.assertRegex(QML, rf'function {name}\(.*\n.*\n?\s*if \(root\.unready\) {{ root\.say\("Set up Sunshift first')
+
     def test_default_place_in_the_bar(self):
-        manifest = json.loads((ROOT / 'panel/sunshift.panel/manifest.json').read_text())
+        manifest = json.loads((ROOT / 'manifest.json').read_text())
         self.assertEqual(manifest['barWidget']['defaultSection'], 'centerBegin')
 
     def head_value(self):
@@ -305,7 +335,7 @@ class Text(unittest.TestCase):
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
-        self.assertRegex(QML, r'readonly property bool canStart: root\.stopped \|\| root\.barError === "Sunshift is not running\."')
+        self.assertRegex(QML, r'readonly property bool canStart: \(root\.stopped \|\| root\.barError === "Sunshift is not running\."\) && !root\.unready')
         block = re.search(r'PanelButton \{\s*visible: root\.canStart(.*?)\n {12}\}', QML, re.S)[1]
         self.assertIn('root.run(["start"]', block)
 

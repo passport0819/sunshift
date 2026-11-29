@@ -58,12 +58,17 @@ fi
 
 # ---------------------------------------------------------------- program
 say "Installing the program"
+had_program=false
+[[ -e $DATA ]] && had_program=true
 mkdir -p "$(dirname "$DATA")" "$BIN"
 rm -rf -- "$DATA.new"
 cp -r -- "$SRC/share" "$DATA.new"
 chmod -R u+w -- "$DATA.new"  # also from a read-only copy of the sources
 find "$DATA.new" -name __pycache__ -prune -exec rm -rf {} +
 install -D -m 0755 "$SRC/bin/omarchy-toggle-nightlight" "$DATA.new/omarchy-bin/omarchy-toggle-nightlight"
+# The way back stays even when the sources are gone, as after `omarchy plugin remove passport0819.sunshift`.
+install -m 0755 "$SRC/uninstall.sh" "$DATA.new/uninstall.sh"
+install -D -m 0644 -t "$DATA.new/installer" "$SRC/installer/common.sh" "$SRC/installer/menu.py"
 rm -rf -- "$DATA"
 mv -- "$DATA.new" "$DATA"
 # The folder is written into the command and the service, so both find it without XDG_DATA_HOME.
@@ -96,40 +101,62 @@ fi
 
 # ---------------------------------------------------------------- bar
 say "Adding Sunshift to the bar"
-mkdir -p "$(dirname "$PLUGIN")"
-updating=false
-[[ -e $PLUGIN ]] && updating=true
-# Copied first and then put in place at once, because the bar loads what it finds.
-# The copy waits next to the plugin folder, on the same file system, so the move is one step (Neon F-011).
-staged=$CONFIG_HOME/omarchy/.sunshift.panel.new
-rm -rf -- "$staged"
-cp -r -- "$SRC/panel/sunshift.panel" "$staged"
-chmod -R u+w -- "$staged"
-rm -rf -- "$PLUGIN"
-mv -- "$staged" "$PLUGIN"
+mkdir -p "$PLUGINS"
+if from_plugin; then
+  # The bar panel is the copy `omarchy plugin add` made, and nothing is written into it: `omarchy plugin update`
+  # only goes on while that folder is unchanged. The bar caches the panel's code, so an update restarts it.
+  widget=$PLUGIN_ID
+  updating=$had_program
+  [[ $(realpath -e -- "$SRC") == $(realpath -e -- "$CLONE") ]] ||
+    cmp -s -- "$SRC/Panel.qml" "$CLONE/Panel.qml" ||
+    echo "Note: the bar panel comes from $CLONE and may be older than this program; update it with: omarchy plugin update $PLUGIN_ID"
+else
+  widget=sunshift.panel
+  updating=false
+  [[ -e $PLUGIN ]] && updating=true
+  # Copied first and then put in place at once, because the bar loads what it finds.
+  # The copy waits next to the plugin folder, on the same file system, so the move is one step (Neon F-011).
+  staged=$CONFIG_HOME/omarchy/.sunshift.panel.new
+  rm -rf -- "$staged"
+  mkdir -p -- "$staged"
+  cp -- "$SRC/Panel.qml" "$staged/Panel.qml"
+  # The same panel under its own name, so `omarchy plugin add` still works on this computer.
+  jq '.id = "sunshift.panel"' "$SRC/manifest.json" > "$staged/manifest.json"
+  chmod -R u+w -- "$staged"
+  rm -rf -- "$PLUGIN"
+  mv -- "$staged" "$PLUGIN"
+fi
 patiently omarchy-shell shell rescanPlugins || true
 for _ in $(seq 40); do
-  omarchy plugin list --json | jq -e 'any(.[]; .id == "sunshift.panel")' >/dev/null && break
+  omarchy plugin list --json | jq -e --arg id "$widget" 'any(.[]; .id == $id)' >/dev/null && break
   sleep 0.05
 done
 # Sunshift takes the night light's place: next to Quattro's indicators, left of the
-# clock. An update leaves the icon wherever it already is in the bar.
-if jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; then
-  patiently omarchy plugin enable sunshift.panel || bar_note=true
+# clock. An update leaves the icon wherever it already is in the bar, also when it moves from
+# the panel of an earlier ./install.sh to the one of `omarchy plugin add`.
+if placed "$widget"; then
+  patiently omarchy plugin enable "$widget" || bar_note=true
 else
   enable() {
-    omarchy plugin enable sunshift.panel --after omarchy.indicators ||
-      omarchy plugin enable sunshift.panel --after omarchy.tray ||
-      omarchy plugin enable sunshift.panel --section right
+    { placed sunshift.panel && omarchy plugin enable "$widget" --after sunshift.panel; } ||
+      omarchy plugin enable "$widget" --after omarchy.indicators ||
+      omarchy plugin enable "$widget" --after omarchy.tray ||
+      omarchy plugin enable "$widget" --section right
   }
   patiently enable || bar_note=true
 fi
+if [[ $widget == "$PLUGIN_ID" && -e $PLUGIN ]]; then
+  # A second icon from an earlier ./install.sh.
+  patiently omarchy plugin disable sunshift.panel || true
+  rm -rf -- "$PLUGIN"
+  patiently omarchy-shell shell rescanPlugins || true
+fi
 if ${bar_note:-false}; then
   # Under load the bar answers late, though the icon is often in its settings already.
-  if jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; then
+  if placed "$widget"; then
     echo "Note: The bar is still busy. The Sunshift icon is saved and appears once the bar has loaded."
   else
-    echo "Note: The bar is still busy. If the Sunshift icon does not appear, add it with: omarchy plugin enable sunshift.panel"
+    echo "Note: The bar is still busy. If the Sunshift icon does not appear, add it with: omarchy plugin enable $widget"
   fi
 fi
 
@@ -218,4 +245,4 @@ fi
 say "Sunshift is installed."
 echo "Click the sun or moon icon in the bar to choose your location and schedule."
 echo "Programs that are already open find Omarchy's night-light command in its new place after you log in again."
-echo "Undo everything with: $SRC/uninstall.sh"
+echo "Undo everything with: $DATA/uninstall.sh"

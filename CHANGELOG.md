@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.0 (2026-11-29)
+
+New:
+
+- Sunshift can be added with `omarchy plugin add https://github.com/passport0819/sunshift.git`. The panel then
+  offers **Set up Sunshift**, which runs `install.sh` from the plugin's folder, so Sunshift replaces Omarchy's night
+  light as before. After `omarchy plugin update passport0819.sunshift` the same button brings the service to the new version.
+- `install.sh` and the plugin share one panel: with the plugin added, `install.sh` puts no second icon in the bar
+  and removes the one of an earlier install, at the same place.
+- `uninstall.sh` is also installed in `~/.local/share/sunshift/`, so Sunshift can be removed after
+  `omarchy plugin remove passport0819.sunshift` or without the cloned folder; it also takes away the plugin folder.
+
 ## 1.7.3 (2026-11-29)
 
 Fixed:
