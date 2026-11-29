@@ -2,3 +2,8 @@ Third-party code in Sunshift
 
 share/vendor/astral is Astral 3.2 by Simon Kennedy, licensed under the
 Apache License 2.0; see share/vendor/astral-3.2.dist-info/LICENSE.
+
+Modified: only the modules Sunshift imports are shipped (astral/__init__.py,
+astral/julian.py, astral/sun.py). The unused astral/geocoder.py, location.py,
+moon.py, sidereal.py, table4.py and __main__.py were removed; the remaining
+files are unchanged.

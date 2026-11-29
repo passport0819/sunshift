@@ -21,7 +21,7 @@ class Offsets(TempCase):
     def check(self, location, rise=0, set_=0):
         solar.check_offsets(self.tmp, location, 2026, rise, set_)
 
-    def test_no_offsets_are_fine_everywhere(self):
+    def test_calendars_build_without_offsets_in_every_kind_of_zone(self):
         for zone in ('Atlantic/Reykjavik', 'America/Nuuk', 'America/Nome', 'America/Dawson', 'America/Inuvik',
                      'America/Resolute', 'America/Thule', 'Asia/Srednekolymsk', 'Antarctica/McMurdo',
                      'Antarctica/Vostok', 'Antarctica/Troll', 'Europe/Zurich', 'Pacific/Kiritimati',
@@ -29,7 +29,7 @@ class Offsets(TempCase):
             with self.subTest(zone=zone):
                 self.check(place(zone))
 
-    def test_travellers_with_another_time_zone(self):
+    def test_calendars_build_for_a_place_in_another_time_zone(self):
         for zone, lat, lon in (('Europe/Berlin', 40.71, -74.0), ('Europe/Berlin', 35.68, 139.69),
                                ('UTC', 21.3, -157.86), ('Asia/Tokyo', 21.3, -157.86), ('Pacific/Kiritimati', 48.2, 16.4)):
             with self.subTest(zone=zone, lat=lat):
@@ -411,6 +411,280 @@ class Strictness(TempCase):
         with mock.patch.object(solar, 'nearby_wifi', return_value=[dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-65)]), \
              self.assertRaisesRegex(ValueError, r'^Not enough Wi-Fi networks nearby to find this place\. Search for your city instead\.$'):
             solar.locate_wifi()
+
+
+def spot(name, lat, lon, country='CH'):
+    return dict(name=name, latitude=lat, longitude=lon, timezone='Europe/Zurich', country=country)
+
+
+def reply(payload):
+    answer = mock.MagicMock()
+    answer.__enter__.return_value.read.return_value = json.dumps(payload).encode()
+    return answer
+
+
+class SearchFlow(TempCase):
+    """The two sources of the place search: what survives when one fails (analysis S-1, S-2, T-05)."""
+    BERN = [spot('Bern', 46.95, 7.45)]
+    CACHE = 'search-cache.json'
+
+    def search(self, query='Bern', country='CH', nominatim=None, meteo=None):
+        nominatim = nominatim if nominatim is not None else self.BERN
+        meteo = meteo if meteo is not None else self.BERN
+        with mock.patch.object(solar, 'system_country', return_value=country), \
+             mock.patch.object(solar, '_nominatim', side_effect=nominatim if isinstance(nominatim, BaseException) else None,
+                               return_value=None if isinstance(nominatim, BaseException) else nominatim) as osm, \
+             mock.patch.object(solar, '_open_meteo', side_effect=meteo if isinstance(meteo, BaseException) else None,
+                               return_value=None if isinstance(meteo, BaseException) else meteo) as weather, \
+             mock.patch.object(solar.time, 'sleep') as pause:
+            found = solar.search_locations(query, self.tmp)
+        return found, osm, weather, pause
+
+    def test_a_partial_answer_is_not_remembered(self):
+        for down in ('nominatim', 'meteo'):
+            with self.subTest(down=down):
+                found, *_ = self.search(**{down: OSError('down')})
+                self.assertEqual([p['name'] for p in found], ['Bern'])
+                self.assertFalse((self.tmp / self.CACHE).exists())
+
+    def test_a_complete_answer_is_remembered(self):
+        self.search()
+        self.assertEqual(len(json.loads((self.tmp / self.CACHE).read_text())), 1)
+        _, osm, weather, _ = self.search(nominatim=OSError('down'), meteo=OSError('down'))  # served from the cache
+        self.assertEqual((osm.call_count, weather.call_count), (0, 0))
+
+    def test_both_sources_down_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, r'^Location search is unavailable\. Check your connection'):
+            self.search(nominatim=OSError('down'), meteo=ValueError('bad'))
+        self.assertFalse((self.tmp / self.CACHE).exists())
+
+    def test_a_broken_answer_counts_as_a_network_error(self):
+        import http.client
+
+        def answer(request, timeout):
+            if 'nominatim' in request.full_url:
+                raise http.client.IncompleteRead(b'x')
+            return reply(dict(results=[dict(name='Bern', latitude=46.95, longitude=7.45, timezone='Europe/Zurich',
+                                            country_code='CH')]))
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(solar.OPENER, 'open', side_effect=answer):
+            found = solar.search_locations('Bern', self.tmp)
+            self.assertEqual([p['name'] for p in found], ['Bern'])
+        with mock.patch.object(solar.OPENER, 'open', side_effect=http.client.BadStatusLine('x')):
+            with self.assertRaises(OSError):
+                solar._fetch_json('https://example.test/', 'Test')
+            with self.assertRaisesRegex(ValueError, r'^Suggestions are unavailable'):
+                solar.suggest_locations('Bern')
+
+    def test_second_nominatim_request_waits_for_the_usage_rule(self):
+        calls = mock.Mock()
+        pause = mock.Mock()
+
+        def nominatim(query, country=None):
+            calls.ask(country)
+            return [] if country else self.BERN
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(solar, '_nominatim', side_effect=nominatim), \
+             mock.patch.object(solar, '_open_meteo', return_value=[]), \
+             mock.patch.object(solar.time, 'sleep', pause):
+            pause.side_effect = lambda seconds: calls.sleep(seconds)
+            solar.search_locations('8001', self.tmp)
+        self.assertEqual(calls.mock_calls, [mock.call.ask('CH'), mock.call.sleep(1.1), mock.call.ask(None)])
+
+    def test_no_wait_without_a_second_request(self):
+        _, _, _, pause = self.search('8001')               # found in the own country
+        self.assertEqual(pause.call_count, 0)
+        _, _, _, pause = self.search('Bern', nominatim=[])  # a name, not a code
+        self.assertEqual(pause.call_count, 0)
+
+
+class Suggestions(TempCase):
+    def test_short_text_and_postal_codes_ask_nobody(self):
+        with mock.patch.object(solar, '_open_meteo', side_effect=AssertionError('asked')):
+            for text in ('', 'Be', ' B  ', '8001', '1012 JS', 'x' * 161):
+                with self.subTest(text=text):
+                    self.assertEqual(solar.suggest_locations(text), [])
+
+    def test_three_characters_are_enough(self):
+        with mock.patch.object(solar, '_open_meteo', return_value=[spot('Bern', 46.95, 7.45)]) as asked, \
+             mock.patch.object(solar, 'system_country', return_value='CH'):
+            self.assertEqual([p['name'] for p in solar.suggest_locations(' Ber ')], ['Bern'])
+        asked.assert_called_once_with('Ber')
+
+    def test_a_failed_request_gives_the_panel_message(self):
+        with mock.patch.object(solar, '_open_meteo', side_effect=OSError('down')), \
+             self.assertRaisesRegex(ValueError, r'^Suggestions are unavailable right now\. Press Enter to search\.$'):
+            solar.suggest_locations('Bern')
+
+
+class BestPlaces(unittest.TestCase):
+    def test_own_country_first_nearby_and_same_names_dropped_at_most_six(self):
+        found = [spot('Far A', 10.0, 10.0, 'FR'), spot('Home A', 46.0, 8.0), spot('Home A', 40.0, 8.0),
+                 spot('Home B', 46.01, 8.01),  # within 3 km of Home A
+                 spot('Far B', 11.0, 11.0, 'FR'), spot('Far C', 12.0, 12.0, 'FR'), spot('Far D', 13.0, 13.0, 'FR'),
+                 spot('Far E', 14.0, 14.0, 'FR'), spot('Far F', 15.0, 15.0, 'FR')]
+        names = [p['name'] for p in solar._best(found, 'CH')]
+        self.assertEqual(names, ['Home A', 'Far A', 'Far B', 'Far C', 'Far D', 'Far E'])
+
+    def test_just_over_three_kilometres_stays(self):
+        names = [p['name'] for p in solar._best([spot('A', 46.0, 8.0), spot('B', 46.0, 8.0436)], 'CH')]  # about 3.4 km
+        self.assertEqual(names, ['A', 'B'])
+
+    def test_places_without_valid_coordinates_are_skipped(self):
+        found = [dict(spot('Bad', 99.0, 8.0)), dict(spot('Good', 46.0, 8.0), timezone='Nowhere/None'), spot('Fine', 47.0, 8.0)]
+        self.assertEqual([p['name'] for p in solar._best(found, 'CH')], ['Fine'])
+
+
+class ZoneOfAPlace(unittest.TestCase):
+    def test_a_country_with_one_zone_needs_no_question(self):
+        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('network')):
+            self.assertEqual(solar.timezone_for('CH', 46.9, 7.4), 'Europe/Zurich')
+            self.assertEqual(solar.timezone_for('ch', 0.0, 0.0), 'Europe/Zurich')  # nearer to another country's city
+
+    def test_zones_with_the_same_clock_prefer_the_computers(self):
+        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('network')):
+            with mock.patch.object(solar, 'system_timezone', return_value='Europe/Busingen'):
+                self.assertEqual(solar.timezone_for('DE', 47.7, 8.7), 'Europe/Busingen')
+            with mock.patch.object(solar, 'system_timezone', return_value='Europe/Zurich'):
+                self.assertEqual(solar.timezone_for('DE', 48.1, 11.6), 'Europe/Berlin')
+
+    def test_several_clocks_ask_open_meteo_with_rounded_coordinates(self):
+        with mock.patch.object(solar, '_fetch_json', return_value=dict(timezone='America/Denver')) as fetch:
+            self.assertEqual(solar.timezone_for('US', 39.74123, -104.98765), 'America/Denver')
+        url = fetch.call_args.args[0]
+        self.assertTrue(url.startswith('https://api.open-meteo.com/v1/forecast?'))
+        self.assertIn('latitude=39.74', url)
+        self.assertIn('longitude=-104.99', url)
+        self.assertNotIn('39.741', url)
+
+    def test_several_clocks_fall_back_to_the_nearest_city_of_that_country(self):
+        for answer in (OSError('down'), dict(timezone='Not/AZone'), dict(), ['list']):
+            with self.subTest(answer=answer), mock.patch.object(
+                    solar, '_fetch_json', side_effect=answer if isinstance(answer, BaseException) else None,
+                    return_value=None if isinstance(answer, BaseException) else answer):
+                self.assertEqual(solar.timezone_for('US', 40.7, -74.0), 'America/New_York')
+
+    def test_an_unknown_country_takes_the_nearest_city_anywhere(self):
+        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('network')):
+            self.assertEqual(solar.timezone_for('', 35.68, 139.69), 'Asia/Tokyo')
+            self.assertEqual(solar.timezone_for(None, 35.68, 139.69), 'Asia/Tokyo')
+            self.assertEqual(solar.timezone_for('XX', 47.37, 8.54), 'Europe/Zurich')
+
+    def test_without_a_zone_table_there_is_no_answer(self):
+        with mock.patch.object(solar, '_zone_rows', return_value=[]):
+            self.assertIsNone(solar.timezone_for('CH', 46.9, 7.4))
+
+
+class Ipv4First(unittest.TestCase):
+    V6 = (10, 1, 6, '', ('::1', 443, 0, 0))
+    V4 = (2, 1, 6, '', ('192.0.2.1', 443))
+
+    def connect(self, infos, failing=(), **kwargs):
+        made = []
+
+        class Socket:
+            def __init__(self, family, kind, proto):
+                self.family, self.closed, self.timeout = family, False, 'unset'
+                made.append(self)
+
+            def settimeout(self, value):
+                self.timeout = value
+
+            def bind(self, address):
+                self.bound = address
+
+            def connect(self, addr):
+                if self.family in failing:
+                    raise OSError(f'refused {self.family}')
+
+            def close(self):
+                self.closed = True
+        with mock.patch.object(solar.socket, 'getaddrinfo', return_value=infos), \
+             mock.patch.object(solar.socket, 'socket', Socket):
+            try:
+                return solar._connect_ipv4_first(('example.test', 443), **kwargs), made
+            except OSError as error:
+                return error, made
+
+    def test_ipv4_is_tried_before_ipv6(self):
+        chosen, made = self.connect([self.V6, self.V4])
+        self.assertEqual(chosen.family, 2)
+        self.assertEqual(len(made), 1)
+
+    def test_ipv6_is_the_fallback_and_the_failed_socket_is_closed(self):
+        chosen, made = self.connect([self.V6, self.V4], failing=(2,))
+        self.assertEqual(chosen.family, 10)
+        self.assertEqual([s.closed for s in made], [True, False])
+
+    def test_the_last_failure_is_raised(self):
+        error, made = self.connect([self.V6, self.V4], failing=(2, 10))
+        self.assertEqual(str(error), 'refused 10')
+        self.assertTrue(all(s.closed for s in made))
+
+    def test_no_address_is_a_network_error(self):
+        error, _ = self.connect([])
+        self.assertEqual(str(error), 'Cannot resolve example.test')
+
+    def test_timeout_and_source_address_are_used(self):
+        chosen, _ = self.connect([self.V4], timeout=7, source_address=('192.0.2.9', 0))
+        self.assertEqual((chosen.timeout, chosen.bound), (7, ('192.0.2.9', 0)))
+        chosen, _ = self.connect([self.V4])
+        self.assertEqual(chosen.timeout, 'unset')
+
+
+class WifiFailures(unittest.TestCase):
+    POINTS = [dict(macAddress='aa', signalStrength=-50)] * 2
+
+    def locate(self, **opener):
+        with mock.patch.object(solar, 'nearby_wifi', return_value=self.POINTS), \
+             mock.patch.object(solar.OPENER, 'open', **opener), \
+             mock.patch.object(solar, 'system_timezone', return_value='Europe/Zurich'):
+            return solar.locate_wifi()
+
+    def http_error(self, code):
+        import urllib.error
+        error = urllib.error.HTTPError('https://example.test', code, 'x', {}, None)
+        self.addCleanup(error.close)
+        return error
+
+    def test_unknown_networks_have_their_own_message(self):
+        with self.assertRaisesRegex(ValueError, r'^BeaconDB does not know the Wi-Fi networks here yet\. Search for your city instead\.$'):
+            self.locate(side_effect=self.http_error(404))
+
+    def test_other_failures_share_one_message(self):
+        import http.client
+        for failure in (self.http_error(500), self.http_error(403), OSError('down'), TimeoutError(),
+                        http.client.IncompleteRead(b'x'), ValueError('not json')):
+            with self.subTest(failure=repr(failure)), self.assertRaisesRegex(
+                    ValueError, r'^Wi-Fi location is unavailable right now\. Your saved location is unchanged\.$'):
+                self.locate(side_effect=failure)
+
+    def test_an_invalid_answer_has_its_own_message(self):
+        for payload in ({}, dict(location=None), dict(location=dict(lat='x', lng=1)), dict(location=dict(lat=1)), [1]):
+            with self.subTest(payload=payload), self.assertRaisesRegex(
+                    ValueError, r'^Wi-Fi location returned an invalid answer\. Your saved location is unchanged\.$'):
+                self.locate(return_value=reply(payload))
+
+    def test_the_answer_is_rounded_to_two_decimals(self):
+        found = self.locate(return_value=reply(dict(location=dict(lat=47.3769, lng=8.5417))))
+        self.assertEqual((found['latitude'], found['longitude']), (47.38, 8.54))
+
+
+class WifiName(unittest.TestCase):
+    def name(self, city, lat=47.0, lng=8.0):
+        with mock.patch.object(solar, 'timezone_suggestion', return_value=city):
+            return solar._wifi_name(lat, lng)
+
+    def test_a_city_within_sixty_kilometres_is_named(self):
+        city = dict(name='Lucerne', latitude=47.05, longitude=8.31)
+        self.assertEqual(self.name(city, 47.0, 8.31 + 0.7 / 111), 'Near Lucerne · Wi-Fi')
+
+    def test_a_farther_city_gives_the_coordinates(self):
+        city = dict(name='Lucerne', latitude=47.05, longitude=8.31)
+        self.assertEqual(self.name(city, 47.0, 8.31 + 1.0), 'Wi-Fi location · 47.00, 9.31')
+
+    def test_without_a_city_the_coordinates_remain(self):
+        self.assertEqual(self.name(None), 'Wi-Fi location · 47.00, 8.00')
 
 
 if __name__ == '__main__':
