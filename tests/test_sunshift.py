@@ -567,8 +567,9 @@ class Profiles(TempCase):
         sunshift.profile_action('late-night', time.time())
         before = sunshift.transition_state(False, sunshift.active_profile(time.time()))
         sunshift.end_profile_brightness(time.time())
-        self.assertNotEqual(sunshift.transition_state(False, sunshift.active_profile(time.time())), before)
-        self.assertEqual(sunshift.transition_state(False, None), sunshift.transition_state(False, None))
+        after = sunshift.transition_state(False, sunshift.active_profile(time.time()))
+        self.assertEqual(before, (False, 'late-night', 45))
+        self.assertEqual(after, (False, 'late-night', None))  # the colour stays, only the brightness lets go
 
     def test_super_brighter_never_gets_darker(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=40))
