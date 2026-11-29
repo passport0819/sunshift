@@ -27,7 +27,7 @@ echo "$*" >> "$HOME/omarchy.log"
 S="$HOME/.config/omarchy/shell.json"
 edit() { jq "$@" "$S" > "$S.new" && mv "$S.new" "$S"; }
 case "$1 $2" in
-  "plugin list") echo '[{"id":"sunshift.panel"},{"id":"sunshift"}]' ;;
+  "plugin list") echo '[{"id":"sunshift.panel"},{"id":"passport0819.sunshift"}]' ;;
   "plugin enable") [[ -e $S ]] || echo '{"bar":{"center":[{"id":"omarchy.indicators"},{"id":"omarchy.clock"}]}}' > "$S"; omarchy-shell || exit 1
     jq -e --arg id "$3" '[.. | objects | select(.id? == $id)] | length > 0' "$S" >/dev/null && exit 0
     if [[ ${4:-} == --after ]]; then jq -e --arg a "$5" 'any(.bar.center[]; .id == $a)' "$S" >/dev/null || exit 1
@@ -769,10 +769,10 @@ class Roundtrip(InstallCase):
 
 
 class PluginRoute(InstallCase):
-    """`omarchy plugin add` clones the whole repository to plugins/sunshift; the panel's button runs its install.sh."""
+    """`omarchy plugin add` clones the whole repository to plugins/passport0819.sunshift; the panel's button runs its install.sh."""
 
     def add_plugin(self):
-        self.clone = self.config / 'omarchy/plugins/sunshift'
+        self.clone = self.config / 'omarchy/plugins/passport0819.sunshift'
         shutil.copytree(self.src, self.clone)
         git = ['git', '-C', str(self.clone), '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
         for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'clone']):
@@ -803,7 +803,7 @@ class PluginRoute(InstallCase):
         self.assertIn('--setenv=WAYLAND_DISPLAY', (self.home / 'systemd-run.log').read_text())
         self.assertEqual(self.check(), '')
         # The same place as on the install.sh route, and only one icon.
-        self.assertEqual(self.bar(), ['omarchy.indicators', 'sunshift', 'omarchy.clock'])
+        self.assertEqual(self.bar(), ['omarchy.indicators', 'passport0819.sunshift', 'omarchy.clock'])
         self.assertFalse((self.config / 'omarchy/plugins/sunshift.panel').exists())
         self.assertNotIn('NightLight', self.indicators())
         self.assertTrue((self.data / 'omarchy-bin/omarchy-toggle-nightlight').exists())
@@ -817,14 +817,14 @@ class PluginRoute(InstallCase):
         self.add_plugin()
         self.assertEqual(self.check(), 'twice')
         self.assertIn('exit 0', self.set_up())
-        self.assertEqual(self.bar(), ['omarchy.indicators', 'sunshift', 'omarchy.clock'])
+        self.assertEqual(self.bar(), ['omarchy.indicators', 'passport0819.sunshift', 'omarchy.clock'])
         self.assertFalse((self.config / 'omarchy/plugins/sunshift.panel').exists())
         self.assertEqual(self.check(), '')
 
     def test_install_sh_from_elsewhere_adds_no_second_panel(self):
         self.add_plugin()
         self.install()
-        self.assertEqual(self.bar(), ['omarchy.indicators', 'sunshift', 'omarchy.clock'])
+        self.assertEqual(self.bar(), ['omarchy.indicators', 'passport0819.sunshift', 'omarchy.clock'])
         self.assertFalse((self.config / 'omarchy/plugins/sunshift.panel').exists())
 
     def test_plugin_update_asks_for_the_setup_and_keeps_the_settings(self):
@@ -863,7 +863,7 @@ class PluginRoute(InstallCase):
         before = self.files()
         self.add_plugin()
         self.set_up()
-        shutil.rmtree(self.clone)  # omarchy plugin remove sunshift
+        shutil.rmtree(self.clone)  # omarchy plugin remove passport0819.sunshift
         self.run_in(self.data / 'uninstall.sh', '--purge')
         self.assertEqual(self.files(), before)
         self.assertIn('disable --now sunshift.service', (self.home / 'systemctl.log').read_text())

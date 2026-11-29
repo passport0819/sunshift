@@ -266,9 +266,9 @@ class Text(unittest.TestCase):
         self.assertRegex(QML, r'Math\.max\(0, Math\.min\(1440, Number\(root\.info\.now_minute\)')
 
     def test_the_repository_is_an_omarchy_plugin(self):
-        # `omarchy plugin add` takes the whole repository: one panel at the top, under a name of its own, so it does
+        # `omarchy plugin add` takes the whole repository: one panel at the top, under a name of its own (account.name, as the marketplace asks), so it does
         # not collide with the panel install.sh puts in place (sunshift.panel).
-        self.assertEqual(json.loads((ROOT / 'manifest.json').read_text())['id'], 'sunshift')
+        self.assertEqual(json.loads((ROOT / 'manifest.json').read_text())['id'], 'passport0819.sunshift')
         self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml'])
         if shutil.which('omarchy-plugin-validate'):
             done = subprocess.run(['omarchy-plugin-validate', str(ROOT)], capture_output=True, text=True)

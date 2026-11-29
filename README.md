@@ -71,10 +71,10 @@ omarchy plugin add https://github.com/passport0819/sunshift.git --enable
 This puts the icon and panel in the bar. A plugin alone cannot replace Omarchy's night light, because Sunshift also
 needs a background service that keeps the schedule while the panel is closed, a setting that stops hyprsunset from
 following a schedule of its own, and the shortcut and menu entries. So the panel first shows **Set up Sunshift**: the
-button runs `install.sh` from the plugin's folder (`~/.config/omarchy/plugins/sunshift/`), and its output goes to
+button runs `install.sh` from the plugin's folder (`~/.config/omarchy/plugins/passport0819.sunshift/`), and its output goes to
 `~/.local/state/sunshift/setup.log`.
 
-`omarchy plugin update sunshift` brings a new panel; it then asks once more for **Set up Sunshift** to bring the
+`omarchy plugin update passport0819.sunshift` brings a new panel; it then asks once more for **Set up Sunshift** to bring the
 service to the same version. Your settings stay. If Sunshift was installed with `install.sh` before, the panel offers
 the same button to remove the older icon, so it is in the bar only once.
 
@@ -98,7 +98,7 @@ What the installer does (on both ways):
 | `~/.config/systemd/user/sunshift.service` | The background service, started now and at every login |
 | `~/.config/systemd/user/hyprsunset.service.d/sunshift.conf` | hyprsunset starts neutral; Sunshift sets the temperature |
 | `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift |
-| `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock). After `omarchy plugin add` the panel is `plugins/sunshift/` instead, and this folder is not made |
+| `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock). After `omarchy plugin add` the panel is `plugins/passport0819.sunshift/` instead, and this folder is not made |
 | Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
 | `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift, `Super` + brightness keys change the Brightness slider (each left alone if you already use it); the brightness-up key also ends the dimming at full brightness, next to Omarchy's own binding; the folder in the next line comes first in the desktop's `PATH` |
 | `~/.local/share/sunshift/omarchy-bin/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift |
@@ -115,7 +115,7 @@ Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then d
 ```
 
 (or `./uninstall.sh` in the cloned folder). It also takes away the plugin folder of `omarchy plugin add`.
-`omarchy plugin remove sunshift` alone removes only the icon and panel; the service keeps running until you run the
+`omarchy plugin remove passport0819.sunshift` alone removes only the icon and panel; the service keeps running until you run the
 line above.
 
 This stops Sunshift, removes it from the bar, gives the menu entries and the

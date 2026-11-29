@@ -10,7 +10,8 @@ BIN=$HOME/.local/bin
 UNITS=$CONFIG_HOME/systemd/user
 PLUGINS=$CONFIG_HOME/omarchy/plugins
 PLUGIN=$PLUGINS/sunshift.panel  # the panel ./install.sh puts in place
-CLONE=$PLUGINS/sunshift         # the whole repository, after `omarchy plugin add`
+PLUGIN_ID=passport0819.sunshift  # the id of the whole repository as a plugin
+CLONE=$PLUGINS/$PLUGIN_ID      # where `omarchy plugin add` puts it
 HYPR=$CONFIG_HOME/hypr
 MENU=$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
 SHELL_JSON=$CONFIG_HOME/omarchy/shell.json
@@ -18,7 +19,7 @@ BACKUP=$STATE_ROOT/install-backup
 REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
 
 # Added with `omarchy plugin add`: that copy is the bar panel, and `omarchy plugin update` keeps it current.
-from_plugin() { jq -e '.id == "sunshift"' "$CLONE/manifest.json" >/dev/null 2>&1; }
+from_plugin() { jq -e '.id == $id' --arg id "$PLUGIN_ID" "$CLONE/manifest.json" >/dev/null 2>&1; }
 
 # placed <id>: the bar settings hold this widget
 placed() { jq -e --arg id "$1" '[.. | objects | select(.id? == $id)] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; }

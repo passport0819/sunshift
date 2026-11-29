@@ -66,7 +66,7 @@ cp -r -- "$SRC/share" "$DATA.new"
 chmod -R u+w -- "$DATA.new"  # also from a read-only copy of the sources
 find "$DATA.new" -name __pycache__ -prune -exec rm -rf {} +
 install -D -m 0755 "$SRC/bin/omarchy-toggle-nightlight" "$DATA.new/omarchy-bin/omarchy-toggle-nightlight"
-# The way back stays even when the sources are gone, as after `omarchy plugin remove sunshift`.
+# The way back stays even when the sources are gone, as after `omarchy plugin remove passport0819.sunshift`.
 install -m 0755 "$SRC/uninstall.sh" "$DATA.new/uninstall.sh"
 install -D -m 0644 -t "$DATA.new/installer" "$SRC/installer/common.sh" "$SRC/installer/menu.py"
 rm -rf -- "$DATA"
@@ -105,11 +105,11 @@ mkdir -p "$PLUGINS"
 if from_plugin; then
   # The bar panel is the copy `omarchy plugin add` made, and nothing is written into it: `omarchy plugin update`
   # only goes on while that folder is unchanged. The bar caches the panel's code, so an update restarts it.
-  widget=sunshift
+  widget=$PLUGIN_ID
   updating=$had_program
   [[ $(realpath -e -- "$SRC") == $(realpath -e -- "$CLONE") ]] ||
     cmp -s -- "$SRC/Panel.qml" "$CLONE/Panel.qml" ||
-    echo "Note: the bar panel comes from $CLONE and may be older than this program; update it with: omarchy plugin update sunshift"
+    echo "Note: the bar panel comes from $CLONE and may be older than this program; update it with: omarchy plugin update $PLUGIN_ID"
 else
   widget=sunshift.panel
   updating=false
@@ -145,7 +145,7 @@ else
   }
   patiently enable || bar_note=true
 fi
-if [[ $widget == sunshift && -e $PLUGIN ]]; then
+if [[ $widget == "$PLUGIN_ID" && -e $PLUGIN ]]; then
   # A second icon from an earlier ./install.sh.
   patiently omarchy plugin disable sunshift.panel || true
   rm -rf -- "$PLUGIN"
