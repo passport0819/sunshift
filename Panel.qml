@@ -291,7 +291,8 @@ Panel {
   }
 
   function setAutoLocate(on) {
-    if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return  // before the first load a click would stay "locating" (CodeRabbit)
+    // Before the first load, or while the setup is not done (run() refuses then), a click would stay "locating" (CodeRabbit).
+    if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return
     root.locating = on
     if (on) root.say("Finding this place via Wi-Fi …", false)
     root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)

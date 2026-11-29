@@ -149,7 +149,7 @@ class Functions(unittest.TestCase):
 
     def test_wifi_switch_waits_for_the_first_load(self):
         # CodeRabbit 28.11.: a click before the first load set "locating" and the rejected change never cleared it.
-        self.assertIn('if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return', QML)
+        self.assertIn('if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return', QML)
 
     def test_an_old_error_counts_as_not_running(self):
         # CodeRabbit 28.11.: an error the daemon wrote before it died hid the Start button for good.
@@ -290,6 +290,7 @@ class Text(unittest.TestCase):
     def test_before_the_setup_the_icon_only_opens_the_panel(self):
         # Antigravity F-006: there is no sunshift command to run yet.
         self.assertIn('if (b === Qt.RightButton && !root.unready)', QML)
+        self.assertIn('if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return', QML)
         # Reaudit: the panel's own buttons say so too, instead of failing after two seconds.
         for name in ('run', 'search'):
             self.assertRegex(QML, rf'function {name}\(.*\n.*\n?\s*if \(root\.unready\) {{ root\.say\("Set up Sunshift first')
