@@ -220,6 +220,11 @@ Panel {
   // How far the panel scrolls so a row from top to top + height is in view; a row already in view leaves it.
   function scrollFor(top: real, height: real, view: real, size: real): real { return top < view ? top : (top + height > view + size ? top + height - size : view) }
 
+  // The wheel over a slider scrolls the panel: where the view is then. One notch (120) is three lines of 24 px,
+  // a touchpad's pixels count as they are.
+  function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
+  function wheelOverSlider(wheel) { var f = scrollArea.contentItem; f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+
   // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
   function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
 
@@ -253,9 +258,7 @@ Panel {
   }
 
   function choose(location) {
-    root.editingLocation = false
-    root.live = false
-    root.results = []
+    root.editingLocation = false  // closing the search clears its results
     root.change({ location: location, mode: "solar" }, "Location saved · sun times on")
   }
 
@@ -311,6 +314,7 @@ Panel {
       onStreamFinished: {
         root.searching = false
         if (!root.editingLocation) return  // the search was closed meanwhile
+        if (root.live) { liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
         var d = root.parse(text)
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
@@ -406,7 +410,8 @@ Panel {
 
   onOpenedChanged: if (opened) { root.refresh(); root.note = "" } else root.editingLocation = false
   onResultsChanged: root.picked = -1
-  onEditingLocationChanged: if (!editingLocation) { searchProc.running = false; liveTimer.stop(); root.live = false; root.results = [] }
+  // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
+  onEditingLocationChanged: if (!editingLocation) { searchProc.running = false; liveTimer.stop(); root.live = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
 
@@ -416,11 +421,11 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
-      // `toggle` also starts Sunshift again after it was quit.
-      if (b === Qt.RightButton) root.run(["toggle"], root.stopped ? "Sunshift is on again" : "")
+      // `toggle` also starts Sunshift again after it was quit or died.
+      if (b === Qt.RightButton) root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")
       else root.toggle()
     }
   }
@@ -628,37 +633,11 @@ Panel {
             width: parent.width
             spacing: Style.space(10)
 
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(pauseHeader.implicitHeight, pauseValue.implicitHeight)
-
-              PanelSectionHeader {
-                id: pauseHeader
-                text: "PAUSE"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              Text {
-                id: pauseValue
-                textFormat: Text.PlainText
-                text: root.stopped ? "SUNSHIFT IS OFF" : root.info.paused
-                  ? (Number(root.info.until) === -1 ? "UNTIL YOU RESUME" : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
-                  : (root.info.app ? "WHILE " + String(root.info.app).toUpperCase() + " IS IN FRONT" : "FILTER ON")
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight  // a long app name must not run into the header
-                anchors.left: pauseHeader.right
-                anchors.leftMargin: Style.space(10)
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-              }
+            SectionHead {
+              title: "PAUSE"
+              value: root.stopped ? "SUNSHIFT IS OFF" : root.info.paused
+                ? (Number(root.info.until) === -1 ? "UNTIL YOU RESUME" : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
+                : (root.info.app ? "WHILE " + String(root.info.app).toUpperCase() + " IS IN FRONT" : "FILTER ON")
             }
 
             PanelButton {
@@ -747,35 +726,9 @@ Panel {
             spacing: Style.space(10)
             visible: root.showProfiles
 
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(profileHeader.implicitHeight, profileValue.implicitHeight)
-
-              PanelSectionHeader {
-                id: profileHeader
-                text: "PROFILE"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              Text {
-                id: profileValue
-                textFormat: Text.PlainText
-                text: root.info.profile ? String(root.info.profile.until_text).toUpperCase() : "OFF"
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight
-                anchors.left: profileHeader.right
-                anchors.leftMargin: Style.space(10)
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-              }
+            SectionHead {
+              title: "PROFILE"
+              value: root.info.profile ? String(root.info.profile.until_text).toUpperCase() : "OFF"
             }
 
             Grid {
@@ -810,35 +763,9 @@ Panel {
             width: parent.width
             spacing: Style.space(10)
 
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(scheduleHeader.implicitHeight, scheduleValue.implicitHeight)
-
-              PanelSectionHeader {
-                id: scheduleHeader
-                text: "SCHEDULE"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              Text {
-                id: scheduleValue
-                textFormat: Text.PlainText
-                text: root.solar ? root.placeName().toUpperCase() : "SAME TIMES EVERY DAY"
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight  // a long place name must not run into the header
-                anchors.left: scheduleHeader.right
-                anchors.leftMargin: Style.space(10)
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-              }
+            SectionHead {
+              title: "SCHEDULE"
+              value: root.solar ? root.placeName().toUpperCase() : "SAME TIMES EVERY DAY"
             }
 
             Row {
@@ -935,14 +862,8 @@ Panel {
             value: Number(root.cfg.brightness) || 100
           }
 
-          Text {
-            width: parent.width
-            textFormat: Text.PlainText
+          Note {
             text: "Lower Kelvin means warmer light. Fade is how long the change takes. Brightness dims below the screen's own minimum, day and night (also Super + brightness keys); turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
           }
 
           // ---------- Location ----------
@@ -970,10 +891,7 @@ Panel {
                 text: root.editingLocation ? "Cancel" : "Change"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                onClicked: {
-                  root.editingLocation = !root.editingLocation
-                  root.results = []
-                }
+                onClicked: root.editingLocation = !root.editingLocation
               }
             }
 
@@ -1037,7 +955,7 @@ Panel {
                 onTextEdited: root.typed()
                 Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
                 Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
-                Keys.onEscapePressed: { root.editingLocation = false; keyCatcher.forceActiveFocus() }
+                Keys.onEscapePressed: root.editingLocation = false
                 onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
               }
 
@@ -1062,19 +980,13 @@ Panel {
               wrapMode: Text.WordWrap
             }
 
-            Text {
+            Note {
               visible: root.editingLocation
-              width: parent.width
-              textFormat: Text.PlainText
               text: "Place names get suggestions as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. The typed text is sent, and for a postal code also the country code of your time zone, so local postal codes come first. Place data © OpenStreetMap contributors."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
             }
 
             Repeater {
-              model: root.editingLocation ? root.results : []
+              model: root.results  // only filled while the search is open
 
               CursorSurface {
                 id: resultRow
@@ -1117,7 +1029,7 @@ Panel {
 
           Column {
             id: wifiRow
-            visible: root.editingLocation || !!root.cfg.auto_locate
+            visible: root.loaded && (root.editingLocation || !!root.cfg.auto_locate)  // cfg is empty before: "Off" would show for any setting
             width: parent.width
             spacing: Style.space(6)
 
@@ -1140,26 +1052,20 @@ Panel {
                 width: wifiButtons.cellWidth
                 text: "Off"
                 active: !root.cfg.auto_locate && !root.locating
-                enabled: !root.locating
+                enabled: root.loaded && !root.locating
                 onClicked: root.setAutoLocate(false)
               }
               PanelButton {
                 width: wifiButtons.cellWidth
                 text: root.locating ? "Finding …" : "On"
                 active: !!root.cfg.auto_locate || root.locating
-                enabled: !root.locating
+                enabled: root.loaded && !root.locating
                 onClicked: root.setAutoLocate(true)
               }
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
+            Note {
               text: root.locatedText()
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
             }
           }
 
@@ -1221,14 +1127,8 @@ Panel {
               onClicked: root.run(["app", "add"], "App added · true colours while it is in front")
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
+            Note {
               text: "True colours while one of these apps is in front, for photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
             }
           }
 
@@ -1267,14 +1167,8 @@ Panel {
               }
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
+            Note {
               text: "On: true colours while a window fills the screen (Super + F), for films and games. Full width and the screensaver do not count."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
             }
           }
 
@@ -1316,6 +1210,53 @@ Panel {
         }
       }
     }
+  }
+
+  // A section's title on the left and its state on the right; a long state (an app or place name) is cut short
+  // before it runs into the title.
+  component SectionHead: Item {
+    id: head
+    property string title: ""
+    property string value: ""
+
+    width: parent ? parent.width : 0
+    implicitHeight: Math.max(headTitle.implicitHeight, headValue.implicitHeight)
+
+    PanelSectionHeader {
+      id: headTitle
+      text: head.title
+      foreground: root.fg
+      fontFamily: root.fontFamily
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+    }
+
+    Text {
+      id: headValue
+      textFormat: Text.PlainText
+      text: head.value
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: true
+      horizontalAlignment: Text.AlignRight
+      elide: Text.ElideRight
+      anchors.left: headTitle.right
+      anchors.leftMargin: Style.space(10)
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(6)
+      anchors.verticalCenter: parent.verticalCenter
+    }
+  }
+
+  // A grey note under a setting, the full width of its column.
+  component Note: Text {
+    width: parent ? parent.width : 0
+    textFormat: Text.PlainText
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
   }
 
   component PanelButton: Button {
@@ -1472,6 +1413,13 @@ Panel {
           changes[block.key] = Math.round(v / block.step) * block.step
           root.change(changes, block.title.charAt(0) + block.title.slice(1).toLowerCase() + " saved")
         }
+      }
+      // Omarchy's slider changes and saves on every wheel step, also in the middle of scrolling this panel:
+      // the wheel never reaches it. Sliders move by dragging or clicking.
+      MouseArea {
+        anchors.fill: slider
+        acceptedButtons: Qt.NoButton
+        onWheel: function(wheel) { root.wheelOverSlider(wheel) }
       }
     }
   }

@@ -6,7 +6,7 @@ import subprocess
 import unittest
 
 from common import ROOT
-from test_solar import Postal
+import test_solar
 
 QML = (ROOT / 'panel/sunshift.panel/Panel.qml').read_text()
 README = (ROOT / 'README.md').read_text()
@@ -32,8 +32,8 @@ class Functions(unittest.TestCase):
 
     def test_postal_agrees_with_the_search(self):
         script = 'const root = { clean: clean }\n' + function('clean') + '\n' + function('postal') + \
-                 f'\nconsole.log(JSON.stringify({json.dumps(list(Postal.YES + Postal.NO))}.map(postal)))'
-        self.assertEqual(self.node(script), [True] * len(Postal.YES) + [False] * len(Postal.NO))
+                 f'\nconsole.log(JSON.stringify({json.dumps(list(test_solar.Postal.YES + test_solar.Postal.NO))}.map(postal)))'
+        self.assertEqual(self.node(script), [True] * len(test_solar.Postal.YES) + [False] * len(test_solar.Postal.NO))
 
     def test_tooltip_names_the_brightness_when_dimmed(self):
         script = function('brightnessTip') + '\nconsole.log(JSON.stringify([100, 75, 40, 0].map(brightnessTip)))'
@@ -101,8 +101,8 @@ class Functions(unittest.TestCase):
         script = 'const root = { pointer: null }\n' + function('pointerMoved') + \
                  '\nconsole.log(JSON.stringify([[5, 5], [5, 5], [6, 5], [6, 5], [6, 9]].map(a => pointerMoved(...a))))'
         self.assertEqual(self.node(script), [True, False, True, False, True])
-        # Esc gives the keys back to the panel, so a second Esc closes it (F-004).
-        self.assertIn('Keys.onEscapePressed: { root.editingLocation = false; keyCatcher.forceActiveFocus() }', QML)
+        # Esc closes the search; closing it gives the keys back to the panel, so a second Esc closes it (F-004).
+        self.assertIn('Keys.onEscapePressed: root.editingLocation = false\n', QML)
         # A new lookup waits for the typing pause too, also after a running one (F-006).
         self.assertIn('root.liveQuery !== root.clean(locationField.text)) liveTimer.restart()', QML)
 
@@ -167,6 +167,33 @@ class Functions(unittest.TestCase):
         self.assertIn('function onImplicitHeightChanged() { scrollArea.keepInBounds() }', QML)
         self.assertIn('Math.max(0, Math.min(flick.contentY, panelColumn.implicitHeight - scrollArea.height))', QML)
 
+    def test_the_wheel_over_a_slider_scrolls_the_panel(self):
+        # 29.11.: Omarchy's slider changes and saves on every wheel step, so scrolling the panel moved the sliders
+        # the pointer passed. One notch (120) is three lines of 24 px; a touchpad's pixels count as they are.
+        script = function('wheelScroll') + '\nconsole.log(JSON.stringify([[100, 0, 120, 1000, 400], ' \
+                 '[100, 0, -120, 1000, 400], [20, 0, 120, 1000, 400], [590, 0, -120, 1000, 400], ' \
+                 '[100, -30, -120, 1000, 400], [0, 0, -120, 300, 400]].map(a => wheelScroll(...a))))'
+        self.assertEqual(self.node(script), [28, 172, 0, 600, 130, 0])
+        # The wheel never reaches the slider under it; buttons and dragging do.
+        block = QML[QML.index('component SliderBlock'):]
+        self.assertRegex(block, r'(?s)PanelSlider \{.*?\n      \}\n\s*(//[^\n]*\n\s*)*MouseArea \{\s*anchors\.fill: slider\s*'
+                                r'acceptedButtons: Qt\.NoButton\s*onWheel: function\(wheel\) \{ root\.wheelOverSlider\(wheel\) \}')
+
+    def test_a_dead_service_is_started_by_the_right_click(self):
+        # 1.7.3: `toggle` starts a crashed service too; the tooltip must say so and the start must be reported.
+        tip = re.search(r'tooltipText: (.*?)\n    onPressed', QML, re.S)[1]
+        script = 'const root = { phaseName: p => p, brightnessTip: b => "" }\n' \
+                 f'function tip(o) {{ Object.assign(root, o); return {tip} }}\n' \
+                 'const base = { opened: false, stopped: false, canStart: false, barError: "", barPaused: false, ' \
+                 'barProfile: "", barTemperature: 4000, barPhase: "" }\n' \
+                 'console.log(JSON.stringify([{}, { stopped: true, canStart: true }, ' \
+                 '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }]' \
+                 '.map(o => tip(Object.assign({}, base, o)))))'
+        self.assertEqual(self.node(script), ['Sunshift · 4000 K\nRight-click: pause 1 hour / resume',
+                                             'Sunshift · off\nRight-click: start',
+                                             'Sunshift · not running\nRight-click: start', ''])
+        self.assertIn('root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")', QML)
+
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
         self.assertIn('root.barProfile = fresh && s.profile', QML)
@@ -202,15 +229,21 @@ class Text(unittest.TestCase):
         manifest = json.loads((ROOT / 'panel/sunshift.panel/manifest.json').read_text())
         self.assertEqual(manifest['barWidget']['defaultSection'], 'centerBegin')
 
+    def head_value(self):
+        # The state text of SectionHead, the head of PAUSE, PROFILE and SCHEDULE.
+        return re.search(r'component SectionHead:.*?id: headValue(.*?)\n    \}', QML, re.S)[1]
+
     def test_long_app_names_are_cut(self):
-        block = re.search(r'id: pauseValue(.*?)\n {14}\}', QML, re.S)[1]
+        self.assertRegex(QML, r'SectionHead \{\s*title: "PAUSE"')
+        block = self.head_value()
         self.assertIn('elide: Text.ElideRight', block)
-        self.assertIn('anchors.left: pauseHeader.right', block)
+        self.assertIn('anchors.left: headTitle.right', block)
 
     def test_long_place_names_are_cut(self):
         # A long place name must not run into the SCHEDULE header (F-005).
-        block = re.search(r'id: scheduleValue(.*?)\n {14}\}', QML, re.S)[1]
-        for line in ('elide: Text.ElideRight', 'anchors.left: scheduleHeader.right', 'horizontalAlignment: Text.AlignRight'):
+        self.assertRegex(QML, r'SectionHead \{\s*title: "SCHEDULE"')
+        block = self.head_value()
+        for line in ('elide: Text.ElideRight', 'anchors.left: headTitle.right', 'horizontalAlignment: Text.AlignRight'):
             self.assertIn(line, block)
 
     def test_privacy_note_names_the_country_code(self):
@@ -247,6 +280,23 @@ class Text(unittest.TestCase):
         self.assertIn('searchProc.running = false', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
         self.assertRegex(search, r'onStreamFinished: \{\s*root\.searching = false\s*if \(!root\.editingLocation\) return')
+
+    def test_a_slow_search_does_not_cover_newer_typing(self):
+        # 1.7.3: typing while an Enter search runs makes its answer stale: drop it, suggest for the new text instead.
+        search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
+        self.assertRegex(search, r'(?s)if \(root\.live\) \{ liveTimer\.restart\(\); return \}.*root\.results = ')
+
+    def test_the_keys_come_back_when_the_search_closes(self):
+        # 1.7.3: a chosen result or Cancel hid the focused field; Esc and Tab then reached nothing. Not while closing.
+        handler = QML.split('onEditingLocationChanged:')[1].split('\n')[0]
+        self.assertIn('if (root.opened) keyCatcher.forceActiveFocus()', handler)
+        self.assertTrue(handler.strip().startswith('if (!editingLocation)'))
+
+    def test_wifi_switch_shows_nothing_before_the_first_load(self):
+        # 1.7.3: before the first load "Off" was lit and the note said so, whatever the setting was.
+        self.assertRegex(QML, r'id: wifiRow\s*visible: root\.loaded && \(root\.editingLocation \|\| !!root\.cfg\.auto_locate\)')
+        block = re.search(r'id: wifiButtons(.*?)\n {12}\}', QML, re.S)[1]
+        self.assertEqual(block.count('enabled: root.loaded && !root.locating'), 2)
 
     def test_readme_names_the_shortcut(self):
         self.assertNotIn('Ctrl + N', README)
