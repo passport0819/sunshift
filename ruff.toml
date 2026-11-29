@@ -1,5 +1,5 @@
 # Security (S) and bug-pattern (B) checks, run by pre-commit and CI.
-target-version = "py313"
+target-version = "py314"
 extend-exclude = ["share/vendor"]
 
 [lint]
@@ -10,4 +10,4 @@ ignore = ["S603", "S607"]
 
 [lint.per-file-ignores]
 # Tests patch functions with lambdas inside loops and call them in the same round.
-"tests/*" = ["B023", "S101", "S108"]
+"tests/*" = ["B023"]

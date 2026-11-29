@@ -52,6 +52,9 @@ Panel {
   readonly property var sched: info.schedule || ({})
   readonly property var located: info.located || ({})
   readonly property bool solar: cfg.mode === "solar"
+  // The grey notes; on until the settings say otherwise, so nothing flickers before the first load.
+  readonly property bool hints: root.cfg.hints !== false
+  property int searchSeq: 0
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: root.stopped || root.barError === "Sunshift is not running."
@@ -220,6 +223,17 @@ Panel {
   // How far the panel scrolls so a row from top to top + height is in view; a row already in view leaves it.
   function scrollFor(top: real, height: real, view: real, size: real): real { return top < view ? top : (top + height > view + size ? top + height - size : view) }
 
+  // The wheel over a slider scrolls the panel: where the view is then. One notch (120) is three lines of 24 px,
+  // a touchpad's pixels count as they are.
+  // The list's own scrolling beside a slider is animated; an animation still running is stopped, or it would
+  // write over the place set here and the panel would jerk back and forth.
+  function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
+  function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+
+  // A note's short sentence and, unfolded, the rest; "More" and "Less" in the text colour. The words are escaped:
+  // the text is styled, and an error message from a web service must stay text.
+  function noteMarkup(brief: string, more: string, open: bool, link: string): string { var plain = function(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }; return plain(brief) + (more ? (open ? " " + plain(more) : "") + " <font color=\"" + link + "\"><b>" + (open ? "Less" : "More") + "</b></font>" : "") }
+
   // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
   function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
 
@@ -233,6 +247,7 @@ Panel {
     root.results = []
     root.say("Searching …", false)
     searchProc.command = [root.bin, "locate", "--", String(text || "")]
+    searchProc.seq = ++root.searchSeq
     searchProc.running = true
   }
 
@@ -243,19 +258,24 @@ Panel {
     root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)
   }
 
-  function locatedText() {
+  // The Wi-Fi note. What is sent stands in the short sentence while it is on, and one click away while it is off.
+  function locatedBrief() {
     if (root.locating) return "Finding this place via Wi-Fi …"
     if (!root.cfg.auto_locate) return "Off: nothing about your surroundings leaves this computer."
-    var sent = "Nearby Wi-Fi router addresses and signal strengths go to BeaconDB when you log in and every 12 hours. Network names are not sent."
+    var sent = "On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB."
     if (!root.located.time) return sent
     var when = Qt.formatTime(new Date(root.located.time * 1000), "hh:mm")
-    return sent + "\n" + (root.located.error ? "Last try " + when + ": " + root.located.error : "Last found " + when + ".")
+    return sent + " " + (root.located.error ? "Last try " + when + ": " + root.located.error : "Last found " + when + ".")
+  }
+
+  function locatedMore() {
+    if (root.locating) return ""
+    return (root.cfg.auto_locate ? "They are sent" : "On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB")
+      + " when you log in and every 12 hours. Network names are not sent."
   }
 
   function choose(location) {
-    root.editingLocation = false
-    root.live = false
-    root.results = []
+    root.editingLocation = false  // closing the search clears its results
     root.change({ location: location, mode: "solar" }, "Location saved · sun times on")
   }
 
@@ -306,11 +326,13 @@ Panel {
 
   Process {
     id: searchProc
+    property int seq: 0  // the search this run answers; closing the search counts on, so a late answer is dropped
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         root.searching = false
-        if (!root.editingLocation) return  // the search was closed meanwhile
+        if (searchProc.seq !== root.searchSeq) return  // the search was closed meanwhile, also when it is open again
+        if (root.live) { if (root.note === "Searching …") root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
         var d = root.parse(text)
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
@@ -371,6 +393,8 @@ Panel {
         pauseApps: appsRepeater.count,
         wifiSwitchHeight: wifiRow.height,
         wifiOn: !!root.cfg.auto_locate,
+        hints: root.hints,
+        scroll: { y: scrollArea.contentItem.contentY, content: scrollArea.contentItem.contentHeight, view: scrollArea.height, column: panelColumn.implicitHeight, on: scrollArea.contentItem.interactive },
         locating: root.locating,
         editing: root.editingLocation,
         live: root.live,
@@ -394,6 +418,10 @@ Panel {
       if (name === "enter") { root.accept(locationField.text); return "ok" }
       return "Use: down, up or enter"
     }
+    // Turns the wheel over a slider by so many pixels, for checks without a screenshot.
+    function wheel(pixels: string): string { root.wheelOverSlider({ pixelDelta: { y: parseInt(pixels, 10) || 0 }, angleDelta: { y: 0 } }); return "ok" }
+    // Starts the list's own animated scrolling, as the wheel beside a slider does, for the same checks.
+    function flick(velocity: string): string { scrollArea.contentItem.flick(0, parseInt(velocity, 10) || 0); return "ok" }
     function open() { root.open() }
     function close() { root.close() }
     function toggle() { root.toggle() }
@@ -406,7 +434,8 @@ Panel {
 
   onOpenedChanged: if (opened) { root.refresh(); root.note = "" } else root.editingLocation = false
   onResultsChanged: root.picked = -1
-  onEditingLocationChanged: if (!editingLocation) { searchProc.running = false; liveTimer.stop(); root.live = false; root.results = [] }
+  // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
+  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveTimer.stop(); root.live = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
 
@@ -416,11 +445,11 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
-      // `toggle` also starts Sunshift again after it was quit.
-      if (b === Qt.RightButton) root.run(["toggle"], root.stopped ? "Sunshift is on again" : "")
+      // `toggle` also starts Sunshift again after it was quit or died.
+      if (b === Qt.RightButton) root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")
       else root.toggle()
     }
   }
@@ -628,37 +657,11 @@ Panel {
             width: parent.width
             spacing: Style.space(10)
 
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(pauseHeader.implicitHeight, pauseValue.implicitHeight)
-
-              PanelSectionHeader {
-                id: pauseHeader
-                text: "PAUSE"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              Text {
-                id: pauseValue
-                textFormat: Text.PlainText
-                text: root.stopped ? "SUNSHIFT IS OFF" : root.info.paused
-                  ? (Number(root.info.until) === -1 ? "UNTIL YOU RESUME" : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
-                  : (root.info.app ? "WHILE " + String(root.info.app).toUpperCase() + " IS IN FRONT" : "FILTER ON")
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight  // a long app name must not run into the header
-                anchors.left: pauseHeader.right
-                anchors.leftMargin: Style.space(10)
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-              }
+            SectionHead {
+              title: "PAUSE"
+              value: root.stopped ? "SUNSHIFT IS OFF" : root.info.paused
+                ? (Number(root.info.until) === -1 ? "UNTIL YOU RESUME" : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
+                : (root.info.app ? "WHILE " + String(root.info.app).toUpperCase() + " IS IN FRONT" : "FILTER ON")
             }
 
             PanelButton {
@@ -747,35 +750,9 @@ Panel {
             spacing: Style.space(10)
             visible: root.showProfiles
 
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(profileHeader.implicitHeight, profileValue.implicitHeight)
-
-              PanelSectionHeader {
-                id: profileHeader
-                text: "PROFILE"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              Text {
-                id: profileValue
-                textFormat: Text.PlainText
-                text: root.info.profile ? String(root.info.profile.until_text).toUpperCase() : "OFF"
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight
-                anchors.left: profileHeader.right
-                anchors.leftMargin: Style.space(10)
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-              }
+            SectionHead {
+              title: "PROFILE"
+              value: root.info.profile ? String(root.info.profile.until_text).toUpperCase() : "OFF"
             }
 
             Grid {
@@ -810,35 +787,9 @@ Panel {
             width: parent.width
             spacing: Style.space(10)
 
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(scheduleHeader.implicitHeight, scheduleValue.implicitHeight)
-
-              PanelSectionHeader {
-                id: scheduleHeader
-                text: "SCHEDULE"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              Text {
-                id: scheduleValue
-                textFormat: Text.PlainText
-                text: root.solar ? root.placeName().toUpperCase() : "SAME TIMES EVERY DAY"
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight  // a long place name must not run into the header
-                anchors.left: scheduleHeader.right
-                anchors.leftMargin: Style.space(10)
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-              }
+            SectionHead {
+              title: "SCHEDULE"
+              value: root.solar ? root.placeName().toUpperCase() : "SAME TIMES EVERY DAY"
             }
 
             Row {
@@ -935,14 +886,9 @@ Panel {
             value: Number(root.cfg.brightness) || 100
           }
 
-          Text {
-            width: parent.width
-            textFormat: Text.PlainText
-            text: "Lower Kelvin means warmer light. Fade is how long the change takes. Brightness dims below the screen's own minimum, day and night (also Super + brightness keys); turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
+          Note {
+            brief: "Lower Kelvin is warmer light. Fade is how long the change takes."
+            more: "Brightness dims below the screen's own minimum, day and night (also Super + brightness keys). Turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
           }
 
           // ---------- Location ----------
@@ -970,10 +916,7 @@ Panel {
                 text: root.editingLocation ? "Cancel" : "Change"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                onClicked: {
-                  root.editingLocation = !root.editingLocation
-                  root.results = []
-                }
+                onClicked: root.editingLocation = !root.editingLocation
               }
             }
 
@@ -1037,8 +980,9 @@ Panel {
                 onTextEdited: root.typed()
                 Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
                 Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
-                Keys.onEscapePressed: { root.editingLocation = false; keyCatcher.forceActiveFocus() }
-                onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
+                Keys.onEscapePressed: root.editingLocation = false
+                // The text of the search before is selected: typing replaces it.
+                onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })
               }
 
               PanelButton {
@@ -1062,19 +1006,14 @@ Panel {
               wrapMode: Text.WordWrap
             }
 
-            Text {
+            Note {
               visible: root.editingLocation
-              width: parent.width
-              textFormat: Text.PlainText
-              text: "Place names get suggestions as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. The typed text is sent, and for a postal code also the country code of your time zone, so local postal codes come first. Place data © OpenStreetMap contributors."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
+              brief: "The typed text goes to Open-Meteo, on Enter also to OpenStreetMap. Place data © OpenStreetMap contributors."
+              more: "Place names get suggestions as you type. Enter also finds postal codes and districts; for a postal code the country code of your time zone is sent too, so local postal codes come first."
             }
 
             Repeater {
-              model: root.editingLocation ? root.results : []
+              model: root.results  // only filled while the search is open
 
               CursorSurface {
                 id: resultRow
@@ -1117,7 +1056,7 @@ Panel {
 
           Column {
             id: wifiRow
-            visible: root.editingLocation || !!root.cfg.auto_locate
+            visible: root.loaded && (root.editingLocation || !!root.cfg.auto_locate)  // cfg is empty before: "Off" would show for any setting
             width: parent.width
             spacing: Style.space(6)
 
@@ -1140,26 +1079,22 @@ Panel {
                 width: wifiButtons.cellWidth
                 text: "Off"
                 active: !root.cfg.auto_locate && !root.locating
-                enabled: !root.locating
+                enabled: root.loaded && !root.locating
                 onClicked: root.setAutoLocate(false)
               }
               PanelButton {
                 width: wifiButtons.cellWidth
                 text: root.locating ? "Finding …" : "On"
                 active: !!root.cfg.auto_locate || root.locating
-                enabled: !root.locating
+                enabled: root.loaded && !root.locating
                 onClicked: root.setAutoLocate(true)
               }
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: root.locatedText()
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
+            Note {
+              visible: root.hints || !!root.cfg.auto_locate || root.locating
+              brief: root.locatedBrief()
+              more: root.locatedMore()
             }
           }
 
@@ -1221,14 +1156,9 @@ Panel {
               onClicked: root.run(["app", "add"], "App added · true colours while it is in front")
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: "True colours while one of these apps is in front, for photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
+            Note {
+              brief: "True colours while one of these apps is in front."
+              more: "For photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
             }
           }
 
@@ -1267,46 +1197,38 @@ Panel {
               }
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: "On: true colours while a window fills the screen (Super + F), for films and games. Full width and the screensaver do not count."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
+            Note {
+              brief: "On: true colours while a window fills the screen (Super + F)."
+              more: "For films and games. Full width and the screensaver do not count."
             }
           }
 
-          // ---------- Quit ----------
-          PanelSeparator { visible: !root.stopped; foreground: root.fg }
+          // ---------- Quit and hints ----------
+          PanelSeparator { foreground: root.fg }
 
-          Item {
-            visible: !root.stopped
-            width: parent.width
-            implicitHeight: Math.max(quitText.implicitHeight, quitButton.implicitHeight)
+          // From the right: Quit, and left of it the button for the notes (also there when Sunshift is off).
+          Row {
+            anchors.right: parent.right
+            layoutDirection: Qt.RightToLeft
+            spacing: Style.space(6)
 
-            Text {
-              id: quitText
-              anchors.left: parent.left
-              anchors.right: quitButton.left
-              anchors.rightMargin: Style.space(8)
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: "Turns the filter off on every screen until you start Sunshift again or log in next time."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
+            PanelButton {
+              visible: !root.stopped
+              text: "Quit Sunshift"
+              onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
             }
 
             PanelButton {
-              id: quitButton
-              text: "Quit Sunshift"
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
+              text: root.hints ? "Hide hints" : "Show hints"
+              tooltipText: "The grey notes under the settings"
+              enabled: root.loaded
+              onClicked: root.change({ hints: !root.hints }, root.hints ? "Hints hidden" : "Hints shown")
             }
+          }
+
+          Note {
+            visible: root.hints && !root.stopped
+            brief: "Quit turns the filter off on every screen until you start Sunshift again or log in next time."
           }
 
           Item {
@@ -1315,6 +1237,73 @@ Panel {
           }
         }
       }
+    }
+  }
+
+  // A section's title on the left and its state on the right; a long state (an app or place name) is cut short
+  // before it runs into the title.
+  component SectionHead: Item {
+    id: head
+    property string title: ""
+    property string value: ""
+
+    width: parent ? parent.width : 0
+    implicitHeight: Math.max(headTitle.implicitHeight, headValue.implicitHeight)
+
+    PanelSectionHeader {
+      id: headTitle
+      text: head.title
+      foreground: root.fg
+      fontFamily: root.fontFamily
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+    }
+
+    Text {
+      id: headValue
+      textFormat: Text.PlainText
+      text: head.value
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: true
+      horizontalAlignment: Text.AlignRight
+      elide: Text.ElideRight
+      anchors.left: headTitle.right
+      anchors.leftMargin: Style.space(10)
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(6)
+      anchors.verticalCenter: parent.verticalCenter
+    }
+  }
+
+  // A grey note under a setting: one short sentence, the rest behind "More" (a click anywhere on the note).
+  // Gone with the hints switched off, folded again when the panel closes.
+  component Note: Text {
+    id: note
+    property string brief: ""
+    property string more: ""
+    property bool open: false
+
+    visible: root.hints
+    width: parent ? parent.width : 0
+    textFormat: Text.StyledText
+    text: root.noteMarkup(note.brief, note.more, note.open, "" + root.fg)
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
+
+    MouseArea {
+      anchors.fill: parent
+      enabled: note.more !== ""
+      cursorShape: Qt.PointingHandCursor
+      onClicked: note.open = !note.open
+    }
+
+    Connections {
+      target: root
+      function onOpenedChanged() { if (!root.opened) note.open = false }
     }
   }
 
@@ -1472,6 +1461,13 @@ Panel {
           changes[block.key] = Math.round(v / block.step) * block.step
           root.change(changes, block.title.charAt(0) + block.title.slice(1).toLowerCase() + " saved")
         }
+      }
+      // Omarchy's slider changes and saves on every wheel step, also in the middle of scrolling this panel:
+      // the wheel never reaches it. Sliders move by dragging or clicking.
+      MouseArea {
+        anchors.fill: slider
+        acceptedButtons: Qt.NoButton
+        onWheel: function(wheel) { root.wheelOverSlider(wheel) }
       }
     }
   }

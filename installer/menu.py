@@ -4,6 +4,8 @@
 menu.py add FILE COMMAND STATUS DEFAULT-MENU    exit 3: the user already has own night-light rows
                                                 exit 4: FILE holds no menu
 menu.py remove FILE
+menu.py required HYPRLAND-LUA                   exit 0: it requires hypr.sunshift (a line in a comment does not count), else 1
+menu.py unrequire HYPRLAND-LUA                  take that line out again
 """
 import json
 import os
@@ -17,6 +19,12 @@ END_BREAK = END + ' (and this line break)\n'  # when the user's own text follows
 ROW = 'trigger.toggle.nightlight'
 # Any version's block: from a line break before the begin mark to the end of the end mark's line.
 BLOCK = re.compile(r'\n[ \t]*// sunshift:begin.*?// sunshift:end(?: \(and this line break\)\n|[^\n]*)', re.S)
+# The line that loads Sunshift's Lua module, however it was edited: spacing, quotes, with or without brackets
+# (Lua allows `require "module"`), a trailing comment or semicolon.
+REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*(?:;\s*)?(?P<note>--.*)?$""")
+LONG_COMMENT = re.compile(r'--\[(=*)\[')
+# Lua code up to its first comment: "--" inside a quoted string is text.
+CODE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^-"']|-(?!-))*""")
 PART = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/|.', re.S)
 
 
@@ -84,5 +92,57 @@ def remove(path):
     return 0
 
 
+def require_lines(lines):
+    """Where the lines that require hypr.sunshift are. One inside a long comment (--[[ ... ]], --[==[ ... ]==])
+    is a comment: it neither loads Sunshift nor is it Sunshift's to remove."""
+    found, closing = [], None
+    for i, line in enumerate(lines):
+        rest = line
+        if closing:
+            end = rest.find(closing)
+            if end < 0:
+                continue
+            rest, closing = rest[end + len(closing):], None
+        elif REQUIRE.match(line):
+            found.append(i)
+        # Does a long comment start here and go on past the end of the line?
+        while True:
+            opened = LONG_COMMENT.match(rest, CODE.match(rest).end())
+            if not opened:
+                break  # no comment, or a line comment: the rest of the line
+            closing = f']{opened[1]}]'
+            end = rest.find(closing, opened.end())
+            if end < 0:
+                break
+            rest, closing = rest[end + len(closing):], None
+    return found
+
+
+def required(path):
+    with open(path) as stream:
+        return 0 if require_lines(stream.read().split('\n')) else 1
+
+
+def unrequire(path):
+    with open(path) as stream:
+        lines = stream.read().split('\n')
+    at = require_lines(lines)
+    if at:
+        kept = 0
+        for i in reversed(at):
+            note = REQUIRE.match(lines[i])['note'] or ''
+            opened = LONG_COMMENT.match(note)
+            if opened and f']{opened[1]}]' not in note[opened.end():]:
+                lines[i], kept = note, kept + 1  # a long comment that goes on below: its start stays
+            else:
+                del lines[i]
+        i = at[-1] - (len(at) - 1)  # where the last one stood
+        # install.sh added a blank line before its own line; take it away again.
+        if not kept and i > 0 and lines[i - 1] == '' and lines[i:] in ([], ['']):
+            del lines[i - 1]
+        write(path, '\n'.join(lines))
+    return 0
+
+
 if __name__ == '__main__':
-    sys.exit(dict(add=add, remove=remove)[sys.argv[1]](*sys.argv[2:]))
+    sys.exit(dict(add=add, remove=remove, required=required, unrequire=unrequire)[sys.argv[1]](*sys.argv[2:]))

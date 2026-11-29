@@ -9,26 +9,18 @@
 set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
-DATA=${XDG_DATA_HOME:-$HOME/.local/share}/sunshift
-BIN=$HOME/.local/bin
-UNITS=$CONFIG_HOME/systemd/user
-PLUGIN=$CONFIG_HOME/omarchy/plugins/sunshift.panel
-HYPR=$CONFIG_HOME/hypr
-MENU=$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
-SHELL_JSON=$CONFIG_HOME/omarchy/shell.json
-BACKUP=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift/install-backup
-REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
-COMMANDS=$DATA/omarchy-bin
-# Sunshift 1.2 put its stand-in here, where Omarchy does not look for commands.
-OVERRIDE=$CONFIG_HOME/omarchy/bin-overrides/omarchy-toggle-nightlight
-OVERRIDE_MARK="Sunshift's stand-in for Omarchy's night-light command"
 
 # shellcheck source=installer/common.sh
 . "$SRC/installer/common.sh"
+COMMANDS=$DATA/omarchy-bin
 
-say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { echo "sunshift install: $*" >&2; exit 1; }
+
+# No options: a typing mistake must not start an install.
+case ${1:-} in
+  -h|--help) echo "Usage: ./install.sh"; exit 0 ;;
+esac
+(( $# == 0 )) || { echo "Usage: ./install.sh" >&2; exit 2; }
 
 # Cloned to the program folder itself (next to Omarchy's own clone): the update below would delete the sources
 # it is still reading from (Fable R-003). Stop before anything is touched.
@@ -57,7 +49,7 @@ if [[ ! -e $BACKUP/done ]]; then
   # Where Quattro's own night-light indicator sat, so it can come back to the same place.
   # A fresh Omarchy has no shell.json yet: "null" means the defaults, so uninstall.sh puts them back (Neon F-014).
   if [[ -e $SHELL_JSON ]]; then
-    jq -c '[.. | objects | select(.id? == "omarchy.indicators")][0].items // null' "$SHELL_JSON" > "$BACKUP/indicator-items.json" || true
+    indicator_items "$SHELL_JSON" > "$BACKUP/indicator-items.json" || true
   else
     echo null > "$BACKUP/indicator-items.json"
   fi
@@ -144,7 +136,7 @@ fi
 # Quattro's night-light indicator would show Sunshift's warm hours as "night light on".
 # No items list means Quattro's defaults; read them from Quattro so none go missing.
 defaults=$(indicator_defaults)
-items=$(jq -c --argjson defaults "$defaults" '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // $defaults) end' "$SHELL_JSON" 2>/dev/null || echo null)
+items=$(indicator_items "$SHELL_JSON" "$defaults" 2>/dev/null || echo null)
 if [[ $items != null ]] && jq -e 'index("NightLight") != null' <<<"$items" >/dev/null; then
   patiently omarchy bar set omarchy.indicators items "$(jq -c 'map(select(. != "NightLight"))' <<<"$items")" --json ||
     echo "Note: could not hide Quattro's night-light indicator. Run ./install.sh again."
@@ -199,7 +191,7 @@ end
 EOF
 if [[ ! -e $HYPR/hyprland.lua ]]; then
   echo "Note: $HYPR/hyprland.lua does not exist, so nothing loads Sunshift's shortcuts and night-light command. Add this line to your Hyprland configuration: $REQUIRE_LINE"
-elif ! grep -qF 'require("hypr.sunshift")' "$HYPR/hyprland.lua"; then
+elif ! python3 "$SRC/installer/menu.py" required "$HYPR/hyprland.lua"; then
   printf '\n%s\n' "$REQUIRE_LINE" >> "$HYPR/hyprland.lua"
 fi
 
@@ -210,16 +202,6 @@ python3 "$SRC/installer/menu.py" add "$MENU" "$BIN/sunshift" "$COMMANDS/omarchy-
   4) echo "Note: $MENU is not a menu file Sunshift understands, so it leaves the menu alone." ;;
   *) fail "could not change $MENU." ;;
 esac
-
-# Clear the place Sunshift 1.2 used, and give back what it had replaced there.
-if grep -qF "$OVERRIDE_MARK" "$OVERRIDE" 2>/dev/null; then
-  if [[ -e $BACKUP/omarchy-toggle-nightlight ]]; then
-    cp -p -- "$BACKUP/omarchy-toggle-nightlight" "$OVERRIDE"
-  else
-    rm -f -- "$OVERRIDE"
-  fi
-fi
-rm -f -- "$BACKUP/omarchy-toggle-nightlight" "$BACKUP/omarchy-toggle-nightlight.absent"
 
 hyprctl reload >/dev/null || true
 if errors=$(hyprctl configerrors 2>/dev/null) && [[ -n ${errors//[[:space:]]/} && $errors != *"no errors"* ]]; then

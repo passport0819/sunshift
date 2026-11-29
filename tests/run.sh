@@ -5,14 +5,38 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PYTHONDONTWRITEBYTECODE=1
 if [[ ${1:-} == --parallel ]]; then
   # Every test class is a process of its own, as many at a time as there are processors.
+  # shellcheck disable=SC2329  # called by name from the bash that xargs starts
   one() {
     local out
     if out=$(python3 -m unittest -q "$1" 2>&1); then echo "ok   $1"; else printf 'FAIL %s\n%s\n' "$1" "$out"; return 1; fi
   }
   export -f one
-  for file in test_*.py; do
-    sed -n 's/^class \([A-Za-z]*\)(\(unittest.TestCase\|TempCase\|InstallCase\)).*/\1/p' "$file" | grep -v 'InstallCase' | sed "s/^/${file%.py}./"
-  done | xargs -P "$(nproc)" -I{} bash -c 'one "{}"'
+  # The test loader names the classes, so none is missed because of its name or base class. Only classes
+  # that hold tests count (the shared InstallCase base holds none).
+  classes=$(python3 -c '
+import glob, unittest
+seen = set()
+def walk(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from walk(test)
+        else:
+            yield test
+for path in sorted(glob.glob("test_*.py")):
+    module = path[:-3]
+    for test in walk(unittest.defaultTestLoader.loadTestsFromName(module)):
+        if type(test).__module__ == module:
+            seen.add(f"{module}.{type(test).__name__}")
+# A module that cannot be imported loads as one failed test that belongs to unittest, which the lines above
+# leave out: without this the parallel run would pass without the tests of that module.
+if unittest.defaultTestLoader.errors:
+    raise SystemExit("\n".join(unittest.defaultTestLoader.errors))
+print("\n".join(sorted(seen)))
+') || { echo "FAIL: could not list the test classes" >&2; exit 1; }
+  # Nothing found must not look like success.
+  if [[ -z $classes ]]; then echo "FAIL: no test classes found, nothing was run" >&2; exit 1; fi
+  printf '%s\n' "$classes" | xargs -P "$(nproc)" -I{} bash -c 'one "{}"'
+  exit $?
 else
   exec python3 -m unittest discover -p 'test_*.py' "$@"
 fi

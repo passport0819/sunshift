@@ -118,10 +118,15 @@ def zone_near(lat, lon):
 
 
 def _fetch_json(url, what):
+    import http.client  # loaded by urllib.request anyway
     import urllib.request
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})  # noqa: S310
-    with OPENER.open(request, timeout=10) as response:
-        payload = json.loads(response.read(512_000))
+    try:
+        with OPENER.open(request, timeout=10) as response:
+            payload = json.loads(response.read(512_000))
+    except http.client.HTTPException as error:
+        # A cut-off answer (IncompleteRead, BadStatusLine) is a network failure like any other.
+        raise OSError(f'Broken answer ({type(error).__name__})') from None
     if not isinstance(payload, (dict, list)):
         raise ValueError(f'{what} returned an invalid response.')
     return payload
@@ -204,7 +209,8 @@ def search_locations(query, cache_root=None):
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
     country = system_country()
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
-    key = f'3:{country or ""}:{query.lower()}'
+    # 4: answers stored before 1.7.3 may lack a source that was down then; they are not served any more.
+    key = f'4:{country or ""}:{query.lower()}'
     cached = _cache(cache_root, key)
     if cached is not None:
         return cached
@@ -227,10 +233,12 @@ def search_locations(query, cache_root=None):
             found += _open_meteo(query)
         except (OSError, ValueError):
             failures += 1
-    if failures == 2:
-        raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
     locations = _best(found, country)
-    return _cache(cache_root, key, locations) if locations else locations
+    # Both down, or one down and the other without a match: "no results" would say the place does not exist.
+    if failures and not locations:
+        raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
+    # A result missing one source would be served for 30 days without that source being asked again.
+    return _cache(cache_root, key, locations) if locations and not failures else locations
 
 
 def is_postal(query):
@@ -451,6 +459,7 @@ def locate_wifi():
     if len(points) < 2:
         raise ValueError('Not enough Wi-Fi networks nearby to find this place. Search for your city instead.')
     body = json.dumps(dict(considerIp=False, wifiAccessPoints=points)).encode()
+    import http.client
     import urllib.error
     import urllib.request
     request = urllib.request.Request(GEOLOCATE_URL, data=body, method='POST', headers={
@@ -462,7 +471,7 @@ def locate_wifi():
         if error.code == 404:
             raise ValueError('BeaconDB does not know the Wi-Fi networks here yet. Search for your city instead.') from None
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):  # also an answer cut off on the way
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
     try:
         lat, lng = float(payload['location']['lat']), float(payload['location']['lng'])

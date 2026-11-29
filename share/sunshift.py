@@ -26,7 +26,7 @@ CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 's
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
-               brightness=100, pause_apps=[], pause_fullscreen=False)
+               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 HEARTBEAT = 5  # seconds between status writes when nothing changed; the panel gives up on a status after 12
@@ -75,15 +75,15 @@ def read_json(path, default):
 
 
 def read_config():
-    """The saved settings. No file is the first start: the defaults. A file that is not valid JSON is an error,
-    not the defaults, which the next save would write over the user's file (Fable R-006)."""
+    """The saved settings. No file is the first start: the defaults. A file that is not valid JSON or cannot be
+    read is an error, not the defaults, which the next save would write over the user's file (Fable R-006, D-3)."""
     path = CONFIG / 'config.json'
     try:
         text = path.read_text()
     except FileNotFoundError:
         return DEFAULT.copy()
-    except OSError:
-        return read_json(path, DEFAULT)
+    except (OSError, UnicodeError) as error:  # UnicodeError: bytes that are not UTF-8
+        raise ValueError(f'Cannot read {path} ({getattr(error, "strerror", None) or error}). Fix or remove it first.') from None
     try:
         value = json.loads(text)
     except ValueError as error:
@@ -121,8 +121,9 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
-    if type(c['pause_fullscreen']) is not bool:
-        raise ValueError('pause_fullscreen: Use true or false.')
+    for key in ('pause_fullscreen', 'hints'):  # hints: the panel's grey notes
+        if type(c[key]) is not bool:
+            raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:
         raise ValueError('Night temperature must be lower than or equal to day temperature.')
     if min((evening - morning) % 1440, (morning - evening) % 1440) < c['transition']:
@@ -316,9 +317,14 @@ def turned_up(before, after):
 def undim():
     """Turning the screen up past half sets the slider back to 100 %, until the user moves it again."""
     with config_lock():
-        c = load_config()
-        if c['brightness'] != 100:
-            atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
+        slider_full()
+
+
+def slider_full():
+    """The slider back to 100 %. Under the settings lock."""
+    c = load_config()
+    if c['brightness'] != 100:
+        atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
 
 
 UNDIM_REQUEST = 'undim'
@@ -384,9 +390,7 @@ def undim_on_request():
             return False
         if 'config' not in request or request['config'] != config_stamp():
             return False
-        c = load_config()
-        if c['brightness'] != 100:
-            atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
+        slider_full()
         return True
 
 
@@ -476,18 +480,23 @@ def snapshot():
     return state
 
 
-def next_evening(now, config=None):
-    """Next start of the user's warm transition, in the system's local timezone."""
+def _next_turn(now, config, key, kind):
+    """Next start of the user's evening or morning transition, in the system's local timezone."""
     c = load_config() if config is None else config
     if c.get('mode') == 'solar':
-        return min(stamp for stamp, kind in schedule_events(c, now) if kind == 'sunset' and stamp > now)
-    hour, minute = map(int, c['evening'].split(':'))
+        return min(stamp for stamp, found in schedule_events(c, now) if found == kind and stamp > now)
+    hour, minute = map(int, c[key].split(':'))
     today = dt.datetime.fromtimestamp(now).date()
     for offset in (0, 1, 2):
         when = dt.datetime.combine(today + dt.timedelta(days=offset), dt.time(hour, minute)).timestamp()
         if when > now:
             return when
-    raise ValueError('Could not determine the next evening transition.')
+    raise ValueError(f'Could not determine the next {key} transition.')
+
+
+def next_evening(now, config=None):
+    """Next start of the user's warm transition."""
+    return _next_turn(now, config, 'evening', 'sunset')
 
 
 def tomorrow_evening(now, config=None):
@@ -506,23 +515,14 @@ def tomorrow_evening(now, config=None):
 
 
 def next_morning(now, config=None):
-    """Next start of the user's morning transition, in the system's local timezone."""
-    c = load_config() if config is None else config
-    if c.get('mode') == 'solar':
-        return min(stamp for stamp, kind in schedule_events(c, now) if kind == 'sunrise' and stamp > now)
-    hour, minute = map(int, c['morning'].split(':'))
-    today = dt.datetime.fromtimestamp(now).date()
-    for offset in (0, 1, 2):
-        when = dt.datetime.combine(today + dt.timedelta(days=offset), dt.time(hour, minute)).timestamp()
-        if when > now:
-            return when
-    raise ValueError('Could not determine the next morning transition.')
+    """Next start of the user's morning transition."""
+    return _next_turn(now, config, 'morning', 'sunrise')
 
 
 def active_profile(now):
     """The quick profile in use now, with its key, or None."""
     state = read_json(STATE / 'profile.json', {})
-    if not isinstance(state, dict) or state.get('key') not in PROFILES:
+    if state.get('key') not in PROFILES:
         return None
     until = state.get('until')
     if type(until) not in (int, float) or until <= now:
@@ -601,10 +601,16 @@ def read_pause(config=None):
     return state
 
 
+PAUSE_COMMANDS = ('pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow')
+
+
 def pause_action(action, duration=60):
+    """The one check of the minutes, for the command line too."""
     too_long = f'A pause can last at most {MAX_PAUSE_MINUTES // 1440} days. Use 0 minutes for until you resume.'
     if duration > MAX_PAUSE_MINUTES:
         raise ValueError(too_long)
+    if duration < 0:
+        raise ValueError('Minutes cannot be negative. Use 0 minutes for until you resume.')
     STATE.mkdir(parents=True, exist_ok=True)
     # Serialize panel and shortcut changes so rapid extensions are not lost.
     with (STATE / 'pause.lock').open('w') as lock:
@@ -845,7 +851,7 @@ def daemon():
                 # stepped back does not pause it (Fable R-013).
                 due = tick - last_sent >= 10
                 percent = round(next_gamma)
-                if due or neutral != (value == 6500) or send_temperature(sent_value, value, goal, quick_transition):
+                if due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition):
                     ipc('temperature', value)
                     if value == 6500:
                         ipc('identity')
@@ -928,10 +934,12 @@ def status_due(written, status, written_at, now):
     return written is None or status != written or now - written_at >= HEARTBEAT
 
 
-def send_temperature(sent, value, goal, quick):
+def send_temperature(sent, value, quick):
     """Whether to tell hyprsunset this colour. A slow scheduled fade moves about a Kelvin a second, one hyprctl process
-    each: it waits for 4 K, imperceptible, and always sends the goal. Quick changes send every step (Fable R-008)."""
-    return sent is None or value != sent and (quick or abs(value - sent) >= 4 or value == round(goal))
+    each: it waits for 4 K, imperceptible. Not for the goal either, which moves with the fade, so the colour reaches it
+    every round; the reassertion every 10 seconds brings the exact value (D-1). Quick changes send every step
+    (Fable R-008)."""
+    return sent is None or value != sent and (quick or abs(value - sent) >= 4)
 
 
 def dimming_to_end(c, profile):
@@ -1170,6 +1178,9 @@ def start_sunshift():
         if not state.get('stopped') and state.get('error') != NOT_RUNNING:
             break
         time.sleep(.1)
+    else:
+        # systemctl returns at once; a daemon that fails on its first round would else be reported as on (P-5).
+        raise ValueError('Sunshift did not start. See: journalctl --user -u sunshift')
     return {}
 
 
@@ -1181,14 +1192,18 @@ def open_panel():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'app'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift), list or remove')
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift), list or remove · pause, extend: minutes, as with --minutes')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list')
-    parser.add_argument('--minutes', type=int, default=60, help='0 = until you resume')
+    parser.add_argument('--minutes', type=int, help='pause, extend: how long, 60 if not given; 0 = until you resume')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
-    if not 0 <= args.minutes <= MAX_PAUSE_MINUTES:
-        parser.error(f'--minutes must be between 0 and {MAX_PAUSE_MINUTES}')
+    timed = args.command in ('pause', 'extend')
+    if args.command in PAUSE_COMMANDS and args.value is not None:
+        # Passed over in silence before: 'sunshift pause 30' paused for an hour (D-2).
+        if not timed or args.name is not None or args.minutes is not None or not re.fullmatch(r'[0-9]{1,9}', args.value):
+            parser.error(f'Use: sunshift {args.command} [minutes], a whole number' if timed else f'{args.command} takes no value')
+        args.minutes = int(args.value)
     if args.command == 'panel':
         answer(panel_data)
     elif args.command == 'set':
@@ -1202,9 +1217,9 @@ def main():
             snapshot().get('stopped') or snapshot().get('error') == NOT_RUNNING):
         # The shortcut and right-click start Sunshift again after it was quit or died.
         answer(quit_sunshift if args.command == 'quit' else start_sunshift)
-    elif args.command in ('pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow'):
+    elif args.command in PAUSE_COMMANDS:
         try:
-            pause_action(args.command, args.minutes)
+            pause_action(args.command, 60 if args.minutes is None else args.minutes)
         except ValueError as error:
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'app':

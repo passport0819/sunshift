@@ -115,7 +115,7 @@ class InstallCase(unittest.TestCase):
             (tools / name).chmod(0o755)
         # A copy of the sources, so a test can never write into the repository.
         self.src = self.tmp / 'src'
-        shutil.copytree(ROOT, self.src, ignore=shutil.ignore_patterns('.git', '__pycache__', 'tests', 'docs'))
+        shutil.copytree(ROOT, self.src, ignore=shutil.ignore_patterns('.git', '.claude', '.mcp.json', '.ruff_cache', '__pycache__', 'tests', 'docs'))
         self.omarchy = self.tmp / 'omarchy'
         widgets = self.omarchy / 'shell/plugins/bar/widgets'
         widgets.mkdir(parents=True)
@@ -137,6 +137,10 @@ class InstallCase(unittest.TestCase):
         done = subprocess.run([str(self.src / name), *args], env=self.environment | env, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return done.stdout + done.stderr
+
+    def run_failing(self, name, *args):
+        """Run a script that is expected to stop; returns the finished process."""
+        return subprocess.run([str(self.src / name), *args], env=self.environment, capture_output=True, text=True, timeout=60)
 
     def install(self, **env):
         return self.run_script('install.sh', **env)
@@ -201,6 +205,26 @@ class Menu(InstallCase):
         comment_without_line_end='// local settings',
     )
 
+    # Menu files for which the added braces have to go again when Sunshift leaves: only uninstall.sh knows how
+    # (it compares with the saved copy), so these run through the real scripts.
+    WITH_SCRIPTS = ('missing', 'empty', 'plain', 'only_comment', 'comment_without_line_end')
+
+    def menu_py(self, *args):
+        done = subprocess.run([sys.executable, str(self.src / 'installer/menu.py'), *args], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def add_rows(self):
+        self.menu_py('add', str(self.menu), str(self.home / '.local/bin/sunshift'), str(self.data / 'omarchy-bin/omarchy-toggle-nightlight'),
+                     str(self.omarchy / 'default/omarchy/omarchy-menu.jsonc'))
+
+    def check_entries(self, text, items):
+        if text and '"mine"' in text:
+            self.assertIn('mine', items)
+        for row in ('trigger.toggle.nightlight-on', 'trigger.toggle.nightlight-off'):
+            self.assertTrue(items[row]['action'].endswith('/.local/bin/sunshift\' toggle'), items[row])
+            self.assertIn('--status', items[row]['when'])
+        self.assertNotIn('trigger.toggle.nightlight', items)
+
     def check_entries_are_added_and_removed_again(self, name):
         text = self.HEADS[name]
         if text is None:
@@ -208,20 +232,25 @@ class Menu(InstallCase):
         else:
             self.menu.write_text(text)
         before = self.menu.read_bytes() if text is not None else None
-        self.install()
+        through_scripts = name in self.WITH_SCRIPTS
+        if through_scripts:
+            self.install()
+        else:
+            self.add_rows()
         items = self.menu_items()
-        if text and '"mine"' in text:
-            self.assertIn('mine', items)
-        for row in ('trigger.toggle.nightlight-on', 'trigger.toggle.nightlight-off'):
-            self.assertTrue(items[row]['action'].endswith('/.local/bin/sunshift\' toggle'), items[row])
-            self.assertIn('--status', items[row]['when'])
-        self.assertNotIn('trigger.toggle.nightlight', items)
+        self.check_entries(text, items)
         if name not in ('block', 'both'):  # Omarchy itself does not know /* comments */
             self.assertEqual(omarchy_reads(self.menu.read_text()), items)
-        self.install()
+        if through_scripts:
+            self.install()
+        else:
+            self.add_rows()
         self.assertEqual(self.menu_items(), items)
         self.assertEqual(self.menu.read_text().count('sunshift:begin'), 1)
-        self.uninstall()
+        if through_scripts:
+            self.uninstall()
+        else:
+            self.menu_py('remove', str(self.menu))
         if before is None:
             self.assertFalse(self.menu.exists())
         else:
@@ -331,8 +360,12 @@ class Bar(InstallCase):
         self.assertIn('The bar is still busy. The Sunshift icon is saved and appears once the bar has loaded.', out)
         self.assertNotIn('omarchy plugin enable sunshift.panel', out)
 
-    def test_the_bar_gets_a_minute(self):
-        self.assertIn('${SUNSHIFT_BAR_PATIENCE:-60}', (ROOT / 'installer/common.sh').read_text())
+    def test_the_bar_is_asked_for_a_minute_by_default(self):
+        # The shared deadline the helper sets on its first call.
+        script = 'source "$1"; unset SUNSHIFT_BAR_PATIENCE BAR_DEADLINE; patiently true; echo "$((BAR_DEADLINE - SECONDS))"'
+        run = subprocess.run(['bash', '-c', script, 'bash', str(ROOT / 'installer/common.sh')], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(int(run.stdout), (59, 60))
 
     def test_the_minute_is_shared_by_all_bar_steps(self):
         # A hung bar costs one minute in all, not one per step (Antigravity F-003, 27.11.): once it is used up,
@@ -475,9 +508,124 @@ hl = { env = function(name, value) print(name .. "|" .. value) end }
         self.assertEqual((self.config / 'hypr/hyprland.lua').read_text().count('hypr.sunshift'), 1)
 
 
+class Arguments(InstallCase):
+    def test_unknown_argument_does_not_uninstall(self):
+        self.install()
+        for args in (['--help-me'], ['--purg'], ['--purge', 'extra'], ['extra']):
+            with self.subTest(args=args):
+                done = self.run_failing('uninstall.sh', *args)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn('Usage: ./uninstall.sh [--purge]', done.stderr)
+                self.assertTrue((self.home / '.local/bin/sunshift').exists())
+                self.assertTrue(self.data.exists())
+
+    def test_help_names_the_call_and_changes_nothing(self):
+        self.install()
+        for flag in ('--help', '-h'):
+            with self.subTest(flag=flag):
+                done = self.run_failing('uninstall.sh', flag)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn('Usage: ./uninstall.sh [--purge]', done.stdout)
+                self.assertTrue((self.home / '.local/bin/sunshift').exists())
+
+    def test_install_takes_no_arguments(self):
+        for args in (['--bogus'], ['extra']):
+            with self.subTest(args=args):
+                done = self.run_failing('install.sh', *args)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn('Usage: ./install.sh', done.stderr)
+                self.assertFalse((self.home / '.local').exists())
+        done = self.run_failing('install.sh', '--help')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('Usage: ./install.sh', done.stdout)
+        self.assertFalse((self.home / '.local').exists())
+
+
 class Uninstall(InstallCase):
     def lua(self):
         return self.config / 'hypr/hyprland.lua'
+
+    def test_a_changed_require_line_is_still_removed(self):
+        # Whatever an editor or the user did to the line, a require of the deleted module must not stay behind.
+        for line in ('require("hypr.sunshift")', 'require("hypr.sunshift") -- mine now', "require('hypr.sunshift') -- added by Sunshift",
+                     '\trequire( "hypr.sunshift" )   ', 'require("hypr.sunshift");',
+                     # Lua also calls a function with one string without brackets (Antigravity F-001, 29.11.).
+                     'require "hypr.sunshift"', "require'hypr.sunshift' -- mine"):
+            with self.subTest(line=line):
+                self.install()
+                self.lua().write_text('require("default.hypr.omarchy")\n' + line + '\n-- mine\n')
+                self.uninstall()
+                self.assertEqual(self.lua().read_text(), 'require("default.hypr.omarchy")\n-- mine\n')
+
+    def test_other_lines_are_left_alone(self):
+        self.install()
+        keep = ['-- require("hypr.sunshift")', 'require("hypr.sunshift2")', 'pcall(require, "hypr.sunshift")', 'require("hypr.other") -- hypr.sunshift']
+        self.lua().write_text('\n'.join(keep) + '\n')
+        self.uninstall()
+        self.assertEqual(self.lua().read_text(), '\n'.join(keep) + '\n')
+
+    def test_a_require_without_brackets_counts_as_installed(self):
+        # Antigravity F-001 (29.11.): install.sh added a second line next to `require "hypr.sunshift"`.
+        self.lua().write_text('require("default.hypr.omarchy")\nrequire "hypr.sunshift"\n')
+        self.install()
+        self.assertEqual(self.lua().read_text().count('hypr.sunshift'), 1)
+
+    def test_a_require_in_a_long_comment_is_a_comment(self):
+        # PR review 29.11. (three reviewers): a require inside Lua's --[[ ... ]] counted as installed, so the live
+        # line was never added, and uninstall would have cut it out of the user's comment.
+        block = ('--[[\nrequire("hypr.sunshift")\n]]\n--[==[ old\nrequire "hypr.sunshift"\n]==]\n'
+                 '-- a note with --[[ in it\n')
+        self.lua().write_text('require("default.hypr.omarchy")\n' + block)
+        self.install()
+        self.assertEqual(self.lua().read_text().count('require("hypr.sunshift") -- added by Sunshift'), 1)
+        self.uninstall()
+        self.assertEqual(self.lua().read_text(), 'require("default.hypr.omarchy")\n' + block)
+
+    def test_a_long_comment_that_starts_after_the_require_stays_whole(self):
+        # PR review 29.11.: the line went, the comment's body and its end stayed behind: not Lua any more.
+        self.install()
+        self.lua().write_text('require("default.hypr.omarchy")\nrequire("hypr.sunshift") --[[\na note\n]]\nx = 1\n')
+        self.uninstall()
+        self.assertEqual(self.lua().read_text(), 'require("default.hypr.omarchy")\n--[[\na note\n]]\nx = 1\n')
+
+    def test_comment_marks_inside_a_string_are_text(self):
+        # PR review 29.11.: "--[[" in a string hid every line after it, the live require too.
+        before = 'local marker = "--[["\nlocal other = \'it\\\'s --[[ here\'\n'
+        self.lua().write_text(before + 'require("hypr.sunshift")\n')
+        self.install()
+        self.assertEqual(self.lua().read_text().count('hypr.sunshift'), 1)
+        self.uninstall()
+        self.assertEqual(self.lua().read_text(), before)
+
+    def test_a_long_line_of_blanks_is_read_in_linear_time(self):
+        # SonarQube python:S8786 (29.11.): two runs of blanks around the optional semicolon backtracked quadratically.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('menu', ROOT / 'installer/menu.py')
+        menu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(menu)
+        self.assertNotIn(r'\s*;?\s*', menu.REQUIRE.pattern)
+        self.assertTrue(menu.REQUIRE.match('require("hypr.sunshift")  ;  -- x'))
+        self.assertFalse(menu.REQUIRE.match('require("hypr.sunshift")' + ' ' * 20000 + 'x'))
+
+    def test_a_commented_out_require_does_not_count_as_installed(self):
+        self.lua().write_text('require("default.hypr.omarchy")\n-- require("hypr.sunshift")\n')
+        self.install()
+        self.assertEqual(self.lua().read_text().count('require("hypr.sunshift") -- added by Sunshift'), 1)
+
+    def test_a_failing_menu_does_not_stop_the_removal(self):
+        # The menu file cannot be rewritten: say so and finish, instead of stopping halfway.
+        if os.geteuid() == 0:
+            self.skipTest('root can write anywhere')
+        self.install()
+        folder = self.menu.parent
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        out = self.uninstall()
+        self.assertIn('sunshift:begin', out)
+        self.assertIn('Note: could not take Sunshift', out)
+        self.assertFalse(self.data.exists())
+        self.assertFalse((self.home / '.local/bin/sunshift').exists())
+        self.assertFalse((self.home / '.local/state/sunshift/install-backup').exists())
 
     def test_require_line_without_final_newline_is_removed(self):
         # Neon F-007, Fable R-009: an editor that drops the last newline must not leave the line behind.
@@ -577,36 +725,18 @@ class NightLightCommand(InstallCase):
         target.write_text('#!/bin/bash\necho "Omarchy $*"\n')
         target.chmod(0o755)
         self.assertEqual(self.command('--status'), 'Omarchy --status')
-        self.assertIn('/usr/bin', (ROOT / 'bin/omarchy-toggle-nightlight').read_text())
 
-    def test_update_clears_the_old_override(self):
-        old = self.config / 'omarchy/bin-overrides/omarchy-toggle-nightlight'
-        old.parent.mkdir()
-        old.write_text("#!/bin/bash\n# Sunshift's stand-in for Omarchy's night-light command.\n")
-        (old.parent / 'other').write_text('mine')
+    def test_hands_over_to_omarchy_in_the_home_folder_without_the_variable(self):
         self.install()
-        self.assertFalse(old.exists())
-        self.assertTrue((old.parent / 'other').exists())
-
-    def test_update_gives_back_a_replaced_override(self):
-        old = self.config / 'omarchy/bin-overrides/omarchy-toggle-nightlight'
-        old.parent.mkdir()
-        old.write_text("#!/bin/bash\n# Sunshift's stand-in for Omarchy's night-light command.\n")
-        backup = self.home / '.local/state/sunshift/install-backup'
-        backup.mkdir(parents=True)
-        (backup / 'omarchy-toggle-nightlight').write_text('the user had this')
-        self.install()
-        self.assertEqual(old.read_text(), 'the user had this')
-        self.install()
-        self.assertEqual(old.read_text(), 'the user had this')
-
-    def test_someone_elses_override_is_left_alone(self):
-        own = self.config / 'omarchy/bin-overrides/omarchy-toggle-nightlight'
-        own.parent.mkdir()
-        own.write_text('mine')
-        self.install()
-        self.uninstall()
-        self.assertEqual(own.read_text(), 'mine')
+        (self.home / '.local/bin/sunshift').unlink()
+        target = self.home / '.local/share/omarchy/bin/omarchy-toggle-nightlight'
+        target.parent.mkdir(parents=True)
+        target.write_text('#!/bin/bash\necho "Home Omarchy $*"\n')
+        target.chmod(0o755)
+        environment = {k: v for k, v in self.environment.items() if k != 'OMARCHY_PATH'}
+        done = subprocess.run([str(self.data / 'omarchy-bin/omarchy-toggle-nightlight'), '--status'], env=environment,
+                              capture_output=True, text=True)
+        self.assertEqual(done.stdout.strip(), 'Home Omarchy --status')
 
 
 class Roundtrip(InstallCase):

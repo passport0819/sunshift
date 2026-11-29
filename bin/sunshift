@@ -1,3 +1,0 @@
-#!/bin/sh
-# For running from the source folder; install.sh writes a copy that points at the installed program.
-exec /usr/bin/python3 "$(dirname "$(readlink -f "$0")")/../share/sunshift.py" "$@"
