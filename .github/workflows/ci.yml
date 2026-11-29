@@ -64,7 +64,7 @@ jobs:
         with:
           node-version: '22'
       - name: Shell scripts
-        run: shellcheck -x install.sh uninstall.sh installer/common.sh tests/run.sh bin/*
+        run: shellcheck -x install.sh uninstall.sh installer/*.sh tests/run.sh bin/*
       - name: Tests
         run: bash tests/run.sh -v
       - name: Tests (parallel)

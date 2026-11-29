@@ -280,6 +280,17 @@ class Text(unittest.TestCase):
         self.assertIn('command: ["bash", root.here + "installer/setup.sh"]', QML)
         self.assertIn('visible: root.setup !== ""', QML)
 
+    def test_set_up_is_asked_again_and_a_stale_answer_dropped(self):
+        # Antigravity F-002: opening the panel asks again after `omarchy plugin update`; F-003: an answer that was
+        # on its way when the button was clicked must not bring the button back.
+        self.assertIn('onOpenedChanged: if (opened) { root.refresh(); root.checkSetup();', QML)
+        self.assertIn('onStreamFinished: { if (root.setupStarting) return;', QML)
+        self.assertIn('onClicked: { root.setupStarting = true;', QML)
+
+    def test_before_the_setup_the_icon_only_opens_the_panel(self):
+        # Antigravity F-006: there is no sunshift command to run yet.
+        self.assertIn('if (b === Qt.RightButton && !root.unready)', QML)
+
     def test_default_place_in_the_bar(self):
         manifest = json.loads((ROOT / 'manifest.json').read_text())
         self.assertEqual(manifest['barWidget']['defaultSection'], 'centerBegin')

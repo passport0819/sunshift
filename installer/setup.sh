@@ -13,5 +13,5 @@ for name in WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR XDG_CONF
   [[ -n ${!name:-} ]] && pass+=("--setenv=$name")
 done
 # shellcheck disable=SC2016  # "$1" and "$2" belong to the inner bash
-exec systemd-run --user --collect --quiet --unit=sunshift-setup "${pass[@]}" \
+exec systemd-run --user --collect --quiet --expand-environment=no --unit=sunshift-setup "${pass[@]}" \
   /bin/bash -c '"$1" > "$2" 2>&1; echo "exit $?" >> "$2"' sunshift-setup "$SRC/install.sh" "$STATE_ROOT/setup.log"

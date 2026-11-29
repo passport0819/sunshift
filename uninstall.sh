@@ -49,7 +49,10 @@ else
 fi
 
 say "Removing Sunshift from the bar"
-widgets=(sunshift.panel)
+widgets=()
+# Only what is there: asking Omarchy to disable an unknown plugin fails, and that would be asked again for a minute
+# (Antigravity F-001).
+{ [[ -e $PLUGIN ]] || placed sunshift.panel; } && widgets+=(sunshift.panel)
 # Also after `omarchy plugin remove passport0819.sunshift`, when the bar may still hold its place.
 { from_plugin || placed "$PLUGIN_ID"; } && widgets+=("$PLUGIN_ID")
 for widget in "${widgets[@]}"; do
@@ -112,6 +115,7 @@ if $purge; then
   say "Sunshift and its settings are removed."
 else
   rm -rf -- "$BACKUP"
+  rm -f -- "$STATE_ROOT/setup.log"
   rmdir -- "$STATE_ROOT" 2>/dev/null || true
   say "Sunshift is removed. Your settings stay in $CONFIG_HOME/sunshift (remove with --purge)."
 fi

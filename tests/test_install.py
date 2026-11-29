@@ -847,6 +847,36 @@ class PluginRoute(InstallCase):
         self.assertRegex((self.home / '.local/state/sunshift/setup.log').read_text(), r'exit [1-9]\d*\n$')
         self.assertEqual(self.check(), 'failed')
 
+    def test_an_old_failure_is_forgotten_after_a_good_install(self):
+        # Antigravity F-004: setup.log still ends in "exit 1" after install.sh succeeded in a terminal.
+        self.add_plugin()
+        log = self.home / '.local/state/sunshift/setup.log'
+        log.parent.mkdir(parents=True)
+        log.write_text('exit 1\n')
+        os.utime(log, (1, 1))
+        self.assertEqual(self.check(), 'setup')
+        os.utime(log, None)
+        self.assertEqual(self.check(), 'failed')
+        self.run_in(self.clone / 'install.sh')
+        os.utime(log, (1, 1))
+        (self.clone / 'share/VERSION').write_text('9.9.9\n')
+        self.assertEqual(self.check(), 'update')
+
+    def test_paths_are_not_expanded_by_systemd(self):
+        # Antigravity F-005: systemd would read $NAME and % in the paths of the command.
+        self.add_plugin()
+        self.set_up()
+        self.assertIn('--expand-environment=no', (self.home / 'systemd-run.log').read_text())
+
+    def test_uninstall_does_not_ask_for_a_panel_that_was_never_there(self):
+        # Antigravity F-001: Omarchy refuses to disable an unknown plugin, and the bar steps would wait a minute.
+        self.add_plugin()
+        self.set_up()
+        (self.home / 'omarchy.log').unlink()
+        self.run_in(self.data / 'uninstall.sh')
+        self.assertNotIn('plugin disable sunshift.panel', (self.home / 'omarchy.log').read_text())
+        self.assertFalse((self.home / '.local/state/sunshift').exists())
+
     def test_a_running_setup_says_so(self):
         self.add_plugin()
         tools = Path(self.environment['PATH'].split(':')[0])
