@@ -50,7 +50,8 @@ Panel {
   readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
   property string setup: ""
   property bool setupChecked: false
-  property bool setupStarting: false  // between the click and setup.sh's end: an older check answer is stale
+  property bool setupStarting: false  // between the click and setup.sh's end no check starts
+  property int setupSeq: 0  // counts clicks: a check started before the last click is stale (Antigravity F-003)
   readonly property bool unready: root.setup === "setup" || root.setup === "running" || root.setup === "failed"
 
   readonly property color fg: root.bar ? root.bar.foreground : Color.foreground
@@ -151,17 +152,20 @@ Panel {
   // Asked once when the bar loads the panel, and again every few seconds while something is left to do.
   Timer { interval: 3000; running: !root.setupChecked || root.setup !== ""; repeat: true; triggeredOnStart: true; onTriggered: root.checkSetup() }
   // `omarchy plugin update` does not reload the panel: opening it asks again (Antigravity F-002).
-  function checkSetup() { if (!setupCheck.running && !root.setupStarting) setupCheck.running = true }
+  function checkSetup() { if (!setupCheck.running && !root.setupStarting) { setupCheck.seq = root.setupSeq; setupCheck.running = true } }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
   // Suggestions start once typing pauses, so not every keystroke leaves the computer.
   Timer { id: liveTimer; interval: 400; onTriggered: root.suggest(locationField.text) }
 
   Process {
     id: setupCheck
+    property int seq: 0
+    // A check that was stale when it ended makes way for a fresh one.
+    onRunningChanged: if (!running && setupCheck.seq !== root.setupSeq) root.checkSetup()
     command: ["bash", root.here + "installer/panel-check.sh"]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: { if (root.setupStarting) return; root.setup = text.trim(); root.setupChecked = true }
+      onStreamFinished: { if (root.setupStarting || setupCheck.seq !== root.setupSeq) return; root.setup = text.trim(); root.setupChecked = true }
     }
   }
 
@@ -193,6 +197,8 @@ Panel {
   // ------------------------------------------------------------ changing
   // One sunshift command at a time; the panel reads everything again after each.
   function run(args, okText, locates) {
+    // Before the setup there is no sunshift command: say so instead of a failure (Antigravity F-006).
+    if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates }])
     root.next()
   }
@@ -240,6 +246,7 @@ Panel {
   }
 
   function suggest(text) {
+    if (root.unready) return
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < 3 || root.postal(query) || liveProc.running) return
     root.liveQuery = query
@@ -271,6 +278,7 @@ Panel {
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
   function search(text) {
+    if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     if (searchProc.running) return
     liveTimer.stop()
     root.live = false
@@ -579,7 +587,7 @@ Panel {
               text: root.setup === "failed" ? "Try again" : "Set up Sunshift"
               active: true
               tooltipText: "Runs install.sh from " + root.here
-              onClicked: { root.setupStarting = true; root.setup = "running"; setupProc.running = true }
+              onClicked: { root.setupSeq++; root.setupStarting = true; root.setup = "running"; setupProc.running = true }
             }
           }
 

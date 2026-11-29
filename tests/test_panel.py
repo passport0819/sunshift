@@ -284,12 +284,15 @@ class Text(unittest.TestCase):
         # Antigravity F-002: opening the panel asks again after `omarchy plugin update`; F-003: an answer that was
         # on its way when the button was clicked must not bring the button back.
         self.assertIn('onOpenedChanged: if (opened) { root.refresh(); root.checkSetup();', QML)
-        self.assertIn('onStreamFinished: { if (root.setupStarting) return;', QML)
-        self.assertIn('onClicked: { root.setupStarting = true;', QML)
+        self.assertIn('onStreamFinished: { if (root.setupStarting || setupCheck.seq !== root.setupSeq) return;', QML)
+        self.assertIn('onClicked: { root.setupSeq++; root.setupStarting = true;', QML)
 
     def test_before_the_setup_the_icon_only_opens_the_panel(self):
         # Antigravity F-006: there is no sunshift command to run yet.
         self.assertIn('if (b === Qt.RightButton && !root.unready)', QML)
+        # Reaudit: the panel's own buttons say so too, instead of failing after two seconds.
+        for name in ('run', 'search'):
+            self.assertRegex(QML, rf'function {name}\(.*\n.*\n?\s*if \(root\.unready\) {{ root\.say\("Set up Sunshift first')
 
     def test_default_place_in_the_bar(self):
         manifest = json.loads((ROOT / 'manifest.json').read_text())
