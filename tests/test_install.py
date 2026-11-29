@@ -570,6 +570,27 @@ class Uninstall(InstallCase):
         self.install()
         self.assertEqual(self.lua().read_text().count('hypr.sunshift'), 1)
 
+    def test_a_require_in_a_long_comment_is_a_comment(self):
+        # PR review 29.11. (three reviewers): a require inside Lua's --[[ ... ]] counted as installed, so the live
+        # line was never added, and uninstall would have cut it out of the user's comment.
+        block = ('--[[\nrequire("hypr.sunshift")\n]]\n--[==[ old\nrequire "hypr.sunshift"\n]==]\n'
+                 '-- a note with --[[ in it\n')
+        self.lua().write_text('require("default.hypr.omarchy")\n' + block)
+        self.install()
+        self.assertEqual(self.lua().read_text().count('require("hypr.sunshift") -- added by Sunshift'), 1)
+        self.uninstall()
+        self.assertEqual(self.lua().read_text(), 'require("default.hypr.omarchy")\n' + block)
+
+    def test_a_long_line_of_blanks_is_read_in_linear_time(self):
+        # SonarQube python:S8786 (29.11.): two runs of blanks around the optional semicolon backtracked quadratically.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('menu', ROOT / 'installer/menu.py')
+        menu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(menu)
+        self.assertNotIn(r'\s*;?\s*', menu.REQUIRE.pattern)
+        self.assertTrue(menu.REQUIRE.match('require("hypr.sunshift")  ;  -- x'))
+        self.assertFalse(menu.REQUIRE.match('require("hypr.sunshift")' + ' ' * 20000 + 'x'))
+
     def test_a_commented_out_require_does_not_count_as_installed(self):
         self.lua().write_text('require("default.hypr.omarchy")\n-- require("hypr.sunshift")\n')
         self.install()

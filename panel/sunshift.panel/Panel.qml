@@ -262,7 +262,7 @@ Panel {
   function locatedBrief() {
     if (root.locating) return "Finding this place via Wi-Fi …"
     if (!root.cfg.auto_locate) return "Off: nothing about your surroundings leaves this computer."
-    var sent = "On: nearby Wi-Fi router addresses go to BeaconDB."
+    var sent = "On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB."
     if (!root.located.time) return sent
     var when = Qt.formatTime(new Date(root.located.time * 1000), "hh:mm")
     return sent + " " + (root.located.error ? "Last try " + when + ": " + root.located.error : "Last found " + when + ".")
@@ -270,7 +270,7 @@ Panel {
 
   function locatedMore() {
     if (root.locating) return ""
-    return (root.cfg.auto_locate ? "Addresses and signal strengths are sent" : "On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB")
+    return (root.cfg.auto_locate ? "They are sent" : "On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB")
       + " when you log in and every 12 hours. Network names are not sent."
   }
 

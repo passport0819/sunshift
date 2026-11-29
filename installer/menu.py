@@ -21,7 +21,8 @@ ROW = 'trigger.toggle.nightlight'
 BLOCK = re.compile(r'\n[ \t]*// sunshift:begin.*?// sunshift:end(?: \(and this line break\)\n|[^\n]*)', re.S)
 # The line that loads Sunshift's Lua module, however it was edited: spacing, quotes, with or without brackets
 # (Lua allows `require "module"`), a trailing comment or semicolon.
-REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*;?\s*(--.*)?$""")
+REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*(?:;\s*)?(?:--.*)?$""")
+LONG_COMMENT = re.compile(r'--\[(=*)\[')
 PART = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/|.', re.S)
 
 
@@ -89,15 +90,41 @@ def remove(path):
     return 0
 
 
+def require_lines(lines):
+    """Where the lines that require hypr.sunshift are. One inside a long comment (--[[ ... ]], --[==[ ... ]==])
+    is a comment: it neither loads Sunshift nor is it Sunshift's to remove."""
+    found, closing = [], None
+    for i, line in enumerate(lines):
+        rest = line
+        if closing:
+            end = rest.find(closing)
+            if end < 0:
+                continue
+            rest, closing = rest[end + len(closing):], None
+        elif REQUIRE.match(line):
+            found.append(i)
+        # Does a long comment start here and go on past the end of the line?
+        while (at := rest.find('--')) >= 0:
+            opened = LONG_COMMENT.match(rest, at)
+            if not opened:
+                break  # a line comment: the rest of the line
+            closing = f']{opened[1]}]'
+            end = rest.find(closing, opened.end())
+            if end < 0:
+                break
+            rest, closing = rest[end + len(closing):], None
+    return found
+
+
 def required(path):
     with open(path) as stream:
-        return 0 if any(REQUIRE.match(one) for one in stream.read().split('\n')) else 1
+        return 0 if require_lines(stream.read().split('\n')) else 1
 
 
 def unrequire(path):
     with open(path) as stream:
         lines = stream.read().split('\n')
-    at = [i for i, one in enumerate(lines) if REQUIRE.match(one)]
+    at = require_lines(lines)
     if at:
         for i in reversed(at):
             del lines[i]

@@ -209,7 +209,8 @@ def search_locations(query, cache_root=None):
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
     country = system_country()
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
-    key = f'3:{country or ""}:{query.lower()}'
+    # 4: answers stored before 1.7.3 may lack a source that was down then; they are not served any more.
+    key = f'4:{country or ""}:{query.lower()}'
     cached = _cache(cache_root, key)
     if cached is not None:
         return cached

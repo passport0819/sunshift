@@ -27,6 +27,10 @@ for path in sorted(glob.glob("test_*.py")):
     for test in walk(unittest.defaultTestLoader.loadTestsFromName(module)):
         if type(test).__module__ == module:
             seen.add(f"{module}.{type(test).__name__}")
+# A module that cannot be imported loads as one failed test that belongs to unittest, which the lines above
+# leave out: without this the parallel run would pass without the tests of that module.
+if unittest.defaultTestLoader.errors:
+    raise SystemExit("\n".join(unittest.defaultTestLoader.errors))
 print("\n".join(sorted(seen)))
 ') || { echo "FAIL: could not list the test classes" >&2; exit 1; }
   # Nothing found must not look like success.

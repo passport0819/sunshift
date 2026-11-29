@@ -90,7 +90,7 @@ What the installer does:
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entries pause and resume Sunshift |
 
 Before the first install, a copy of `hyprsunset.conf`, the menu file, `hyprland.lua` and the bar's indicator list is saved in
-`~/.local/state/sunshift/install-backup/`. `uninstall.sh` puts back the hyprsunset settings and the indicator list from it, and takes
+`~/.local/state/sunshift/install-backup/`. `uninstall.sh` puts back the hyprsunset settings and the night-light indicator at its old place in the list, and takes
 Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then deletes the copy.
 
 ## Uninstall
@@ -140,7 +140,8 @@ sunshift app add                                          # adds the app in fron
 sunshift app remove mpv                                   # takes one app off the list
 sunshift app list                                         # prints the apps that pause Sunshift
 sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
-sunshift set '{"hints": false}'                           # hides the panel's grey notes, as "Hide hints" does
+sunshift set '{"hints": false}'                           # as "Hide hints": no grey notes, except what is sent while you
+                                                          # search for a place or Wi-Fi location is on
 ```
 
 Sunshift then compares the class of the window in front with your list, on your computer. Window titles

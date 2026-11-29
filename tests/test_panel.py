@@ -330,6 +330,11 @@ class Text(unittest.TestCase):
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
         self.assertRegex(search, r'(?s)if \(root\.live\) \{ if \(root\.note === "Searching …"\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
 
+    def test_the_wifi_note_names_all_that_is_sent(self):
+        # PR review 29.11.: while Wi-Fi location is on, the sentence in sight names the signal strengths too.
+        self.assertIn('var sent = "On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB."', QML)
+        self.assertIn('"On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB"', QML)
+
     def test_change_marks_the_old_search_text(self):
         # 1.7.3 (Antigravity FEAT-001): the text of the search before is selected, so typing replaces it.
         self.assertIn('onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })', QML)

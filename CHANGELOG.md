@@ -17,14 +17,16 @@ Fixed:
   pause command is an error instead of being ignored.
 - A settings file that exists but cannot be read, or is not text, is reported with its path instead of counting as the defaults, so
   the next change no longer writes over it.
-- A place search no longer remembers a result for 30 days when one of its two search services did not answer.
-- A cut-off answer from a search service or the Wi-Fi location no longer ends the whole search; the other service
-  still delivers. When one service is down and the other finds nothing, the search says it is unavailable instead of
-  "No results".
+- A place search no longer remembers a result for 30 days when one of its two search services did not answer;
+  results remembered by earlier versions are asked for again.
+- A cut-off answer from a search service no longer ends the whole search; the other service still delivers. When one
+  service is down and the other finds nothing, the search says it is unavailable instead of "No results". A cut-off
+  answer from the Wi-Fi location gives its usual message.
 - `./uninstall.sh --help` or a mistyped option no longer uninstalls Sunshift; it shows the usage (`./install.sh`
   likewise).
 - uninstall.sh removes Sunshift's line in `hyprland.lua` even after it was edited or written without brackets, install.sh no longer counts a
-  commented-out line as present, and uninstall.sh finishes with a note when the menu file cannot be rewritten.
+  commented-out line (also in a `--[[ ]]` block) as present, and uninstall.sh finishes with a note when the menu file
+  cannot be rewritten.
 
 Faster:
 
@@ -43,7 +45,7 @@ Changed:
 - The README lists every tool the installer needs and describes the backup and the sun calendar (this year and the
   next) as they work.
 - A too long or negative `--minutes` exits with code 1 and a `sunshift:` message.
-- Tests: 330 instead of 272, and the daemon tests no longer wait for the status heartbeat; checks run on
+- Tests: 334 instead of 272, and the daemon tests no longer wait for the status heartbeat; checks run on
   Python 3.14, once per pull request.
 
 ## 1.7.2 (2026-11-28)

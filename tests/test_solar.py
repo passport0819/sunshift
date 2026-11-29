@@ -458,6 +458,15 @@ class SearchFlow(TempCase):
             self.search(nominatim=OSError('down'), meteo=ValueError('bad'))
         self.assertFalse((self.tmp / self.CACHE).exists())
 
+    def test_answers_remembered_before_1_7_3_are_asked_again(self):
+        # PR review 29.11.: entries stored when half answers were still remembered must not be served for 30 days more.
+        self.search()
+        stored = (self.tmp / self.CACHE).read_text()
+        self.assertIn('"4:CH:bern"', stored)
+        (self.tmp / self.CACHE).write_text(stored.replace('"4:CH:bern"', '"3:CH:bern"'))
+        _, osm, weather, _ = self.search()
+        self.assertEqual((osm.call_count, weather.call_count), (1, 1))
+
     def test_one_source_down_and_nothing_found_is_an_error(self):
         # Antigravity F-002 (29.11.): a postal code with OpenStreetMap down, which Open-Meteo does not know, said
         # "No results" as if the place did not exist.
