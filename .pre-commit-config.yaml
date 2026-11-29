@@ -1,0 +1,31 @@
+# Checks before every commit. All hooks use programs installed on the machine (repo: local),
+# so pre-commit downloads nothing. The CI job "checks" runs the same tools on every push.
+# Set up once per clone: pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (secrets in staged changes)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner .
+        language: system
+        pass_filenames: false
+      - id: ruff
+        name: ruff (security and bug patterns)
+        entry: ruff check --force-exclude
+        language: system
+        types: [python]
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck -x
+        language: system
+        types: [shell]
+      - id: actionlint
+        name: actionlint (workflows)
+        entry: actionlint
+        language: system
+        files: ^\.github/workflows/
+      - id: zizmor
+        name: zizmor (workflow security, offline)
+        entry: zizmor --offline
+        language: system
+        files: ^\.github/workflows/

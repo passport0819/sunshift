@@ -886,8 +886,8 @@ def daemon():
                 watch = Watch()
             # Not every tenth of a second while something fails: the next round would only fail again (Fable R-008).
             events, added = wait_for_screens(events, .1 if quick_transition and not failing else 1, watch,
-                                             lambda: not running or matters and backlight() != screens
-                                             or watched_files() != stamp or (STATE / UNDIM_REQUEST).exists())
+                                             lambda: not running or matters and backlight() != screens  # noqa: B023
+                                             or watched_files() != stamp or (STATE / UNDIM_REQUEST).exists())  # noqa: B023
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
@@ -1126,7 +1126,7 @@ def relocate():
                 atomic_json(CONFIG / 'config.json', c)
                 profile_follows_morning(time.time(), c)
     except (ValueError, TypeError, OSError):
-        raise SystemExit(1)
+        raise SystemExit(1)  # noqa: B904
 
 
 def answer(work):

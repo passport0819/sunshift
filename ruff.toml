@@ -1,0 +1,13 @@
+# Security (S) and bug-pattern (B) checks, run by pre-commit and CI.
+target-version = "py313"
+extend-exclude = ["share/vendor"]
+
+[lint]
+select = ["S", "B"]
+# Sunshift is a desktop tool that starts the desktop's own programs (hyprctl, systemctl, omarchy-*)
+# by name from PATH with fixed argument lists, never through a shell. These two rules flag every such call.
+ignore = ["S603", "S607"]
+
+[lint.per-file-ignores]
+# Tests patch functions with lambdas inside loops and call them in the same round.
+"tests/*" = ["B023", "S101", "S108"]
