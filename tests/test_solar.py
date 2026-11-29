@@ -359,5 +359,58 @@ class QuickStart(unittest.TestCase):
             self.assertEqual(build.call_count, 1)
 
 
+
+class Strictness(TempCase):
+    """Gaps a mutation run (mutmut, 29.11.2026) found: changes to these lines went unnoticed by every test."""
+
+    def test_a_saved_calendar_must_match_place_year_and_version(self):
+        vienna, linz = place('Europe/Vienna', 48.21, 16.37), place('Europe/Vienna', 48.31, 14.29)
+        saved = solar.build_calendar(vienna, 2026)
+        self.assertTrue(solar.valid_calendar(saved, vienna, 2026))
+        # After a move within the same year the old sun times must not be used, nor last year's at the same place.
+        self.assertFalse(solar.valid_calendar(saved, linz, 2026))
+        self.assertFalse(solar.valid_calendar(saved, vienna, 2027))
+        self.assertFalse(solar.valid_calendar(saved | dict(version='old'), vienna, 2026))
+
+    def test_the_place_search_asks_openstreetmap_for_the_typed_text(self):
+        from urllib.parse import parse_qs, urlsplit
+        for country, codes in ((None, None), ('DE', ['de'])):
+            with self.subTest(country=country), mock.patch.object(solar, '_fetch_json', return_value=[]) as fetch:
+                solar._nominatim('Springfield 1', country)
+            url = urlsplit(fetch.call_args.args[0])
+            self.assertEqual(f'{url.scheme}://{url.netloc}{url.path}', solar.NOMINATIM_URL)
+            asked = parse_qs(url.query)
+            self.assertEqual((asked['q'], asked['format'], asked['limit']), (['Springfield 1'], ['jsonv2'], ['6']))
+            self.assertEqual(asked.get('countrycodes'), codes)
+
+    def test_wifi_networks_come_from_networkmanager_without_names(self):
+        done = subprocess.CompletedProcess([], 0, stdout='Home:AA\\:BB\\:CC\\:DD\\:EE\\:01:70\n', stderr='')
+        with mock.patch.object(solar.subprocess, 'run', return_value=done) as run:
+            self.assertEqual(solar.nearby_wifi(), [dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-65)])
+        self.assertEqual(run.call_args.args[0], ['nmcli', '-t', '-e', 'yes', '-f', 'SSID,BSSID,SIGNAL', 'device', 'wifi', 'list'])
+        self.assertEqual(run.call_args.kwargs, dict(capture_output=True, text=True, timeout=15, check=True))
+        with mock.patch.object(solar.subprocess, 'run', side_effect=FileNotFoundError), \
+             self.assertRaisesRegex(ValueError, r'^Wi-Fi location needs NetworkManager \(nmcli\), which is not available\.$'):
+            solar.nearby_wifi()
+
+    def test_search_text_length(self):
+        past = RuntimeError('past the length check')
+        with mock.patch.object(solar, 'system_country', side_effect=past):
+            for text in ('ab', '  a  b  ', 'a ' * 80, 'x' * 160):  # spaces collapse before counting
+                with self.subTest(text=text), self.assertRaises(RuntimeError):
+                    solar.search_locations(text, self.tmp)
+            for text in ('a', ' a ', 'x' * 161):
+                with self.subTest(text=text), self.assertRaisesRegex(
+                        ValueError, r'^Enter a city, district or postal code \(at least 2 characters\)\.$'):
+                    solar.search_locations(text, self.tmp)
+
+    def test_messages_the_panel_shows(self):
+        with self.assertRaisesRegex(ValueError, r'^Choose a location first\.$'):
+            solar.validate_location(None)
+        with mock.patch.object(solar, 'nearby_wifi', return_value=[dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-65)]), \
+             self.assertRaisesRegex(ValueError, r'^Not enough Wi-Fi networks nearby to find this place\. Search for your city instead\.$'):
+            solar.locate_wifi()
+
+
 if __name__ == '__main__':
     unittest.main()
