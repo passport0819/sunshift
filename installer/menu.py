@@ -21,8 +21,10 @@ ROW = 'trigger.toggle.nightlight'
 BLOCK = re.compile(r'\n[ \t]*// sunshift:begin.*?// sunshift:end(?: \(and this line break\)\n|[^\n]*)', re.S)
 # The line that loads Sunshift's Lua module, however it was edited: spacing, quotes, with or without brackets
 # (Lua allows `require "module"`), a trailing comment or semicolon.
-REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*(?:;\s*)?(?:--.*)?$""")
+REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*(?:;\s*)?(?P<note>--.*)?$""")
 LONG_COMMENT = re.compile(r'--\[(=*)\[')
+# Lua code up to its first comment: "--" inside a quoted string is text.
+CODE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^-"']|-(?!-))*""")
 PART = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/|.', re.S)
 
 
@@ -104,10 +106,10 @@ def require_lines(lines):
         elif REQUIRE.match(line):
             found.append(i)
         # Does a long comment start here and go on past the end of the line?
-        while (at := rest.find('--')) >= 0:
-            opened = LONG_COMMENT.match(rest, at)
+        while True:
+            opened = LONG_COMMENT.match(rest, CODE.match(rest).end())
             if not opened:
-                break  # a line comment: the rest of the line
+                break  # no comment, or a line comment: the rest of the line
             closing = f']{opened[1]}]'
             end = rest.find(closing, opened.end())
             if end < 0:
@@ -126,11 +128,17 @@ def unrequire(path):
         lines = stream.read().split('\n')
     at = require_lines(lines)
     if at:
+        kept = 0
         for i in reversed(at):
-            del lines[i]
+            note = REQUIRE.match(lines[i])['note'] or ''
+            opened = LONG_COMMENT.match(note)
+            if opened and f']{opened[1]}]' not in note[opened.end():]:
+                lines[i], kept = note, kept + 1  # a long comment that goes on below: its start stays
+            else:
+                del lines[i]
         i = at[-1] - (len(at) - 1)  # where the last one stood
         # install.sh added a blank line before its own line; take it away again.
-        if i > 0 and lines[i - 1] == '' and lines[i:] in ([], ['']):
+        if not kept and i > 0 and lines[i - 1] == '' and lines[i:] in ([], ['']):
             del lines[i - 1]
         write(path, '\n'.join(lines))
     return 0

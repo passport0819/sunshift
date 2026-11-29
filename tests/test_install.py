@@ -581,6 +581,22 @@ class Uninstall(InstallCase):
         self.uninstall()
         self.assertEqual(self.lua().read_text(), 'require("default.hypr.omarchy")\n' + block)
 
+    def test_a_long_comment_that_starts_after_the_require_stays_whole(self):
+        # PR review 29.11.: the line went, the comment's body and its end stayed behind: not Lua any more.
+        self.install()
+        self.lua().write_text('require("default.hypr.omarchy")\nrequire("hypr.sunshift") --[[\na note\n]]\nx = 1\n')
+        self.uninstall()
+        self.assertEqual(self.lua().read_text(), 'require("default.hypr.omarchy")\n--[[\na note\n]]\nx = 1\n')
+
+    def test_comment_marks_inside_a_string_are_text(self):
+        # PR review 29.11.: "--[[" in a string hid every line after it, the live require too.
+        before = 'local marker = "--[["\nlocal other = \'it\\\'s --[[ here\'\n'
+        self.lua().write_text(before + 'require("hypr.sunshift")\n')
+        self.install()
+        self.assertEqual(self.lua().read_text().count('hypr.sunshift'), 1)
+        self.uninstall()
+        self.assertEqual(self.lua().read_text(), before)
+
     def test_a_long_line_of_blanks_is_read_in_linear_time(self):
         # SonarQube python:S8786 (29.11.): two runs of blanks around the optional semicolon backtracked quadratically.
         import importlib.util

@@ -45,7 +45,7 @@ Changed:
 - The README lists every tool the installer needs and describes the backup and the sun calendar (this year and the
   next) as they work.
 - A too long or negative `--minutes` exits with code 1 and a `sunshift:` message.
-- Tests: 334 instead of 272, and the daemon tests no longer wait for the status heartbeat; checks run on
+- Tests: 336 instead of 272, and the daemon tests no longer wait for the status heartbeat; checks run on
   Python 3.14, once per pull request.
 
 ## 1.7.2 (2026-11-28)
