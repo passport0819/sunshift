@@ -232,9 +232,10 @@ def search_locations(query, cache_root=None):
             found += _open_meteo(query)
         except (OSError, ValueError):
             failures += 1
-    if failures == 2:
-        raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
     locations = _best(found, country)
+    # Both down, or one down and the other without a match: "no results" would say the place does not exist.
+    if failures and not locations:
+        raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
     # A result missing one source would be served for 30 days without that source being asked again.
     return _cache(cache_root, key, locations) if locations and not failures else locations
 

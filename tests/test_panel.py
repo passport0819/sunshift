@@ -176,7 +176,8 @@ class Functions(unittest.TestCase):
         self.assertEqual(self.node(script), [28, 172, 0, 600, 130, 0])
         # Beside a slider the list scrolls with its own animation. One still running would write over the place
         # set here and the panel would jerk back and forth (seen 29.11.): it is stopped first.
-        self.assertIn('function wheelOverSlider(wheel) { var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = ', QML)
+        # A wheel event that moves nothing (a touchpad's begin and end) must not stop it (Antigravity F-003).
+        self.assertIn('function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = ', QML)
         # The wheel never reaches the slider under it; buttons and dragging do.
         block = QML[QML.index('component SliderBlock'):]
         self.assertRegex(block, r'(?s)PanelSlider \{.*?\n      \}\n\s*(//[^\n]*\n\s*)*MouseArea \{\s*anchors\.fill: slider\s*'
@@ -200,17 +201,19 @@ class Functions(unittest.TestCase):
     def test_notes_are_short_and_unfold(self):
         # 1.7.3: a note is one short sentence; "More" unfolds the rest, "Less" folds it. Its words are text,
         # never markup, also when they come from an error message.
-        script = function('noteText') + '\nconsole.log(JSON.stringify([["A & B.", "", false, "#fff"], ' \
+        script = function('noteMarkup') + '\nconsole.log(JSON.stringify([["A & B.", "", false, "#fff"], ' \
                  '["Short.", "Long <b>x</b>.", false, "#fff"], ["Short.", "Long <b>x</b>.", true, "#fff"]]' \
-                 '.map(a => noteText(...a))))'
+                 '.map(a => noteMarkup(...a))))'
         self.assertEqual(self.node(script), [
             'A &amp; B.', 'Short. <font color="#fff"><b>More</b></font>',
             'Short. Long &lt;b&gt;x&lt;/b&gt;. <font color="#fff"><b>Less</b></font>'])
         note = re.search(r'component Note: Text \{(.*?)\n  \}\n', QML, re.S)[1]
         for line in ('visible: root.hints', 'textFormat: Text.StyledText', 'onClicked: note.open = !note.open',
-                     'text: root.noteText(note.brief, note.more, note.open, "" + root.fg)',
+                     'text: root.noteMarkup(note.brief, note.more, note.open, "" + root.fg)',
                      'function onOpenedChanged() { if (!root.opened) note.open = false }'):
             self.assertIn(line, note)
+        # The message line at the panel's foot is the item noteText: no function of that name (Antigravity F-005).
+        self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
         self.assertEqual(len(uses), 6)
@@ -316,12 +319,20 @@ class Text(unittest.TestCase):
         # Closing the search aborts the command, and an answer that still comes in is dropped (Antigravity F-020).
         self.assertIn('searchProc.running = false', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
-        self.assertRegex(search, r'onStreamFinished: \{\s*root\.searching = false\s*if \(!root\.editingLocation\) return')
+        self.assertRegex(search, r'onStreamFinished: \{\s*root\.searching = false\s*if \(searchProc\.seq !== root\.searchSeq\) return')
+        # Closed and opened again at once: the aborted command's empty answer belongs to the search before, and is
+        # not "Location search failed." (Antigravity F-004, 29.11.). Each search and each closing counts on.
+        self.assertIn('root.searchSeq++', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
+        self.assertRegex(QML, r'(?s)function search\(text\) \{.*?searchProc\.seq = \+\+root\.searchSeq.*?searchProc\.running = true')
 
     def test_a_slow_search_does_not_cover_newer_typing(self):
         # 1.7.3: typing while an Enter search runs makes its answer stale: drop it, suggest for the new text instead.
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
-        self.assertRegex(search, r'(?s)if \(root\.live\) \{ liveTimer\.restart\(\); return \}.*root\.results = ')
+        self.assertRegex(search, r'(?s)if \(root\.live\) \{ if \(root\.note === "Searching …"\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
+
+    def test_change_marks_the_old_search_text(self):
+        # 1.7.3 (Antigravity FEAT-001): the text of the search before is selected, so typing replaces it.
+        self.assertIn('onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })', QML)
 
     def test_the_keys_come_back_when_the_search_closes(self):
         # 1.7.3: a chosen result or Cancel hid the focused field; Esc and Tab then reached nothing. Not while closing.

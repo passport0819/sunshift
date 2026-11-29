@@ -19,8 +19,9 @@ END_BREAK = END + ' (and this line break)\n'  # when the user's own text follows
 ROW = 'trigger.toggle.nightlight'
 # Any version's block: from a line break before the begin mark to the end of the end mark's line.
 BLOCK = re.compile(r'\n[ \t]*// sunshift:begin.*?// sunshift:end(?: \(and this line break\)\n|[^\n]*)', re.S)
-# The line that loads Sunshift's Lua module, however it was edited: spacing, quotes, a trailing comment or semicolon.
-REQUIRE = re.compile(r"""^\s*require\s*\(\s*(["'])hypr\.sunshift\1\s*\)\s*;?\s*(--.*)?$""")
+# The line that loads Sunshift's Lua module, however it was edited: spacing, quotes, with or without brackets
+# (Lua allows `require "module"`), a trailing comment or semicolon.
+REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*;?\s*(--.*)?$""")
 PART = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/|.', re.S)
 
 

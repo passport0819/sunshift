@@ -54,6 +54,7 @@ Panel {
   readonly property bool solar: cfg.mode === "solar"
   // The grey notes; on until the settings say otherwise, so nothing flickers before the first load.
   readonly property bool hints: root.cfg.hints !== false
+  property int searchSeq: 0
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: root.stopped || root.barError === "Sunshift is not running."
@@ -227,11 +228,11 @@ Panel {
   // The list's own scrolling beside a slider is animated; an animation still running is stopped, or it would
   // write over the place set here and the panel would jerk back and forth.
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
-  function wheelOverSlider(wheel) { var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+  function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
 
   // A note's short sentence and, unfolded, the rest; "More" and "Less" in the text colour. The words are escaped:
   // the text is styled, and an error message from a web service must stay text.
-  function noteText(brief: string, more: string, open: bool, link: string): string { var plain = function(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }; return plain(brief) + (more ? (open ? " " + plain(more) : "") + " <font color=\"" + link + "\"><b>" + (open ? "Less" : "More") + "</b></font>" : "") }
+  function noteMarkup(brief: string, more: string, open: bool, link: string): string { var plain = function(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }; return plain(brief) + (more ? (open ? " " + plain(more) : "") + " <font color=\"" + link + "\"><b>" + (open ? "Less" : "More") + "</b></font>" : "") }
 
   // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
   function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
@@ -246,6 +247,7 @@ Panel {
     root.results = []
     root.say("Searching …", false)
     searchProc.command = [root.bin, "locate", "--", String(text || "")]
+    searchProc.seq = ++root.searchSeq
     searchProc.running = true
   }
 
@@ -324,12 +326,13 @@ Panel {
 
   Process {
     id: searchProc
+    property int seq: 0  // the search this run answers; closing the search counts on, so a late answer is dropped
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         root.searching = false
-        if (!root.editingLocation) return  // the search was closed meanwhile
-        if (root.live) { liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
+        if (searchProc.seq !== root.searchSeq) return  // the search was closed meanwhile, also when it is open again
+        if (root.live) { if (root.note === "Searching …") root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
         var d = root.parse(text)
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
@@ -432,7 +435,7 @@ Panel {
   onOpenedChanged: if (opened) { root.refresh(); root.note = "" } else root.editingLocation = false
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
-  onEditingLocationChanged: if (!editingLocation) { searchProc.running = false; liveTimer.stop(); root.live = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
+  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveTimer.stop(); root.live = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
 
@@ -978,7 +981,8 @@ Panel {
                 Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
                 Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
                 Keys.onEscapePressed: root.editingLocation = false
-                onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
+                // The text of the search before is selected: typing replaces it.
+                onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })
               }
 
               PanelButton {
@@ -1284,7 +1288,7 @@ Panel {
     visible: root.hints
     width: parent ? parent.width : 0
     textFormat: Text.StyledText
-    text: root.noteText(note.brief, note.more, note.open, "" + root.fg)
+    text: root.noteMarkup(note.brief, note.more, note.open, "" + root.fg)
     color: root.dim
     font.family: root.fontFamily
     font.pixelSize: Style.font.caption

@@ -1612,6 +1612,16 @@ class Robustness(TempCase):
         sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time(), error=None))
         self.assertIn(str(path), sunshift.panel_data()['error'])
 
+    def test_a_settings_file_that_is_not_text_is_an_error_naming_it(self):
+        # Antigravity F-006 (29.11.): bytes that are not UTF-8 gave Python's own message, without the file.
+        path = sunshift.CONFIG / 'config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'\xff\xfe{}')
+        with self.assertRaises(ValueError) as caught:
+            sunshift.load_config()
+        self.assertIn(str(path), str(caught.exception))
+        self.assertEqual(path.read_bytes(), b'\xff\xfe{}')
+
     @unittest.skipIf(os.geteuid() == 0, 'root reads a file without read permission')
     def test_an_unreadable_settings_file_is_not_overwritten(self):
         # D-3 (29.11.): the next change wrote the defaults plus the change over the user's own settings.

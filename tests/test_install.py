@@ -548,7 +548,9 @@ class Uninstall(InstallCase):
     def test_a_changed_require_line_is_still_removed(self):
         # Whatever an editor or the user did to the line, a require of the deleted module must not stay behind.
         for line in ('require("hypr.sunshift")', 'require("hypr.sunshift") -- mine now', "require('hypr.sunshift') -- added by Sunshift",
-                     '\trequire( "hypr.sunshift" )   ', 'require("hypr.sunshift");'):
+                     '\trequire( "hypr.sunshift" )   ', 'require("hypr.sunshift");',
+                     # Lua also calls a function with one string without brackets (Antigravity F-001, 29.11.).
+                     'require "hypr.sunshift"', "require'hypr.sunshift' -- mine"):
             with self.subTest(line=line):
                 self.install()
                 self.lua().write_text('require("default.hypr.omarchy")\n' + line + '\n-- mine\n')
@@ -561,6 +563,12 @@ class Uninstall(InstallCase):
         self.lua().write_text('\n'.join(keep) + '\n')
         self.uninstall()
         self.assertEqual(self.lua().read_text(), '\n'.join(keep) + '\n')
+
+    def test_a_require_without_brackets_counts_as_installed(self):
+        # Antigravity F-001 (29.11.): install.sh added a second line next to `require "hypr.sunshift"`.
+        self.lua().write_text('require("default.hypr.omarchy")\nrequire "hypr.sunshift"\n')
+        self.install()
+        self.assertEqual(self.lua().read_text().count('hypr.sunshift'), 1)
 
     def test_a_commented_out_require_does_not_count_as_installed(self):
         self.lua().write_text('require("default.hypr.omarchy")\n-- require("hypr.sunshift")\n')

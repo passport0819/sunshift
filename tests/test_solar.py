@@ -458,6 +458,14 @@ class SearchFlow(TempCase):
             self.search(nominatim=OSError('down'), meteo=ValueError('bad'))
         self.assertFalse((self.tmp / self.CACHE).exists())
 
+    def test_one_source_down_and_nothing_found_is_an_error(self):
+        # Antigravity F-002 (29.11.): a postal code with OpenStreetMap down, which Open-Meteo does not know, said
+        # "No results" as if the place did not exist.
+        for down, other in (('nominatim', 'meteo'), ('meteo', 'nominatim')):
+            with self.subTest(down=down), self.assertRaisesRegex(ValueError, r'^Location search is unavailable\.'):
+                self.search(**{down: OSError('down'), other: []})
+        self.assertEqual(self.search(nominatim=[], meteo=[])[0], [])  # both answered: really nothing
+
     def test_a_broken_answer_counts_as_a_network_error(self):
         import http.client
 

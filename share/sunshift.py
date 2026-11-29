@@ -82,8 +82,8 @@ def read_config():
         text = path.read_text()
     except FileNotFoundError:
         return DEFAULT.copy()
-    except OSError as error:
-        raise ValueError(f'Cannot read {path} ({error.strerror or error}). Fix or remove it first.') from None
+    except (OSError, UnicodeError) as error:  # UnicodeError: bytes that are not UTF-8
+        raise ValueError(f'Cannot read {path} ({getattr(error, "strerror", None) or error}). Fix or remove it first.') from None
     try:
         value = json.loads(text)
     except ValueError as error:

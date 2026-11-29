@@ -7,7 +7,7 @@ Fixed:
 - Scrolling the panel no longer moves the sliders the pointer passes: the wheel over a slider scrolls the panel.
   Sliders move by dragging or clicking.
 - Typing on while a slow location search runs no longer fills the list with results for the old text; the new text
-  gets suggestions instead.
+  gets suggestions instead. Closing the search and opening it again at once no longer says "Location search failed."
 - After choosing a location or pressing Cancel, Esc and Tab close and switch the panel again.
 - When Sunshift has stopped unexpectedly, the bar's tooltip says "not running · Right-click: start", and starting it
   with a right-click is confirmed. "Start Sunshift" reports an error pointing to `journalctl --user -u sunshift`
@@ -15,14 +15,15 @@ Fixed:
 - Before the panel has loaded, the Wi-Fi location switch no longer shows "Off" for any setting.
 - `sunshift pause 30` and `sunshift extend 15` use the 30 or 15 minutes instead of an hour; any other value after a
   pause command is an error instead of being ignored.
-- A settings file that exists but cannot be read is reported with its path instead of counting as the defaults, so
+- A settings file that exists but cannot be read, or is not text, is reported with its path instead of counting as the defaults, so
   the next change no longer writes over it.
 - A place search no longer remembers a result for 30 days when one of its two search services did not answer.
 - A cut-off answer from a search service or the Wi-Fi location no longer ends the whole search; the other service
-  still delivers.
+  still delivers. When one service is down and the other finds nothing, the search says it is unavailable instead of
+  "No results".
 - `./uninstall.sh --help` or a mistyped option no longer uninstalls Sunshift; it shows the usage (`./install.sh`
   likewise).
-- uninstall.sh removes Sunshift's line in `hyprland.lua` even after it was edited, install.sh no longer counts a
+- uninstall.sh removes Sunshift's line in `hyprland.lua` even after it was edited or written without brackets, install.sh no longer counts a
   commented-out line as present, and uninstall.sh finishes with a note when the menu file cannot be rewritten.
 
 Faster:
@@ -32,6 +33,7 @@ Faster:
 
 Changed:
 
+- "Change" under Location selects the text of the search before, so typing replaces it.
 - The panel's grey notes are one short sentence each; a click on "More" unfolds the rest. "Hide hints" at the
   bottom takes them all away (`hints` in the settings). What is sent stays in sight while you search for a place and
   while Wi-Fi location is on.
@@ -41,7 +43,7 @@ Changed:
 - The README lists every tool the installer needs and describes the backup and the sun calendar (this year and the
   next) as they work.
 - A too long or negative `--minutes` exits with code 1 and a `sunshift:` message.
-- Tests: 323 instead of 272, and the daemon tests no longer wait for the status heartbeat; checks run on
+- Tests: 330 instead of 272, and the daemon tests no longer wait for the status heartbeat; checks run on
   Python 3.14, once per pull request.
 
 ## 1.7.2 (2026-11-28)
