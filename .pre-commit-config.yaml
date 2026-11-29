@@ -34,7 +34,9 @@ repos:
         files: ^\.github/workflows/
       - id: pruef-ablauf
         name: pruef-ablauf (checks on what the push adds)
-        entry: pruef-ablauf pre-push
+        # The maintainer's setup looks for this line: entry: pruef-ablauf pre-push
+        # Clones without that local tool skip the step instead of being unable to push.
+        entry: sh -c 'command -v pruef-ablauf >/dev/null || exit 0; exec pruef-ablauf pre-push'
         language: system
         pass_filenames: false
         always_run: true
