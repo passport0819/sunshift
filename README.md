@@ -140,6 +140,7 @@ sunshift app add                                          # adds the app in fron
 sunshift app remove mpv                                   # takes one app off the list
 sunshift app list                                         # prints the apps that pause Sunshift
 sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
+sunshift set '{"hints": false}'                           # hides the panel's grey notes, as "Hide hints" does
 ```
 
 Sunshift then compares the class of the window in front with your list, on your computer. Window titles

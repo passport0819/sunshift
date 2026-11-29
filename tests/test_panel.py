@@ -174,6 +174,9 @@ class Functions(unittest.TestCase):
                  '[100, 0, -120, 1000, 400], [20, 0, 120, 1000, 400], [590, 0, -120, 1000, 400], ' \
                  '[100, -30, -120, 1000, 400], [0, 0, -120, 300, 400]].map(a => wheelScroll(...a))))'
         self.assertEqual(self.node(script), [28, 172, 0, 600, 130, 0])
+        # Beside a slider the list scrolls with its own animation. One still running would write over the place
+        # set here and the panel would jerk back and forth (seen 29.11.): it is stopped first.
+        self.assertIn('function wheelOverSlider(wheel) { var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = ', QML)
         # The wheel never reaches the slider under it; buttons and dragging do.
         block = QML[QML.index('component SliderBlock'):]
         self.assertRegex(block, r'(?s)PanelSlider \{.*?\n      \}\n\s*(//[^\n]*\n\s*)*MouseArea \{\s*anchors\.fill: slider\s*'
@@ -193,6 +196,40 @@ class Functions(unittest.TestCase):
                                              'Sunshift · off\nRight-click: start',
                                              'Sunshift · not running\nRight-click: start', ''])
         self.assertIn('root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")', QML)
+
+    def test_notes_are_short_and_unfold(self):
+        # 1.7.3: a note is one short sentence; "More" unfolds the rest, "Less" folds it. Its words are text,
+        # never markup, also when they come from an error message.
+        script = function('noteText') + '\nconsole.log(JSON.stringify([["A & B.", "", false, "#fff"], ' \
+                 '["Short.", "Long <b>x</b>.", false, "#fff"], ["Short.", "Long <b>x</b>.", true, "#fff"]]' \
+                 '.map(a => noteText(...a))))'
+        self.assertEqual(self.node(script), [
+            'A &amp; B.', 'Short. <font color="#fff"><b>More</b></font>',
+            'Short. Long &lt;b&gt;x&lt;/b&gt;. <font color="#fff"><b>Less</b></font>'])
+        note = re.search(r'component Note: Text \{(.*?)\n  \}\n', QML, re.S)[1]
+        for line in ('visible: root.hints', 'textFormat: Text.StyledText', 'onClicked: note.open = !note.open',
+                     'text: root.noteText(note.brief, note.more, note.open, "" + root.fg)',
+                     'function onOpenedChanged() { if (!root.opened) note.open = false }'):
+            self.assertIn(line, note)
+        # Every note has its short sentence; none is one long block any more.
+        uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
+        self.assertEqual(len(uses), 6)
+        for use in uses:
+            self.assertIn('brief: ', use)
+            self.assertNotIn('text: ', use)
+
+    def test_hints_can_be_hidden(self):
+        # 1.7.3: one button hides every note and brings them back; the choice is saved with the settings.
+        self.assertIn('readonly property bool hints: root.cfg.hints !== false', QML)
+        self.assertIn('text: root.hints ? "Hide hints" : "Show hints"', QML)
+        self.assertIn('root.change({ hints: !root.hints }, root.hints ? "Hints hidden" : "Hints shown")', QML)
+        # What leaves the computer stays in sight where it happens: while searching, and while Wi-Fi location is on.
+        self.assertRegex(QML, r'Note \{\s*visible: root\.editingLocation\s*brief: ')
+        self.assertRegex(QML, r'Note \{\s*visible: root\.hints \|\| !!root\.cfg\.auto_locate \|\| root\.locating\s*brief: ')
+        self.assertIn('hints: root.hints,', QML)
+        # The button sits left of Quit and stays when Sunshift is off; Quit's own note goes with the hints.
+        self.assertRegex(QML, r'(?s)layoutDirection: Qt\.RightToLeft.*?text: "Quit Sunshift".*?text: root\.hints \? "Hide hints"')
+        self.assertRegex(QML, r'Note \{\s*visible: root\.hints && !root\.stopped\s*brief: "Quit turns')
 
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)

@@ -32,6 +32,9 @@ Faster:
 
 Changed:
 
+- The panel's grey notes are one short sentence each; a click on "More" unfolds the rest. "Hide hints" at the
+  bottom takes them all away (`hints` in the settings). What is sent stays in sight while you search for a place and
+  while Wi-Fi location is on.
 - Astral is shipped with only the three modules Sunshift uses (about 94 KB less); sun times are unchanged.
 - The installer no longer cleans up after the one-day version 1.2; `bin/sunshift` in the source folder is gone
   (install.sh writes the command).

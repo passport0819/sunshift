@@ -26,7 +26,7 @@ CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 's
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
-               brightness=100, pause_apps=[], pause_fullscreen=False)
+               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 HEARTBEAT = 5  # seconds between status writes when nothing changed; the panel gives up on a status after 12
@@ -121,8 +121,9 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
-    if type(c['pause_fullscreen']) is not bool:
-        raise ValueError('pause_fullscreen: Use true or false.')
+    for key in ('pause_fullscreen', 'hints'):  # hints: the panel's grey notes
+        if type(c[key]) is not bool:
+            raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:
         raise ValueError('Night temperature must be lower than or equal to day temperature.')
     if min((evening - morning) % 1440, (morning - evening) % 1440) < c['transition']:

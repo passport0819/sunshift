@@ -85,6 +85,14 @@ class Settings(TempCase):
                 config(pause_fullscreen=value)
         self.assertIs(config(pause_fullscreen=True)['pause_fullscreen'], True)
 
+    def test_hints(self):
+        # 1.7.3: the panel's grey notes can be switched off; the choice is a setting, on out of the box.
+        self.assertIs(sunshift.DEFAULT['hints'], True)
+        for value in (0, 'no', None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                config(hints=value)
+        self.assertIs(config(hints=False)['hints'], False)
+
     def test_adding_the_app_in_front(self):
         # FEAT-001 (H2): one click adds the class of the window used last; nothing else changes, nothing twice.
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000, pause_apps=['mpv']))

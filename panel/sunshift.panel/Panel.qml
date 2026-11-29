@@ -52,6 +52,8 @@ Panel {
   readonly property var sched: info.schedule || ({})
   readonly property var located: info.located || ({})
   readonly property bool solar: cfg.mode === "solar"
+  // The grey notes; on until the settings say otherwise, so nothing flickers before the first load.
+  readonly property bool hints: root.cfg.hints !== false
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: root.stopped || root.barError === "Sunshift is not running."
@@ -222,8 +224,14 @@ Panel {
 
   // The wheel over a slider scrolls the panel: where the view is then. One notch (120) is three lines of 24 px,
   // a touchpad's pixels count as they are.
+  // The list's own scrolling beside a slider is animated; an animation still running is stopped, or it would
+  // write over the place set here and the panel would jerk back and forth.
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
-  function wheelOverSlider(wheel) { var f = scrollArea.contentItem; f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+  function wheelOverSlider(wheel) { var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+
+  // A note's short sentence and, unfolded, the rest; "More" and "Less" in the text colour. The words are escaped:
+  // the text is styled, and an error message from a web service must stay text.
+  function noteText(brief: string, more: string, open: bool, link: string): string { var plain = function(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }; return plain(brief) + (more ? (open ? " " + plain(more) : "") + " <font color=\"" + link + "\"><b>" + (open ? "Less" : "More") + "</b></font>" : "") }
 
   // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
   function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
@@ -248,13 +256,20 @@ Panel {
     root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)
   }
 
-  function locatedText() {
+  // The Wi-Fi note. What is sent stands in the short sentence while it is on, and one click away while it is off.
+  function locatedBrief() {
     if (root.locating) return "Finding this place via Wi-Fi …"
     if (!root.cfg.auto_locate) return "Off: nothing about your surroundings leaves this computer."
-    var sent = "Nearby Wi-Fi router addresses and signal strengths go to BeaconDB when you log in and every 12 hours. Network names are not sent."
+    var sent = "On: nearby Wi-Fi router addresses go to BeaconDB."
     if (!root.located.time) return sent
     var when = Qt.formatTime(new Date(root.located.time * 1000), "hh:mm")
-    return sent + "\n" + (root.located.error ? "Last try " + when + ": " + root.located.error : "Last found " + when + ".")
+    return sent + " " + (root.located.error ? "Last try " + when + ": " + root.located.error : "Last found " + when + ".")
+  }
+
+  function locatedMore() {
+    if (root.locating) return ""
+    return (root.cfg.auto_locate ? "Addresses and signal strengths are sent" : "On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB")
+      + " when you log in and every 12 hours. Network names are not sent."
   }
 
   function choose(location) {
@@ -375,6 +390,8 @@ Panel {
         pauseApps: appsRepeater.count,
         wifiSwitchHeight: wifiRow.height,
         wifiOn: !!root.cfg.auto_locate,
+        hints: root.hints,
+        scroll: { y: scrollArea.contentItem.contentY, content: scrollArea.contentItem.contentHeight, view: scrollArea.height, column: panelColumn.implicitHeight, on: scrollArea.contentItem.interactive },
         locating: root.locating,
         editing: root.editingLocation,
         live: root.live,
@@ -398,6 +415,10 @@ Panel {
       if (name === "enter") { root.accept(locationField.text); return "ok" }
       return "Use: down, up or enter"
     }
+    // Turns the wheel over a slider by so many pixels, for checks without a screenshot.
+    function wheel(pixels: string): string { root.wheelOverSlider({ pixelDelta: { y: parseInt(pixels, 10) || 0 }, angleDelta: { y: 0 } }); return "ok" }
+    // Starts the list's own animated scrolling, as the wheel beside a slider does, for the same checks.
+    function flick(velocity: string): string { scrollArea.contentItem.flick(0, parseInt(velocity, 10) || 0); return "ok" }
     function open() { root.open() }
     function close() { root.close() }
     function toggle() { root.toggle() }
@@ -863,7 +884,8 @@ Panel {
           }
 
           Note {
-            text: "Lower Kelvin means warmer light. Fade is how long the change takes. Brightness dims below the screen's own minimum, day and night (also Super + brightness keys); turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
+            brief: "Lower Kelvin is warmer light. Fade is how long the change takes."
+            more: "Brightness dims below the screen's own minimum, day and night (also Super + brightness keys). Turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
           }
 
           // ---------- Location ----------
@@ -982,7 +1004,8 @@ Panel {
 
             Note {
               visible: root.editingLocation
-              text: "Place names get suggestions as you type (Open-Meteo). Enter also searches OpenStreetMap for postal codes and districts. The typed text is sent, and for a postal code also the country code of your time zone, so local postal codes come first. Place data © OpenStreetMap contributors."
+              brief: "The typed text goes to Open-Meteo, on Enter also to OpenStreetMap. Place data © OpenStreetMap contributors."
+              more: "Place names get suggestions as you type. Enter also finds postal codes and districts; for a postal code the country code of your time zone is sent too, so local postal codes come first."
             }
 
             Repeater {
@@ -1065,7 +1088,9 @@ Panel {
             }
 
             Note {
-              text: root.locatedText()
+              visible: root.hints || !!root.cfg.auto_locate || root.locating
+              brief: root.locatedBrief()
+              more: root.locatedMore()
             }
           }
 
@@ -1128,7 +1153,8 @@ Panel {
             }
 
             Note {
-              text: "True colours while one of these apps is in front, for photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
+              brief: "True colours while one of these apps is in front."
+              more: "For photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
             }
           }
 
@@ -1168,39 +1194,37 @@ Panel {
             }
 
             Note {
-              text: "On: true colours while a window fills the screen (Super + F), for films and games. Full width and the screensaver do not count."
+              brief: "On: true colours while a window fills the screen (Super + F)."
+              more: "For films and games. Full width and the screensaver do not count."
             }
           }
 
-          // ---------- Quit ----------
-          PanelSeparator { visible: !root.stopped; foreground: root.fg }
+          // ---------- Quit and hints ----------
+          PanelSeparator { foreground: root.fg }
 
-          Item {
-            visible: !root.stopped
-            width: parent.width
-            implicitHeight: Math.max(quitText.implicitHeight, quitButton.implicitHeight)
+          // From the right: Quit, and left of it the button for the notes (also there when Sunshift is off).
+          Row {
+            anchors.right: parent.right
+            layoutDirection: Qt.RightToLeft
+            spacing: Style.space(6)
 
-            Text {
-              id: quitText
-              anchors.left: parent.left
-              anchors.right: quitButton.left
-              anchors.rightMargin: Style.space(8)
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: "Turns the filter off on every screen until you start Sunshift again or log in next time."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
+            PanelButton {
+              visible: !root.stopped
+              text: "Quit Sunshift"
+              onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
             }
 
             PanelButton {
-              id: quitButton
-              text: "Quit Sunshift"
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
+              text: root.hints ? "Hide hints" : "Show hints"
+              tooltipText: "The grey notes under the settings"
+              enabled: root.loaded
+              onClicked: root.change({ hints: !root.hints }, root.hints ? "Hints hidden" : "Hints shown")
             }
+          }
+
+          Note {
+            visible: root.hints && !root.stopped
+            brief: "Quit turns the filter off on every screen until you start Sunshift again or log in next time."
           }
 
           Item {
@@ -1249,14 +1273,34 @@ Panel {
     }
   }
 
-  // A grey note under a setting, the full width of its column.
+  // A grey note under a setting: one short sentence, the rest behind "More" (a click anywhere on the note).
+  // Gone with the hints switched off, folded again when the panel closes.
   component Note: Text {
+    id: note
+    property string brief: ""
+    property string more: ""
+    property bool open: false
+
+    visible: root.hints
     width: parent ? parent.width : 0
-    textFormat: Text.PlainText
+    textFormat: Text.StyledText
+    text: root.noteText(note.brief, note.more, note.open, "" + root.fg)
     color: root.dim
     font.family: root.fontFamily
     font.pixelSize: Style.font.caption
     wrapMode: Text.WordWrap
+
+    MouseArea {
+      anchors.fill: parent
+      enabled: note.more !== ""
+      cursorShape: Qt.PointingHandCursor
+      onClicked: note.open = !note.open
+    }
+
+    Connections {
+      target: root
+      function onOpenedChanged() { if (!root.opened) note.open = false }
+    }
   }
 
   component PanelButton: Button {
