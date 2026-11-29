@@ -44,6 +44,13 @@ Panel {
   property var pointer: null         // where the pointer was last seen over a result, on the screen
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
+  // Added with `omarchy plugin add`, this folder is the whole repository, and its check says whether ./install.sh
+  // still has to run: running, failed, setup, update, twice or "" (installer/panel-check.sh). A panel that
+  // ./install.sh put in place has no such check, so it stays "".
+  readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
+  property string setup: ""
+  property bool setupChecked: false
+  readonly property bool unready: root.setup === "setup" || root.setup === "running" || root.setup === "failed"
 
   readonly property color fg: root.bar ? root.bar.foreground : Color.foreground
   readonly property color dim: Qt.darker(fg, 1.4)
@@ -57,7 +64,7 @@ Panel {
   property int searchSeq: 0
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
-  readonly property bool canStart: root.stopped || root.barError === "Sunshift is not running."
+  readonly property bool canStart: (root.stopped || root.barError === "Sunshift is not running.") && !root.unready
   readonly property int temperature: info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : barTemperature
 
   // ------------------------------------------------------------ helpers
@@ -140,9 +147,28 @@ Panel {
   Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: statusFile.reload() }
   Timer { interval: 3000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
+  // Asked once when the bar loads the panel, and again every few seconds while something is left to do.
+  Timer { interval: 3000; running: !root.setupChecked || root.setup !== ""; repeat: true; triggeredOnStart: true; onTriggered: if (!setupCheck.running) setupCheck.running = true }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
   // Suggestions start once typing pauses, so not every keystroke leaves the computer.
   Timer { id: liveTimer; interval: 400; onTriggered: root.suggest(locationField.text) }
+
+  Process {
+    id: setupCheck
+    command: ["bash", root.here + "installer/panel-check.sh"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { root.setup = text.trim(); root.setupChecked = true }
+    }
+  }
+
+  Process {
+    id: setupProc
+    command: ["bash", root.here + "installer/setup.sh"]
+    onRunningChanged: if (!running) setupCheck.running = true
+  }
+
+  function setupText(state: string): string { return state === "setup" ? "Sunshift is not set up yet. Set up starts its background service and puts it in the place of Omarchy's night light: the menu entry, the night-light command and the bar indicator. Undo it with uninstall.sh in ~/.local/share/sunshift." : state === "update" ? "The panel was updated. Set up brings the background service to the same version; your settings stay." : state === "twice" ? "Sunshift is in the bar twice. Set up keeps this copy and removes the one from an earlier install.sh." : state === "failed" ? "Setup did not finish. What went wrong is in ~/.local/state/sunshift/setup.log." : state === "running" ? "Setting up … the bar may restart." : "" }
 
   Process {
     id: infoProc
@@ -445,7 +471,7 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.setup === "setup" ? "Sunshift · not set up yet\nClick: set up" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit or died.
@@ -524,6 +550,32 @@ Panel {
           id: panelColumn
           width: scrollArea.availableWidth
           spacing: Style.space(12)
+
+          // ---------- Set up (only after `omarchy plugin add`) ----------
+          Column {
+            visible: root.setup !== ""
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.setupText(root.setup)
+              color: root.setup === "failed" ? Color.urgent : root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+
+            PanelButton {
+              visible: root.setup !== "running"
+              width: parent.width
+              text: root.setup === "failed" ? "Try again" : "Set up Sunshift"
+              active: true
+              tooltipText: "Runs install.sh from " + root.here
+              onClicked: { root.setup = "running"; setupProc.running = true }
+            }
+          }
 
           // ---------- Hero: moon or sun · title/status · Kelvin ----------
           Item {

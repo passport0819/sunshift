@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "id": "sunshift.panel",
+  "id": "sunshift",
   "name": "Sunshift",
-  "version": "1.7.3",
+  "version": "1.8.0",
   "author": "sunshift",
   "description": "Night light on a schedule: the icon in the bar and a panel under it with pause timer, schedule, colors and location",
   "kinds": [

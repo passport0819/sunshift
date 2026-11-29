@@ -27,18 +27,24 @@ echo "$*" >> "$HOME/omarchy.log"
 S="$HOME/.config/omarchy/shell.json"
 edit() { jq "$@" "$S" > "$S.new" && mv "$S.new" "$S"; }
 case "$1 $2" in
-  "plugin list") echo '[{"id":"sunshift.panel"}]' ;;
-  "plugin enable") [[ -e $S ]] || echo '{"bar":{"center":[{"id":"omarchy.indicators"},{"id":"omarchy.clock"}]}}' > "$S"; omarchy-shell || exit 1; jq -e '[.. | objects | select(.id? == "sunshift.panel")] | length > 0' "$S" >/dev/null || edit '.bar.center += [{"id":"sunshift.panel"}]' ;;
-  "plugin disable") edit '.bar.center |= map(select(.id != "sunshift.panel"))' ;;
+  "plugin list") echo '[{"id":"sunshift.panel"},{"id":"sunshift"}]' ;;
+  "plugin enable") [[ -e $S ]] || echo '{"bar":{"center":[{"id":"omarchy.indicators"},{"id":"omarchy.clock"}]}}' > "$S"; omarchy-shell || exit 1
+    jq -e --arg id "$3" '[.. | objects | select(.id? == $id)] | length > 0' "$S" >/dev/null && exit 0
+    if [[ ${4:-} == --after ]]; then jq -e --arg a "$5" 'any(.bar.center[]; .id == $a)' "$S" >/dev/null || exit 1
+      edit --arg id "$3" --arg a "$5" '.bar.center |= ((map(.id) | index($a)) as $i | .[:$i + 1] + [{"id": $id}] + .[$i + 1:])'
+    else edit --arg id "$3" '.bar.center += [{"id": $id}]'; fi ;;
+  "plugin disable") edit --arg id "$3" '.bar.center |= map(select(.id != $id))' ;;
   "bar set") omarchy-shell || exit 1; edit --argjson v "$5" '.bar.center |= map(if .id == "omarchy.indicators" then .items = $v else . end)' ;;
 esac''',
     # Busy for as many calls as the file says, like a bar that is loading a changed plugin.
     'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
     'hyprsunset': '',
     'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
-    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n[[ $* == *is-active*sunshift-setup* ]] && exit 3\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
     'mv': 'echo "$*" >> "$HOME/mv.log"; exec /usr/bin/mv "$@"',
     'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
+    # Runs the command at once, in the foreground, with the options left out.
+    'systemd-run': 'echo "$*" >> "$HOME/systemd-run.log"; while [[ $1 == -* ]]; do shift; done; "$@"',
 }
 
 
@@ -155,7 +161,7 @@ class InstallCase(unittest.TestCase):
         return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
 
     def files(self):
-        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails')
+        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log')
         return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
 
@@ -760,6 +766,123 @@ class Roundtrip(InstallCase):
         self.uninstall()
         self.assertEqual(settings.read_text(), '{"night": 3000}')
 
+
+
+class PluginRoute(InstallCase):
+    """`omarchy plugin add` clones the whole repository to plugins/sunshift; the panel's button runs its install.sh."""
+
+    def add_plugin(self):
+        self.clone = self.config / 'omarchy/plugins/sunshift'
+        shutil.copytree(self.src, self.clone)
+        git = ['git', '-C', str(self.clone), '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+        for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'clone']):
+            subprocess.run(git + args, check=True, capture_output=True, env=self.environment)
+        self.git = git
+
+    def run_in(self, script, *args, **env):
+        done = subprocess.run([str(script), *args], env=self.environment | env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout.strip()
+
+    def check(self):
+        return self.run_in(self.clone / 'installer/panel-check.sh')
+
+    def set_up(self, **env):
+        self.run_in(self.clone / 'installer/setup.sh', **env)
+        return (self.home / '.local/state/sunshift/setup.log').read_text()
+
+    def bar(self):
+        return [e['id'] for e in json.loads(self.shell.read_text())['bar']['center']]
+
+    def test_set_up_from_the_panel_replaces_omarchys_night_light(self):
+        self.add_plugin()
+        self.assertEqual(self.check(), 'setup')
+        log = self.set_up()
+        self.assertTrue(log.endswith('exit 0\n'), log)
+        self.assertIn('--unit=sunshift-setup', (self.home / 'systemd-run.log').read_text())
+        self.assertIn('--setenv=WAYLAND_DISPLAY', (self.home / 'systemd-run.log').read_text())
+        self.assertEqual(self.check(), '')
+        # The same place as on the install.sh route, and only one icon.
+        self.assertEqual(self.bar(), ['omarchy.indicators', 'sunshift', 'omarchy.clock'])
+        self.assertFalse((self.config / 'omarchy/plugins/sunshift.panel').exists())
+        self.assertNotIn('NightLight', self.indicators())
+        self.assertTrue((self.data / 'omarchy-bin/omarchy-toggle-nightlight').exists())
+        self.assertIn('managed by Sunshift', (self.config / 'hypr/hyprsunset.conf').read_text())
+        self.assertIn('enable sunshift.service', (self.home / 'systemctl.log').read_text())
+        # Nothing written into the clone, or the next `omarchy plugin update` could not fast-forward.
+        self.assertEqual(subprocess.run(self.git + ['status', '--porcelain', '--ignored'], capture_output=True, text=True).stdout, '')
+
+    def test_an_earlier_install_sh_panel_gives_way(self):
+        self.install()
+        self.add_plugin()
+        self.assertEqual(self.check(), 'twice')
+        self.assertIn('exit 0', self.set_up())
+        self.assertEqual(self.bar(), ['omarchy.indicators', 'sunshift', 'omarchy.clock'])
+        self.assertFalse((self.config / 'omarchy/plugins/sunshift.panel').exists())
+        self.assertEqual(self.check(), '')
+
+    def test_install_sh_from_elsewhere_adds_no_second_panel(self):
+        self.add_plugin()
+        self.install()
+        self.assertEqual(self.bar(), ['omarchy.indicators', 'sunshift', 'omarchy.clock'])
+        self.assertFalse((self.config / 'omarchy/plugins/sunshift.panel').exists())
+
+    def test_plugin_update_asks_for_the_setup_and_keeps_the_settings(self):
+        settings = self.config / 'sunshift/config.json'
+        settings.parent.mkdir()
+        settings.write_text('{"night": 3000}')
+        self.add_plugin()
+        self.set_up()
+        (self.clone / 'share/VERSION').write_text('9.9.9\n')  # what `omarchy plugin update` brings
+        self.assertEqual(self.check(), 'update')
+        self.assertIn('exit 0', self.set_up())
+        self.assertEqual(self.check(), '')
+        self.assertEqual((self.data / 'VERSION').read_text(), '9.9.9\n')
+        self.assertEqual(settings.read_text(), '{"night": 3000}')
+
+    def test_a_failed_setup_says_so(self):
+        self.add_plugin()
+        environment = {k: v for k, v in self.environment.items() if k != 'WAYLAND_DISPLAY'}
+        subprocess.run([str(self.clone / 'installer/setup.sh')], env=environment, capture_output=True, timeout=60)
+        self.assertRegex((self.home / '.local/state/sunshift/setup.log').read_text(), r'exit [1-9]\d*\n$')
+        self.assertEqual(self.check(), 'failed')
+
+    def test_a_running_setup_says_so(self):
+        self.add_plugin()
+        tools = Path(self.environment['PATH'].split(':')[0])
+        (tools / 'systemctl').write_text('#!/bin/bash\nexit 0\n')
+        self.assertEqual(self.check(), 'running')
+
+    def as_jq_writes_it(self):
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0]['items'] = DEFAULTS
+        self.shell.write_text(json.dumps(layout, indent=2) + '\n')
+
+    def test_removed_with_omarchy_then_the_program_folder_takes_the_rest(self):
+        self.as_jq_writes_it()
+        before = self.files()
+        self.add_plugin()
+        self.set_up()
+        shutil.rmtree(self.clone)  # omarchy plugin remove sunshift
+        self.run_in(self.data / 'uninstall.sh', '--purge')
+        self.assertEqual(self.files(), before)
+        self.assertIn('disable --now sunshift.service', (self.home / 'systemctl.log').read_text())
+
+    def test_uninstall_from_the_clone_takes_everything(self):
+        self.as_jq_writes_it()
+        before = self.files()
+        self.add_plugin()
+        self.set_up()
+        self.run_in(self.clone / 'uninstall.sh', '--purge')
+        self.assertFalse(self.clone.exists())
+        self.assertEqual(self.files(), before)
+
+    def test_the_way_back_is_installed_on_the_install_sh_route_too(self):
+        self.as_jq_writes_it()
+        before = self.files()
+        self.install()
+        self.run_in(self.data / 'uninstall.sh', '--purge')
+        self.assertEqual(self.files(), before)
 
 
 class _Recorder:

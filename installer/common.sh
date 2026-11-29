@@ -8,12 +8,20 @@ DATA=${XDG_DATA_HOME:-$HOME/.local/share}/sunshift
 STATE_ROOT=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift
 BIN=$HOME/.local/bin
 UNITS=$CONFIG_HOME/systemd/user
-PLUGIN=$CONFIG_HOME/omarchy/plugins/sunshift.panel
+PLUGINS=$CONFIG_HOME/omarchy/plugins
+PLUGIN=$PLUGINS/sunshift.panel  # the panel ./install.sh puts in place
+CLONE=$PLUGINS/sunshift         # the whole repository, after `omarchy plugin add`
 HYPR=$CONFIG_HOME/hypr
 MENU=$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
 SHELL_JSON=$CONFIG_HOME/omarchy/shell.json
 BACKUP=$STATE_ROOT/install-backup
 REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
+
+# Added with `omarchy plugin add`: that copy is the bar panel, and `omarchy plugin update` keeps it current.
+from_plugin() { jq -e '.id == "sunshift"' "$CLONE/manifest.json" >/dev/null 2>&1; }
+
+# placed <id>: the bar settings hold this widget
+placed() { jq -e --arg id "$1" '[.. | objects | select(.id? == $id)] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; }
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 

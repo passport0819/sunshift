@@ -8,7 +8,7 @@ import unittest
 from common import ROOT
 import test_solar
 
-QML = (ROOT / 'panel/sunshift.panel/Panel.qml').read_text()
+QML = (ROOT / 'Panel.qml').read_text()
 README = (ROOT / 'README.md').read_text()
 
 
@@ -265,8 +265,23 @@ class Text(unittest.TestCase):
     def test_now_marker_stays_on_the_curve(self):
         self.assertRegex(QML, r'Math\.max\(0, Math\.min\(1440, Number\(root\.info\.now_minute\)')
 
+    def test_the_repository_is_an_omarchy_plugin(self):
+        # `omarchy plugin add` takes the whole repository: one panel at the top, under a name of its own, so it does
+        # not collide with the panel install.sh puts in place (sunshift.panel).
+        self.assertEqual(json.loads((ROOT / 'manifest.json').read_text())['id'], 'sunshift')
+        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml'])
+        if shutil.which('omarchy-plugin-validate'):
+            done = subprocess.run(['omarchy-plugin-validate', str(ROOT)], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_set_up_button_only_where_the_check_is(self):
+        # The panel install.sh puts in place has no installer folder next to it: no check, no button.
+        self.assertIn('command: ["bash", root.here + "installer/panel-check.sh"]', QML)
+        self.assertIn('command: ["bash", root.here + "installer/setup.sh"]', QML)
+        self.assertIn('visible: root.setup !== ""', QML)
+
     def test_default_place_in_the_bar(self):
-        manifest = json.loads((ROOT / 'panel/sunshift.panel/manifest.json').read_text())
+        manifest = json.loads((ROOT / 'manifest.json').read_text())
         self.assertEqual(manifest['barWidget']['defaultSection'], 'centerBegin')
 
     def head_value(self):
@@ -305,7 +320,7 @@ class Text(unittest.TestCase):
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
-        self.assertRegex(QML, r'readonly property bool canStart: root\.stopped \|\| root\.barError === "Sunshift is not running\."')
+        self.assertRegex(QML, r'readonly property bool canStart: \(root\.stopped \|\| root\.barError === "Sunshift is not running\."\) && !root\.unready')
         block = re.search(r'PanelButton \{\s*visible: root\.canStart(.*?)\n {12}\}', QML, re.S)[1]
         self.assertIn('root.run(["start"]', block)
 

@@ -1793,7 +1793,7 @@ class Robustness(TempCase):
 class Version(unittest.TestCase):
     def test_one_version_everywhere(self):
         version = (ROOT / 'share/VERSION').read_text().strip()
-        manifest = json.loads((ROOT / 'panel/sunshift.panel/manifest.json').read_text())
+        manifest = json.loads((ROOT / 'manifest.json').read_text())
         self.assertEqual(manifest['version'], version)
         self.assertIn(f'## {version} ', (ROOT / 'CHANGELOG.md').read_text())
         shown = subprocess.run([sys.executable, '-B', str(ROOT / 'share/sunshift.py'), '--version'],

@@ -49,12 +49,17 @@ else
 fi
 
 say "Removing Sunshift from the bar"
-if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1; then
-  # A broken bar file: asking again does not mend it, so ask once and go on.
-  omarchy plugin disable sunshift.panel >/dev/null 2>&1 || true
-else
-  patiently omarchy plugin disable sunshift.panel || true
-fi
+widgets=(sunshift.panel)
+# Also after `omarchy plugin remove sunshift`, when the bar may still hold its place.
+{ from_plugin || placed sunshift; } && widgets+=(sunshift)
+for widget in "${widgets[@]}"; do
+  if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1 || [[ $widget == sunshift && ! -e $CLONE ]]; then
+    # A broken bar file: asking again does not mend it, so ask once and go on.
+    omarchy plugin disable "$widget" >/dev/null 2>&1 || true
+  else
+    patiently omarchy plugin disable "$widget" || true
+  fi
+done
 rm -rf -- "$PLUGIN"
 omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 
@@ -96,6 +101,12 @@ hyprctl reload >/dev/null 2>&1 || true
 say "Removing the program"
 rm -rf -- "$DATA"
 rm -f -- "$BIN/sunshift"
+# The copy of `omarchy plugin add`, as `omarchy plugin remove sunshift` would take it away. Last, because this
+# script may run from it.
+if from_plugin; then
+  rm -rf -- "$CLONE"
+  omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+fi
 if $purge; then
   rm -rf -- "$CONFIG_HOME/sunshift" "$STATE_ROOT"
   say "Sunshift and its settings are removed."

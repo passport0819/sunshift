@@ -1,0 +1,29 @@
+#!/bin/bash
+# Asked by the bar panel after `omarchy plugin add`, where this folder is the whole repository: does ./install.sh
+# still have to run? Prints one word, or nothing when all is set up:
+#   running  the panel's Set up button started install.sh, and it has not finished
+#   failed   the last setup ended with an error (setup.log says why)
+#   setup    the program or its service is not installed yet
+#   update   `omarchy plugin update` brought a version the installed program does not have yet
+#   twice    the panel of an earlier ./install.sh is in the bar as well
+set -uo pipefail
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=installer/common.sh
+. "$SRC/installer/common.sh"
+
+if systemctl --user is-active --quiet sunshift-setup.service 2>/dev/null; then
+  echo running
+  exit 0
+fi
+need=
+if [[ ! -e $DATA/VERSION || ! -e $UNITS/sunshift.service ]]; then
+  need=setup
+elif [[ $(< "$DATA/VERSION") != "$(< "$SRC/share/VERSION")" ]]; then
+  need=update
+elif [[ -e $PLUGIN ]]; then
+  need=twice
+fi
+if [[ -n $need && $(tail -n 1 "$STATE_ROOT/setup.log" 2>/dev/null) =~ ^exit\ [1-9] ]]; then
+  need=failed
+fi
+echo "$need"
