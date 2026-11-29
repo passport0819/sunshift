@@ -396,7 +396,8 @@ class Strictness(TempCase):
     def test_search_text_length(self):
         past = RuntimeError('past the length check')
         with mock.patch.object(solar, 'system_country', side_effect=past):
-            for text in ('ab', '  a  b  ', 'a ' * 80, 'x' * 160):  # spaces collapse before counting
+            # Spaces collapse before counting: 'a' + 200 spaces + 'b' is 202 characters typed, 3 counted.
+            for text in ('ab', '  a  b  ', 'a ' * 80, 'x' * 160, 'a' + ' ' * 200 + 'b'):
                 with self.subTest(text=text), self.assertRaises(RuntimeError):
                     solar.search_locations(text, self.tmp)
             for text in ('a', ' a ', 'x' * 161):
