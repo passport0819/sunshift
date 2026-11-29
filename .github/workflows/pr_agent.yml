@@ -16,9 +16,10 @@ permissions: {}
 
 jobs:
   pr_agent:
+    # Pull requests from forks get no secrets, so they are skipped here; the owner starts their review by comment.
     if: >-
       github.event.sender.type != 'Bot' &&
-      (github.event_name == 'pull_request' ||
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
        (github.event.issue.pull_request && github.event.comment.author_association == 'OWNER'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
