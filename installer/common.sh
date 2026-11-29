@@ -1,6 +1,22 @@
 #!/bin/bash
 # Shared by install.sh and uninstall.sh (sourced, not run).
 
+# These are read by install.sh and uninstall.sh, which source this file.
+# shellcheck disable=SC2034
+CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/sunshift
+STATE_ROOT=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift
+BIN=$HOME/.local/bin
+UNITS=$CONFIG_HOME/systemd/user
+PLUGIN=$CONFIG_HOME/omarchy/plugins/sunshift.panel
+HYPR=$CONFIG_HOME/hypr
+MENU=$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
+SHELL_JSON=$CONFIG_HOME/omarchy/shell.json
+BACKUP=$STATE_ROOT/install-backup
+REQUIRE_LINE='require("hypr.sunshift") -- added by Sunshift'
+
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+
 # Where Omarchy may live, the session's own choice first.
 OMARCHY_DIRS=("${OMARCHY_PATH:-/usr/share/omarchy}" /usr/share/omarchy "$HOME/.local/share/omarchy")
 
@@ -25,6 +41,12 @@ indicator_defaults() {
   fi
   [[ $found == \[\"* ]] || found='["PasswordlessSudo","ScreenRecording","RemoteSession","Reminder","NightLight","Dnd","StayAwake"]'
   printf '%s\n' "$found"
+}
+
+# indicator_items <shell.json> [fallback JSON]: the items of Quattro's indicators as JSON. "null" when the bar
+# file has no such entry, the fallback (default "null") when the entry has no list of its own.
+indicator_items() {
+  jq -c --argjson fallback "${2:-null}" '[.. | objects | select(.id? == "omarchy.indicators")][0] | if . == null then null else (.items // $fallback) end' "$1"
 }
 
 # patiently <command...>: the bar does not answer while it loads a changed panel, so ask again for a while.

@@ -49,12 +49,13 @@ own panels.
   handed to Sunshift (in programs started from your desktop), so the two don't fight. If something else still changes the temperature (for
   example `omarchy toggle nightlight`, which always runs Omarchy's own script), Sunshift sets it back
   within ten seconds.
-- **Runs offline.** Sunrise and sunset are calculated on your computer for two years ahead.
+- **Runs offline.** Sunrise and sunset are calculated on your computer for this year and the next.
 
 ## Requirements
 
 - Omarchy with the Quattro shell (the bar Sunshift plugs into)
 - `hyprsunset` and `python3` (both part of Omarchy)
+- `jq`, `systemctl`, `hyprctl` and Omarchy's `omarchy` and `omarchy-shell` commands (all part of Omarchy; `install.sh` stops if one is missing)
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
 
 ## Install
@@ -88,7 +89,9 @@ What the installer does:
 | `~/.local/share/sunshift/omarchy-bin/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift |
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entries pause and resume Sunshift |
 
-Every file it changes is saved first in `~/.local/state/sunshift/install-backup/`.
+Before the first install, a copy of `hyprsunset.conf`, the menu file, `hyprland.lua` and the bar's indicator list is saved in
+`~/.local/state/sunshift/install-backup/`. `uninstall.sh` puts back the hyprsunset settings and the indicator list from it, and takes
+Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then deletes the copy.
 
 ## Uninstall
 
