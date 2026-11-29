@@ -1,6 +1,9 @@
 # Checks before every commit. All hooks use programs installed on the machine (repo: local),
 # so pre-commit downloads nothing. The CI job "checks" runs the same tools on every push.
 # Set up once per clone: pre-commit install
+# The pre-push step needs the maintainer's local pruef-ablauf tool; without it, push with --no-verify.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
 repos:
   - repo: local
     hooks:
@@ -29,3 +32,10 @@ repos:
         entry: zizmor --offline
         language: system
         files: ^\.github/workflows/
+      - id: pruef-ablauf
+        name: pruef-ablauf (checks on what the push adds)
+        entry: pruef-ablauf pre-push
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
