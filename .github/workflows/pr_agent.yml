@@ -1,8 +1,7 @@
 name: PR-Agent
 
 # AI review of each pull request through OpenRouter (only providers without data retention, set in the
-# OpenRouter account). Stronger models on demand: comment
-#   /review --config.model=openrouter/moonshotai/kimi-k3.1-pro
+# OpenRouter account). Kimi K3.1 Pro reviews, GLM 5.3 steps in when it fails. Another model on demand: comment
 #   /review --config.model=openrouter/openai/gpt-6.2-sol
 on:
   pull_request:
@@ -32,14 +31,15 @@ jobs:
         env:
           OPENROUTER.KEY: ${{ secrets.OPENROUTER_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CONFIG.MODEL: openrouter/deepseek/deepseek-v4.1-flash
-          CONFIG.FALLBACK_MODELS: '["openrouter/moonshotai/kimi-k3.1-pro"]'
+          # DeepSeek V4.1 Flash is not used: twice it spent the whole output budget reasoning and returned nothing.
+          CONFIG.MODEL: openrouter/moonshotai/kimi-k3.1-pro
+          CONFIG.FALLBACK_MODELS: '["openrouter/z-ai/glm-5.3"]'
           # PR-Agent knows no window size for these models; OpenRouter lists 1,048,576 tokens for both.
           CONFIG.CUSTOM_MODEL_MAX_TOKENS: "200000"
           # The default cap of 32,000 would leave no room for the input next to the 32,000 output tokens below.
           CONFIG.MAX_MODEL_TOKENS: "200000"
-          # Without a cap DeepSeek reasoned until 131,072 tokens and returned nothing (first run, 29.11.2026).
-          # A generous thinking budget instead of a lower effort; the answer gets the rest.
+          # A cap on each answer (a model once reasoned for 131,072 tokens), with a generous thinking budget inside it
+          # instead of a lower effort.
           OPENROUTER.REASONING_MAX_TOKENS: "24000"
           OPENROUTER.MAX_TOKENS: "32000"
           CONFIG.PUBLISH_OUTPUT_PROGRESS: "false"
