@@ -68,7 +68,7 @@ There are two ways; both end in the same setup, and Sunshift takes the place of 
 omarchy plugin add https://github.com/passport0819/sunshift.git --enable
 ```
 
-This puts the icon and panel in the bar. A plugin alone cannot replace Omarchy's night light, because Sunshift also
+This puts the icon and panel in the bar, right of the clock. A plugin alone cannot replace Omarchy's night light, because Sunshift also
 needs a background service that keeps the schedule while the panel is closed, a setting that stops hyprsunset from
 following a schedule of its own, and the shortcut and menu entries. So the panel first shows **Set up Sunshift**: the
 button runs `install.sh` from the plugin's folder (`~/.config/omarchy/plugins/passport0819.sunshift/`), and its output goes to

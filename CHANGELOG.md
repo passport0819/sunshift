@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.1 (2026-11-29)
+
+Fixed:
+
+- The manifest names `center` as the default place in the bar, the value the Omarchy plugin marketplace accepts
+  (it rejected `centerBegin`). After `omarchy plugin add … --enable` the icon now starts right of the clock;
+  an icon that is already in the bar stays where it is.
+
 ## 1.8.0 (2026-11-29)
 
 New:
