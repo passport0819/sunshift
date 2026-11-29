@@ -36,6 +36,8 @@ jobs:
           CONFIG.FALLBACK_MODELS: '["openrouter/moonshotai/kimi-k3.1-pro"]'
           # PR-Agent knows no window size for these models; OpenRouter lists 1,048,576 tokens for both.
           CONFIG.CUSTOM_MODEL_MAX_TOKENS: "200000"
+          # The default cap of 32,000 would leave no room for the input next to the 32,000 output tokens below.
+          CONFIG.MAX_MODEL_TOKENS: "200000"
           # Without a cap DeepSeek reasoned until 131,072 tokens and returned nothing (first run, 29.11.2026).
           # A generous thinking budget instead of a lower effort; the answer gets the rest.
           OPENROUTER.REASONING_MAX_TOKENS: "24000"
