@@ -251,6 +251,8 @@ Panel {
     root.live = true
     root.searchedOnline = false
     root.results = []  // results for the text before must not be chosen any more, by click or key (F-007)
+    // A search for the text before stops: it would block suggestions and Enter for up to 20 seconds (review F-003).
+    if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false; if (/^Searching/.test(root.note)) root.note = "" }
     if (root.clean(locationField.text).length < root.shortest(locationField.text)) { liveTimer.stop(); return }
     liveTimer.restart()
   }
@@ -303,7 +305,8 @@ Panel {
     searchLimit.restart()
   }
 
-  function forgetSearches() { root.run(["locate", "--forget"], "Saved online searches removed") }
+  // A search still running would save its answer after the forgetting (review F-002): it stops first.
+  function forgetSearches() { if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false }; root.run(["locate", "--forget"], "Saved online searches removed") }
 
   function setAutoLocate(on) {
     // Before the first load, or while the setup is not done (run() refuses then), a click would stay "locating" (CodeRabbit).
@@ -394,6 +397,7 @@ Panel {
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
         root.results = d.results || []
+        if (d.online) root.searchedOnline = true  // Enter already asked the network: no second "Search online" (review F-002)
         root.say(root.results.length ? (root.searchedOnline ? "Choose a result. Sun times are then calculated on this computer." : "Choose a result. Not listed? Search online.") : "No results. Try a town name or postal code.", false)
         if (!root.results.length) root.searchedOnline = true  // nothing here: Sunshift asked the network already
       }

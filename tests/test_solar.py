@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -491,6 +492,34 @@ class SearchFlow(TempCase):
         self.assertFalse((self.tmp / self.CACHE).exists())
         self.assertFalse(solar.has_searches(self.tmp))
         solar.forget_searches(self.tmp)  # nothing left: no error
+
+    def test_the_answer_says_whether_the_network_was_asked(self):
+        # Review 01.12. (F-002): Enter that went online because the list found nothing must not offer
+        # "Search online" again, which would only repeat the saved answer.
+        cases = [(dict(offline=[spot('Bern, Switzerland', 46.95, 7.45)]), False),
+                 (dict(), True),  # the list finds nothing: the network is asked
+                 (dict(), True)]  # the same text again: served from the saved answer of the network
+        for options, online in cases:
+            with mock.patch.object(solar, 'system_country', return_value='CH'), \
+                 mock.patch.object(places, 'search', return_value=list(options.get('offline', ()))), \
+                 mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+                self.assertIs(solar.find_locations('Bern', self.tmp)[1], online)
+
+    def test_search_online_without_the_network_says_so(self):
+        # Review 01.12. (F-001): the button showed the list's places again as if the network had answered.
+        with self.assertRaisesRegex(ValueError, r'^Location search is unavailable\. Check your connection'):
+            self.search(offline=[spot('Bern, Switzerland', 46.95, 7.45)], online=True,
+                        nominatim=OSError('down'), meteo=OSError('down'))
+
+    def test_old_searches_leave_also_when_nothing_new_is_saved(self):
+        # Review 01.12. (F-008): someone who only searches offline kept searches older than 30 days.
+        old = time.time() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)
+        (self.tmp / self.CACHE).write_text(json.dumps({'old': [old, [1]]}))
+        self.assertFalse(solar.has_searches(self.tmp))
+        self.assertFalse((self.tmp / self.CACHE).exists())
+        (self.tmp / self.CACHE).write_text(json.dumps({'old': [old, [1]], 'recent': [time.time(), [2]]}))
+        self.assertIsNone(solar._cache(self.tmp, 'old'))
+        self.assertEqual(set(json.loads((self.tmp / self.CACHE).read_text())), {'recent'})
 
     def test_both_sources_down_is_an_error(self):
         with self.assertRaisesRegex(ValueError, r'^Location search is unavailable\. Check your connection'):

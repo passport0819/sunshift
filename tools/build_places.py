@@ -15,6 +15,9 @@ Output (deterministic, so a rebuild from the same dumps gives the same bytes):
   postcodes.tsv.gz  country, postal code without spaces or dashes (upper case), latitude, longitude,
                     '*' if the code is the shared beginning of merged neighbours
   countries.tsv     country code, English name
+  areas.tsv.gz      country code, region ('' for the country itself), other names of it (|-separated): in the
+                    country's languages and the widely used ones, so "Zürich, Schweiz" or "Frankfurt, Hessen"
+                    is understood without the network
   SOURCE.json       where and when the data came from
 """
 import collections
@@ -66,12 +69,45 @@ def read_tsv(path):
 
 
 def countries(folder):
-    names, languages = {}, {}
+    names, languages, ids = {}, {}, {}
     for f in read_tsv(folder / 'countryInfo.txt'):
         if len(f) > 15 and re.fullmatch('[A-Z]{2}', f[0]):
             names[f[0]] = clean(f[4])
             languages[f[0]] = {x.split('-')[0] for x in f[15].split(',') if x}
-    return names, languages
+            if len(f) > 16 and f[16]:
+                ids[f[16]] = (f[0], '', names[f[0]])
+    return names, languages, ids
+
+
+def areas(folder, languages, ids):
+    """Other names of the countries and regions, for the part after a comma: the country's own languages and
+    the widely used ones, never historic or colloquial names."""
+    ids = dict(ids)
+    for f in read_tsv(folder / 'admin1CodesASCII.txt'):
+        if len(f) > 3 and f[3] and '.' in f[0]:
+            ids[f[3]] = (f[0].split('.')[0], clean(f[1]), clean(f[1]))
+    others = collections.defaultdict(set)
+    for f in read_tsv(folder / 'alternateNamesV2.txt'):
+        area = ids.get(f[1]) if len(f) > 3 else None
+        if area is None:
+            continue
+        language = f[2].split('-')[0]
+        historic = len(f) > 7 and (f[6] == '1' or f[7] == '1')
+        if language in NOT_NAMES or historic or not 0 < len(f[3]) < 60:
+            continue
+        if language == '' or language in MAJOR or language in languages.get(area[0], ()):
+            others[area[:2]].add(clean(f[3]))
+    rows = []
+    for (cc, region), found in others.items():
+        english = next(a[2] for a in ids.values() if a[:2] == (cc, region))
+        seen, names = {norm(english)}, []
+        for other in sorted(found):
+            if other and norm(other) not in seen:
+                seen.add(norm(other))
+                names.append(other)
+        if names:
+            rows.append((cc, region, '|'.join(names)))
+    return sorted(rows)
 
 
 def places(folder, languages):
@@ -156,23 +192,26 @@ def main():
     folder = Path(sys.argv[1])
     target = Path(sys.argv[2] if len(sys.argv) == 3 else Path(__file__).resolve().parent.parent / 'share/places')
     target.mkdir(parents=True, exist_ok=True)
-    names, languages = countries(folder)
+    names, languages, ids = countries(folder)
     place_rows = places(folder, languages)
+    area_rows = areas(folder, languages, ids)
     code_rows = postcodes(folder)
     write_gz(target / 'places.tsv.gz', place_rows)
     write_gz(target / 'postcodes.tsv.gz', code_rows)
     (target / 'countries.tsv').write_text(''.join(f'{cc}\t{name}\n' for cc, name in sorted(names.items())))
+    write_gz(target / 'areas.tsv.gz', area_rows)
     stamp = dt.datetime.fromtimestamp((folder / 'cities1000.txt').stat().st_mtime, dt.timezone.utc).date()
     source = dict(source='GeoNames', url='https://www.geonames.org', license='CC BY 4.0',
                   license_url='https://creativecommons.org/licenses/by/4.0/', downloaded=stamp.isoformat(),
                   files=['dump/cities1000.zip', 'dump/alternateNamesV2.zip', 'dump/admin1CodesASCII.txt',
                          'dump/countryInfo.txt', 'zip/allCountries.zip'],
-                  places=len(place_rows), postcodes=len(code_rows),
+                  places=len(place_rows), postcodes=len(code_rows), areas=len(area_rows),
                   postcode_countries=len({r[0] for r in code_rows}),
                   changes='Only places with 1,000 people or more; other names limited to the country\'s languages '
                           f'and, for places of {MAJOR_FROM:,} or more, {len(MAJOR)} widely used languages; postal '
                           f'codes without spaces, rounded to 0.01 degrees, neighbours within {MERGE_KM} km merged '
-                          f'into their shared prefix of at least {MIN_MERGED} characters; no postal codes for ' + ', '.join(sorted(NO_POSTAL)) + '.')
+                          f'into their shared prefix of at least {MIN_MERGED} characters; no postal codes for ' + ', '.join(sorted(NO_POSTAL)) + '; '
+                          'other names of countries and regions in their own and the widely used languages.')
     (target / 'SOURCE.json').write_text(json.dumps(source, indent=2) + '\n')
     print(json.dumps(source, indent=2))
 

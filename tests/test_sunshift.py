@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import io
 import itertools
+import inspect
 import json
 import os
 from pathlib import Path
@@ -247,7 +248,7 @@ class LocateCommand(TempCase):
     def test_openstreetmap_follows_the_setting_and_online_the_flag(self):
         # F-004: Nominatim is off unless switched on, and switching needs no update.
         self.assertIs(sunshift.load_config()['osm_search'], False)
-        with mock.patch.object(solar, 'search_locations', return_value=[]) as search:
+        with mock.patch.object(solar, 'find_locations', return_value=([], False)) as search:
             self.run_locate('--', 'Bern')
             sunshift.set_config(dict(osm_search=True))
             self.run_locate('--online', '--', 'Bern')
@@ -268,11 +269,19 @@ class LocateCommand(TempCase):
                                                                                timezone='Gone/Zone'), osm_search=True))
         with self.assertRaises(ValueError):
             sunshift.load_config()
-        with mock.patch.object(solar, 'search_locations', return_value=[]) as search:
-            self.assertEqual(self.run_locate('--', 'Bern'), dict(ok=True, results=[]))
+        with mock.patch.object(solar, 'find_locations', return_value=([], True)) as search:
+            self.assertEqual(self.run_locate('--', 'Bern'), dict(ok=True, results=[], online=True))
         self.assertIs(search.call_args.kwargs['osm'], True)
         (sunshift.CONFIG / 'config.json').write_text('not json')
         self.assertIs(sunshift.osm_search(), False)
+
+    def test_the_daemon_removes_old_searches_on_its_own(self):
+        # Re-audit 01.12. (F-008): someone who never opens the panel again kept searches older than 30 days.
+        old = time.time() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)
+        sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'old': [old, []]})
+        sunshift.forget_old_searches()
+        self.assertFalse((sunshift.STATE / 'search-cache.json').exists())
+        self.assertIn('forget_old_searches()', inspect.getsource(sunshift.daemon))
 
     def test_forget_removes_the_saved_searches(self):
         sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'5:0:CH:bern': [time.time(), []]})
@@ -316,6 +325,20 @@ class Schedule(TempCase):
         self.assertEqual(sum(1 for a, b in itertools.pairwise(shares) if b > a), 0)  # never warmer again
         # The next morning the profile ends at is the same moment the ramp starts.
         self.assertEqual(sunshift.next_morning(first - 1800, c), dt.datetime(2026, 10, 25, 2, 15, fold=0).timestamp())
+
+    def test_a_short_day_right_after_the_spring_gap_still_happens(self):
+        # Review 01.12. (F-010): a morning inside the missing hour moved an hour on, behind the evening, and the
+        # day vanished. It now starts when the clocks jump, at 03:00.
+        self.at_clock_change()
+        c = config(morning='02:45', evening='03:15', transition=10)
+        self.assertEqual(sunshift.dated_schedule(c, dt.date(2026, 3, 29))['sunrise'],
+                         dt.datetime(2026, 3, 29, 3, 0).timestamp())
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, 10).timestamp()), 0)
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 28, 3, 0).timestamp()), 0)  # a normal day
+        # A profile or pause ends when the morning starts, at 03:00 too, not at 03:45 (CodeRabbit 02.12.).
+        night = dt.datetime(2026, 3, 29, 1, 0).timestamp()
+        self.assertEqual(sunshift.next_morning(night, c), dt.datetime(2026, 3, 29, 3, 0).timestamp())
+        self.assertEqual(sunshift.next_morning(night - 86400, c), dt.datetime(2026, 3, 28, 2, 45).timestamp())
 
     def test_night_share(self):
         c = config(morning='07:00', evening='20:00', transition=60)

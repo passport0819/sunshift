@@ -155,12 +155,25 @@ def schedule_zone(c):
     return ZoneInfo(c['location']['timezone']) if c.get('mode') == 'solar' else None
 
 
+def wall_stamp(date, hour, minute, tz=None):
+    """The moment a clock in tz (None: this computer's) shows that time. A time in the hour the clocks skip in
+    spring is the moment they jump, not an hour later, where it could fall after the evening and leave no day at
+    all (review F-010); in autumn the first of the two."""
+    wall = dt.datetime.combine(date, dt.time(hour, minute))
+    for _ in range(180):
+        stamp = wall.replace(tzinfo=tz).timestamp()
+        if dt.datetime.fromtimestamp(stamp, tz).replace(tzinfo=None) == wall:
+            return stamp
+        wall += dt.timedelta(minutes=1)
+    return stamp
+
+
 def dated_schedule(c, date):
     """Actual timestamps, including offsets crossing midnight and local DST."""
     tz = schedule_zone(c)
     def manual(key, days=0):
         hour, minute = map(int, c[key].split(':'))
-        return dt.datetime.combine(date + dt.timedelta(days=days), dt.time(hour, minute), tzinfo=tz).timestamp()
+        return wall_stamp(date + dt.timedelta(days=days), hour, minute, tz)
     def fixed(fallback):
         # An evening at or before the morning (01:00 and 08:00) ends this date's day after midnight; on the
         # same date it came before the sunrise and swapped day and night (Carbon F-015).
@@ -476,7 +489,7 @@ def _next_turn(now, config, key, kind):
     hour, minute = map(int, c[key].split(':'))
     today = dt.datetime.fromtimestamp(now).date()
     for offset in (0, 1, 2):
-        when = dt.datetime.combine(today + dt.timedelta(days=offset), dt.time(hour, minute)).timestamp()
+        when = wall_stamp(today + dt.timedelta(days=offset), hour, minute)  # the same moment the ramp starts
         if when > now:
             return when
     raise ValueError(f'Could not determine the next {key} transition.')
@@ -747,6 +760,14 @@ def wait_for_screens(sock, seconds, watch, check=None):
     return sock, added
 
 
+def forget_old_searches():
+    """Online searches older than 30 days leave also for someone who never opens the panel again (review F-008)."""
+    try:
+        solar.has_searches(STATE)
+    except OSError:
+        pass
+
+
 def daemon():
     STATE.mkdir(parents=True, exist_ok=True)
     lock = (STATE / 'daemon.lock').open('w')
@@ -770,7 +791,7 @@ def daemon():
     screens, chosen, stamp = backlight(), None, None
     (STATE / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     locator, locate_due = None, 0.
-    events, events_due, restart_due = None, 0., 0.
+    events, events_due, restart_due, tidy_due = None, 0., 0., 0.
     watch = Watch()
     zone, written, written_at, failing, matters = notice_zone_change(None), None, 0., False, True
     try:
@@ -806,6 +827,9 @@ def daemon():
                 if chosen is not None and chosen_values(c) != chosen:
                     quick_transition = True  # the user moved a slider or pressed a key: follow at once
                 chosen = chosen_values(c)
+                if now >= tidy_due:
+                    forget_old_searches()
+                    tidy_due = now + 3600
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator = None
@@ -1241,8 +1265,10 @@ def main():
         elif args.live:
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
-            answer(lambda: dict(results=solar.search_locations(args.value or '', STATE, online=args.online,
-                                                               osm=osm_search())))
+            def search():
+                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=osm_search())
+                return dict(results=results, online=online)
+            answer(search)
     elif args.command in ('quit', 'start') or args.command == 'toggle' and (
             snapshot().get('stopped') or snapshot().get('error') == NOT_RUNNING):
         # The shortcut and right-click start Sunshift again after it was quit or died.
