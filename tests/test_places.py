@@ -76,6 +76,10 @@ class Offline(TempCase):
                 found = places.search(query, country)
                 self.assertTrue(found and found[0]['name'].startswith(start), found[:1])
         self.assertEqual(first('Malta', 'DE')[0].split(',')[0], 'Malta')  # a name stays a name
+        # Re-audit 01.12. (F-013): words without a digit are no codes; Malta's routing keys must not catch them.
+        for word in ('Planai', 'Plagne', 'Vltava', 'Islet', 'Paris 15'):
+            with self.subTest(word=word):
+                self.assertFalse(places._code_like(word))
 
     def test_a_country_whose_codes_are_all_merged(self):
         # Review 01.12. (F-005): Micronesia's codes are one merged beginning; 96941 gave a town in Mexico only.

@@ -294,9 +294,12 @@ def search_postal(db, query, country=None):
 
 
 def _code_like(query):
+    """A digit, and words of letters only as short as postal parts ("VLT", "TYKP", "HM"): "Planai" or "Paris 15"
+    stay names and go to the network (review F-013)."""
     words = query.replace(',', ' ').split()
     code = ''.join(words)
-    return len(words) <= 2 and 3 <= len(code) <= 8 and code.isascii() and code.isalnum()
+    return (len(words) <= 2 and 3 <= len(code) <= 8 and code.isascii() and code.isalnum()
+            and any(c.isdigit() for c in code) and all(len(w) <= 4 or any(c.isdigit() for c in w) for w in words))
 
 
 def search(query, country=None, postal=False, wait=True):

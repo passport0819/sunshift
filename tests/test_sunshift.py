@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import io
 import itertools
+import inspect
 import json
 import os
 from pathlib import Path
@@ -273,6 +274,14 @@ class LocateCommand(TempCase):
         self.assertIs(search.call_args.kwargs['osm'], True)
         (sunshift.CONFIG / 'config.json').write_text('not json')
         self.assertIs(sunshift.osm_search(), False)
+
+    def test_the_daemon_removes_old_searches_on_its_own(self):
+        # Re-audit 01.12. (F-008): someone who never opens the panel again kept searches older than 30 days.
+        old = time.time() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)
+        sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'old': [old, []]})
+        sunshift.forget_old_searches()
+        self.assertFalse((sunshift.STATE / 'search-cache.json').exists())
+        self.assertIn('forget_old_searches()', inspect.getsource(sunshift.daemon))
 
     def test_forget_removes_the_saved_searches(self):
         sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'5:0:CH:bern': [time.time(), []]})

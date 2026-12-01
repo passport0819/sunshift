@@ -14,6 +14,8 @@ Fixed:
 - A postal code of a country whose codes are all merged in the list (Micronesia) is found there, not only abroad.
 - Two places of the same name in the same region (Richmond near London and in North Yorkshire) both show up; the
   smaller one carries its position.
+- Saved online searches older than 30 days are also removed by the running service, for people who never open
+  the panel again; **Forget searches** stops a search still running, so it cannot save its answer afterwards.
 - Typing on in the location search stops a search for the text before, instead of blocking suggestions and Enter
   for up to 20 seconds.
 - A fixed morning inside the hour the clocks skip in spring starts when they jump, instead of an hour later, where it

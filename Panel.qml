@@ -305,7 +305,8 @@ Panel {
     searchLimit.restart()
   }
 
-  function forgetSearches() { root.run(["locate", "--forget"], "Saved online searches removed") }
+  // A search still running would save its answer after the forgetting (review F-002): it stops first.
+  function forgetSearches() { if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false }; root.run(["locate", "--forget"], "Saved online searches removed") }
 
   function setAutoLocate(on) {
     // Before the first load, or while the setup is not done (run() refuses then), a click would stay "locating" (CodeRabbit).

@@ -754,6 +754,14 @@ def wait_for_screens(sock, seconds, watch, check=None):
     return sock, added
 
 
+def forget_old_searches():
+    """Online searches older than 30 days leave also for someone who never opens the panel again (review F-008)."""
+    try:
+        solar.has_searches(STATE)
+    except OSError:
+        pass
+
+
 def daemon():
     STATE.mkdir(parents=True, exist_ok=True)
     lock = (STATE / 'daemon.lock').open('w')
@@ -777,7 +785,7 @@ def daemon():
     screens, chosen, stamp = backlight(), None, None
     (STATE / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     locator, locate_due = None, 0.
-    events, events_due, restart_due = None, 0., 0.
+    events, events_due, restart_due, tidy_due = None, 0., 0., 0.
     watch = Watch()
     zone, written, written_at, failing, matters = notice_zone_change(None), None, 0., False, True
     try:
@@ -813,6 +821,9 @@ def daemon():
                 if chosen is not None and chosen_values(c) != chosen:
                     quick_transition = True  # the user moved a slider or pressed a key: follow at once
                 chosen = chosen_values(c)
+                if now >= tidy_due:
+                    forget_old_searches()
+                    tidy_due = now + 3600
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator = None
