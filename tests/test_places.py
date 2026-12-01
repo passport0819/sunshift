@@ -260,6 +260,25 @@ class Index(TempCase):
         with mock.patch.object(places, 'index_path', return_value=path):
             self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
 
+    def test_opening_the_index_waits_for_a_build_in_progress_by_default(self):
+        # The forecast and 'sunshift locate --prepare' call connect() without wait=: they must get the index,
+        # not None (mutmut, 01.12.).
+        path = self.tmp / 'index-i.sqlite'
+        lock = open(self.tmp / '.index.lock', 'w')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        threading.Timer(.3, lock.close).start()
+        with mock.patch.object(places, 'index_path', return_value=path):
+            db = places.connect()
+        self.assertIsNotNone(db)
+        db.close()
+
+    def test_a_new_index_layout_gets_an_index_of_its_own(self):
+        # Without this an index of the old layout would be opened after an update (mutmut, 01.12.).
+        with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': ''}):
+            name = places.index_path()
+            with mock.patch.object(places, 'SCHEMA', places.SCHEMA + 1):
+                self.assertNotEqual(places.index_path(), name)
+
     def test_the_zone_tab_fallback_stays_in_the_country_or_takes_the_nearest(self):
         self.assertEqual(places._zone('X', 'CH', 47.70, 8.68), 'Europe/Zurich')  # not Büsingen across the border
         self.assertEqual(places._zone('X', 'XX', 47.0, 8.5), 'Europe/Zurich')
