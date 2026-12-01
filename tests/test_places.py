@@ -1,8 +1,16 @@
 """The place list shipped with Sunshift: the same search quality everywhere, without the network."""
+import fcntl
 import gzip
 import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import threading
 import unittest
 from unittest import mock
+from zoneinfo import ZoneInfoNotFoundError
 
 from common import ROOT, TempCase, solar
 import places
@@ -14,6 +22,19 @@ def first(query, country, postal=False):
 
 
 class Offline(TempCase):
+    @classmethod
+    def setUpClass(cls):
+        # An index of its own, built from the shipped files by this class: the shared one of the run is built
+        # before any test, so a fault in building would show only in the few Index tests (mutmut, 01.12.).
+        cls.folder = tempfile.mkdtemp(prefix='sunshift-places-own-')
+        cls.own = mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(Path(cls.folder) / 'index.sqlite')})
+        cls.own.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.own.stop()
+        shutil.rmtree(cls.folder, ignore_errors=True)
+
     def setUp(self):
         super().setUp()
         # Nothing in here may go online.
@@ -90,6 +111,61 @@ class Offline(TempCase):
         # Germany's 1010 (merged 10101-10109) must not answer a six-digit Russian code.
         self.assertNotIn('DE', [p['country'] for p in places.search('101000', 'RU', postal=True)])
 
+    def test_the_place_s_own_name_wins_over_another_spelling(self):
+        self.assertEqual(places.search("xi'an", 'CN')[0]['name'], 'Xi’an, Shaanxi, China')
+        self.assertEqual(places.search('Bern', 'CH')[0]['country'], 'CH')
+
+    def test_a_country_after_the_comma_by_code_or_name(self):
+        for query in ('Springfield, US', 'Springfield, us', 'Springfield, United States'):
+            with self.subTest(query=query):
+                self.assertEqual(places.search(query, 'DE')[0]['name'], 'Springfield, Missouri, United States')
+
+    def test_up_to_four_times_the_shown_places_go_on_for_sorting(self):
+        self.assertEqual(len(places.search('san', 'US')), 24)
+
+    def test_two_characters_and_the_part_before_the_space(self):
+        self.assertEqual(places.search('B1', 'GB', postal=True)[0]['name'], 'B1, Birmingham, England, United Kingdom')
+        found = places.search('ST1 1AA', 'GB', postal=True)[0]
+        self.assertEqual(found['name'], 'ST1 1AA, Stoke-on-Trent, England, United Kingdom')
+        self.assertEqual(places.search('L-8541', 'LU', postal=True)[0]['name'], 'L-8541, Saeul, Redange, Luxembourg')
+
+    def test_cutting_a_code_only_where_the_list_holds_parts(self):
+        # Britain lists four characters: a typed four-character code is not cut to a British three.
+        self.assertEqual([p['country'] for p in places.search('L3ZZ', 'GB', postal=True)], ['CA'])
+        self.assertEqual(places.search('H4ZZ', 'CA', postal=True)[0]['name'], 'H4ZZ, Ville-Marie, Quebec, Canada')
+        self.assertEqual(places.search('L854ZZ', 'LU', postal=True), [])
+
+    def test_an_irish_eircode_with_or_without_the_space(self):
+        # Review of the mutants, 01.12.: without the space it found nothing.
+        for query in ('D02 X285', 'D02X285', 'd02x285'):
+            with self.subTest(query=query):
+                self.assertEqual(places.search(query, 'IE', postal=True)[0]['timezone'], 'Europe/Dublin')
+                self.assertIn('Dublin', places.search(query, 'IE', postal=True)[0]['name'])
+
+    def test_a_merged_beginning_is_no_code_of_its_own(self):
+        # Mutants, 01.12.: "1211" found Albany, because 01211 to 01219 were merged into a four-digit "1211".
+        self.assertNotIn('US', [p['country'] for p in places.search('1211', 'US', postal=True)])
+        self.assertNotIn('DE', [p['country'] for p in places.search('1011', 'DE', postal=True)])
+        self.assertEqual(places.search('10115', 'DE', postal=True)[0]['country'], 'DE')
+
+    def test_the_nearest_listed_neighbour_of_an_unlisted_code(self):
+        self.assertEqual(places.search('2003', 'AU', postal=True)[0]['name'], '2003, Sydney, New South Wales, Australia')
+        self.assertTrue(places.search('8970-214', 'PT', postal=True)[0]['name'].startswith('8970-214, Alcoutim'))
+        self.assertTrue(places.search('74562', 'US', postal=True)[0]['name'].startswith('74562, Antlers, Oklahoma'))
+
+    def test_a_postal_code_far_from_any_town_of_its_country(self):
+        # Mutants, 01.12.: a US code on Okinawa got Alaska's clock, the nearest US zone in zone.tab.
+        found = places.search('96374', 'US', postal=True)[0]
+        self.assertEqual((found['name'], found['timezone']), ('96374, United States', 'Asia/Tokyo'))
+        found = places.search('98751', 'PF', postal=True)[0]
+        self.assertEqual(found['name'], '98751, French Polynesia')
+        self.assertTrue(found['timezone'].startswith('Pacific/'))
+
+    def test_without_the_data_s_zone_the_country_s_zone_tab_entry(self):
+        with mock.patch.object(places, 'ZoneInfo', side_effect=ZoneInfoNotFoundError):
+            self.assertEqual(places.search('Windsor, Ontario', 'CA')[0]['timezone'], 'America/Toronto')
+            self.assertEqual(places.search('N9A', 'CA', postal=True)[0]['timezone'], 'America/Toronto')
+
     def test_short_or_unknown_text_finds_nothing(self):
         self.assertEqual(places.search('x', 'DE'), [])
         self.assertEqual(places.search('Qqqqzzzz', 'DE'), [])
@@ -156,6 +232,37 @@ class Index(TempCase):
             places.build(path)
         self.assertEqual(list(self.tmp.glob('.index-*')), [])
         self.assertFalse(path.exists())
+
+    def test_the_index_is_opened_read_only(self):
+        db = places.connect()
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute('CREATE TABLE t(a)')
+        finally:
+            db.close()
+
+    def test_the_place_for_the_index_can_be_set(self):
+        with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(self.tmp / 'x.sqlite')}):
+            self.assertEqual(places.index_path(), self.tmp / 'x.sqlite')
+
+    def test_missing_folders_are_made(self):
+        path = self.tmp / 'p' / 'q' / 'index-g.sqlite'
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+        self.assertTrue(path.exists())
+
+    def test_a_search_waits_for_a_build_in_progress(self):
+        # Only suggestions skip the wait; Enter waits for the other process's build and then answers.
+        path = self.tmp / 'index-h.sqlite'
+        lock = open(self.tmp / '.index.lock', 'w')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        threading.Timer(.3, lock.close).start()
+        with mock.patch.object(places, 'index_path', return_value=path):
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+
+    def test_the_zone_tab_fallback_stays_in_the_country_or_takes_the_nearest(self):
+        self.assertEqual(places._zone('X', 'CH', 47.70, 8.68), 'Europe/Zurich')  # not Büsingen across the border
+        self.assertEqual(places._zone('X', 'XX', 47.0, 8.5), 'Europe/Zurich')
 
     def test_the_name_of_the_index_follows_the_data(self):
         with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': ''}):

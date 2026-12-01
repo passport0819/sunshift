@@ -181,10 +181,14 @@ def search_names(db, query, country=None):
 
 
 def nearest(db, cc, lat, lon):
-    """The place of that country next to a postal code, for its name and time zone."""
+    """The place of that country (of any country with cc None) next to a postal code, for its name and time zone."""
     for spread in (0.25, 1, 5):
-        rows = db.execute('SELECT name, lat, lon, region, tz, pop FROM places WHERE cc = ? AND lat BETWEEN ? AND ?',
-                          (cc, lat - spread, lat + spread)).fetchall()
+        if cc is None:
+            rows = db.execute('SELECT name, lat, lon, region, tz, pop FROM places WHERE lat BETWEEN ? AND ?',
+                              (lat - spread, lat + spread)).fetchall()
+        else:
+            rows = db.execute('SELECT name, lat, lon, region, tz, pop FROM places WHERE cc = ? AND lat BETWEEN ? AND ?',
+                              (cc, lat - spread, lat + spread)).fetchall()
         rows = [r for r in rows if abs(r[2] - lon) <= spread / max(0.1, math.cos(math.radians(lat)))]
         if rows:
             # Within a few km, the bigger place names the area better than the closest hamlet.
@@ -197,7 +201,8 @@ def nearest(db, cc, lat, lon):
 
 MERGED = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 1 '
           'AND cc IN (SELECT cc FROM lengths WHERE n = ?)')
-NEIGHBOUR = 'SELECT code, lat, lon FROM postcodes WHERE cc = ? AND code > ? AND code < ? AND length(code) = ?'
+NEIGHBOUR = ('SELECT code, lat, lon FROM postcodes WHERE cc = ? AND code > ? AND code < ? AND length(code) = ? '
+             'AND merged = 0')
 PART = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 0 AND cc IN (SELECT cc FROM lengths AS l '
         'WHERE count = (SELECT max(count) FROM lengths WHERE cc = l.cc) AND n < ?)')
 
@@ -215,11 +220,14 @@ def search_postal(db, query, country=None):
     tries = [(code, 'exact'), (first, 'exact')] + [(code[:n], 'merged') for n in range(len(code) - 1, 3, -1)]
     if not code.isdigit():
         tries += [(code[:n], 'part') for n in range(len(code) - 1, max(1, len(code) - 4), -1)]
+        if len(code) == 7:
+            tries.append((code[:3], 'part'))  # an Irish Eircode: GeoNames lists its three-character routing key
     found = {}
     for wanted, how in tries:
         rows = (db.execute(MERGED, (wanted, len(code))) if how == 'merged'
                 else db.execute(PART, (wanted, len(code))) if how == 'part'
-                else db.execute('SELECT cc, lat, lon FROM postcodes WHERE code = ?', (wanted,)))
+                # A merged beginning is no code of its own: German "1011" stands for 10115 to 10119, not for "1011".
+                else db.execute('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 0', (wanted,)))
         for cc, lat, lon in rows:
             found.setdefault(cc, (lat, lon))
     # 4. Some countries list only part of their codes (Brazil: one per town). A code of this computer's
@@ -243,6 +251,11 @@ def search_postal(db, query, country=None):
         lat, lon = found[cc]
         near = nearest(db, cc, lat, lon)
         name, region, tz = (near[0], near[3], near[4]) if near else ('', '', '')
+        if not near:
+            # No town of that country nearby (a US postal code on Okinawa): the clock of the nearest town of any
+            # country fits better than the nearest zone of that country's main cities.
+            far = nearest(db, None, lat, lon)
+            tz = far[4] if far else ''
         zone = _zone(tz, cc, lat, lon)
         if zone:
             places.append(dict(name=_label(shown, name, region, countries.get(cc, cc)), latitude=lat, longitude=lon,
