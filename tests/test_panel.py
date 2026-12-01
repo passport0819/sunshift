@@ -383,10 +383,13 @@ class Text(unittest.TestCase):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.
         self.assertIn('text: "Search online"', QML)
         self.assertIn('onClicked: root.search(locationField.text, true)', QML)
-        self.assertIn('visible: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching', QML)
+        self.assertIn('readonly property bool canSearchOnline: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching', QML)
+        # CodeRabbit 01.12.: the row asked its own buttons, which report hidden while the row is hidden: never shown.
+        self.assertIn('visible: root.editingLocation && (root.canSearchOnline || root.canForget)', QML)
+        self.assertNotIn('onlineButton.visible', QML)
         self.assertIn('root.change({ osm_search: true }', QML)
         self.assertIn('root.change({ osm_search: false }', QML)
-        self.assertIn('visible: !!root.info.search_history', QML)
+        self.assertIn('readonly property bool canForget: !!root.info.search_history', QML)
         self.assertIn('function forgetSearches() { root.run(["locate", "--forget"]', QML)
         self.assertIn('A town or postal code is enough, no street address.', QML)
         self.assertIn('GeoNames (CC BY 4.0)', QML)

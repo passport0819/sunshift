@@ -262,6 +262,18 @@ class LocateCommand(TempCase):
             self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
         self.assertTrue(path.exists())
 
+    def test_a_broken_other_setting_does_not_stop_the_search(self):
+        # CodeRabbit 01.12.: the search read the whole settings, so a bad saved location blocked finding a new one.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(location=dict(name='Old', latitude=1, longitude=1,
+                                                                               timezone='Gone/Zone'), osm_search=True))
+        with self.assertRaises(ValueError):
+            sunshift.load_config()
+        with mock.patch.object(solar, 'search_locations', return_value=[]) as search:
+            self.assertEqual(self.run_locate('--', 'Bern'), dict(ok=True, results=[]))
+        self.assertIs(search.call_args.kwargs['osm'], True)
+        (sunshift.CONFIG / 'config.json').write_text('not json')
+        self.assertIs(sunshift.osm_search(), False)
+
     def test_forget_removes_the_saved_searches(self):
         sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'5:0:CH:bern': [time.time(), []]})
         self.assertTrue(sunshift.panel_data()['search_history'])

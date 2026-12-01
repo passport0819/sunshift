@@ -40,6 +40,9 @@ Panel {
   property var results: []
   property bool live: false          // results are suggestions while typing, not a full search
   property bool searchedOnline: false // the shown results already include the network: no "Search online" then
+  // From the search's state, not from the buttons' visible: a hidden row makes its buttons report hidden too.
+  readonly property bool canSearchOnline: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching
+  readonly property bool canForget: !!root.info.search_history
   property string liveQuery: ""      // text the running suggestion lookup asked for
   property int picked: -1            // result chosen with the arrow keys, -1 while typing
   property var pointer: null         // where the pointer was last seen over a result, on the screen
@@ -455,8 +458,8 @@ Panel {
         locating: root.locating,
         editing: root.editingLocation,
         live: root.live,
-        searchOnline: onlineButton.visible,
-        forgetSearches: forgetButton.visible,
+        searchOnline: root.editingLocation && root.canSearchOnline,
+        forgetSearches: root.editingLocation && root.canForget,
         osmOn: !!root.cfg.osm_search,
         results: root.results.map(function(r) { return r.name }),
         picked: root.picked
@@ -1134,21 +1137,21 @@ Panel {
 
             Row {
               id: searchExtras
-              visible: root.editingLocation && (onlineButton.visible || forgetButton.visible)
+              visible: root.editingLocation && (root.canSearchOnline || root.canForget)
               width: parent.width
               spacing: Style.space(6)
               readonly property real cellWidth: (width - spacing) / 2
 
               PanelButton {
                 id: onlineButton
-                visible: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching
+                visible: root.canSearchOnline
                 width: searchExtras.cellWidth
                 text: "Search online"
                 onClicked: root.search(locationField.text, true)
               }
               PanelButton {
                 id: forgetButton
-                visible: !!root.info.search_history
+                visible: root.canForget
                 width: searchExtras.cellWidth
                 text: "Forget searches"
                 onClicked: root.forgetSearches()

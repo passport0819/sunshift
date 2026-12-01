@@ -59,6 +59,7 @@ def build(path):
     temp = path.with_name(f'.{path.name}.{os.getpid()}')
     temp.unlink(missing_ok=True)
     db = sqlite3.connect(temp)
+    done = False
     try:
         db.executescript('''
             PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
@@ -89,8 +90,11 @@ def build(path):
         db.executemany('INSERT INTO countries VALUES (?,?,?)', ((cc, name, norm(name)) for cc, name in countries))
         db.execute('CREATE INDEX near ON places(cc, lat)')
         db.commit()
+        done = True
     finally:
         db.close()
+        if not done:
+            temp.unlink(missing_ok=True)  # a full disk or a broken row leaves no half index
     os.replace(temp, path)
 
 

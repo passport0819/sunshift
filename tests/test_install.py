@@ -605,6 +605,8 @@ class Uninstall(InstallCase):
         self.assertEqual(self.files(), before)
         self.assertTrue((self.data / 'sunshift.py').exists())
         self.assertTrue((self.config / 'systemd/user/sunshift.service').exists())
+        # Still enabled for the next login: disabling waits for a stop that worked (CodeRabbit 01.12.).
+        self.assertNotIn('disable', (self.home / 'systemctl.log').read_text().split('stop sunshift.service', 1)[1])
         # Once it can be stopped, a second run finishes the job.
         (self.home / 'stop-fails').unlink()
         self.assertIn('is removed', self.uninstall())
@@ -974,7 +976,8 @@ class PluginRoute(InstallCase):
         shutil.rmtree(self.clone)  # omarchy plugin remove passport0819.sunshift
         self.run_in(self.data / 'uninstall.sh', '--purge')
         self.assertEqual(self.files(), before)
-        self.assertIn('disable --now sunshift.service', (self.home / 'systemctl.log').read_text())
+        log = (self.home / 'systemctl.log').read_text()
+        self.assertLess(log.index('--user stop sunshift.service'), log.index('--user disable sunshift.service'))
 
     def test_uninstall_from_the_clone_takes_everything(self):
         self.as_jq_writes_it()

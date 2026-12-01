@@ -142,6 +142,21 @@ class Index(TempCase):
             places.connect().close()
         self.assertFalse(left.exists())
 
+    def test_a_failed_build_leaves_no_half_index(self):
+        import sqlite3
+        path = self.tmp / 'index-f.sqlite'
+        real = sqlite3.connect
+
+        def failing(name, *args, **kwargs):
+            db = real(name, *args, **kwargs)
+            if str(name).endswith(f'.{__import__("os").getpid()}'):
+                db.execute('CREATE TABLE places(x)')  # the build's own CREATE then fails, as a full disk would
+            return db
+        with mock.patch.object(places.sqlite3, 'connect', failing), self.assertRaises(sqlite3.OperationalError):
+            places.build(path)
+        self.assertEqual(list(self.tmp.glob('.index-*')), [])
+        self.assertFalse(path.exists())
+
     def test_the_name_of_the_index_follows_the_data(self):
         with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': ''}):
             name = places.index_path()

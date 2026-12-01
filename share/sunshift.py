@@ -1197,6 +1197,14 @@ def start_sunshift():
     return {}
 
 
+def osm_search():
+    """The OpenStreetMap switch alone: a broken other setting must not stop the search that fixes the location."""
+    try:
+        return read_config().get('osm_search') is True
+    except (ValueError, AttributeError):
+        return False
+
+
 def open_panel():
     """Open the Sunshift panel in the Omarchy bar."""
     raise SystemExit(subprocess.run(['omarchy-shell', 'sunshift', 'open']).returncode)
@@ -1234,7 +1242,7 @@ def main():
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
             answer(lambda: dict(results=solar.search_locations(args.value or '', STATE, online=args.online,
-                                                               osm=load_config()['osm_search'])))
+                                                               osm=osm_search())))
     elif args.command in ('quit', 'start') or args.command == 'toggle' and (
             snapshot().get('stopped') or snapshot().get('error') == NOT_RUNNING):
         # The shortcut and right-click start Sunshift again after it was quit or died.
