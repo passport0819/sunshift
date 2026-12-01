@@ -15,6 +15,7 @@ New:
   OpenStreetMap") or with `sunshift set '{"osm_search": true}'`. All Sunshift processes together keep to one request a second.
 - **Forget searches** (and `sunshift locate --forget`) removes the saved online searches. Only answers from the
   network are kept now.
+- A new preview image for the plugin marketplace shows at a glance that Sunshift is a blue-light filter.
 - The time zone of a search result is always found on the computer. Before, a result in a country with several
   time zones sent its coordinates to Open-Meteo.
 
