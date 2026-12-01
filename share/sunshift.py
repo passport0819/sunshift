@@ -155,19 +155,25 @@ def schedule_zone(c):
     return ZoneInfo(c['location']['timezone']) if c.get('mode') == 'solar' else None
 
 
+def wall_stamp(date, hour, minute, tz=None):
+    """The moment a clock in tz (None: this computer's) shows that time. A time in the hour the clocks skip in
+    spring is the moment they jump, not an hour later, where it could fall after the evening and leave no day at
+    all (review F-010); in autumn the first of the two."""
+    wall = dt.datetime.combine(date, dt.time(hour, minute))
+    for _ in range(180):
+        stamp = wall.replace(tzinfo=tz).timestamp()
+        if dt.datetime.fromtimestamp(stamp, tz).replace(tzinfo=None) == wall:
+            return stamp
+        wall += dt.timedelta(minutes=1)
+    return stamp
+
+
 def dated_schedule(c, date):
     """Actual timestamps, including offsets crossing midnight and local DST."""
     tz = schedule_zone(c)
     def manual(key, days=0):
         hour, minute = map(int, c[key].split(':'))
-        wall = dt.datetime.combine(date + dt.timedelta(days=days), dt.time(hour, minute), tzinfo=tz)
-        # A time in the hour the clocks skip in spring starts when they jump, not an hour later: that hour later
-        # could fall after the evening and leave no day at all (review F-010).
-        for _ in range(180):
-            if dt.datetime.fromtimestamp(wall.timestamp(), tz).replace(tzinfo=None) == wall.replace(tzinfo=None):
-                return wall.timestamp()
-            wall = (wall.replace(tzinfo=None) + dt.timedelta(minutes=1)).replace(tzinfo=tz)
-        return wall.timestamp()
+        return wall_stamp(date + dt.timedelta(days=days), hour, minute, tz)
     def fixed(fallback):
         # An evening at or before the morning (01:00 and 08:00) ends this date's day after midnight; on the
         # same date it came before the sunrise and swapped day and night (Carbon F-015).
@@ -483,7 +489,7 @@ def _next_turn(now, config, key, kind):
     hour, minute = map(int, c[key].split(':'))
     today = dt.datetime.fromtimestamp(now).date()
     for offset in (0, 1, 2):
-        when = dt.datetime.combine(today + dt.timedelta(days=offset), dt.time(hour, minute)).timestamp()
+        when = wall_stamp(today + dt.timedelta(days=offset), hour, minute)  # the same moment the ramp starts
         if when > now:
             return when
     raise ValueError(f'Could not determine the next {key} transition.')

@@ -335,6 +335,10 @@ class Schedule(TempCase):
                          dt.datetime(2026, 3, 29, 3, 0).timestamp())
         self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, 10).timestamp()), 0)
         self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 28, 3, 0).timestamp()), 0)  # a normal day
+        # A profile or pause ends when the morning starts, at 03:00 too, not at 03:45 (CodeRabbit 02.12.).
+        night = dt.datetime(2026, 3, 29, 1, 0).timestamp()
+        self.assertEqual(sunshift.next_morning(night, c), dt.datetime(2026, 3, 29, 3, 0).timestamp())
+        self.assertEqual(sunshift.next_morning(night - 86400, c), dt.datetime(2026, 3, 28, 2, 45).timestamp())
 
     def test_night_share(self):
         c = config(morning='07:00', evening='20:00', transition=60)

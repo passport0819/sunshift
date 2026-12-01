@@ -93,7 +93,7 @@ class Offline(TempCase):
         north = [p for p in found if p['latitude'] > 54]
         self.assertTrue(north, [p['name'] for p in found])
         self.assertEqual(found[0]['name'], 'Richmond, England, United Kingdom')  # the bigger one keeps its name
-        self.assertEqual(north[0]['name'], 'Richmond, England, United Kingdom (54.4°N 1.7°W)')
+        self.assertEqual(north[0]['name'], 'Richmond, England, United Kingdom (54.40°N 1.73°W)')
         self.assertEqual(len({p['name'] for p in found}), len(found))
 
     def test_a_region_or_country_after_a_comma_picks_one_of_many(self):

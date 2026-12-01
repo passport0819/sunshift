@@ -204,7 +204,8 @@ def _apart(places):
         if place['name'] not in first:
             first[place['name']] = (lat, lon)
         elif math.dist(first[place['name']], (lat, lon)) > 0.03:
-            place['name'] += f" ({abs(lat):.1f}°{'N' if lat >= 0 else 'S'} {abs(lon):.1f}°{'E' if lon >= 0 else 'W'})"
+            # Two decimals (about 1 km): places more than 3 km apart never share it (CodeRabbit 02.12.).
+            place['name'] += f" ({abs(lat):.2f}°{'N' if lat >= 0 else 'S'} {abs(lon):.2f}°{'E' if lon >= 0 else 'W'})"
     return places
 
 
