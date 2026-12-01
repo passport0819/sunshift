@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.3 (2026-12-01)
+
+Fixed:
+
+- When Enter already asked the network because the place list found nothing, the panel no longer offers
+  **Search online** again, which only repeated the same answer.
+- **Search online** without a working connection now says the search is unavailable, instead of showing the list's
+  places again as if the network had answered.
+- Saved online searches older than 30 days are removed whenever the file is read, not only when a new online search
+  is saved, so they also leave for people who search only offline afterwards.
+
 ## 1.8.2 (2026-12-01)
 
 New:

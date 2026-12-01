@@ -199,27 +199,39 @@ def _offline_zone(country, lat, lon):
     return places._zone('', country, lat, lon)
 
 
-def _cache(root, key, value=None):
-    """Answers from the network, kept for 30 days, at most 100 searches (Nominatim asks clients to cache).
-    The panel's "Forget searches" removes them (F-023)."""
-    if root is None:
-        return value  # no cache: hand back what was found, and find nothing when asked
+def _fresh_cache(root):
+    """The saved online searches younger than 30 days. Older and damaged ones leave the file as soon as it is read,
+    not only when a new search is saved: someone who later searches only offline keeps nothing longer (review F-008)."""
     path = Path(root) / 'search-cache.json'
     try:
         cache = json.loads(path.read_text())
         cache = cache if isinstance(cache, dict) else {}
     except (OSError, ValueError):
-        cache = {}
-    # Leave out entries that were damaged on disk.
-    cache = {k: v for k, v in cache.items() if isinstance(v, list) and len(v) == 2
-             and type(v[0]) in (int, float) and isinstance(v[1], list)}
+        return path, {}
     now = dt.datetime.now().timestamp()
+    kept = {k: v for k, v in cache.items() if isinstance(v, list) and len(v) == 2
+            and type(v[0]) in (int, float) and isinstance(v[1], list) and now - v[0] < SEARCH_CACHE_DAYS * 86400}
+    if len(kept) != len(cache):
+        try:
+            if kept:
+                _write(path, kept)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass  # a read-only folder: the old entries are still never served
+    return path, kept
+
+
+def _cache(root, key, value=None):
+    """Answers from the network, kept for 30 days, at most 100 searches (Nominatim asks clients to cache).
+    The panel's "Forget searches" removes them (F-023)."""
+    if root is None:
+        return value  # no cache: hand back what was found, and find nothing when asked
+    path, cache = _fresh_cache(root)
     if value is None:
         hit = cache.get(key)
-        return hit[1] if hit and now - hit[0] < SEARCH_CACHE_DAYS * 86400 else None
-    # The README promises 30 days: older entries leave on every write, not only when read (Fable R-012).
-    cache = {k: v for k, v in cache.items() if now - v[0] < SEARCH_CACHE_DAYS * 86400}
-    cache[key] = [now, value]
+        return hit[1] if hit else None
+    cache[key] = [dt.datetime.now().timestamp(), value]
     for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
         del cache[old]
     _write(path, cache)
@@ -227,7 +239,12 @@ def _cache(root, key, value=None):
 
 
 def search_locations(query, cache_root=None, online=False, osm=False):
-    """Places for the typed text. First the place list shipped with Sunshift, on this computer. The network only
+    return find_locations(query, cache_root, online, osm)[0]
+
+
+def find_locations(query, cache_root=None, online=False, osm=False):
+    """Places for the typed text, and whether the answer holds the network's (asked now or its saved answer): the
+    panel then offers no second "Search online" (review F-002). First the place list shipped with Sunshift, on this computer. The network only
     when that finds nothing or when asked (online=True, the panel's "Search online"): Open-Meteo, and
     OpenStreetMap's Nominatim only if switched on (osm=True). Only the typed text is sent."""
     query = ' '.join(query.split())
@@ -237,13 +254,13 @@ def search_locations(query, cache_root=None, online=False, osm=False):
     postal = is_postal(query)
     offline = _offline_search(query, country, postal)
     if offline and not online:
-        return _best(offline)
+        return _best(offline), False
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
     # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
     key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
     cached = _cache(cache_root, key)
     if cached is not None:
-        return _best(_make_room(offline, cached) + _home_first(cached, country))
+        return _best(_make_room(offline, cached) + _home_first(cached, country)), True
     deadline = time.monotonic() + SEARCH_SECONDS
     found, failures, local_postal = [], 0, False
     if osm:
@@ -265,7 +282,8 @@ def search_locations(query, cache_root=None, online=False, osm=False):
     found = _home_first(found, country)
     locations = _best(_make_room(offline, found) + found)
     # Every service down, or one down and the other without a match: "no results" would say the place does not exist.
-    if failures and not locations:
+    # After "Search online" the list's places alone would look like the network's answer (review F-001).
+    if failures and not (found if online else locations):
         if time.monotonic() >= deadline - 0.5:
             raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
         raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
@@ -273,7 +291,7 @@ def search_locations(query, cache_root=None, online=False, osm=False):
     # served for 30 days without that source being asked again.
     if found and not failures:
         _cache(cache_root, key, _best(found))
-    return locations
+    return locations, True
 
 
 def _make_room(offline, online):
@@ -298,10 +316,7 @@ def forget_searches(cache_root):
 
 
 def has_searches(cache_root):
-    try:
-        return bool(json.loads((Path(cache_root) / 'search-cache.json').read_text()))
-    except (OSError, ValueError):
-        return False
+    return bool(_fresh_cache(cache_root)[1])
 
 
 def is_postal(query):

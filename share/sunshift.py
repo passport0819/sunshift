@@ -1241,8 +1241,10 @@ def main():
         elif args.live:
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
-            answer(lambda: dict(results=solar.search_locations(args.value or '', STATE, online=args.online,
-                                                               osm=osm_search())))
+            def search():
+                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=osm_search())
+                return dict(results=results, online=online)
+            answer(search)
     elif args.command in ('quit', 'start') or args.command == 'toggle' and (
             snapshot().get('stopped') or snapshot().get('error') == NOT_RUNNING):
         # The shortcut and right-click start Sunshift again after it was quit or died.

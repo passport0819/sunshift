@@ -394,6 +394,7 @@ Panel {
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
         root.results = d.results || []
+        if (d.online) root.searchedOnline = true  // Enter already asked the network: no second "Search online" (review F-002)
         root.say(root.results.length ? (root.searchedOnline ? "Choose a result. Sun times are then calculated on this computer." : "Choose a result. Not listed? Search online.") : "No results. Try a town name or postal code.", false)
         if (!root.results.length) root.searchedOnline = true  // nothing here: Sunshift asked the network already
       }

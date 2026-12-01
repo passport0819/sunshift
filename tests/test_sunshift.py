@@ -247,7 +247,7 @@ class LocateCommand(TempCase):
     def test_openstreetmap_follows_the_setting_and_online_the_flag(self):
         # F-004: Nominatim is off unless switched on, and switching needs no update.
         self.assertIs(sunshift.load_config()['osm_search'], False)
-        with mock.patch.object(solar, 'search_locations', return_value=[]) as search:
+        with mock.patch.object(solar, 'find_locations', return_value=([], False)) as search:
             self.run_locate('--', 'Bern')
             sunshift.set_config(dict(osm_search=True))
             self.run_locate('--online', '--', 'Bern')
@@ -268,8 +268,8 @@ class LocateCommand(TempCase):
                                                                                timezone='Gone/Zone'), osm_search=True))
         with self.assertRaises(ValueError):
             sunshift.load_config()
-        with mock.patch.object(solar, 'search_locations', return_value=[]) as search:
-            self.assertEqual(self.run_locate('--', 'Bern'), dict(ok=True, results=[]))
+        with mock.patch.object(solar, 'find_locations', return_value=([], True)) as search:
+            self.assertEqual(self.run_locate('--', 'Bern'), dict(ok=True, results=[], online=True))
         self.assertIs(search.call_args.kwargs['osm'], True)
         (sunshift.CONFIG / 'config.json').write_text('not json')
         self.assertIs(sunshift.osm_search(), False)
