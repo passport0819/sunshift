@@ -160,7 +160,14 @@ def dated_schedule(c, date):
     tz = schedule_zone(c)
     def manual(key, days=0):
         hour, minute = map(int, c[key].split(':'))
-        return dt.datetime.combine(date + dt.timedelta(days=days), dt.time(hour, minute), tzinfo=tz).timestamp()
+        wall = dt.datetime.combine(date + dt.timedelta(days=days), dt.time(hour, minute), tzinfo=tz)
+        # A time in the hour the clocks skip in spring starts when they jump, not an hour later: that hour later
+        # could fall after the evening and leave no day at all (review F-010).
+        for _ in range(180):
+            if dt.datetime.fromtimestamp(wall.timestamp(), tz).replace(tzinfo=None) == wall.replace(tzinfo=None):
+                return wall.timestamp()
+            wall = (wall.replace(tzinfo=None) + dt.timedelta(minutes=1)).replace(tzinfo=tz)
+        return wall.timestamp()
     def fixed(fallback):
         # An evening at or before the morning (01:00 and 08:00) ends this date's day after midnight; on the
         # same date it came before the sunrise and swapped day and night (Carbon F-015).

@@ -2,7 +2,22 @@
 
 ## 1.8.3 (2026-12-01)
 
+New:
+
+- The part after a comma is understood in other languages too, without the network: "Zürich, Schweiz",
+  "Frankfurt, Hessen", "Paris, Frankreich". The place list now brings the other names of countries and regions.
+
 Fixed:
+
+- Postal codes with a part of letters only are found without the network: Malta ("VLT 1117"), Irish Eircodes
+  ("D02 TYKP") and Bermuda ("HM 11").
+- A postal code of a country whose codes are all merged in the list (Micronesia) is found there, not only abroad.
+- Two places of the same name in the same region (Richmond near London and in North Yorkshire) both show up; the
+  smaller one carries its position.
+- Typing on in the location search stops a search for the text before, instead of blocking suggestions and Enter
+  for up to 20 seconds.
+- A fixed morning inside the hour the clocks skip in spring starts when they jump, instead of an hour later, where it
+  could fall after the evening and leave no day at all.
 
 - When Enter already asked the network because the place list found nothing, the panel no longer offers
   **Search online** again, which only repeated the same answer.

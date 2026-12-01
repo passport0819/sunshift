@@ -317,6 +317,16 @@ class Schedule(TempCase):
         # The next morning the profile ends at is the same moment the ramp starts.
         self.assertEqual(sunshift.next_morning(first - 1800, c), dt.datetime(2026, 10, 25, 2, 15, fold=0).timestamp())
 
+    def test_a_short_day_right_after_the_spring_gap_still_happens(self):
+        # Review 01.12. (F-010): a morning inside the missing hour moved an hour on, behind the evening, and the
+        # day vanished. It now starts when the clocks jump, at 03:00.
+        self.at_clock_change()
+        c = config(morning='02:45', evening='03:15', transition=10)
+        self.assertEqual(sunshift.dated_schedule(c, dt.date(2026, 3, 29))['sunrise'],
+                         dt.datetime(2026, 3, 29, 3, 0).timestamp())
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, 10).timestamp()), 0)
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 28, 3, 0).timestamp()), 0)  # a normal day
+
     def test_night_share(self):
         c = config(morning='07:00', evening='20:00', transition=60)
         for hour, minute, share in ((12, 0, 0), (20, 30, .5), (21, 0, 1), (3, 0, 1), (7, 30, .5), (8, 0, 0)):

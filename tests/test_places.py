@@ -55,6 +55,43 @@ class Offline(TempCase):
             with self.subTest(query=query):
                 self.assertEqual(first(query, country), (name, zone))
 
+    def test_the_part_after_the_comma_in_other_languages(self):
+        # Review 01.12. (FEAT-001): "Zürich, Schweiz" and "Frankfurt, Hessen" went to the network, because only the
+        # English names of countries and regions were known.
+        for query, latitude, zone in [('Zürich, Schweiz', 47.37, 'Europe/Zurich'), ('Frankfurt, Hessen', 50.12, 'Europe/Berlin'),
+                                      ('Paris, Frankreich', 48.85, 'Europe/Paris'), ('Wien, Österreich', 48.21, 'Europe/Vienna')]:
+            with self.subTest(query=query):
+                found = places.search(query, 'DE')
+                self.assertTrue(found)
+                self.assertEqual((round(found[0]['latitude'], 1), found[0]['timezone']), (round(latitude, 1), zone))
+        # A region that does not fit still leaves the place out: Frankfurt am Main is not in Bavaria.
+        self.assertFalse([p for p in places.search('Frankfurt, Bayern', 'DE') if abs(p['latitude'] - 50.12) < .1])
+
+    def test_postal_codes_with_a_word_of_letters(self):
+        # Review 01.12. (F-004): Malta, Irish Eircodes and Bermuda have codes with a part without digits; they
+        # were taken for place names and went to the network.
+        for query, country, start in [('VLT 1117', 'MT', 'VLT 1117, Valletta'), ('D02 TYKP', 'IE', 'D02 TYKP, Dublin'),
+                                      ('HM 11', 'BM', 'HM 11, Hamilton')]:
+            with self.subTest(query=query):
+                found = places.search(query, country)
+                self.assertTrue(found and found[0]['name'].startswith(start), found[:1])
+        self.assertEqual(first('Malta', 'DE')[0].split(',')[0], 'Malta')  # a name stays a name
+
+    def test_a_country_whose_codes_are_all_merged(self):
+        # Review 01.12. (F-005): Micronesia's codes are one merged beginning; 96941 gave a town in Mexico only.
+        self.assertEqual(places.search('96941', 'FM', postal=True)[0]['country'], 'FM')
+        self.assertIn('FM', [p['country'] for p in places.search('96941', 'DE', postal=True)])
+
+    def test_places_of_the_same_name_in_one_region_both_stay(self):
+        # Review 01.12. (F-009): Richmond near London and Richmond in North Yorkshire looked the same, so the
+        # second was dropped as a double.
+        found = solar._best(places.search('Richmond, England', 'GB'))
+        north = [p for p in found if p['latitude'] > 54]
+        self.assertTrue(north, [p['name'] for p in found])
+        self.assertEqual(found[0]['name'], 'Richmond, England, United Kingdom')  # the bigger one keeps its name
+        self.assertEqual(north[0]['name'], 'Richmond, England, United Kingdom (54.4°N 1.7°W)')
+        self.assertEqual(len({p['name'] for p in found}), len(found))
+
     def test_a_region_or_country_after_a_comma_picks_one_of_many(self):
         self.assertEqual(first('Springfield, Illinois', 'DE'),
                          ('Springfield, Illinois, United States', 'America/Chicago'))

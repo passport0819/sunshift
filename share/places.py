@@ -15,8 +15,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DATA = Path(__file__).resolve().parent / 'places'
-FILES = ('places.tsv.gz', 'postcodes.tsv.gz', 'countries.tsv')
-SCHEMA = 6  # raise when the index layout changes
+FILES = ('places.tsv.gz', 'postcodes.tsv.gz', 'countries.tsv', 'areas.tsv.gz')
+SCHEMA = 7  # raise when the index layout changes
 LIMIT = 6
 
 
@@ -69,6 +69,7 @@ def build(path):
             CREATE TABLE postcodes(code TEXT, cc TEXT, lat REAL, lon REAL, merged INTEGER,
                                    PRIMARY KEY(code, cc)) WITHOUT ROWID;
             CREATE TABLE countries(cc TEXT PRIMARY KEY, name TEXT, key TEXT);
+            CREATE TABLE areas(key TEXT, cc TEXT, region TEXT, PRIMARY KEY(key, cc, region)) WITHOUT ROWID;
         ''')
         places, names = [], {}
         for number, (name, others, lat, lon, cc, region, tz, pop) in enumerate(_rows('places.tsv.gz'), 1):
@@ -88,6 +89,10 @@ def build(path):
                    'WHERE merged = 0 GROUP BY cc, n')
         countries = [line.split('\t') for line in (DATA / 'countries.tsv').read_text(encoding='utf-8').splitlines()]
         db.executemany('INSERT INTO countries VALUES (?,?,?)', ((cc, name, norm(name)) for cc, name in countries))
+        # Other names of countries and regions ('' for the country): "Zürich, Schweiz" (review FEAT-001).
+        db.executemany('INSERT OR IGNORE INTO areas VALUES (?,?,?)',
+                       ((key, cc, region) for cc, region, others in _rows('areas.tsv.gz')
+                        for key in map(norm, others.split('|')) if key))
         db.execute('CREATE INDEX near ON places(cc, lat)')
         db.commit()
         done = True
@@ -138,12 +143,20 @@ def _country_names(db):
     return dict(db.execute('SELECT cc, name FROM countries'))
 
 
-def _qualifies(qualifiers, cc, region, countries):
-    """'Springfield, Illinois' or 'Springfield, US': every part after a comma names the region or country."""
+def _qualifies(qualifiers, cc, region, countries, areas=None):
+    """'Springfield, Illinois' or 'Springfield, US': every part after a comma names the region or country, in
+    English or in another name of it ('Zürich, Schweiz'; areas: the countries and regions each part begins)."""
     for q in qualifiers:
-        if not (q == cc.lower() or norm(region).startswith(q) or norm(countries.get(cc, '')).startswith(q)):
+        other = (areas or {}).get(q, ())
+        if not (q == cc.lower() or norm(region).startswith(q) or norm(countries.get(cc, '')).startswith(q)
+                or (cc, '') in other or (cc, region) in other):
             return False
     return True
+
+
+def _areas(db, qualifiers):
+    return {q: set(db.execute('SELECT cc, region FROM areas WHERE key >= ? AND key < ?', (q, q + '\U0010ffff')))
+            for q in qualifiers}
 
 
 def search_names(db, query, country=None):
@@ -163,11 +176,12 @@ def search_names(db, query, country=None):
         if number not in best or (exact, not label) > (best[number][0], not best[number][1]):
             best[number] = (exact, label)
     countries = _country_names(db)
+    areas = _areas(db, qualifiers)
     found = []
     for number, (exact, label) in best.items():
         name, lat, lon, cc, region, tz, pop = db.execute(
             'SELECT name, lat, lon, cc, region, tz, pop FROM places WHERE id = ?', (number,)).fetchone()
-        if not _qualifies(qualifiers, cc, region, countries):
+        if not _qualifies(qualifiers, cc, region, countries, areas):
             continue
         found.append((not exact, cc != country, -pop, label or name, lat, lon, cc, region, tz))
     found.sort()
@@ -177,6 +191,20 @@ def search_names(db, query, country=None):
         if zone:
             places.append(dict(name=_label(shown, region, countries.get(cc, cc)), latitude=lat, longitude=lon,
                                timezone=zone, country=cc))
+    return _apart(places)
+
+
+def _apart(places):
+    """A smaller place of the same name in the same region (Richmond in North Yorkshire after Richmond near London)
+    gets its position, so both look different and can be chosen (review F-009). The first, biggest one keeps its
+    plain name; a double entry within 3 km keeps it too and is dropped as a double later."""
+    first = {}
+    for place in places:
+        lat, lon = place['latitude'], place['longitude']
+        if place['name'] not in first:
+            first[place['name']] = (lat, lon)
+        elif math.dist(first[place['name']], (lat, lon)) > 0.03:
+            place['name'] += f" ({abs(lat):.1f}°{'N' if lat >= 0 else 'S'} {abs(lon):.1f}°{'E' if lon >= 0 else 'W'})"
     return places
 
 
@@ -199,8 +227,10 @@ def nearest(db, cc, lat, lon):
     return None
 
 
+# A country whose codes were all merged has no usual length; its merged beginnings stand for codes of any length
+# (Micronesia, review F-005).
 MERGED = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 1 '
-          'AND cc IN (SELECT cc FROM lengths WHERE n = ?)')
+          'AND (cc IN (SELECT cc FROM lengths WHERE n = ?) OR cc NOT IN (SELECT cc FROM lengths))')
 NEIGHBOUR = ('SELECT code, lat, lon FROM postcodes WHERE cc = ? AND code > ? AND code < ? AND length(code) = ? '
              'AND merged = 0')
 PART = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 0 AND cc IN (SELECT cc FROM lengths AS l '
@@ -263,6 +293,12 @@ def search_postal(db, query, country=None):
     return places
 
 
+def _code_like(query):
+    words = query.replace(',', ' ').split()
+    code = ''.join(words)
+    return len(words) <= 2 and 3 <= len(code) <= 8 and code.isascii() and code.isalnum()
+
+
 def search(query, country=None, postal=False, wait=True):
     """Places for the typed text, this computer's country first. Empty when the lists are missing."""
     if not available():
@@ -271,7 +307,11 @@ def search(query, country=None, postal=False, wait=True):
     if db is None:
         return []
     try:
-        return search_postal(db, query, country) if postal else search_names(db, query, country)
+        if postal:
+            return search_postal(db, query, country)
+        # Codes with a part of letters only ("VLT 1117", "D02 TYKP", "HM 11") look like names; when no name fits,
+        # they are tried as postal codes (review F-004). Names come first, so a name never turns into a code.
+        return search_names(db, query, country) or (search_postal(db, query, country) if _code_like(query) else [])
     finally:
         db.close()
 

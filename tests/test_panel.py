@@ -386,6 +386,8 @@ class Text(unittest.TestCase):
         self.assertIn('readonly property bool canSearchOnline: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching', QML)
         # Review 01.12. (F-002): Enter that already asked the network offers no second online search.
         self.assertIn('if (d.online) root.searchedOnline = true', QML)
+        # Review 01.12. (F-003): typing on stops the search for the text before.
+        self.assertIn('if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false', QML)
         # CodeRabbit 01.12.: the row asked its own buttons, which report hidden while the row is hidden: never shown.
         self.assertIn('visible: root.editingLocation && (root.canSearchOnline || root.canForget)', QML)
         self.assertNotIn('onlineButton.visible', QML)

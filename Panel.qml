@@ -251,6 +251,8 @@ Panel {
     root.live = true
     root.searchedOnline = false
     root.results = []  // results for the text before must not be chosen any more, by click or key (F-007)
+    // A search for the text before stops: it would block suggestions and Enter for up to 20 seconds (review F-003).
+    if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false; if (/^Searching/.test(root.note)) root.note = "" }
     if (root.clean(locationField.text).length < root.shortest(locationField.text)) { liveTimer.stop(); return }
     liveTimer.restart()
   }
