@@ -47,6 +47,18 @@ class Offline(TempCase):
         self.assertTrue(all(places.norm(n).startswith('paris') for n in names))
         self.assertEqual(places.search('Frankfurt', 'DE')[0]['name'], 'Frankfurt, Hesse, Germany')  # am Main, the biggest
 
+    def test_short_beginnings_bring_the_big_places(self):
+        # Review 01.12.: "san" listed thousands of names alphabetically; "ber" showed "Berlijn" before Berlin.
+        names = ' '.join(p['name'] for p in places.search('san', 'US')[:6])
+        self.assertIn('San Antonio, Texas', names)
+        self.assertIn('San Diego, California', names)
+        self.assertEqual(places.search('ber', 'DE')[0]['name'], 'Berlin, State of Berlin, Germany')
+
+    def test_an_unlisted_code_of_the_own_country_takes_its_neighbour(self):
+        found = places.search('01310-100', 'BR', postal=True)[0]
+        self.assertEqual((found['country'], found['timezone']), ('BR', 'America/Sao_Paulo'))
+        self.assertLess(abs(found['latitude'] + 23.5), 0.5)  # São Paulo, not elsewhere in Brazil
+
     def test_postal_codes_around_the_world(self):
         for query, country, start, zone in [
                 ('10115', 'DE', '10115, Mitte, State of Berlin, Germany', 'Europe/Berlin'),
@@ -115,6 +127,20 @@ class Index(TempCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertIsNone(places.connect(wait=False))
             self.assertEqual(places.search('Bern', 'CH', wait=False), [])
+
+    def test_a_folder_name_with_uri_characters(self):
+        # Review 01.12.: '#', '?' or '%' in the path cut the address of the index short.
+        path = self.tmp / 'a#b?c%20d' / 'index-d.sqlite'
+        with mock.patch.object(places, 'index_path', return_value=path):
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+        self.assertFalse((self.tmp / 'a').exists())  # no stray file named after the cut-off address
+
+    def test_a_stopped_build_leaves_nothing_behind(self):
+        left = self.tmp / '.index-old.sqlite.4242'
+        left.write_bytes(b'x' * 10)
+        with mock.patch.object(places, 'index_path', return_value=self.tmp / 'index-e.sqlite'):
+            places.connect().close()
+        self.assertFalse(left.exists())
 
     def test_the_name_of_the_index_follows_the_data(self):
         with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': ''}):

@@ -199,8 +199,8 @@ Network access happens only when you ask for it:
   two-letter country code of your computer's time zone for a postal code, so codes in your own country come first, and
   Sunshift keeps to one request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy
   asks) in `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. The time zone
-  of an OpenStreetMap result is taken from the nearest town in the place list; only for a result more than about
-  550 km from any listed town in a country with several time zones do its coordinates go to Open-Meteo to find it.
+  of an OpenStreetMap result is taken from the nearest town in the place list (or the time-zone table on your
+  computer); no coordinates are sent for it.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
   after a try that failed (for example without network). Switching it off ends a lookup that is still running. Network

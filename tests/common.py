@@ -52,7 +52,8 @@ class TempCase(unittest.TestCase):
         for name in DESKTOP:
             (self.desktop / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.tmp}/desktop-calls"\nexit 1\n')
             (self.desktop / name).chmod(0o755)
-        self.env(PATH=self.path())
+        # Code that falls back to the user's own folders finds the test's folders instead.
+        self.env(PATH=self.path(), XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_CONFIG_HOME=str(self.tmp / 'xdg-config'))
 
     def path(self, *first):
         """A search path for a test's own programs: theirs first, then the stand-ins, then the system."""

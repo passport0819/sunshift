@@ -65,40 +65,6 @@ def _km(lat1, lon1, lat2, lon2):
     return 6371 * 2 * math.asin(math.sqrt(min(1.0, a)))  # rounding can push a just past 1 for opposite points
 
 
-def _same_clock(zones):
-    """True if all zones show the same time all year (e.g. Europe/Zurich and Europe/Busingen)."""
-    year = dt.date.today().year
-    probes = [dt.datetime(year, 1, 15, 12), dt.datetime(year, 7, 15, 12)]
-    return len({tuple(ZoneInfo(z).utcoffset(p) for p in probes) for z in zones}) == 1
-
-
-def timezone_for(country, lat, lon):
-    """Time zone of a place without asking the network: the country's only zone, else the
-    zone of the nearest main city in that country (or anywhere, if the country is unknown)."""
-    rows = _zone_rows()
-    own = [r for r in rows if r[0] == (country or '').upper()]
-    zones = [r[3] for r in own]
-    if len(own) == 1:
-        return own[0][3]
-    if own and _same_clock(zones):
-        return system_timezone() if system_timezone() in zones else zones[0]
-    if own:
-        # Several clocks in one country (USA, Canada, Russia, ...): only Open-Meteo knows the
-        # borders. It gets the coordinates of this search result, nothing else.
-        try:
-            from urllib.parse import urlencode
-            params = urlencode(dict(latitude=round(lat, 2), longitude=round(lon, 2), timezone='auto', forecast_days=1))
-            zone = _fetch_json('https://api.open-meteo.com/v1/forecast?' + params, 'Open-Meteo').get('timezone')
-            ZoneInfo(zone)
-            return zone
-        except (OSError, ValueError, TypeError, AttributeError, ZoneInfoNotFoundError):
-            pass
-    candidates = own or rows
-    if not candidates:
-        return None
-    return min(candidates, key=lambda r: _km(lat, lon, r[1], r[2]))[3]
-
-
 def zone_near(lat, lon):
     """Time zone for a place without asking the network: this computer's, unless the place is
     clearly somewhere else (a traveller whose clock still shows home)."""
@@ -155,14 +121,23 @@ def _open_meteo(name, deadline=None):
     return places
 
 
-def _polite_wait(root):
+def _polite_wait(root, deadline=None):
     """OpenStreetMap's Nominatim allows one request per second per app: every Sunshift process waits its
     turn behind the same lock file, and the time of the last request stays in it (F-004)."""
     import fcntl
-    path = Path(root or tempfile.gettempdir()) / 'nominatim.lock'
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
+    path = Path(root or state) / 'nominatim.lock'  # in the user's own folder, never a shared one
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = open(path, 'a+')  # noqa: SIM115 - held until the request was sent, closed by _nominatim
-    fcntl.flock(stream, fcntl.LOCK_EX)
+    while True:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if deadline is not None and time.monotonic() >= deadline:
+                stream.close()
+                raise OSError('Search took too long') from None
+            time.sleep(.05)
     stream.seek(0)
     try:
         last = float(stream.read().strip() or 0)
@@ -187,7 +162,7 @@ def _nominatim(query, country=None, root=None, deadline=None):
     if country:
         params['countrycodes'] = country.lower()
     from urllib.parse import urlencode
-    lock = _polite_wait(root)
+    lock = _polite_wait(root, deadline)
     try:
         payload = _fetch_json(NOMINATIM_URL + '?' + urlencode(params), 'OpenStreetMap', deadline)
     finally:
@@ -206,10 +181,11 @@ def _nominatim(query, country=None, root=None, deadline=None):
 
 
 def _offline_zone(country, lat, lon):
-    """Time zone of a place from the shipped place list (the nearest town of that country), without asking
-    the network; zone.tab if the list is missing."""
+    """Time zone of a place from the shipped place list (the nearest town of that country), else the nearest
+    main city of that country in zone.tab. Never asks the network."""
+    import sqlite3
+    import places
     try:
-        import places
         db = places.connect() if places.available() else None
         if db is not None:
             try:
@@ -218,9 +194,9 @@ def _offline_zone(country, lat, lon):
                 db.close()
             if near:
                 return places._zone(near[4], country, lat, lon)
-    except (OSError, ImportError, ValueError) as error:
+    except (OSError, EOFError, sqlite3.Error) as error:
         print(f'sunshift: place list: {error}', file=sys.stderr)
-    return timezone_for(country, lat, lon)
+    return places._zone('', country, lat, lon)
 
 
 def _cache(root, key, value=None):
@@ -259,8 +235,7 @@ def search_locations(query, cache_root=None, online=False, osm=False):
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
     country = system_country()
     postal = is_postal(query)
-    import places
-    offline = places.search(query, country, postal)
+    offline = _offline_search(query, country, postal)
     if offline and not online:
         return _best(offline)
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
@@ -268,7 +243,7 @@ def search_locations(query, cache_root=None, online=False, osm=False):
     key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
     cached = _cache(cache_root, key)
     if cached is not None:
-        return _best(offline + _home_first(cached, country))
+        return _best(_make_room(offline, cached) + _home_first(cached, country))
     deadline = time.monotonic() + SEARCH_SECONDS
     found, failures, local_postal = [], 0, False
     if osm:
@@ -288,7 +263,7 @@ def search_locations(query, cache_root=None, online=False, osm=False):
         except (OSError, ValueError):
             failures += 1
     found = _home_first(found, country)
-    locations = _best(offline + found)
+    locations = _best(_make_room(offline, found) + found)
     # Every service down, or one down and the other without a match: "no results" would say the place does not exist.
     if failures and not locations:
         if time.monotonic() >= deadline - 0.5:
@@ -299,6 +274,22 @@ def search_locations(query, cache_root=None, online=False, osm=False):
     if found and not failures:
         _cache(cache_root, key, _best(found))
     return locations
+
+
+def _make_room(offline, online):
+    """Search online must show what the network found: the list keeps half of the six places when there is more."""
+    return offline[:3] if online else offline
+
+
+def _offline_search(query, country, postal, wait=True):
+    """The shipped place list; a damaged or unreadable one counts as finding nothing, so the network can still help."""
+    import sqlite3
+    import places
+    try:
+        return places.search(query, country, postal, wait=wait)
+    except (OSError, EOFError, sqlite3.Error) as error:
+        print(f'sunshift: place list: {error}', file=sys.stderr)
+        return []
 
 
 def forget_searches(cache_root):
@@ -328,8 +319,7 @@ def suggest_locations(query):
     postal = is_postal(query)
     if not (3 if postal else 2) <= len(query) <= 160:
         return []
-    import places
-    return _best(places.search(query, system_country(), postal, wait=False))
+    return _best(_offline_search(query, system_country(), postal, wait=False))
 
 
 def _home_first(found, country):

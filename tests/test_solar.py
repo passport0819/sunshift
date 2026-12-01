@@ -259,27 +259,26 @@ class Postal(unittest.TestCase):
                 self.assertFalse(solar.is_postal(text))
 
 
-class Nominatim(unittest.TestCase):
+class Nominatim(TempCase):
     ITEMS = [dict(lat=str(35 + n), lon='-100', display_name=f'Springfield {n}, USA', address=dict(country_code='us')) for n in range(6)]
 
     def test_time_zones_come_from_the_place_list_without_the_network(self):
         # 1.8.1 asked Open-Meteo for the zone of every result in a country with several clocks.
         with mock.patch.object(solar, '_fetch_json', return_value=self.ITEMS), \
-             mock.patch.object(solar, 'timezone_for', side_effect=AssertionError('asked the network')):
-            found = solar._nominatim('Springfield')
+             mock.patch.object(solar.OPENER, 'open', side_effect=AssertionError('asked the network')):
+            found = solar._nominatim('Springfield', root=self.tmp)
         self.assertEqual([p['name'] for p in found], [f'Springfield {n}, USA' for n in range(6)])
         self.assertEqual({p['timezone'] for p in found}, {'America/Chicago'})
 
     def test_without_the_place_list_zone_tab_answers(self):
         with mock.patch.object(solar, '_fetch_json', return_value=self.ITEMS[:1]), \
-             mock.patch.object(places, 'available', return_value=False), \
-             mock.patch.object(solar, 'timezone_for', return_value='America/Chicago') as asked:
-            self.assertEqual(solar._nominatim('Springfield')[0]['timezone'], 'America/Chicago')
-        asked.assert_called_once_with('US', 35.0, -100.0)
+             mock.patch.object(places, 'available', return_value=False):
+            # zone.tab knows main cities only: Denver is nearest to this spot in the Texas panhandle.
+            self.assertEqual(solar._nominatim('Springfield', root=self.tmp)[0]['timezone'], 'America/Denver')
 
     def test_no_results(self):
         with mock.patch.object(solar, '_fetch_json', return_value=[]):
-            self.assertEqual(solar._nominatim('Nowhere'), [])
+            self.assertEqual(solar._nominatim('Nowhere', root=self.tmp), [])
 
 
 class Suggestion(TempCase):
@@ -374,7 +373,7 @@ class Strictness(TempCase):
         from urllib.parse import parse_qs, urlsplit
         for country, codes in ((None, None), ('DE', ['de'])):
             with self.subTest(country=country), mock.patch.object(solar, '_fetch_json', return_value=[]) as fetch:
-                solar._nominatim('Springfield 1', country)
+                solar._nominatim('Springfield 1', country, self.tmp)
             url = urlsplit(fetch.call_args.args[0])
             self.assertEqual(f'{url.scheme}://{url.netloc}{url.path}', solar.NOMINATIM_URL)
             asked = parse_qs(url.query)
@@ -450,6 +449,22 @@ class SearchFlow(TempCase):
                                           meteo=[spot('Bern', 46.95, 7.45), spot('Bernex', 46.18, 6.07)])
         self.assertEqual([p['name'] for p in found], ['Bern, Switzerland', 'Bernex'])  # the same Bern only once
         self.assertEqual((osm.call_count, weather.call_count), (1, 1))
+
+    def test_search_online_shows_what_the_network_found(self):
+        # Review 01.12.: with six places from the list, the network's answer was cut off and the button did nothing.
+        many = [spot(f'Springfield {n}', 30.0 + n, -90.0, 'US') for n in range(8)]
+        found, *_ = self.search('Springfield', 'US', offline=many, online=True, meteo=[spot('Springfield Hamlet', 50.0, 8.0)])
+        names = [p['name'] for p in found]
+        self.assertEqual(names[:3], ['Springfield 0', 'Springfield 1', 'Springfield 2'])
+        self.assertIn('Springfield Hamlet', names)
+
+    def test_a_damaged_place_list_leaves_the_network(self):
+        import sqlite3
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', side_effect=sqlite3.DatabaseError('file is not a database')), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+            self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp)], ['Bern'])
+            self.assertEqual(solar.suggest_locations('Bern'), [])
 
     def test_openstreetmap_only_when_switched_on(self):
         _, osm, weather = self.search(osm=False)
@@ -553,6 +568,21 @@ class SearchFlow(TempCase):
         with open(self.tmp / 'nominatim.lock') as other:
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_waiting_for_the_lock_ends_with_the_search(self):
+        import fcntl
+        held = open(self.tmp / 'nominatim.lock', 'a+')
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            with self.assertRaisesRegex(OSError, 'took too long'):
+                solar._polite_wait(self.tmp, deadline=solar.time.monotonic() - 1)
+        finally:
+            held.close()
+
+    def test_without_a_folder_the_lock_is_in_the_users_state(self):
+        with mock.patch.dict('os.environ', {'XDG_STATE_HOME': str(self.tmp / 'st')}):
+            solar._polite_done(solar._polite_wait(None))
+        self.assertTrue((self.tmp / 'st/sunshift/nominatim.lock').exists())
+
     def test_no_wait_without_a_recent_request(self):
         with mock.patch.object(solar.time, 'sleep') as pause:
             solar._polite_wait(self.tmp).close()
@@ -598,44 +628,25 @@ class BestPlaces(unittest.TestCase):
         self.assertEqual([p['name'] for p in solar._best(found)], ['Fine'])
 
 
-class ZoneOfAPlace(unittest.TestCase):
-    def test_a_country_with_one_zone_needs_no_question(self):
-        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('network')):
-            self.assertEqual(solar.timezone_for('CH', 46.9, 7.4), 'Europe/Zurich')
-            self.assertEqual(solar.timezone_for('ch', 0.0, 0.0), 'Europe/Zurich')  # nearer to another country's city
+class ZoneOfAPlace(TempCase):
+    """1.8.2: the zone of an online result comes from this computer: the place list, else zone.tab. Before, a
+    result in a country with several clocks sent its coordinates to Open-Meteo."""
 
-    def test_zones_with_the_same_clock_prefer_the_computers(self):
-        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('network')):
-            with mock.patch.object(solar, 'system_timezone', return_value='Europe/Busingen'):
-                self.assertEqual(solar.timezone_for('DE', 47.7, 8.7), 'Europe/Busingen')
-            with mock.patch.object(solar, 'system_timezone', return_value='Europe/Zurich'):
-                self.assertEqual(solar.timezone_for('DE', 48.1, 11.6), 'Europe/Berlin')
+    def test_the_nearest_town_of_the_place_list(self):
+        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('asked the network')):
+            self.assertEqual(solar._offline_zone('US', 39.74, -104.98), 'America/Denver')
+            self.assertEqual(solar._offline_zone('US', 40.7, -74.0), 'America/New_York')
+            self.assertEqual(solar._offline_zone('DE', 47.7, 8.7), 'Europe/Busingen')
 
-    def test_several_clocks_ask_open_meteo_with_rounded_coordinates(self):
-        with mock.patch.object(solar, '_fetch_json', return_value=dict(timezone='America/Denver')) as fetch:
-            self.assertEqual(solar.timezone_for('US', 39.74123, -104.98765), 'America/Denver')
-        url = fetch.call_args.args[0]
-        self.assertTrue(url.startswith('https://api.open-meteo.com/v1/forecast?'))
-        self.assertIn('latitude=39.74', url)
-        self.assertIn('longitude=-104.99', url)
-        self.assertNotIn('39.741', url)
+    def test_far_from_any_listed_town_zone_tab_answers(self):
+        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('asked the network')), \
+             mock.patch.object(places, 'nearest', return_value=None):
+            self.assertEqual(solar._offline_zone('US', 39.74, -104.98), 'America/Denver')
 
-    def test_several_clocks_fall_back_to_the_nearest_city_of_that_country(self):
-        for answer in (OSError('down'), dict(timezone='Not/AZone'), dict(), ['list']):
-            with self.subTest(answer=answer), mock.patch.object(
-                    solar, '_fetch_json', side_effect=answer if isinstance(answer, BaseException) else None,
-                    return_value=None if isinstance(answer, BaseException) else answer):
-                self.assertEqual(solar.timezone_for('US', 40.7, -74.0), 'America/New_York')
-
-    def test_an_unknown_country_takes_the_nearest_city_anywhere(self):
-        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('network')):
-            self.assertEqual(solar.timezone_for('', 35.68, 139.69), 'Asia/Tokyo')
-            self.assertEqual(solar.timezone_for(None, 35.68, 139.69), 'Asia/Tokyo')
-            self.assertEqual(solar.timezone_for('XX', 47.37, 8.54), 'Europe/Zurich')
-
-    def test_without_a_zone_table_there_is_no_answer(self):
-        with mock.patch.object(solar, '_zone_rows', return_value=[]):
-            self.assertIsNone(solar.timezone_for('CH', 46.9, 7.4))
+    def test_a_damaged_list_falls_back_too(self):
+        import sqlite3
+        with mock.patch.object(places, 'connect', side_effect=sqlite3.DatabaseError('file is not a database')):
+            self.assertEqual(solar._offline_zone('CH', 46.9, 7.4), 'Europe/Zurich')
 
 
 class Ipv4First(unittest.TestCase):

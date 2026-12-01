@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DATA = Path(__file__).resolve().parent / 'places'
 FILES = ('places.tsv.gz', 'postcodes.tsv.gz', 'countries.tsv')
-SCHEMA = 5  # raise when the index layout changes
+SCHEMA = 6  # raise when the index layout changes
 LIMIT = 6
 
 
@@ -64,7 +64,7 @@ def build(path):
             PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
             CREATE TABLE places(id INTEGER PRIMARY KEY, name TEXT, lat REAL, lon REAL, cc TEXT, region TEXT,
                                 tz TEXT, pop INTEGER);
-            CREATE TABLE names(key TEXT, id INTEGER, label TEXT, PRIMARY KEY(key, id)) WITHOUT ROWID;
+            CREATE TABLE names(key TEXT, id INTEGER, label TEXT, pop INTEGER, PRIMARY KEY(key, id)) WITHOUT ROWID;
             CREATE TABLE postcodes(code TEXT, cc TEXT, lat REAL, lon REAL, merged INTEGER,
                                    PRIMARY KEY(code, cc)) WITHOUT ROWID;
             CREATE TABLE countries(cc TEXT PRIMARY KEY, name TEXT, key TEXT);
@@ -75,9 +75,9 @@ def build(path):
             for label in [name, *filter(None, others.split('|'))]:
                 key = norm(label)
                 if key and (key, number) not in names:
-                    names[key, number] = '' if label == name else label
+                    names[key, number] = ('' if label == name else label, int(pop))
         db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', places)
-        db.executemany('INSERT INTO names VALUES (?,?,?)', ((k, i, label) for (k, i), label in names.items()))
+        db.executemany('INSERT INTO names VALUES (?,?,?,?)', ((k, i, label, size) for (k, i), (label, size) in names.items()))
         db.executemany('INSERT OR IGNORE INTO postcodes VALUES (?,?,?,?,?)',
                        ((code, cc, float(lat), float(lon), int(mark == '*'))
                         for cc, code, lat, lon, mark in _rows('postcodes.tsv.gz')))
@@ -106,10 +106,12 @@ def connect(wait=True):
             except BlockingIOError:
                 return None
             if not path.exists():
-                for old in path.parent.glob('index-*.sqlite'):
-                    old.unlink(missing_ok=True)  # the index of an earlier data version
+                # The index of an earlier data version, and halves left by a build that was stopped.
+                for old in [*path.parent.glob('index-*.sqlite'), *path.parent.glob('.index-*.sqlite.*')]:
+                    old.unlink(missing_ok=True)
                 build(path)
-    return sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    # As a URI, so the folder's name may hold '#', '?' or '%'.
+    return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
 
 
 def _zone(tz, cc, lat, lon):
@@ -147,12 +149,14 @@ def search_names(db, query, country=None):
         return []
     rows = list(db.execute('SELECT key, id, label FROM names WHERE key = ?', (key,)))
     if len(key) >= 3:
-        rows += db.execute('SELECT key, id, label FROM names WHERE key > ? AND key < ? LIMIT 3000',
+        # A short beginning ("san") fits thousands of names: the biggest places come first, not the first letters.
+        rows += db.execute('SELECT key, id, label FROM names WHERE key > ? AND key < ? ORDER BY pop DESC LIMIT 3000',
                            (key, key + '\U0010ffff'))
     best = {}
     for found, number, label in rows:
         exact = found == key
-        if number not in best or (exact and not best[number][0]):
+        # An exact match beats a beginning; between equals the place's own name beats another language's.
+        if number not in best or (exact, not label) > (best[number][0], not best[number][1]):
             best[number] = (exact, label)
     countries = _country_names(db)
     found = []
@@ -189,6 +193,7 @@ def nearest(db, cc, lat, lon):
 
 MERGED = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 1 '
           'AND cc IN (SELECT cc FROM lengths WHERE n = ?)')
+NEIGHBOUR = 'SELECT code, lat, lon FROM postcodes WHERE cc = ? AND code > ? AND code < ? AND length(code) = ?'
 PART = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 0 AND cc IN (SELECT cc FROM lengths AS l '
         'WHERE count = (SELECT max(count) FROM lengths WHERE cc = l.cc) AND n < ?)')
 
@@ -218,9 +223,10 @@ def search_postal(db, query, country=None):
     # same sun. Only for the own country, where a postal code is most likely meant.
     if country and country not in found and len(code) >= 4:
         for n in range(len(code) - 1, 1, -1):
-            near = db.execute('SELECT code, lat, lon FROM postcodes WHERE cc = ? AND code > ? AND code < ? '
-                              'AND length(code) = ? LIMIT 2000',
-                              (country, code[:n], code[:n] + '\uffff', len(code))).fetchall()
+            area = (country, code[:n], code[:n] + '\uffff', len(code))
+            # The listed codes right below and right above the typed one, within the shared beginning.
+            near = [*db.execute(NEIGHBOUR + ' AND code < ? ORDER BY code DESC LIMIT 1', (*area, code)),
+                    *db.execute(NEIGHBOUR + ' AND code > ? ORDER BY code LIMIT 1', (*area, code))]
             if near:
                 best = min(near, key=lambda r: (abs(int(r[0], 36) - int(code, 36))
                                                 if (r[0] + code).isascii() and (r[0] + code).isalnum() else 0))
