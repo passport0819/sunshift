@@ -65,6 +65,8 @@ rm -rf -- "$DATA.new"
 cp -r -- "$SRC/share" "$DATA.new"
 chmod -R u+w -- "$DATA.new"  # also from a read-only copy of the sources
 find "$DATA.new" -name __pycache__ -prune -exec rm -rf {} +
+# An index of the place list built in the sources belongs to them; the program builds its own on first use.
+rm -f -- "$DATA.new"/places/index-*.sqlite "$DATA.new"/places/.index*
 install -D -m 0755 "$SRC/bin/omarchy-toggle-nightlight" "$DATA.new/omarchy-bin/omarchy-toggle-nightlight"
 # The way back stays even when the sources are gone, as after `omarchy plugin remove passport0819.sunshift`.
 install -m 0755 "$SRC/uninstall.sh" "$DATA.new/uninstall.sh"

@@ -3,6 +3,10 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PYTHONDONTWRITEBYTECODE=1
+# One index of the place list for this run, shared by its processes, removed at the end.
+places=$(mktemp -d -t sunshift-places-XXXXXX) || exit 1
+trap 'rm -rf -- "$places"' EXIT
+export SUNSHIFT_PLACES_INDEX=$places/index.sqlite
 if [[ ${1:-} == --parallel ]]; then
   # Every test class is a process of its own, as many at a time as there are processors.
   # shellcheck disable=SC2329  # called by name from the bash that xargs starts
@@ -38,5 +42,5 @@ print("\n".join(sorted(seen)))
   printf '%s\n' "$classes" | xargs -P "$(nproc)" -I{} bash -c 'one "{}"'
   exit $?
 else
-  exec python3 -m unittest discover -p 'test_*.py' "$@"
+  python3 -m unittest discover -p 'test_*.py' "$@"  # not exec: the trap above removes the index
 fi

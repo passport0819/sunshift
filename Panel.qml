@@ -39,6 +39,7 @@ Panel {
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
   property var results: []
   property bool live: false          // results are suggestions while typing, not a full search
+  property bool searchedOnline: false // the shown results already include the network: no "Search online" then
   property string liveQuery: ""      // text the running suggestion lookup asked for
   property int picked: -1            // result chosen with the arrow keys, -1 while typing
   property var pointer: null         // where the pointer was last seen over a result, on the screen
@@ -154,8 +155,10 @@ Panel {
   // `omarchy plugin update` does not reload the panel: opening it asks again (Antigravity F-002).
   function checkSetup() { if (!setupCheck.running && !root.setupStarting) { setupCheck.seq = root.setupSeq; setupCheck.running = true } }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
-  // Suggestions start once typing pauses, so not every keystroke leaves the computer.
-  Timer { id: liveTimer; interval: 400; onTriggered: root.suggest(locationField.text) }
+  // Suggestions come from the place list on this computer, once typing pauses for a moment.
+  Timer { id: liveTimer; interval: 150; onTriggered: root.suggest(locationField.text) }
+  // A search gives up after 20 seconds in Sunshift itself; this is the panel's own limit on top (F-015).
+  Timer { id: searchLimit; interval: 25000; onTriggered: if (searchProc.running) { root.searchSeq++; searchProc.running = false; root.say("Location search took too long. Check your connection and try again. Your saved location is unchanged.", true) } }
 
   Process {
     id: setupCheck
@@ -235,20 +238,24 @@ Panel {
 
   function clean(text) { return String(text || "").split(/\s+/).filter(function(w) { return w }).join(" ") }
 
-  // Every word has a digit (or the Dutch "1012 JS"): a postal code. Open-Meteo misses many, so only Enter searches those.
+  // Every word has a digit (or the Dutch "1012 JS"): a postal code, suggested from 3 characters on.
   function postal(text) { var w = root.clean(text).split(/[ ,]+/).filter(function(x) { return x }); return (w.length === 2 && /^\d{4}$/.test(w[0]) && /^[A-Za-z]{2}$/.test(w[1])) || (w.length > 0 && w.every(function(x) { return /\d/.test(x) })) }
+
+  function shortest(text: string): int { return root.postal(text) ? 3 : 2 }
 
   function typed() {
     root.picked = -1  // the pick belonged to the text before: Enter searches for the new one
     root.live = true
-    if (root.clean(locationField.text).length < 3 || root.postal(locationField.text)) { liveTimer.stop(); root.results = []; return }
+    root.searchedOnline = false
+    root.results = []  // results for the text before must not be chosen any more, by click or key (F-007)
+    if (root.clean(locationField.text).length < root.shortest(locationField.text)) { liveTimer.stop(); return }
     liveTimer.restart()
   }
 
   function suggest(text) {
     if (root.unready) return
     var query = root.clean(text)
-    if (!root.live || root.searching || query.length < 3 || root.postal(query) || liveProc.running) return
+    if (!root.live || root.searching || query.length < root.shortest(query) || liveProc.running) return
     root.liveQuery = query
     liveProc.command = [root.bin, "locate", "--live", "--", query]
     liveProc.running = true
@@ -277,18 +284,23 @@ Panel {
 
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
-  function search(text) {
+  function search(text, online) {
     if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     if (searchProc.running) return
     liveTimer.stop()
     root.live = false
     root.searching = true
+    root.searchedOnline = !!online
     root.results = []
-    root.say("Searching …", false)
-    searchProc.command = [root.bin, "locate", "--", String(text || "")]
+    root.say(online ? "Searching online …" : "Searching …", false)
+    searchProc.query = root.clean(text)
+    searchProc.command = [root.bin, "locate"].concat(online ? ["--online"] : []).concat(["--", String(text || "")])
     searchProc.seq = ++root.searchSeq
     searchProc.running = true
+    searchLimit.restart()
   }
+
+  function forgetSearches() { root.run(["locate", "--forget"], "Saved online searches removed") }
 
   function setAutoLocate(on) {
     // Before the first load, or while the setup is not done (run() refuses then), a click would stay "locating" (CodeRabbit).
@@ -311,7 +323,7 @@ Panel {
   function locatedMore() {
     if (root.locating) return ""
     return (root.cfg.auto_locate ? "They are sent" : "On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB")
-      + " when you log in and every 12 hours. Network names are not sent."
+      + " when you log in and every 12 hours, after a failed try every 15 minutes. Network names are not sent."
   }
 
   function choose(location) {
@@ -367,22 +379,27 @@ Panel {
   Process {
     id: searchProc
     property int seq: 0  // the search this run answers; closing the search counts on, so a late answer is dropped
+    property string query: ""  // the text it searched for: an answer to other text is not shown (F-007)
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         root.searching = false
+        searchLimit.stop()
         if (searchProc.seq !== root.searchSeq) return  // the search was closed meanwhile, also when it is open again
-        if (root.live) { if (root.note === "Searching …") root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
+        if (root.live || searchProc.query !== root.clean(locationField.text)) { if (/^Searching/.test(root.note)) root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
         var d = root.parse(text)
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
         root.results = d.results || []
-        root.say(root.results.length ? "Choose a result. Sun times are then calculated on this computer." : "No results. Try a city name or postal code.", false)
+        root.say(root.results.length ? (root.searchedOnline ? "Choose a result. Sun times are then calculated on this computer." : "Choose a result. Not listed? Search online.") : "No results. Try a town name or postal code.", false)
+        if (!root.results.length) root.searchedOnline = true  // nothing here: Sunshift asked the network already
       }
     }
     // Also when the command could not be started at all.
-    onRunningChanged: if (!running) root.searching = false
+    onRunningChanged: if (!running) { root.searching = false; searchLimit.stop() }
   }
+
+  Process { id: prepareProc; command: [root.bin, "locate", "--prepare"]; onRunningChanged: if (!running && root.live) liveTimer.restart() }
 
   Process {
     id: liveProc
@@ -438,7 +455,9 @@ Panel {
         locating: root.locating,
         editing: root.editingLocation,
         live: root.live,
-        postalHint: root.editingLocation && root.live && root.postal(locationField.text),
+        searchOnline: onlineButton.visible,
+        forgetSearches: forgetButton.visible,
+        osmOn: !!root.cfg.osm_search,
         results: root.results.map(function(r) { return r.name }),
         picked: root.picked
       })
@@ -456,7 +475,8 @@ Panel {
     function locationKey(name: string): string {
       if (name === "down" || name === "up") { root.picked = root.stepPick(root.picked, root.results.length, name === "down" ? 1 : -1); return "ok" }
       if (name === "enter") { root.accept(locationField.text); return "ok" }
-      return "Use: down, up or enter"
+      if (name === "online") { root.search(locationField.text, true); return "ok" }
+      return "Use: down, up, enter or online"
     }
     // Turns the wheel over a slider by so many pixels, for checks without a screenshot.
     function wheel(pixels: string): string { root.wheelOverSlider({ pixelDelta: { y: parseInt(pixels, 10) || 0 }, angleDelta: { y: 0 } }); return "ok" }
@@ -475,7 +495,7 @@ Panel {
   onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = "" } else root.editingLocation = false
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
-  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveTimer.stop(); root.live = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
+  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
 
@@ -1030,6 +1050,9 @@ Panel {
               visible: root.editingLocation
               width: parent.width
               implicitHeight: Math.max(locationField.implicitHeight, searchButton.implicitHeight)
+              // Opening the search builds the place list's index if this version has none yet (a few seconds, once)
+              // while the user types; suggestions stay empty until it is ready.
+              onVisibleChanged: if (visible && !prepareProc.running && !root.unready) prepareProc.running = true
 
               TextField {
                 id: locationField
@@ -1037,7 +1060,7 @@ Panel {
                 anchors.right: searchButton.left
                 anchors.rightMargin: Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter
-                placeholderText: "City, district or postal code"
+                placeholderText: "Town or postal code"
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
                 foreground: root.fg
@@ -1062,21 +1085,10 @@ Panel {
               }
             }
 
-            Text {
-              visible: root.editingLocation && root.live && root.postal(locationField.text)
-              width: parent.width
-              textFormat: Text.PlainText
-              text: "Postal code: press Enter to search."
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              wrapMode: Text.WordWrap
-            }
-
             Note {
               visible: root.editingLocation
-              brief: "The typed text goes to Open-Meteo, on Enter also to OpenStreetMap. Place data © OpenStreetMap contributors."
-              more: "Place names get suggestions as you type. Enter also finds postal codes and districts; for a postal code the country code of your time zone is sent too, so local postal codes come first."
+              brief: "A town or postal code is enough, no street address. Suggestions and Enter search a place list on this computer; nothing you type leaves it."
+              more: "Only when the list finds nothing, or you press Search online, the typed text goes to Open-Meteo" + (root.cfg.osm_search ? " and OpenStreetMap" : "") + ", with the country code of your time zone. Place list: GeoNames (CC BY 4.0)" + (root.cfg.osm_search ? "; online data © OpenStreetMap contributors." : ".")
             }
 
             Repeater {
@@ -1117,6 +1129,72 @@ Panel {
                   onPositionChanged: function(mouse) { var g = resultMouse.mapToGlobal(mouse.x, mouse.y); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
                   onClicked: root.choose(resultRow.modelData)
                 }
+              }
+            }
+
+            Row {
+              id: searchExtras
+              visible: root.editingLocation && (onlineButton.visible || forgetButton.visible)
+              width: parent.width
+              spacing: Style.space(6)
+              readonly property real cellWidth: (width - spacing) / 2
+
+              PanelButton {
+                id: onlineButton
+                visible: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching
+                width: searchExtras.cellWidth
+                text: "Search online"
+                onClicked: root.search(locationField.text, true)
+              }
+              PanelButton {
+                id: forgetButton
+                visible: !!root.info.search_history
+                width: searchExtras.cellWidth
+                text: "Forget searches"
+                onClicked: root.forgetSearches()
+              }
+            }
+
+            Column {
+              id: osmRow
+              visible: root.editingLocation && root.loaded
+              width: parent.width
+              spacing: Style.space(6)
+
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: "Online search also asks OpenStreetMap"
+                color: root.fg
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+              }
+
+              Row {
+                id: osmButtons
+                width: parent.width
+                spacing: Style.space(6)
+                readonly property real cellWidth: (width - spacing) / 2
+
+                PanelButton {
+                  width: osmButtons.cellWidth
+                  text: "Off"
+                  active: !root.cfg.osm_search
+                  enabled: root.loaded
+                  onClicked: if (root.cfg.osm_search) root.change({ osm_search: false }, "OpenStreetMap off · online search asks Open-Meteo only")
+                }
+                PanelButton {
+                  width: osmButtons.cellWidth
+                  text: "On"
+                  active: !!root.cfg.osm_search
+                  enabled: root.loaded
+                  onClicked: if (!root.cfg.osm_search) root.change({ osm_search: true }, "OpenStreetMap on · it finds streets and districts")
+                }
+              }
+
+              Note {
+                brief: "OpenStreetMap knows districts and every postal code. On: online searches also go to its Nominatim service."
+                more: "At most one request a second, answers kept for 30 days, as Nominatim asks. Forget searches removes them."
               }
             }
           }

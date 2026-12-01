@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from common import ROOT
@@ -40,7 +41,7 @@ esac''',
     'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
     'hyprsunset': '',
     'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
-    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n[[ $* == *is-active*sunshift-setup* ]] && exit 3\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n[[ $* == *is-active*sunshift-setup* ]] && exit 3\n# A service that systemd refuses to stop stays active.\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails ]] && exit 0; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
     'mv': 'echo "$*" >> "$HOME/mv.log"; exec /usr/bin/mv "$@"',
     'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
     # Runs the command at once, in the foreground, with the options left out.
@@ -106,7 +107,6 @@ def systemd_words(line):
     return words
 
 
-@unittest.skipIf(os.environ.get('CI'), 'needs an Omarchy system, skipped in CI')
 class InstallCase(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory(prefix='sunshift-install-')
@@ -161,7 +161,7 @@ class InstallCase(unittest.TestCase):
         return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
 
     def files(self):
-        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log')
+        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails')
         return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
 
@@ -286,6 +286,51 @@ class Menu(InstallCase):
         self.assertTrue(self.menu.is_symlink())
         self.assertIn('trigger.toggle.nightlight-on', self.menu_items())
         self.assertEqual(list(self.tmp.glob('**/*.sunshift-new')), [])
+
+    def load_menu_module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('menu_under_test', self.src / 'installer/menu.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_the_temporary_menu_file_has_a_random_name_and_is_removed_on_failure(self):
+        # F-016 of the 1.8.1 audit: a fixed name could be taken over beforehand, or be left behind.
+        menu = self.load_menu_module()
+        target = self.tmp / 'menu.jsonc'
+        target.write_text('old')
+        target.chmod(0o640)
+        trap = self.tmp / 'menu.jsonc.sunshift-new'
+        trap.write_text('planted')
+        menu.write(str(target), 'new')
+        self.assertEqual(target.read_text(), 'new')
+        self.assertEqual(target.stat().st_mode & 0o7777, 0o640)
+        self.assertEqual(trap.read_text(), 'planted')
+        self.assertEqual(sorted(p.name for p in self.tmp.glob('menu.jsonc*')), ['menu.jsonc', 'menu.jsonc.sunshift-new'])
+        real, seen = menu.os.replace, []
+
+        def failing(a, b):
+            seen.append(a)
+            raise OSError('disk full')
+        menu.os.replace = failing
+        try:
+            with self.assertRaises(OSError):
+                menu.write(str(target), 'lost')
+        finally:
+            menu.os.replace = real
+        self.assertNotEqual(seen[0], str(trap))
+        self.assertEqual(target.read_text(), 'new')
+        self.assertEqual(sorted(p.name for p in self.tmp.glob('menu.jsonc*')), ['menu.jsonc', 'menu.jsonc.sunshift-new'])
+
+    def test_a_new_menu_file_follows_the_umask(self):
+        menu = self.load_menu_module()
+        target = self.tmp / 'fresh.jsonc'
+        old = os.umask(0o022)
+        try:
+            menu.write(str(target), 'x')
+        finally:
+            os.umask(old)
+        self.assertEqual(target.stat().st_mode & 0o7777, 0o644)
 
     def test_row_conditions_follow_the_status(self):
         self.install()
@@ -548,6 +593,23 @@ class Arguments(InstallCase):
 
 
 class Uninstall(InstallCase):
+    def test_a_service_that_will_not_stop_is_reported_and_nothing_is_removed(self):
+        # F-005 of the 1.8.1 audit: "removed" must not be printed while the old process keeps running.
+        self.install()
+        before = self.files()
+        (self.home / 'stop-fails').write_text('')
+        done = self.run_failing('uninstall.sh')
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn('did not stop the Sunshift service', done.stderr)
+        self.assertNotIn('is removed', done.stdout)
+        self.assertEqual(self.files(), before)
+        self.assertTrue((self.data / 'sunshift.py').exists())
+        self.assertTrue((self.config / 'systemd/user/sunshift.service').exists())
+        # Once it can be stopped, a second run finishes the job.
+        (self.home / 'stop-fails').unlink()
+        self.assertIn('is removed', self.uninstall())
+        self.assertFalse(self.data.exists())
+
     def lua(self):
         return self.config / 'hypr/hyprland.lua'
 
@@ -846,6 +908,22 @@ class PluginRoute(InstallCase):
         subprocess.run([str(self.clone / 'installer/setup.sh')], env=environment, capture_output=True, timeout=60)
         self.assertRegex((self.home / '.local/state/sunshift/setup.log').read_text(), r'exit [1-9]\d*\n$')
         self.assertEqual(self.check(), 'failed')
+
+    def test_a_failed_setup_after_the_files_were_copied_still_says_so(self):
+        # F-001 of the 1.8.1 audit: everything is in place but the service did not start, so setup.log ends in an error.
+        self.add_plugin()
+        self.set_up()
+        self.assertEqual(self.check(), '')
+        log = self.home / '.local/state/sunshift/setup.log'
+        log.write_text('Starting the service\nexit 1\n')
+        os.utime(log, (time.time() + 5, time.time() + 5))
+        self.assertEqual(self.check(), 'failed')
+        # A newer successful log clears it, and so does an older log (the install is newer than the failure).
+        log.write_text('exit 0\n')
+        self.assertEqual(self.check(), '')
+        log.write_text('exit 1\n')
+        os.utime(log, (1, 1))
+        self.assertEqual(self.check(), '')
 
     def test_an_old_failure_is_forgotten_after_a_good_install(self):
         # Antigravity F-004: setup.log still ends in "exit 1" after install.sh succeeded in a terminal.

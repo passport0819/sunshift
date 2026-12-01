@@ -216,7 +216,7 @@ class Functions(unittest.TestCase):
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 6)
+        self.assertEqual(len(uses), 7)
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)
@@ -333,7 +333,7 @@ class Text(unittest.TestCase):
     def test_search_text_cannot_be_read_as_an_option(self):
         # A text starting with "-" must reach `locate` as text (Antigravity F-005).
         self.assertIn('[root.bin, "locate", "--live", "--", query]', QML)
-        self.assertIn('[root.bin, "locate", "--", String(text || "")]', QML)
+        self.assertIn('[root.bin, "locate"].concat(online ? ["--online"] : []).concat(["--", String(text || "")])', QML)
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
@@ -351,16 +351,46 @@ class Text(unittest.TestCase):
         # Closing the search aborts the command, and an answer that still comes in is dropped (Antigravity F-020).
         self.assertIn('searchProc.running = false', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
-        self.assertRegex(search, r'onStreamFinished: \{\s*root\.searching = false\s*if \(searchProc\.seq !== root\.searchSeq\) return')
+        self.assertRegex(search, r'onStreamFinished: \{\s*root\.searching = false\s*searchLimit\.stop\(\)\s*if \(searchProc\.seq !== root\.searchSeq\) return')
         # Closed and opened again at once: the aborted command's empty answer belongs to the search before, and is
         # not "Location search failed." (Antigravity F-004, 29.11.). Each search and each closing counts on.
         self.assertIn('root.searchSeq++', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
-        self.assertRegex(QML, r'(?s)function search\(text\) \{.*?searchProc\.seq = \+\+root\.searchSeq.*?searchProc\.running = true')
+        self.assertRegex(QML, r'(?s)function search\(text, online\) \{.*?searchProc\.seq = \+\+root\.searchSeq.*?searchProc\.running = true')
 
     def test_a_slow_search_does_not_cover_newer_typing(self):
         # 1.7.3: typing while an Enter search runs makes its answer stale: drop it, suggest for the new text instead.
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
-        self.assertRegex(search, r'(?s)if \(root\.live\) \{ if \(root\.note === "Searching …"\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
+        self.assertRegex(search, r'(?s)if \(root\.live \|\| searchProc\.query !== root\.clean\(locationField\.text\)\) \{ if \(/\^Searching/\.test\(root\.note\)\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
+
+    def test_results_for_older_text_cannot_be_chosen(self):
+        # F-007: typing on left the results of the text before clickable until the new answer came.
+        typed = re.search(r'function typed\(\) \{(.*?)\n  \}', QML, re.S)[1]
+        self.assertIn('root.results = []', typed)
+        self.assertLess(typed.index('root.results = []'), typed.index('liveTimer.restart()'))
+        self.assertIn('if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results', QML)
+
+    def test_opening_the_search_prepares_the_place_list(self):
+        self.assertIn('Process { id: prepareProc; command: [root.bin, "locate", "--prepare"]', QML)
+        self.assertIn('onVisibleChanged: if (visible && !prepareProc.running && !root.unready) prepareProc.running = true', QML)
+
+    def test_the_whole_search_has_a_time_limit(self):
+        # F-015: the panel gives up too, a little after Sunshift's own 20 seconds.
+        self.assertRegex(QML, r'Timer \{ id: searchLimit; interval: 25000; onTriggered: if \(searchProc\.running\) \{ root\.searchSeq\+\+; searchProc\.running = false')
+        self.assertIn('searchLimit.restart()', re.search(r'function search\(text, online\) \{(.*?)\n  \}', QML, re.S)[1])
+        self.assertIn('liveProc.running = false', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
+
+    def test_online_search_openstreetmap_and_forgetting_are_offered(self):
+        # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.
+        self.assertIn('text: "Search online"', QML)
+        self.assertIn('onClicked: root.search(locationField.text, true)', QML)
+        self.assertIn('visible: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching', QML)
+        self.assertIn('root.change({ osm_search: true }', QML)
+        self.assertIn('root.change({ osm_search: false }', QML)
+        self.assertIn('visible: !!root.info.search_history', QML)
+        self.assertIn('function forgetSearches() { root.run(["locate", "--forget"]', QML)
+        self.assertIn('A town or postal code is enough, no street address.', QML)
+        self.assertIn('GeoNames (CC BY 4.0)', QML)
+        self.assertIn('when you log in and every 12 hours, after a failed try every 15 minutes.', QML)
 
     def test_the_wifi_note_names_all_that_is_sent(self):
         # PR review 29.11.: while Wi-Fi location is on, the sentence in sight names the signal strengths too.

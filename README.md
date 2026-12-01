@@ -21,14 +21,17 @@ own panels.
   before opening it, and each app has its own Remove. See [Using it](#using-it).
 - **Pause in full screen, if you like.** Turned on in the panel, the filter steps aside while a window fills the
   screen (`Super` + `F`), for films and games. Full width (`Super` + `Alt` + `F`) and Omarchy's screensaver do not
-  count. Only the window's class and its full-screen state are read, never its title.
+  count. Sunshift uses only the window's class and its full-screen state. Hyprland hands over the window title along
+  with them; Sunshift drops it at once and never stores, shows or sends it.
 - **Quick profiles.** One click in the panel for Reading (3400 K), Movie (4500 K), Candlelight (2300 K, 60 %
   brightness) or Late night (2700 K, 45 %), at any time of day, until the next morning. Reading and Movie keep
   your Brightness slider. Your schedule stays as it is; a pause still wins while it lasts, and a second click on
   the profile ends it. Changing the brightness during Candlelight or Late night (the Brightness slider, `Super` +
   the brightness keys, the laptop's own screen turned up past half, or the brightness key at full) ends only the
-  profile's dimming: the colour stays until the morning, and your Brightness slider rules again. `Super` + the
-  brightness keys step from what the screen shows, so brighter is always brighter and darker always darker. The bar icon shows a light bulb and the tooltip names
+  profile's dimming: the colour stays until the morning, and your Brightness slider rules again. So during such a
+  profile the first `Super` + brightness up goes straight to your slider's value when that is brighter (for example
+  from Candlelight's 60 % to 100 %), not 5 % up. Otherwise `Super` + the brightness keys step 5 % from what the screen
+  shows, so brighter is always brighter and darker always darker. The bar icon shows a light bulb and the tooltip names
   the profile while one is in use. Moving the morning time while a profile runs moves its end, too.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys change it in 5 % steps; turning a laptop's own screen up past half
@@ -42,14 +45,17 @@ own panels.
   start it again (panel, right-click or `Super + Alt + N`) or log in next time.
 - **Today at a glance.** The panel draws today's temperature curve and marks the current time.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
-  or else the main city of your time zone, worked out on your computer. You can search for a city, district or postal code instead (suggestions
-  appear as you type; pick one with the arrow keys and Enter), or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
+  or else the main city of your time zone, worked out on your computer. You can search for a town or postal code
+  instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that comes
+  with Sunshift: suggestions appear as you type, pick one with the arrow keys and Enter. Add a region or country after
+  a comma when a name is common ("Springfield, Illinois"). Or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
 - **Takes over Omarchy's night light.** `Super + Alt + N` and the menu's night-light entries pause and
   resume Sunshift, Quattro's own night-light indicator is hidden, and `omarchy-toggle-nightlight` is
   handed to Sunshift (in programs started from your desktop), so the two don't fight. If something else still changes the temperature (for
   example `omarchy toggle nightlight`, which always runs Omarchy's own script), Sunshift sets it back
   within ten seconds.
-- **Runs offline.** Sunrise and sunset are calculated on your computer for this year and the next.
+- **Runs offline.** Sunrise and sunset are calculated on your computer for this year and the next, and places are
+  found in the place list on your computer.
 
 ## Requirements
 
@@ -57,6 +63,13 @@ own panels.
 - `hyprsunset` and `python3` (both part of Omarchy)
 - `jq`, `systemctl`, `hyprctl` and Omarchy's `omarchy` and `omarchy-shell` commands (all part of Omarchy; `install.sh` stops if one is missing)
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
+- About 50 MB of disk space: 6.5 MB for the place list, and an index of it built when you first open the location
+  search (about 43 MB, built once per version in a few seconds, removed with Sunshift)
+
+Tested with Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0 and Python 3.14. hyprsunset older than 0.4.0 works too,
+but the first fade after a start begins from neutral instead of the colour the screen had.
+`omarchy plugin add` and `omarchy plugin update` follow the `main` branch; for a fixed version, clone a release tag
+(`git clone --branch v1.8.2 …`) and run `install.sh`.
 
 ## Install
 
@@ -97,11 +110,11 @@ What the installer does (on both ways):
 | `~/.local/share/sunshift/`, `~/.local/bin/sunshift` | The program |
 | `~/.config/systemd/user/sunshift.service` | The background service, started now and at every login |
 | `~/.config/systemd/user/hyprsunset.service.d/sunshift.conf` | hyprsunset starts neutral; Sunshift sets the temperature |
-| `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift |
+| `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift. Changes you make to it while Sunshift is installed are replaced again by the next `install.sh` and by `uninstall.sh`, which brings back the file you had before |
 | `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock). After `omarchy plugin add` the panel is `plugins/passport0819.sunshift/` instead, and this folder is not made |
 | Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
 | `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift, `Super` + brightness keys change the Brightness slider (each left alone if you already use it); the brightness-up key also ends the dimming at full brightness, next to Omarchy's own binding; the folder in the next line comes first in the desktop's `PATH` |
-| `~/.local/share/sunshift/omarchy-bin/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift |
+| `~/.local/share/sunshift/omarchy-bin/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift: `enabled` means Sunshift runs and is not paused, also by day when the screen is neutral (Omarchy's own command means "the screen is warm now") |
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entries pause and resume Sunshift |
 
 Before the first install, a copy of `hyprsunset.conf`, the menu file, `hyprland.lua` and the bar's indicator list is saved in
@@ -161,10 +174,14 @@ sunshift app list                                         # prints the apps that
 sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
 sunshift set '{"hints": false}'                           # as "Hide hints": no grey notes, except what is sent while you
                                                           # search for a place or Wi-Fi location is on
+sunshift locate 'Springfield, Illinois'                   # search the place list (online only if nothing is found)
+sunshift locate --online Bern                             # also ask the network, as "Search online" does
+sunshift set '{"osm_search": true}'                       # online searches also ask OpenStreetMap
+sunshift locate --forget                                  # remove the saved online searches
 ```
 
 Sunshift then compares the class of the window in front with your list, on your computer. Window titles
-are not read or stored.
+are dropped as soon as Hyprland hands them over, never stored or sent.
 
 ## Privacy
 
@@ -174,19 +191,19 @@ settings on disk; its time zone is looked up in the same table). Sunrise and sun
 
 Network access happens only when you ask for it:
 
-- **Location search** sends the text you type to
-  [OpenStreetMap Nominatim](https://nominatim.org) and [Open-Meteo](https://open-meteo.com)'s geocoding
-  service. For a postal code, the two-letter country code of your computer's time zone goes to Nominatim
-  as well, so that postal codes in your own country come first. Results are cached for 30 days, as
-  Nominatim's usage policy asks. For a result in a country
-  with several time zones (for example the USA), the coordinates of that result also go to Open-Meteo to
-  find its time zone.
-  While you type a place name, suggestions come from Open-Meteo alone: once you stop typing for a
-  moment (and from three characters on), the text typed so far goes there. Postal codes get no
-  suggestions, because Open-Meteo knows too few of them; they are searched when you press Enter. Nominatim is asked only when you press Enter
-  or Search, because its usage policy does not allow search-as-you-type.
+- **Location search** looks in the place list that comes with Sunshift first, on your computer: suggestions while
+  you type and the search on Enter send nothing. A town or postal code is enough; no street address is needed. Only when
+  the list finds nothing, or when you press **Search online**, the typed text goes to [Open-Meteo](https://open-meteo.com)'s
+  geocoding service. [OpenStreetMap Nominatim](https://nominatim.org) is asked too only if you switch it on in the
+  search ("Online search also asks OpenStreetMap", or `sunshift set '{"osm_search": true}'`); it then also gets the
+  two-letter country code of your computer's time zone for a postal code, so codes in your own country come first, and
+  Sunshift keeps to one request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy
+  asks) in `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. The time zone
+  of an OpenStreetMap result is taken from the nearest town in the place list; only for a result more than about
+  550 km from any listed town in a country with several time zones do its coordinates go to Open-Meteo to find it.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
-  access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on. Network
+  access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
+  after a try that failed (for example without network). Switching it off ends a lookup that is still running. Network
   names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address is not used
   to guess the location. The result is stored rounded to about 1 km. Choosing a city in the search turns
   Wi-Fi location off.
@@ -209,6 +226,7 @@ Sunshift is released under the [MIT License](LICENSE).
 
 It includes [Astral](https://github.com/sffjunkie/astral) 3.2 by Simon Kennedy for the sun calculations,
 licensed under the Apache License 2.0 (`share/vendor/astral-3.2.dist-info/LICENSE`).
-Place search data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
-Wi-Fi location by [BeaconDB](https://beacondb.net). Geocoding and time zones by
-[Open-Meteo](https://open-meteo.com).
+The place list is made from [GeoNames](https://www.geonames.org) data, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (`share/places/SOURCE.json`; `tools/build_places.py`
+rebuilds it). Online place search data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
+Wi-Fi location by [BeaconDB](https://beacondb.net). Online geocoding by [Open-Meteo](https://open-meteo.com).

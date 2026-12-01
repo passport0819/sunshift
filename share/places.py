@@ -1,0 +1,261 @@
+"""Offline place search: GeoNames places of 1,000 people or more and postal codes of about 120 countries,
+shipped with Sunshift (share/places, CC BY 4.0). Nothing here goes online.
+
+The shipped lists are packed text. The first search unpacks them into an SQLite index next to them
+(a few seconds, once per installed version); every later search reads only the rows it needs."""
+import fcntl
+import gzip
+import hashlib
+import math
+import os
+import re
+import sqlite3
+import unicodedata
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+DATA = Path(__file__).resolve().parent / 'places'
+FILES = ('places.tsv.gz', 'postcodes.tsv.gz', 'countries.tsv')
+SCHEMA = 5  # raise when the index layout changes
+LIMIT = 6
+
+
+def norm(text):
+    """Lower case, no accents, punctuation as spaces: 'St. Pölten' and 'st polten' are the same key."""
+    text = unicodedata.normalize('NFKD', str(text).casefold())
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return ' '.join(re.sub(r'[\W_]+', ' ', text).split())
+
+
+def postal_key(text):
+    return re.sub(r'[\s\-]', '', str(text)).upper()
+
+
+def index_path():
+    """The index belongs to exactly these data files: a new version builds a new one."""
+    override = os.environ.get('SUNSHIFT_PLACES_INDEX')
+    if override:
+        return Path(override)
+    digest = hashlib.sha256(str(SCHEMA).encode())
+    for name in FILES:
+        stat = (DATA / name).stat()
+        digest.update(f'{name}:{stat.st_size}:{int(stat.st_mtime)}'.encode())
+    return DATA / f'index-{digest.hexdigest()[:12]}.sqlite'
+
+
+def available():
+    return all((DATA / name).is_file() for name in FILES)
+
+
+def _rows(name):
+    with gzip.open(DATA / name, 'rt', encoding='utf-8') as stream:
+        for line in stream:
+            yield line.rstrip('\n').split('\t')
+
+
+def build(path):
+    """Write the index to a temporary file and move it into place, so a reader never sees half of it."""
+    path = Path(path)
+    temp = path.with_name(f'.{path.name}.{os.getpid()}')
+    temp.unlink(missing_ok=True)
+    db = sqlite3.connect(temp)
+    try:
+        db.executescript('''
+            PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
+            CREATE TABLE places(id INTEGER PRIMARY KEY, name TEXT, lat REAL, lon REAL, cc TEXT, region TEXT,
+                                tz TEXT, pop INTEGER);
+            CREATE TABLE names(key TEXT, id INTEGER, label TEXT, PRIMARY KEY(key, id)) WITHOUT ROWID;
+            CREATE TABLE postcodes(code TEXT, cc TEXT, lat REAL, lon REAL, merged INTEGER,
+                                   PRIMARY KEY(code, cc)) WITHOUT ROWID;
+            CREATE TABLE countries(cc TEXT PRIMARY KEY, name TEXT, key TEXT);
+        ''')
+        places, names = [], {}
+        for number, (name, others, lat, lon, cc, region, tz, pop) in enumerate(_rows('places.tsv.gz'), 1):
+            places.append((number, name, float(lat), float(lon), cc, region, tz, int(pop)))
+            for label in [name, *filter(None, others.split('|'))]:
+                key = norm(label)
+                if key and (key, number) not in names:
+                    names[key, number] = '' if label == name else label
+        db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', places)
+        db.executemany('INSERT INTO names VALUES (?,?,?)', ((k, i, label) for (k, i), label in names.items()))
+        db.executemany('INSERT OR IGNORE INTO postcodes VALUES (?,?,?,?,?)',
+                       ((code, cc, float(lat), float(lon), int(mark == '*'))
+                        for cc, code, lat, lon, mark in _rows('postcodes.tsv.gz')))
+        # The lengths of the full codes each country lists: a merged beginning only stands in for a code
+        # of the length that country uses (no German 1010 for a six-digit Russian code).
+        db.execute('CREATE TABLE lengths AS SELECT cc, length(code) AS n, count(*) AS count FROM postcodes '
+                   'WHERE merged = 0 GROUP BY cc, n')
+        countries = [line.split('\t') for line in (DATA / 'countries.tsv').read_text(encoding='utf-8').splitlines()]
+        db.executemany('INSERT INTO countries VALUES (?,?,?)', ((cc, name, norm(name)) for cc, name in countries))
+        db.execute('CREATE INDEX near ON places(cc, lat)')
+        db.commit()
+    finally:
+        db.close()
+    os.replace(temp, path)
+
+
+def connect(wait=True):
+    """The index, built first if needed. With wait=False (suggestions while typing) None while another
+    process is still building it, so typing never waits for the build."""
+    path = index_path()
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path.with_name('.index.lock'), 'w') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError:
+                return None
+            if not path.exists():
+                for old in path.parent.glob('index-*.sqlite'):
+                    old.unlink(missing_ok=True)  # the index of an earlier data version
+                build(path)
+    return sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+
+
+def _zone(tz, cc, lat, lon):
+    """GeoNames' zone, if this computer knows it; else the nearest zone of the same country in zone.tab."""
+    try:
+        ZoneInfo(tz)
+        return tz
+    except (ValueError, ZoneInfoNotFoundError):
+        pass
+    import solar  # zone.tab reader; imported here so this module stays usable alone
+    rows = [r for r in solar._zone_rows() if r[0] == cc] or solar._zone_rows()
+    return min(rows, key=lambda r: solar._km(lat, lon, r[1], r[2]))[3] if rows else None
+
+
+def _label(*parts):
+    return ', '.join(dict.fromkeys(p for p in parts if p))
+
+
+def _country_names(db):
+    return dict(db.execute('SELECT cc, name FROM countries'))
+
+
+def _qualifies(qualifiers, cc, region, countries):
+    """'Springfield, Illinois' or 'Springfield, US': every part after a comma names the region or country."""
+    for q in qualifiers:
+        if not (q == cc.lower() or norm(region).startswith(q) or norm(countries.get(cc, '')).startswith(q)):
+            return False
+    return True
+
+
+def search_names(db, query, country=None):
+    parts = [norm(p) for p in query.split(',')]
+    key, qualifiers = parts[0], [p for p in parts[1:] if p]
+    if len(key) < 2:
+        return []
+    rows = list(db.execute('SELECT key, id, label FROM names WHERE key = ?', (key,)))
+    if len(key) >= 3:
+        rows += db.execute('SELECT key, id, label FROM names WHERE key > ? AND key < ? LIMIT 3000',
+                           (key, key + '\U0010ffff'))
+    best = {}
+    for found, number, label in rows:
+        exact = found == key
+        if number not in best or (exact and not best[number][0]):
+            best[number] = (exact, label)
+    countries = _country_names(db)
+    found = []
+    for number, (exact, label) in best.items():
+        name, lat, lon, cc, region, tz, pop = db.execute(
+            'SELECT name, lat, lon, cc, region, tz, pop FROM places WHERE id = ?', (number,)).fetchone()
+        if not _qualifies(qualifiers, cc, region, countries):
+            continue
+        found.append((not exact, cc != country, -pop, label or name, lat, lon, cc, region, tz))
+    found.sort()
+    places = []
+    for *_, shown, lat, lon, cc, region, tz in found[:LIMIT * 4]:
+        zone = _zone(tz, cc, lat, lon)
+        if zone:
+            places.append(dict(name=_label(shown, region, countries.get(cc, cc)), latitude=lat, longitude=lon,
+                               timezone=zone, country=cc))
+    return places
+
+
+def nearest(db, cc, lat, lon):
+    """The place of that country next to a postal code, for its name and time zone."""
+    for spread in (0.25, 1, 5):
+        rows = db.execute('SELECT name, lat, lon, region, tz, pop FROM places WHERE cc = ? AND lat BETWEEN ? AND ?',
+                          (cc, lat - spread, lat + spread)).fetchall()
+        rows = [r for r in rows if abs(r[2] - lon) <= spread / max(0.1, math.cos(math.radians(lat)))]
+        if rows:
+            # Within a few km, the bigger place names the area better than the closest hamlet.
+            def score(r):
+                distance = math.dist((r[1], r[2] * math.cos(math.radians(lat))), (lat, lon * math.cos(math.radians(lat))))
+                return distance - (0.03 if r[5] >= 50_000 else 0)
+            return min(rows, key=score)
+    return None
+
+
+MERGED = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 1 '
+          'AND cc IN (SELECT cc FROM lengths WHERE n = ?)')
+PART = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 0 AND cc IN (SELECT cc FROM lengths AS l '
+        'WHERE count = (SELECT max(count) FROM lengths WHERE cc = l.cc) AND n < ?)')
+
+
+def search_postal(db, query, country=None):
+    code = postal_key(query)
+    if len(code) < 2:
+        return []
+    # 1. The code itself. 2. Its first part as typed ("1012 JS", "SW1A 1AA", "K1A 0B1"): some lists hold only
+    # that. 3. A shorter beginning that stands for merged neighbours (marked when the list was built).
+    # Typed without the space ("SW1A1AA"), a code with letters is cut the same way: GeoNames lists only the first
+    # part of the British, Dutch and Canadian codes, all of which mix letters and digits, and only in countries
+    # whose usual listed code is shorter than the typed one.
+    first = postal_key(re.split(r'[\s\-]', query.strip(), maxsplit=1)[0])
+    tries = [(code, 'exact'), (first, 'exact')] + [(code[:n], 'merged') for n in range(len(code) - 1, 3, -1)]
+    if not code.isdigit():
+        tries += [(code[:n], 'part') for n in range(len(code) - 1, max(1, len(code) - 4), -1)]
+    found = {}
+    for wanted, how in tries:
+        rows = (db.execute(MERGED, (wanted, len(code))) if how == 'merged'
+                else db.execute(PART, (wanted, len(code))) if how == 'part'
+                else db.execute('SELECT cc, lat, lon FROM postcodes WHERE code = ?', (wanted,)))
+        for cc, lat, lon in rows:
+            found.setdefault(cc, (lat, lon))
+    # 4. Some countries list only part of their codes (Brazil: one per town). A code of this computer's
+    # country that is not listed takes its listed neighbour with the longest shared beginning: same area,
+    # same sun. Only for the own country, where a postal code is most likely meant.
+    if country and country not in found and len(code) >= 4:
+        for n in range(len(code) - 1, 1, -1):
+            near = db.execute('SELECT code, lat, lon FROM postcodes WHERE cc = ? AND code > ? AND code < ? '
+                              'AND length(code) = ? LIMIT 2000',
+                              (country, code[:n], code[:n] + '\uffff', len(code))).fetchall()
+            if near:
+                best = min(near, key=lambda r: (abs(int(r[0], 36) - int(code, 36))
+                                                if (r[0] + code).isascii() and (r[0] + code).isalnum() else 0))
+                found[country] = (best[1], best[2])
+                break
+    countries = _country_names(db)
+    shown = ' '.join(query.split()).upper()
+    places = []
+    for cc in sorted(found, key=lambda cc: (cc != country, cc))[:LIMIT]:
+        lat, lon = found[cc]
+        near = nearest(db, cc, lat, lon)
+        name, region, tz = (near[0], near[3], near[4]) if near else ('', '', '')
+        zone = _zone(tz, cc, lat, lon)
+        if zone:
+            places.append(dict(name=_label(shown, name, region, countries.get(cc, cc)), latitude=lat, longitude=lon,
+                               timezone=zone, country=cc))
+    return places
+
+
+def search(query, country=None, postal=False, wait=True):
+    """Places for the typed text, this computer's country first. Empty when the lists are missing."""
+    if not available():
+        return []
+    db = connect(wait)
+    if db is None:
+        return []
+    try:
+        return search_postal(db, query, country) if postal else search_names(db, query, country)
+    finally:
+        db.close()
+
+
+if __name__ == '__main__':
+    import sys
+    if sys.argv[1:] == ['build']:
+        connect()
+    else:
+        raise SystemExit('usage: places.py build')

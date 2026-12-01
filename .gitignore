@@ -5,3 +5,5 @@ config.json
 
 # mutmut works in this folder
 mutants/
+share/places/index-*.sqlite
+share/places/.index*

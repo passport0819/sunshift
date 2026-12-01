@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.8.2 (2026-12-01)
+
+New:
+
+- The location search works the same in every country, without the network. Sunshift brings a place list (GeoNames:
+  172,220 places of 1,000 people or more in 246 countries, and postal codes of 123 countries). It finds names in the
+  local language and in widely used ones (München, Munich, Мюнхен, 東京), postal codes typed with or without spaces
+  ("SW1A 1AA", "1012 JS", "K1A 0B1", "100-0001"), and "Springfield, Illinois" picks one of many places of the same name.
+- Suggestions while typing come from that list only, postal codes included, so nothing typed leaves the computer
+  before Enter. Enter searches the list too; the network (Open-Meteo) is asked only when the list finds nothing, or
+  with the new **Search online** button.
+- OpenStreetMap's Nominatim is off by default and can be switched on in the search ("Online search also asks
+  OpenStreetMap") or with `sunshift set '{"osm_search": true}'`. All Sunshift processes together keep to one request a second.
+- **Forget searches** (and `sunshift locate --forget`) removes the saved online searches. Only answers from the
+  network are kept now.
+
+Fixed:
+
+- Typing on in the location search hides the results for the text before at once, so none of them can be chosen by click or key.
+- A location search gives up after 20 seconds with a message, instead of showing "Searching …" for minutes.
+- Switching Wi-Fi location off ends a lookup that is still running. The panel and README say that a failed try is
+  repeated every 15 minutes.
+- When the setup started from the panel fails after the files were copied (for example when the service cannot start),
+  the panel shows **Set up Sunshift** and the error again instead of nothing.
+- `uninstall.sh` says so and stops when systemd does not stop the service, instead of reporting "removed".
+- "Quit Sunshift" says "all screens neutral" only after hyprsunset confirmed it, and otherwise how to fix it.
+- Starting Sunshift no longer takes the status of a Sunshift that just died as proof that it runs.
+- A fixed morning or evening between 02:00 and 03:00 ramps once on the nights the clocks change, not twice or never.
+- The installer writes the menu file through a temporary file with a random name and removes it on failure.
+- The installer tests run on GitHub too.
+- README: what "Brighter" does during a dimming profile, what happens to the window title, what `--status`
+  means by `enabled`, what happens to changes in `hyprsunset.conf`, and the tested versions of Omarchy and hyprsunset.
+
 ## 1.8.1 (2026-11-29)
 
 Fixed:

@@ -9,6 +9,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from common import ROOT, TempCase, solar
+import places
 
 
 def place(zone, lat=None, lon=None):
@@ -215,9 +216,10 @@ class SearchCache(TempCase):
         found = []
         for country in ('CH', 'DE', 'CH'):
             with mock.patch.object(solar, 'system_country', return_value=country), \
-                 mock.patch.object(solar, '_nominatim', side_effect=nominatim) as asked, \
+                 mock.patch.object(places, 'search', return_value=[]), \
+                 mock.patch.object(solar, '_nominatim', side_effect=lambda q, c=None, *_: nominatim(q, c)) as asked, \
                  mock.patch.object(solar, '_open_meteo', return_value=[]):
-                found.append(solar.search_locations('8001', self.tmp)[0]['name'])
+                found.append(solar.search_locations('8001', self.tmp, osm=True)[0]['name'])
                 found.append(asked.call_count)
         self.assertEqual(found, ['8001 CH', 1, '8001 DE', 1, '8001 CH', 0])
 
@@ -260,24 +262,20 @@ class Postal(unittest.TestCase):
 class Nominatim(unittest.TestCase):
     ITEMS = [dict(lat=str(35 + n), lon='-100', display_name=f'Springfield {n}, USA', address=dict(country_code='us')) for n in range(6)]
 
-    def test_time_zones_are_looked_up_at_the_same_time(self):
-        together = threading.Barrier(6, timeout=10)  # breaks unless all six lookups run at once
-
-        def zone(*_):
-            together.wait()
-            return 'America/Chicago'
+    def test_time_zones_come_from_the_place_list_without_the_network(self):
+        # 1.8.1 asked Open-Meteo for the zone of every result in a country with several clocks.
         with mock.patch.object(solar, '_fetch_json', return_value=self.ITEMS), \
-             mock.patch.object(solar, 'timezone_for', side_effect=zone):
-            places = solar._nominatim('Springfield')
-        self.assertEqual([p['name'] for p in places], [f'Springfield {n}, USA' for n in range(6)])
-        self.assertEqual({p['timezone'] for p in places}, {'America/Chicago'})
+             mock.patch.object(solar, 'timezone_for', side_effect=AssertionError('asked the network')):
+            found = solar._nominatim('Springfield')
+        self.assertEqual([p['name'] for p in found], [f'Springfield {n}, USA' for n in range(6)])
+        self.assertEqual({p['timezone'] for p in found}, {'America/Chicago'})
 
-    def test_same_spot_is_asked_once(self):
-        items = [dict(self.ITEMS[0], display_name=f'Place {n}') for n in range(4)]
-        with mock.patch.object(solar, '_fetch_json', return_value=items), \
+    def test_without_the_place_list_zone_tab_answers(self):
+        with mock.patch.object(solar, '_fetch_json', return_value=self.ITEMS[:1]), \
+             mock.patch.object(places, 'available', return_value=False), \
              mock.patch.object(solar, 'timezone_for', return_value='America/Chicago') as asked:
-            self.assertEqual(len(solar._nominatim('Springfield')), 4)
-        self.assertEqual(asked.call_count, 1)
+            self.assertEqual(solar._nominatim('Springfield')[0]['timezone'], 'America/Chicago')
+        asked.assert_called_once_with('US', 35.0, -100.0)
 
     def test_no_results(self):
         with mock.patch.object(solar, '_fetch_json', return_value=[]):
@@ -424,21 +422,38 @@ def reply(payload):
 
 
 class SearchFlow(TempCase):
-    """The two sources of the place search: what survives when one fails (analysis S-1, S-2, T-05)."""
+    """The network part of the place search, when the place list on this computer finds nothing
+    (analysis S-1, S-2, T-05)."""
     BERN = [spot('Bern', 46.95, 7.45)]
     CACHE = 'search-cache.json'
 
-    def search(self, query='Bern', country='CH', nominatim=None, meteo=None):
+    def search(self, query='Bern', country='CH', nominatim=None, meteo=None, offline=(), online=False, osm=True):
         nominatim = nominatim if nominatim is not None else self.BERN
         meteo = meteo if meteo is not None else self.BERN
         with mock.patch.object(solar, 'system_country', return_value=country), \
+             mock.patch.object(places, 'search', return_value=list(offline)), \
              mock.patch.object(solar, '_nominatim', side_effect=nominatim if isinstance(nominatim, BaseException) else None,
-                               return_value=None if isinstance(nominatim, BaseException) else nominatim) as osm, \
+                               return_value=None if isinstance(nominatim, BaseException) else nominatim) as osm_asked, \
              mock.patch.object(solar, '_open_meteo', side_effect=meteo if isinstance(meteo, BaseException) else None,
-                               return_value=None if isinstance(meteo, BaseException) else meteo) as weather, \
-             mock.patch.object(solar.time, 'sleep') as pause:
-            found = solar.search_locations(query, self.tmp)
-        return found, osm, weather, pause
+                               return_value=None if isinstance(meteo, BaseException) else meteo) as weather:
+            found = solar.search_locations(query, self.tmp, online=online, osm=osm)
+        return found, osm_asked, weather
+
+    def test_found_on_this_computer_asks_nobody(self):
+        found, osm, weather = self.search(offline=[spot('Bern, Bern, Switzerland', 46.95, 7.45)])
+        self.assertEqual([p['name'] for p in found], ['Bern, Bern, Switzerland'])
+        self.assertEqual((osm.call_count, weather.call_count), (0, 0))
+        self.assertFalse((self.tmp / self.CACHE).exists())
+
+    def test_search_online_adds_the_network_after_the_list(self):
+        found, osm, weather = self.search(offline=[spot('Bern, Switzerland', 46.95, 7.45)], online=True,
+                                          meteo=[spot('Bern', 46.95, 7.45), spot('Bernex', 46.18, 6.07)])
+        self.assertEqual([p['name'] for p in found], ['Bern, Switzerland', 'Bernex'])  # the same Bern only once
+        self.assertEqual((osm.call_count, weather.call_count), (1, 1))
+
+    def test_openstreetmap_only_when_switched_on(self):
+        _, osm, weather = self.search(osm=False)
+        self.assertEqual((osm.call_count, weather.call_count), (0, 1))
 
     def test_a_partial_answer_is_not_remembered(self):
         for down in ('nominatim', 'meteo'):
@@ -447,24 +462,29 @@ class SearchFlow(TempCase):
                 self.assertEqual([p['name'] for p in found], ['Bern'])
                 self.assertFalse((self.tmp / self.CACHE).exists())
 
-    def test_a_complete_answer_is_remembered(self):
+    def test_a_complete_answer_is_remembered_and_can_be_forgotten(self):
         self.search()
         self.assertEqual(len(json.loads((self.tmp / self.CACHE).read_text())), 1)
-        _, osm, weather, _ = self.search(nominatim=OSError('down'), meteo=OSError('down'))  # served from the cache
+        self.assertTrue(solar.has_searches(self.tmp))
+        _, osm, weather = self.search(nominatim=OSError('down'), meteo=OSError('down'))  # served from the cache
         self.assertEqual((osm.call_count, weather.call_count), (0, 0))
+        solar.forget_searches(self.tmp)  # F-023
+        self.assertFalse((self.tmp / self.CACHE).exists())
+        self.assertFalse(solar.has_searches(self.tmp))
+        solar.forget_searches(self.tmp)  # nothing left: no error
 
     def test_both_sources_down_is_an_error(self):
         with self.assertRaisesRegex(ValueError, r'^Location search is unavailable\. Check your connection'):
             self.search(nominatim=OSError('down'), meteo=ValueError('bad'))
         self.assertFalse((self.tmp / self.CACHE).exists())
 
-    def test_answers_remembered_before_1_7_3_are_asked_again(self):
-        # PR review 29.11.: entries stored when half answers were still remembered must not be served for 30 days more.
+    def test_answers_remembered_before_1_8_2_are_asked_again(self):
+        # 1.8.2 asks OpenStreetMap only when switched on: older entries may hold its answers.
         self.search()
         stored = (self.tmp / self.CACHE).read_text()
-        self.assertIn('"4:CH:bern"', stored)
-        (self.tmp / self.CACHE).write_text(stored.replace('"4:CH:bern"', '"3:CH:bern"'))
-        _, osm, weather, _ = self.search()
+        self.assertIn('"5:1:CH:bern"', stored)
+        (self.tmp / self.CACHE).write_text(stored.replace('"5:1:CH:bern"', '"4:CH:bern"'))
+        _, osm, weather = self.search()
         self.assertEqual((osm.call_count, weather.call_count), (1, 1))
 
     def test_one_source_down_and_nothing_found_is_an_error(self):
@@ -475,6 +495,24 @@ class SearchFlow(TempCase):
                 self.search(**{down: OSError('down'), other: []})
         self.assertEqual(self.search(nominatim=[], meteo=[])[0], [])  # both answered: really nothing
 
+    def test_the_whole_search_gives_up_after_twenty_seconds(self):
+        # F-015: every service had ten seconds of its own, and a hanging network showed "Searching …" for minutes.
+        clock = [1000.]
+
+        def slow(request, timeout):
+            self.assertLessEqual(timeout, 10)
+            clock[0] += timeout
+            raise TimeoutError('timed out')
+        with mock.patch.object(solar.time, 'monotonic', side_effect=lambda: clock[0]), \
+             mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_polite_wait', return_value=open(self.tmp / 'lock', 'a+')), \
+             mock.patch.object(solar.OPENER, 'open', side_effect=slow) as opened:
+            with self.assertRaisesRegex(ValueError, r'^Location search took too long\.'):
+                solar.search_locations('8001', self.tmp, osm=True)
+        self.assertLessEqual(clock[0] - 1000, solar.SEARCH_SECONDS)
+        self.assertEqual(opened.call_count, 2)  # OpenStreetMap twice; nothing left for Open-Meteo
+
     def test_a_broken_answer_counts_as_a_network_error(self):
         import http.client
 
@@ -484,54 +522,62 @@ class SearchFlow(TempCase):
             return reply(dict(results=[dict(name='Bern', latitude=46.95, longitude=7.45, timezone='Europe/Zurich',
                                             country_code='CH')]))
         with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
              mock.patch.object(solar.OPENER, 'open', side_effect=answer):
-            found = solar.search_locations('Bern', self.tmp)
+            found = solar.search_locations('Bern', self.tmp, osm=True)
             self.assertEqual([p['name'] for p in found], ['Bern'])
         with mock.patch.object(solar.OPENER, 'open', side_effect=http.client.BadStatusLine('x')):
             with self.assertRaises(OSError):
                 solar._fetch_json('https://example.test/', 'Test')
-            with self.assertRaisesRegex(ValueError, r'^Suggestions are unavailable'):
-                solar.suggest_locations('Bern')
 
-    def test_second_nominatim_request_waits_for_the_usage_rule(self):
-        calls = mock.Mock()
-        pause = mock.Mock()
+    def test_openstreetmap_requests_keep_one_second_apart_across_processes(self):
+        # F-004: the pause sat inside one search only; two panels or a script could ask faster. The time of the
+        # last request lives in a file under a lock, so every Sunshift process sees it.
+        clock, slept = [5000.], []
+        with mock.patch.object(solar.time, 'time', side_effect=lambda: clock[0]), \
+             mock.patch.object(solar.time, 'sleep', side_effect=slept.append):
+            solar._polite_done(solar._polite_wait(self.tmp))
+            clock[0] += 0.3
+            solar._polite_done(solar._polite_wait(self.tmp))
+            clock[0] += 5
+            solar._polite_done(solar._polite_wait(self.tmp))
+        self.assertEqual([round(s, 3) for s in slept], [0.8])
+        self.assertEqual(float((self.tmp / 'nominatim.lock').read_text()), 5005.3)
 
-        def nominatim(query, country=None):
-            calls.ask(country)
-            return [] if country else self.BERN
-        with mock.patch.object(solar, 'system_country', return_value='CH'), \
-             mock.patch.object(solar, '_nominatim', side_effect=nominatim), \
-             mock.patch.object(solar, '_open_meteo', return_value=[]), \
-             mock.patch.object(solar.time, 'sleep', pause):
-            pause.side_effect = lambda seconds: calls.sleep(seconds)
-            solar.search_locations('8001', self.tmp)
-        self.assertEqual(calls.mock_calls, [mock.call.ask('CH'), mock.call.sleep(1.1), mock.call.ask(None)])
+    def test_the_lock_is_held_while_a_request_is_sent(self):
+        import fcntl
+        held = solar._polite_wait(self.tmp)
+        with open(self.tmp / 'nominatim.lock') as other, self.assertRaises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        solar._polite_done(held)
+        with open(self.tmp / 'nominatim.lock') as other:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-    def test_no_wait_without_a_second_request(self):
-        _, _, _, pause = self.search('8001')               # found in the own country
-        self.assertEqual(pause.call_count, 0)
-        _, _, _, pause = self.search('Bern', nominatim=[])  # a name, not a code
+    def test_no_wait_without_a_recent_request(self):
+        with mock.patch.object(solar.time, 'sleep') as pause:
+            solar._polite_wait(self.tmp).close()
         self.assertEqual(pause.call_count, 0)
 
 
 class Suggestions(TempCase):
-    def test_short_text_and_postal_codes_ask_nobody(self):
-        with mock.patch.object(solar, '_open_meteo', side_effect=AssertionError('asked')):
-            for text in ('', 'Be', ' B  ', '8001', '1012 JS', 'x' * 161):
+    def setUp(self):
+        super().setUp()
+        places.connect().close()  # suggestions do not wait for an index another test process is still building
+
+    def test_suggestions_never_go_online(self):
+        # F-011: every typing pause sent the text to Open-Meteo. Now the place list answers, postal codes too.
+        with mock.patch.object(solar, '_fetch_json', side_effect=AssertionError('asked the network')), \
+             mock.patch.object(solar, 'system_country', return_value='CH'):
+            self.assertEqual(solar.suggest_locations('Bern')[0]['name'], 'Bern, Switzerland')
+            self.assertIn('Zürich', solar.suggest_locations('8001')[0]['name'])
+            for text in ('', 'B', ' B  ', '80', 'x' * 161):
                 with self.subTest(text=text):
                     self.assertEqual(solar.suggest_locations(text), [])
 
-    def test_three_characters_are_enough(self):
-        with mock.patch.object(solar, '_open_meteo', return_value=[spot('Bern', 46.95, 7.45)]) as asked, \
-             mock.patch.object(solar, 'system_country', return_value='CH'):
-            self.assertEqual([p['name'] for p in solar.suggest_locations(' Ber ')], ['Bern'])
-        asked.assert_called_once_with('Ber')
-
-    def test_a_failed_request_gives_the_panel_message(self):
-        with mock.patch.object(solar, '_open_meteo', side_effect=OSError('down')), \
-             self.assertRaisesRegex(ValueError, r'^Suggestions are unavailable right now\. Press Enter to search\.$'):
-            solar.suggest_locations('Bern')
+    def test_while_the_list_is_being_prepared_suggestions_do_not_wait(self):
+        with mock.patch.object(places, 'search', return_value=[]) as asked:
+            self.assertEqual(solar.suggest_locations('Bern'), [])
+        self.assertIs(asked.call_args.kwargs['wait'], False)
 
 
 class BestPlaces(unittest.TestCase):
@@ -540,16 +586,16 @@ class BestPlaces(unittest.TestCase):
                  spot('Home B', 46.01, 8.01),  # within 3 km of Home A
                  spot('Far B', 11.0, 11.0, 'FR'), spot('Far C', 12.0, 12.0, 'FR'), spot('Far D', 13.0, 13.0, 'FR'),
                  spot('Far E', 14.0, 14.0, 'FR'), spot('Far F', 15.0, 15.0, 'FR')]
-        names = [p['name'] for p in solar._best(found, 'CH')]
+        names = [p['name'] for p in solar._best(solar._home_first(found, 'CH'))]
         self.assertEqual(names, ['Home A', 'Far A', 'Far B', 'Far C', 'Far D', 'Far E'])
 
     def test_just_over_three_kilometres_stays(self):
-        names = [p['name'] for p in solar._best([spot('A', 46.0, 8.0), spot('B', 46.0, 8.0436)], 'CH')]  # about 3.4 km
+        names = [p['name'] for p in solar._best([spot('A', 46.0, 8.0), spot('B', 46.0, 8.0436)])]  # about 3.4 km
         self.assertEqual(names, ['A', 'B'])
 
     def test_places_without_valid_coordinates_are_skipped(self):
         found = [dict(spot('Bad', 99.0, 8.0)), dict(spot('Good', 46.0, 8.0), timezone='Nowhere/None'), spot('Fine', 47.0, 8.0)]
-        self.assertEqual([p['name'] for p in solar._best(found, 'CH')], ['Fine'])
+        self.assertEqual([p['name'] for p in solar._best(found)], ['Fine'])
 
 
 class ZoneOfAPlace(unittest.TestCase):

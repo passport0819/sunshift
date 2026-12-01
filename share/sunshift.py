@@ -26,7 +26,7 @@ CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 's
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
-               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True)
+               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 HEARTBEAT = 5  # seconds between status writes when nothing changed; the panel gives up on a status after 12
@@ -121,7 +121,7 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
-    for key in ('pause_fullscreen', 'hints'):  # hints: the panel's grey notes
+    for key in ('pause_fullscreen', 'hints', 'osm_search'):  # hints: the panel's grey notes
         if type(c[key]) is not bool:
             raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:
@@ -146,17 +146,6 @@ def load_config():
     return validate(read_config())
 
 
-def night_share(c, minute):
-    """0 by day, 1 at night; smoothstep ramps start at morning/evening and wrap through midnight."""
-    morning, evening = minutes(c['morning']), minutes(c['evening'])
-    since_morning, since_evening = (minute - morning) % 1440, (minute - evening) % 1440
-    daytime = since_morning < since_evening
-    elapsed = since_morning if daytime else since_evening
-    progress = min(1., elapsed / c['transition'])
-    eased = progress * progress * (3 - 2 * progress)
-    return 1 - eased if daytime else eased
-
-
 def paused(state, now):
     until = state.get('until', 0)
     return isinstance(until, (int, float)) and (until == -1 or until > now)
@@ -173,8 +162,8 @@ def dated_schedule(c, date):
         hour, minute = map(int, c[key].split(':'))
         return dt.datetime.combine(date + dt.timedelta(days=days), dt.time(hour, minute), tzinfo=tz).timestamp()
     def fixed(fallback):
-        # An evening at or before the morning (01:00 and 08:00) ends this date's day after midnight, as in
-        # night_share(); on the same date it came before the sunrise and swapped day and night (Carbon F-015).
+        # An evening at or before the morning (01:00 and 08:00) ends this date's day after midnight; on the
+        # same date it came before the sunrise and swapped day and night (Carbon F-015).
         sunrise = manual('morning')
         sunset = manual('evening') if c['evening'] > c['morning'] else manual('evening', 1)
         return dict(sunrise=sunrise, sunset=sunset, fallback=fallback)
@@ -210,9 +199,8 @@ def schedule_events(c, now):
 
 
 def schedule_night(c, now):
-    if c.get('mode') != 'solar':
-        local = dt.datetime.fromtimestamp(now)
-        return night_share(c, local.hour * 60 + local.minute + local.second / 60)
+    """0 by day, 1 at night; smoothstep ramps start at each morning and evening. Fixed times count as dated
+    events too, so a ramp between 02:00 and 03:00 runs once on the night the clocks change (F-006)."""
     events = schedule_events(c, now)
     previous = max(event for event in events if event[0] <= now)
     following = min(event for event in events if event[0] > now)
@@ -640,23 +628,36 @@ def pause_action(action, duration=60):
         atomic_json(STATE / 'pause.json', state)
 
 
+def stop_process(process):
+    """End a helper process, forcibly if it does not end within a second. Returns None, the process that is left."""
+    process.terminate()
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
 def restart_colors():
     """Start hyprsunset afresh. Hyprland keeps the last colour hyprsunset gave each screen for as
     long as hyprsunset runs, also for a screen hyprsunset no longer reaches (a TV that was plugged
     in again stayed warm). When it exits, Hyprland sets every screen back to neutral, and the new
-    one binds the screens connected now."""
+    one binds the screens connected now. True once the new one answers."""
     try:
-        subprocess.run(['systemctl', '--user', 'restart', 'hyprsunset.service'], capture_output=True, timeout=10)
+        result = subprocess.run(['systemctl', '--user', 'restart', 'hyprsunset.service'], capture_output=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
-        return
+        return False
+    if result.returncode:
+        return False
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         try:
             if ipc('temperature').isdigit():
-                return
+                return True
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             pass
         time.sleep(.1)
+    return False
 
 
 def hyprland_events():
@@ -808,6 +809,9 @@ def daemon():
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator = None
+                if locator and not c['auto_locate']:
+                    # Switched off while a lookup runs: it stops now instead of sending its request (F-011).
+                    locator = stop_process(locator)
                 if c['auto_locate'] and not locator and now >= locate_due:
                     locate_due = wifi_due(locate_due, now, read_json(STATE / 'locate.json', {}))
                 if c['auto_locate'] and not locator and now >= locate_due:
@@ -901,12 +905,7 @@ def daemon():
         if events:
             events.close()
         if locator:
-            locator.terminate()
-            try:
-                locator.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                locator.kill()
-                locator.wait()
+            stop_process(locator)
         for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 else []):
             try:
                 ipc(*command)
@@ -1025,6 +1024,7 @@ def panel_data():
         sun=sun,
         suggestion=None if c['location'] else solar.suggestion(),
         located=read_json(STATE / 'locate.json', {}),
+        search_history=solar.has_searches(STATE),  # shows "Forget searches" (F-023)
         curve=curve,
         now_minute=round(clock.hour * 60 + clock.minute + clock.second / 60, 1),
         phase=phase(c, now),
@@ -1165,17 +1165,30 @@ def quit_sunshift():
     # Also when the daemon was dead already and could not say so itself (Carbon F-013).
     with contextlib.suppress(OSError):
         atomic_json(STATE / 'status.json', dict(updated=time.time(), stopped=True, error=None))
-    restart_colors()
+    # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).
+    neutral = restart_colors()
+    if neutral:
+        try:
+            ipc('identity')
+            ipc('gamma', 100)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            neutral = False
+    if not neutral:
+        raise ValueError('Sunshift stopped, but the screen colours could not be reset. '
+                         'Run: systemctl --user restart hyprsunset')
     return {}
 
 
 def start_sunshift():
+    asked = time.time()
     service('start')
-    # Wait for the first status, so the panel shows Sunshift running when this returns.
+    # Wait for the first status of the new process, so the panel shows Sunshift running when this returns. A
+    # status written before the start (a daemon that died seconds ago) proves nothing (F-021).
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         state = snapshot()
-        if not state.get('stopped') and state.get('error') != NOT_RUNNING:
+        fresh = isinstance(state.get('updated'), (int, float)) and state['updated'] >= asked
+        if fresh and not state.get('stopped') and state.get('error') != NOT_RUNNING:
             break
         time.sleep(.1)
     else:
@@ -1195,7 +1208,10 @@ def main():
     parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift), list or remove · pause, extend: minutes, as with --minutes')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list')
     parser.add_argument('--minutes', type=int, help='pause, extend: how long, 60 if not given; 0 = until you resume')
-    parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing (Open-Meteo only)')
+    parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing, from the place list on this computer')
+    parser.add_argument('--online', action='store_true', help='locate: also ask the network (Open-Meteo; OpenStreetMap if osm_search is on)')
+    parser.add_argument('--forget', action='store_true', help='locate: remove the saved online searches')
+    parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
     timed = args.command in ('pause', 'extend')
@@ -1209,10 +1225,16 @@ def main():
     elif args.command == 'set':
         answer(lambda: dict(config=set_config(json.loads(args.value or 'null'))))
     elif args.command == 'locate':
-        if args.live:
+        if args.forget:
+            answer(lambda: solar.forget_searches(STATE) or {})
+        elif args.prepare:
+            import places
+            answer(lambda: places.connect().close() or {} if places.available() else {})
+        elif args.live:
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
-            answer(lambda: dict(results=solar.search_locations(args.value or '', STATE)))
+            answer(lambda: dict(results=solar.search_locations(args.value or '', STATE, online=args.online,
+                                                               osm=load_config()['osm_search'])))
     elif args.command in ('quit', 'start') or args.command == 'toggle' and (
             snapshot().get('stopped') or snapshot().get('error') == NOT_RUNNING):
         # The shortcut and right-click start Sunshift again after it was quit or died.

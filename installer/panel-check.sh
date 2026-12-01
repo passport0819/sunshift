@@ -23,9 +23,10 @@ elif [[ $(< "$DATA/VERSION") != "$(< "$SRC/share/VERSION")" ]]; then
 elif [[ -e $PLUGIN ]]; then
   need=twice
 fi
-# A failure counts until a newer version arrives or install.sh succeeds another way (Antigravity F-004).
+# A failure counts until a newer version arrives or install.sh succeeds another way (Antigravity F-004). It counts also
+# when every file is in place, e.g. after the service refused to start (F-001 of the 1.8.1 audit).
 log=$STATE_ROOT/setup.log
-if [[ -n $need && $(tail -n 1 "$log" 2>/dev/null) =~ ^exit\ [1-9] && $log -nt $SRC/share/VERSION &&
+if [[ $(tail -n 1 "$log" 2>/dev/null) =~ ^exit\ [1-9] && $log -nt $SRC/share/VERSION &&
       ( ! -e $DATA/VERSION || $log -nt $DATA/VERSION ) ]]; then
   need=failed
 fi
