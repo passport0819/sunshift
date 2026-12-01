@@ -237,7 +237,86 @@ class Locking(TempCase):
         self.assert_unlocked()
 
 
+class LocateCommand(TempCase):
+    def run_locate(self, *args):
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', 'locate', *args]), contextlib.redirect_stdout(out):
+            sunshift.main()
+        return json.loads(out.getvalue())
+
+    def test_openstreetmap_follows_the_setting_and_online_the_flag(self):
+        # F-004: Nominatim is off unless switched on, and switching needs no update.
+        self.assertIs(sunshift.load_config()['osm_search'], False)
+        with mock.patch.object(solar, 'search_locations', return_value=[]) as search:
+            self.run_locate('--', 'Bern')
+            sunshift.set_config(dict(osm_search=True))
+            self.run_locate('--online', '--', 'Bern')
+        self.assertEqual([c.kwargs for c in search.call_args_list],
+                         [dict(online=False, osm=False), dict(online=True, osm=True)])
+        with self.assertRaisesRegex(ValueError, r'^osm_search: Use true or false\.$'):
+            sunshift.set_config(dict(osm_search='yes'))
+
+    def test_prepare_builds_the_index_of_the_place_list(self):
+        path = self.tmp / 'index-x.sqlite'
+        with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
+            self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
+        self.assertTrue(path.exists())
+
+    def test_a_broken_other_setting_does_not_stop_the_search(self):
+        # CodeRabbit 01.12.: the search read the whole settings, so a bad saved location blocked finding a new one.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(location=dict(name='Old', latitude=1, longitude=1,
+                                                                               timezone='Gone/Zone'), osm_search=True))
+        with self.assertRaises(ValueError):
+            sunshift.load_config()
+        with mock.patch.object(solar, 'search_locations', return_value=[]) as search:
+            self.assertEqual(self.run_locate('--', 'Bern'), dict(ok=True, results=[]))
+        self.assertIs(search.call_args.kwargs['osm'], True)
+        (sunshift.CONFIG / 'config.json').write_text('not json')
+        self.assertIs(sunshift.osm_search(), False)
+
+    def test_forget_removes_the_saved_searches(self):
+        sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'5:0:CH:bern': [time.time(), []]})
+        self.assertTrue(sunshift.panel_data()['search_history'])
+        self.assertEqual(self.run_locate('--forget'), dict(ok=True))
+        self.assertFalse((sunshift.STATE / 'search-cache.json').exists())
+        self.assertFalse(sunshift.panel_data()['search_history'])
+
+
 class Schedule(TempCase):
+    def at_clock_change(self):
+        """Run in a zone with summer time; the daemon and the tests use the system's local time."""
+        old = os.environ.get('TZ')
+        os.environ['TZ'] = 'Europe/Berlin'
+        time.tzset()
+
+        def back():
+            if old is None:
+                os.environ.pop('TZ', None)
+            else:
+                os.environ['TZ'] = old
+            time.tzset()
+        self.addCleanup(back)
+
+    def test_a_morning_ramp_at_the_clock_change_runs_once(self):
+        # F-006: fixed times followed the wall clock, so 02:15-02:45 ran twice when the clocks went back.
+        self.at_clock_change()
+        c = config(morning='02:15', evening='20:00', transition=30)
+        first = dt.datetime(2026, 10, 25, 2, 30, fold=0).timestamp()   # 02:30 summer time, mid-ramp
+        second = dt.datetime(2026, 10, 25, 2, 30, fold=1).timestamp()  # 02:30 again, one hour later
+        self.assertEqual(second - first, 3600)
+        self.assertAlmostEqual(sunshift.schedule_night(c, first), .5)
+        self.assertEqual(sunshift.schedule_night(c, second), 0)
+        self.assertEqual(sunshift.phase(c, second), 'day')
+        # Spring: 02:15 does not exist. The ramp runs once all the same, and the night ends before 04:00.
+        before = dt.datetime(2026, 3, 29, 1, 59).timestamp()
+        after = dt.datetime(2026, 3, 29, 4, 0).timestamp()
+        self.assertEqual(sunshift.schedule_night(c, before), 1)
+        self.assertEqual(sunshift.schedule_night(c, after), 0)
+        shares = [sunshift.schedule_night(c, before + n * 60) for n in range(0, 121)]
+        self.assertEqual(sum(1 for a, b in itertools.pairwise(shares) if b > a), 0)  # never warmer again
+        # The next morning the profile ends at is the same moment the ramp starts.
+        self.assertEqual(sunshift.next_morning(first - 1800, c), dt.datetime(2026, 10, 25, 2, 15, fold=0).timestamp())
+
     def test_night_share(self):
         c = config(morning='07:00', evening='20:00', transition=60)
         for hour, minute, share in ((12, 0, 0), (20, 30, .5), (21, 0, 1), (3, 0, 1), (7, 30, .5), (8, 0, 0)):
@@ -1354,6 +1433,17 @@ exit 0''',
         self.stop(process)
         self.assertFalse(lookup.exists())
 
+    def test_switching_wifi_location_off_ends_a_running_lookup(self):
+        # F-011: switched off, a lookup that had started still sent the Wi-Fi networks nearby.
+        self.start(auto_locate=True, mode='solar', location=ZURICH)
+        self.until((self.tmp / 'lookup').exists)
+        lookup = Path('/proc') / (self.tmp / 'lookup').read_text().strip()
+        self.assertTrue(lookup.exists())
+        cfg = self.tmp / 'cfg/sunshift/config.json'
+        sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(auto_locate=False))
+        # Well before nmcli's own 15-second limit would end the lookup anyway.
+        self.until(lambda: not lookup.exists(), seconds=8)
+
     def test_slider_and_colour_changes_are_followed_at_once(self):
         before = config()
         for key, value in (('brightness', 70), ('day', 5000), ('night', 3000)):
@@ -1693,6 +1783,15 @@ class Robustness(TempCase):
         self.assertEqual(sunshift.start_sunshift(), {})
         self.assertEqual(len(naps), 3)
 
+    def test_a_status_from_before_the_start_does_not_count(self):
+        # F-021: a daemon that died seconds ago left a status that still looked fresh.
+        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time() - 3, error=None))
+        clock = itertools.count()
+        self.patch(sunshift, 'service', lambda action: None)
+        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
+        with self.assertRaisesRegex(ValueError, 'journalctl --user -u sunshift'):
+            sunshift.start_sunshift()
+
     def test_start_says_so_when_sunshift_does_not_come_up(self):
         # P-5 (29.11.): after five seconds without a status it said nothing, and the panel showed "on again".
         clock = itertools.count()
@@ -1709,9 +1808,34 @@ class Robustness(TempCase):
         # Carbon F-013
         sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time() - 500, error=None))
         self.assertEqual(sunshift.snapshot()['error'], 'Sunshift is not running.')
-        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors'):
+        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors', return_value=True), \
+                mock.patch.object(sunshift, 'ipc', return_value='ok'):
             sunshift.quit_sunshift()
         self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=None))
+
+    def test_quit_says_neutral_only_when_hyprsunset_confirmed_it(self):
+        # F-008: "all screens neutral" showed even when hyprsunset did not come back.
+        asked = []
+        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors', return_value=True), \
+                mock.patch.object(sunshift, 'ipc', side_effect=lambda *a: asked.append(a) or 'ok'):
+            self.assertEqual(sunshift.quit_sunshift(), {})
+        self.assertEqual(asked, [('identity',), ('gamma', 100)])
+        for restarted, ipc in ((False, 'ok'), (True, RuntimeError('Cannot reach the color service.'))):
+            with self.subTest(restarted=restarted), mock.patch.object(sunshift, 'service'), \
+                    mock.patch.object(sunshift, 'restart_colors', return_value=restarted), \
+                    mock.patch.object(sunshift, 'ipc', side_effect=ipc if isinstance(ipc, Exception) else None), \
+                    self.assertRaisesRegex(ValueError, r'^Sunshift stopped, but the screen colours could not be reset\.'):
+                sunshift.quit_sunshift()
+            self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=None))  # stopped all the same
+
+    def test_restart_colors_reports_a_failed_restart(self):
+        failed = subprocess.CompletedProcess([], 1, b'', b'Job failed')
+        with mock.patch.object(sunshift.subprocess, 'run', return_value=failed):
+            self.assertFalse(sunshift.restart_colors())
+        done = subprocess.CompletedProcess([], 0, b'', b'')
+        with mock.patch.object(sunshift.subprocess, 'run', return_value=done), \
+                mock.patch.object(sunshift, 'ipc', return_value='6000'):
+            self.assertTrue(sunshift.restart_colors())
 
     def test_toggle_starts_sunshift_that_is_not_running(self):
         # Carbon F-013: the shortcut and the right click start the service when the panel says it is not running.

@@ -65,40 +65,6 @@ def _km(lat1, lon1, lat2, lon2):
     return 6371 * 2 * math.asin(math.sqrt(min(1.0, a)))  # rounding can push a just past 1 for opposite points
 
 
-def _same_clock(zones):
-    """True if all zones show the same time all year (e.g. Europe/Zurich and Europe/Busingen)."""
-    year = dt.date.today().year
-    probes = [dt.datetime(year, 1, 15, 12), dt.datetime(year, 7, 15, 12)]
-    return len({tuple(ZoneInfo(z).utcoffset(p) for p in probes) for z in zones}) == 1
-
-
-def timezone_for(country, lat, lon):
-    """Time zone of a place without asking the network: the country's only zone, else the
-    zone of the nearest main city in that country (or anywhere, if the country is unknown)."""
-    rows = _zone_rows()
-    own = [r for r in rows if r[0] == (country or '').upper()]
-    zones = [r[3] for r in own]
-    if len(own) == 1:
-        return own[0][3]
-    if own and _same_clock(zones):
-        return system_timezone() if system_timezone() in zones else zones[0]
-    if own:
-        # Several clocks in one country (USA, Canada, Russia, ...): only Open-Meteo knows the
-        # borders. It gets the coordinates of this search result, nothing else.
-        try:
-            from urllib.parse import urlencode
-            params = urlencode(dict(latitude=round(lat, 2), longitude=round(lon, 2), timezone='auto', forecast_days=1))
-            zone = _fetch_json('https://api.open-meteo.com/v1/forecast?' + params, 'Open-Meteo').get('timezone')
-            ZoneInfo(zone)
-            return zone
-        except (OSError, ValueError, TypeError, AttributeError, ZoneInfoNotFoundError):
-            pass
-    candidates = own or rows
-    if not candidates:
-        return None
-    return min(candidates, key=lambda r: _km(lat, lon, r[1], r[2]))[3]
-
-
 def zone_near(lat, lon):
     """Time zone for a place without asking the network: this computer's, unless the place is
     clearly somewhere else (a traveller whose clock still shows home)."""
@@ -117,12 +83,20 @@ def zone_near(lat, lon):
     return near
 
 
-def _fetch_json(url, what):
+SEARCH_SECONDS = 20  # a whole search gives up after this, however many services it asks (F-015)
+
+
+def _fetch_json(url, what, deadline=None):
     import http.client  # loaded by urllib.request anyway
     import urllib.request
+    timeout = 10.
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0.5:
+            raise OSError('Search took too long')
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})  # noqa: S310
     try:
-        with OPENER.open(request, timeout=10) as response:
+        with OPENER.open(request, timeout=timeout) as response:
             payload = json.loads(response.read(512_000))
     except http.client.HTTPException as error:
         # A cut-off answer (IncompleteRead, BadStatusLine) is a network failure like any other.
@@ -132,12 +106,10 @@ def _fetch_json(url, what):
     return payload
 
 
-def _open_meteo(name, country=None):
+def _open_meteo(name, deadline=None):
     params = dict(name=name, count=6, language='en', format='json')
-    if country:
-        params['countryCode'] = country
     from urllib.parse import urlencode  # here, like Astral: commands that stay offline load neither (Neon F-004)
-    payload = _fetch_json('https://geocoding-api.open-meteo.com/v1/search?' + urlencode(params), 'Open-Meteo')
+    payload = _fetch_json('https://geocoding-api.open-meteo.com/v1/search?' + urlencode(params), 'Open-Meteo', deadline)
     results = payload.get('results', []) if isinstance(payload, dict) else []
     places = []
     for item in results if isinstance(results, list) else []:
@@ -149,12 +121,52 @@ def _open_meteo(name, country=None):
     return places
 
 
-def _nominatim(query, country=None):
+def _polite_wait(root, deadline=None):
+    """OpenStreetMap's Nominatim allows one request per second per app: every Sunshift process waits its
+    turn behind the same lock file, and the time of the last request stays in it (F-004)."""
+    import fcntl
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
+    path = Path(root or state) / 'nominatim.lock'  # in the user's own folder, never a shared one
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = open(path, 'a+')  # noqa: SIM115 - held until the request was sent, closed by _nominatim
+    while True:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if deadline is not None and time.monotonic() >= deadline:
+                stream.close()
+                raise OSError('Search took too long') from None
+            time.sleep(.05)
+    stream.seek(0)
+    try:
+        last = float(stream.read().strip() or 0)
+    except ValueError:
+        last = 0.
+    wait = last + 1.1 - time.time()
+    if 0 < wait <= 1.1:
+        time.sleep(wait)
+    return stream
+
+
+def _polite_done(stream):
+    """Note the time of the request just sent and let the next one go."""
+    stream.seek(0)
+    stream.truncate()
+    stream.write(str(time.time()))
+    stream.close()
+
+
+def _nominatim(query, country=None, root=None, deadline=None):
     params = {'q': query, 'format': 'jsonv2', 'limit': 6, 'addressdetails': 1, 'accept-language': 'en'}
     if country:
         params['countrycodes'] = country.lower()
     from urllib.parse import urlencode
-    payload = _fetch_json(NOMINATIM_URL + '?' + urlencode(params), 'OpenStreetMap')
+    lock = _polite_wait(root, deadline)
+    try:
+        payload = _fetch_json(NOMINATIM_URL + '?' + urlencode(params), 'OpenStreetMap', deadline)
+    finally:
+        _polite_done(lock)
     places = []
     for item in payload if isinstance(payload, list) else []:
         try:
@@ -164,19 +176,32 @@ def _nominatim(query, country=None):
             continue
         parts = [p.strip() for p in str(item.get('display_name', '')).split(',') if p.strip()]
         name = ', '.join(parts[:3] + parts[-1:]) if len(parts) > 4 else ', '.join(parts)
-        places.append(dict(name=name, latitude=lat, longitude=lon, country=cc))
-    # Some countries need a request per place; ask all at once, and each spot only once.
-    spots = list(dict.fromkeys((p['country'], round(p['latitude'], 2), round(p['longitude'], 2)) for p in places))
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        zones = dict(zip(spots, pool.map(lambda spot: timezone_for(*spot), spots)))  # noqa: B905
-    for p in places:
-        p['timezone'] = zones[p['country'], round(p['latitude'], 2), round(p['longitude'], 2)]
+        places.append(dict(name=name, latitude=lat, longitude=lon, country=cc, timezone=_offline_zone(cc, lat, lon)))
     return places
 
 
+def _offline_zone(country, lat, lon):
+    """Time zone of a place from the shipped place list (the nearest town of that country), else the nearest
+    main city of that country in zone.tab. Never asks the network."""
+    import sqlite3
+    import places
+    try:
+        db = places.connect() if places.available() else None
+        if db is not None:
+            try:
+                near = places.nearest(db, country, lat, lon)
+            finally:
+                db.close()
+            if near:
+                return places._zone(near[4], country, lat, lon)
+    except (OSError, EOFError, ValueError, sqlite3.Error) as error:
+        print(f'sunshift: place list: {error}', file=sys.stderr)
+    return places._zone('', country, lat, lon)
+
+
 def _cache(root, key, value=None):
-    """Nominatim asks clients to cache results; same answer for 30 days, at most 100 searches."""
+    """Answers from the network, kept for 30 days, at most 100 searches (Nominatim asks clients to cache).
+    The panel's "Forget searches" removes them (F-023)."""
     if root is None:
         return value  # no cache: hand back what was found, and find nothing when asked
     path = Path(root) / 'search-cache.json'
@@ -201,44 +226,82 @@ def _cache(root, key, value=None):
     return value
 
 
-def search_locations(query, cache_root=None):
-    """Search OpenStreetMap (knows every postal code and district) and Open-Meteo (city names)
-    with the typed text only. Postal codes are looked up in this computer's country first."""
+def search_locations(query, cache_root=None, online=False, osm=False):
+    """Places for the typed text. First the place list shipped with Sunshift, on this computer. The network only
+    when that finds nothing or when asked (online=True, the panel's "Search online"): Open-Meteo, and
+    OpenStreetMap's Nominatim only if switched on (osm=True). Only the typed text is sent."""
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
     country = system_country()
+    postal = is_postal(query)
+    offline = _offline_search(query, country, postal)
+    if offline and not online:
+        return _best(offline)
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
-    # 4: answers stored before 1.7.3 may lack a source that was down then; they are not served any more.
-    key = f'4:{country or ""}:{query.lower()}'
+    # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
+    key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
     cached = _cache(cache_root, key)
     if cached is not None:
-        return cached
-    postal_only = is_postal(query)
+        return _best(_make_room(offline, cached) + _home_first(cached, country))
+    deadline = time.monotonic() + SEARCH_SECONDS
     found, failures, local_postal = [], 0, False
-    try:
-        osm = _nominatim(query, country) if postal_only and country else []
-        local_postal = bool(osm)
-        if not osm:
-            if postal_only and country:
-                time.sleep(1.1)  # Nominatim allows one request per second.
-            osm = _nominatim(query)
-        found += osm
-    except (OSError, ValueError):
-        failures += 1
+    if osm:
+        try:
+            nominatim = _nominatim(query, country, cache_root, deadline) if postal and country else []
+            local_postal = bool(nominatim)
+            if not nominatim:
+                nominatim = _nominatim(query, None, cache_root, deadline)
+            found += nominatim
+        except (OSError, ValueError):
+            failures += 1
     # A postal code found in this computer's country is the answer; Open-Meteo would only add
     # the same digits abroad, because several countries use five-digit codes.
     if not local_postal:
         try:
-            found += _open_meteo(query)
+            found += _open_meteo(query, deadline)
         except (OSError, ValueError):
             failures += 1
-    locations = _best(found, country)
-    # Both down, or one down and the other without a match: "no results" would say the place does not exist.
+    found = _home_first(found, country)
+    locations = _best(_make_room(offline, found) + found)
+    # Every service down, or one down and the other without a match: "no results" would say the place does not exist.
     if failures and not locations:
+        if time.monotonic() >= deadline - 0.5:
+            raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
         raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
-    # A result missing one source would be served for 30 days without that source being asked again.
-    return _cache(cache_root, key, locations) if locations and not failures else locations
+    # Only answers from the network are kept, and only complete ones: a result missing one source would be
+    # served for 30 days without that source being asked again.
+    if found and not failures:
+        _cache(cache_root, key, _best(found))
+    return locations
+
+
+def _make_room(offline, online):
+    """Search online must show what the network found: the list keeps half of the six places when there is more."""
+    return offline[:3] if online else offline
+
+
+def _offline_search(query, country, postal, wait=True):
+    """The shipped place list; a damaged or unreadable one counts as finding nothing, so the network can still help."""
+    import sqlite3
+    import places
+    try:
+        return places.search(query, country, postal, wait=wait)
+    except (OSError, EOFError, ValueError, sqlite3.Error) as error:
+        print(f'sunshift: place list: {error}', file=sys.stderr)
+        return []
+
+
+def forget_searches(cache_root):
+    """Remove the saved online searches (the typed texts and their answers)."""
+    (Path(cache_root) / 'search-cache.json').unlink(missing_ok=True)
+
+
+def has_searches(cache_root):
+    try:
+        return bool(json.loads((Path(cache_root) / 'search-cache.json').read_text()))
+    except (OSError, ValueError):
+        return False
 
 
 def is_postal(query):
@@ -250,23 +313,22 @@ def is_postal(query):
 
 
 def suggest_locations(query):
-    """Live suggestions while typing: Open-Meteo only, because OpenStreetMap's Nominatim
-    forbids search-as-you-type. Open-Meteo matches name prefixes from 3 characters on.
-    Postal codes get none: Open-Meteo misses many and then offers the same digits abroad."""
+    """Suggestions while typing, from the place list on this computer only: nothing typed leaves it
+    before Enter. Place names from 2 characters, postal codes from 3."""
     query = ' '.join(query.split())
-    if not 3 <= len(query) <= 160 or is_postal(query):
+    postal = is_postal(query)
+    if not (3 if postal else 2) <= len(query) <= 160:
         return []
-    try:
-        found = _open_meteo(query)
-    except (OSError, ValueError):
-        raise ValueError('Suggestions are unavailable right now. Press Enter to search.') from None
-    return _best(found, system_country())
+    return _best(_offline_search(query, system_country(), postal, wait=False))
 
 
-def _best(found, country):
-    """This computer's country first, then drop places within 3 km of one already listed
-    and places whose name is already listed (they would look the same in the panel)."""
-    found.sort(key=lambda place: place['country'] != country)
+def _home_first(found, country):
+    return sorted(found, key=lambda place: place.get('country') != country)
+
+
+def _best(found):
+    """Drop places within 3 km of one listed before and places whose name is already listed (they would
+    look the same in the panel). The order stays: the place list ranks its own answers."""
     locations = []
     for place in found:
         try:

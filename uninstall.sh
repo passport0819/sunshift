@@ -36,7 +36,15 @@ restore() {
 }
 
 say "Stopping the Sunshift service"
-systemctl --user disable --now sunshift.service 2>/dev/null || true
+# Stopped first, disabled only then: a service that is still active after the stop would go on running the old
+# program, so nothing is removed or disabled then (F-005 of the 1.8.1 audit). Without the user's systemd bus nothing
+# can be asked and nothing runs from this session.
+systemctl --user stop sunshift.service 2>/dev/null || true
+if systemctl --user is-active --quiet sunshift.service 2>/dev/null; then
+  echo "Error: systemd did not stop the Sunshift service, so nothing was removed. Run 'systemctl --user stop sunshift.service', then this uninstall again." >&2
+  exit 1
+fi
+systemctl --user disable sunshift.service 2>/dev/null || true
 rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 restore "$HYPR/hyprsunset.conf" hyprsunset.conf

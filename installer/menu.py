@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 
 BEGIN = '  // sunshift:begin (removed by Sunshift uninstall.sh)'
 END = '  // sunshift:end'
@@ -52,14 +53,27 @@ def rows(command, status, default_menu):
 
 
 def write(path, text):
-    # Beside the real file, so a linked menu file stays linked and is replaced on its own disk.
+    # Beside the real file, so a linked menu file stays linked and is replaced on its own disk. A temporary file
+    # with a name nobody can guess (F-016 of the 1.8.1 audit), taken away again when anything fails.
     target = os.path.realpath(path)
-    new = target + '.sunshift-new'
-    with open(new, 'w') as stream:
-        stream.write(text)
-    if os.path.exists(target):
-        os.chmod(new, os.stat(target).st_mode & 0o7777)
-    os.replace(new, target)
+    descriptor, new = tempfile.mkstemp(prefix=os.path.basename(target) + '.', suffix='.sunshift-new', dir=os.path.dirname(target))
+    try:
+        with os.fdopen(descriptor, 'w') as stream:
+            stream.write(text)
+        if os.path.exists(target):
+            os.chmod(new, os.stat(target).st_mode & 0o7777)
+        else:
+            # mkstemp makes the file private; a file made by open() would have followed the umask.
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(new, 0o666 & ~umask)
+        os.replace(new, target)
+    except BaseException:
+        try:
+            os.unlink(new)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def add(path, command, status, default_menu):

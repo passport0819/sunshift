@@ -1,0 +1,18 @@
+{
+  "source": "GeoNames",
+  "url": "https://www.geonames.org",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "downloaded": "2026-12-01",
+  "files": [
+    "dump/cities1000.zip",
+    "dump/alternateNamesV2.zip",
+    "dump/admin1CodesASCII.txt",
+    "dump/countryInfo.txt",
+    "zip/allCountries.zip"
+  ],
+  "places": 172220,
+  "postcodes": 405042,
+  "postcode_countries": 123,
+  "changes": "Only places with 1,000 people or more; other names limited to the country's languages and, for places of 50,000 or more, 25 widely used languages; postal codes without spaces, rounded to 0.01 degrees, neighbours within 3 km merged into their shared prefix of at least 4 characters; no postal codes for AE."
+}

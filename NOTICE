@@ -7,3 +7,10 @@ Modified: only the modules Sunshift imports are shipped (astral/__init__.py,
 astral/julian.py, astral/sun.py). The unused astral/geocoder.py, location.py,
 moon.py, sidereal.py, table4.py and __main__.py were removed; the remaining
 files are unchanged.
+
+share/places holds place names, coordinates, time zones and postal codes from
+GeoNames (https://www.geonames.org), licensed under Creative Commons
+Attribution 4.0 (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
+Modified: only places of 1,000 people or more, other names limited to some
+languages, postal codes rounded and partly merged; see share/places/SOURCE.json
+and tools/build_places.py, which rebuilds the files from the GeoNames dumps.

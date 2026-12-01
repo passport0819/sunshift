@@ -19,6 +19,12 @@ import sunshift  # noqa: E402
 _PYCACHE = tempfile.mkdtemp(prefix='sunshift-pycache-')
 atexit.register(shutil.rmtree, _PYCACHE, True)
 PYTHON_ENV = dict(PYTHONPYCACHEPREFIX=_PYCACHE)
+# The index of the place list is built once per test run in a folder of that run (run.sh sets it for all
+# processes of a parallel run), never next to the shipped list in the repository.
+if not os.environ.get('SUNSHIFT_PLACES_INDEX'):
+    _PLACES = tempfile.mkdtemp(prefix='sunshift-places-')
+    atexit.register(shutil.rmtree, _PLACES, True)
+    os.environ['SUNSHIFT_PLACES_INDEX'] = str(Path(_PLACES) / 'index.sqlite')
 os.environ.pop('PYTHONDONTWRITEBYTECODE', None)
 os.environ.update(PYTHON_ENV)
 
@@ -46,7 +52,8 @@ class TempCase(unittest.TestCase):
         for name in DESKTOP:
             (self.desktop / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.tmp}/desktop-calls"\nexit 1\n')
             (self.desktop / name).chmod(0o755)
-        self.env(PATH=self.path())
+        # Code that falls back to the user's own folders finds the test's folders instead.
+        self.env(PATH=self.path(), XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_CONFIG_HOME=str(self.tmp / 'xdg-config'))
 
     def path(self, *first):
         """A search path for a test's own programs: theirs first, then the stand-ins, then the system."""
