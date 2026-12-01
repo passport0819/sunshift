@@ -194,7 +194,7 @@ def _offline_zone(country, lat, lon):
                 db.close()
             if near:
                 return places._zone(near[4], country, lat, lon)
-    except (OSError, EOFError, sqlite3.Error) as error:
+    except (OSError, EOFError, ValueError, sqlite3.Error) as error:
         print(f'sunshift: place list: {error}', file=sys.stderr)
     return places._zone('', country, lat, lon)
 
@@ -287,7 +287,7 @@ def _offline_search(query, country, postal, wait=True):
     import places
     try:
         return places.search(query, country, postal, wait=wait)
-    except (OSError, EOFError, sqlite3.Error) as error:
+    except (OSError, EOFError, ValueError, sqlite3.Error) as error:
         print(f'sunshift: place list: {error}', file=sys.stderr)
         return []
 

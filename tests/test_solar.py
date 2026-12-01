@@ -460,11 +460,15 @@ class SearchFlow(TempCase):
 
     def test_a_damaged_place_list_leaves_the_network(self):
         import sqlite3
-        with mock.patch.object(solar, 'system_country', return_value='CH'), \
-             mock.patch.object(places, 'search', side_effect=sqlite3.DatabaseError('file is not a database')), \
-             mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
-            self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp)], ['Bern'])
-            self.assertEqual(solar.suggest_locations('Bern'), [])
+        for damage in (sqlite3.DatabaseError('file is not a database'), ValueError("invalid literal for int(): 'x'"),
+                       EOFError('Compressed file ended'), PermissionError('read-only')):
+            with self.subTest(damage=damage), mock.patch.object(solar, 'system_country', return_value='CH'), \
+                 mock.patch.object(places, 'search', side_effect=damage), \
+                 mock.patch.object(places, 'connect', side_effect=damage), \
+                 mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+                self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp)], ['Bern'])
+                self.assertEqual(solar.suggest_locations('Bern'), [])
+                self.assertEqual(solar._offline_zone('CH', 46.9, 7.4), 'Europe/Zurich')
 
     def test_openstreetmap_only_when_switched_on(self):
         _, osm, weather = self.search(osm=False)
