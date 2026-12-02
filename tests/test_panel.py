@@ -64,8 +64,25 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         self.assertIn('if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50)', QML)
         self.assertIn('onTemperatureChanged: curve.requestPaint()', QML)
 
+    def test_the_settings_are_folded_until_asked_for(self):
+        # IMP-08 (the user's choice, 02.12.: always folded when the panel opens).
+        self.assertIn('root.note = ""; root.settingsOpen = false } else root.editingLocation = false', QML)
+        self.assertIn('readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation', QML)
+        self.assertIn('readonly property bool settingsNeeded: root.loaded && root.solar && !root.cfg.location', QML)
+        fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- True colours')]
+        for part in ('title: "SCHEDULE"', 'key: "day"', 'key: "brightness"', 'id: locationField'):
+            self.assertIn(part, fold)
+        for part in ('title: "PAUSE"', 'title: "PROFILE"', 'Quit Sunshift'):
+            self.assertNotIn(part, fold)
+
     def test_the_panel_shows_the_off_sign_after_quit(self):
         self.assertIn('text: root.stopped ? "\\uf011" : root.phaseIcon(root.info.phase || root.barPhase)', QML)
+
+    def test_the_folded_settings_say_what_they_hold(self):
+        script = function('settingsSummary') + """
+const cases = [{solar: true, place: "Zurich", cfg: {night: 3400}}, {solar: false, place: "", cfg: {morning: "06:30", evening: "21:00", night: 4000}}]
+console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c.cfg, placeName: () => c.place}; return eval("(" + settingsSummary.toString() + ")")() })))"""
+        self.assertEqual(self.node(script), ['ZURICH · 3400 K', '06:30–21:00 · 4000 K'])
 
     def test_profile_buttons_say_what_they_do(self):
         script = function('profileTip') + '\nconsole.log(JSON.stringify([{temperature: 3400, brightness: null}, ' \
@@ -269,7 +286,8 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 
 class Text(unittest.TestCase):
     def block(self, key):
-        return next(b for b in re.findall(r'SliderBlock \{(.*?)\n {10}\}', QML, re.S) if f'key: "{key}"' in b)
+        # Each block up to the closing brace at its own indentation (the settings fold moved them in, IMP-08).
+        return next(b for _, b in re.findall(r'\n( +)SliderBlock \{(.*?)\n\1\}', QML, re.S) if f'key: "{key}"' in b)
 
     def number(self, key, name):
         return int(re.search(rf'{name}: (\d+)', self.block(key))[1])

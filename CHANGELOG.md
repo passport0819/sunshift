@@ -12,6 +12,10 @@ New:
 - Wi-Fi location names the nearest town of the place list ("Near Munich · Wi-Fi") instead of coordinates wherever the
   main city of the time zone is far.
 - `sunshift` without a command opens the panel through the shell, on the screen in use.
+- Schedule, colours and location are folded under **Settings** whenever the panel opens (open by themselves while sun
+  times still need a place), so pause, profiles, apps and Quit fit on a small screen.
+- Wi-Fi location and the weather suggestion take the time zone of the town found, also on a trip with the laptop still
+  on home time; the panel then says how far the place's clock is from this computer's.
 
 Faster and lighter:
 

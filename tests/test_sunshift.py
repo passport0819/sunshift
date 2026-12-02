@@ -437,6 +437,40 @@ class Panel(TempCase):
             self.assertTrue(sunshift.panel_data()['next_sunset_today'])
 
 
+class ZoneHint(TempCase):
+    def hint(self, location, mode='solar', system='Europe/Berlin', when=(2026, 7, 1, 12, 0)):
+        old = os.environ.get('TZ')
+        os.environ['TZ'] = system
+        time.tzset()
+
+        def back():
+            if old is None:
+                os.environ.pop('TZ', None)
+            else:
+                os.environ['TZ'] = old
+            time.tzset()
+        self.addCleanup(back)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode=mode, location=location))
+        with mock.patch.object(sunshift.time, 'time', return_value=at(system, *when)):
+            return sunshift.panel_data()['zone_hint']
+
+    def test_the_panel_says_when_the_towns_clock_is_not_this_computers(self):
+        # IMP-05 part 2: the place's own zone is used now, so the times shown can differ from the laptop's clock.
+        london = dict(name='London', latitude=51.51, longitude=-0.13, timezone='Europe/London')
+        athens = dict(name='Athens', latitude=37.98, longitude=23.73, timezone='Europe/Athens')
+        delhi = dict(name='Delhi', latitude=28.61, longitude=77.21, timezone='Asia/Kolkata')
+        self.assertEqual(self.hint(london), "Times here are London's (Europe/London), 1 hour behind this computer's clock.")
+        self.assertEqual(self.hint(athens), "Times here are Athens' (Europe/Athens), 1 hour ahead of this computer's clock.")
+        self.assertEqual(self.hint(delhi), "Times here are Delhi's (Asia/Kolkata), 3 h 30 min ahead of this computer's clock.")
+        self.assertEqual(self.hint(ZURICH), '')
+        self.assertEqual(self.hint(london, mode='manual'), '')  # fixed times follow this computer's clock
+
+    def test_the_panel_shows_the_hint(self):
+        qml = (ROOT / 'Panel.qml').read_text()
+        self.assertIn('text: String(root.info.zone_hint || "")', qml)
+        self.assertIn('visible: !!root.info.zone_hint', qml)
+
+
 class Curve(TempCase):
     def test_the_curve_is_the_schedule_every_five_minutes(self):
         # IMP-03/IMP-06: the events are worked out once for the day, not once for each point, and a 5-minute fade

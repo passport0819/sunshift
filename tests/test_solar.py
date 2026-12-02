@@ -779,7 +779,52 @@ class WifiFailures(unittest.TestCase):
         self.assertEqual((found['latitude'], found['longitude']), (47.38, 8.54))
 
 
+class PlaceZone(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The lookups never wait for a build another process runs (a parallel test run): the index is made first.
+        places.connect().close()
+
+    def test_a_traveller_gets_the_zone_of_the_town(self):
+        # IMP-05 part 2 (the user's choice, 02.12.): with the laptop's clock still at home, Wi-Fi location and the
+        # weather suggestion take the time zone of the town found, not this computer's.
+        with mock.patch.object(solar, 'system_timezone', return_value='Europe/Berlin'):
+            self.assertEqual(solar.place_zone(51.51, -0.13, build=True), 'Europe/London')
+            self.assertEqual(solar.place_zone(37.98, 23.73, build=True), 'Europe/Athens')
+            self.assertEqual(solar.place_zone(48.14, 11.58, build=True), 'Europe/Berlin')
+
+    def test_without_the_place_list_the_old_rule_stays(self):
+        with mock.patch.object(solar, '_place_near', return_value=None), \
+                mock.patch.object(solar, 'zone_near', return_value='Europe/Berlin') as near:
+            self.assertEqual(solar.place_zone(51.51, -0.13), 'Europe/Berlin')
+        near.assert_called_once_with(51.51, -0.13)
+
+    def test_the_panels_read_never_builds_the_index(self):
+        # The weather suggestion is worked out in every `sunshift panel`: without an index it must not build one.
+        import places
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': folder + '/none.sqlite'}), \
+                mock.patch.object(places, 'build') as build:
+            self.assertIsNone(solar._place_near(51.51, -0.13))
+        build.assert_not_called()
+
+    def test_far_out_at_sea_the_old_rule_stays(self):
+        with mock.patch.object(solar, '_place_near', return_value=('Far', 400, 'Europe/Lisbon')), \
+                mock.patch.object(solar, 'zone_near', return_value='Atlantic/Azores'):
+            self.assertEqual(solar.place_zone(40.0, -20.0), 'Atlantic/Azores')
+
+    def test_wifi_and_weather_use_it(self):
+        import inspect
+        self.assertIn('timezone=place_zone(lat, lng, build=True)', inspect.getsource(solar.locate_wifi))
+        self.assertIn("place_zone(location['latitude'], location['longitude'])", inspect.getsource(solar.weather_suggestion))
+
+
 class WifiName(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The lookups never wait for a build another process runs (a parallel test run): the index is made first.
+        places.connect().close()
+
     def name(self, city, lat=47.0, lng=8.0):
         with mock.patch.object(solar, 'timezone_suggestion', return_value=city), \
                 mock.patch.object(solar, '_place_near', return_value=None):

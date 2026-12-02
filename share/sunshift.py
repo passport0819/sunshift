@@ -1017,6 +1017,25 @@ def status_text(s):
     return 'Following your schedule'
 
 
+def zone_hint(c, now):
+    """With sun times the schedule runs on the place's clock, which a traveller's laptop may not show (IMP-05): say
+    so, and by how much. Empty when both clocks agree or the times are fixed ones of this computer."""
+    if c['mode'] != 'solar' or not c['location']:
+        return ''
+    place = dt.datetime.fromtimestamp(now, ZoneInfo(c['location']['timezone'])).utcoffset()
+    here = dt.datetime.fromtimestamp(now).astimezone().utcoffset()
+    minutes = round((place - here).total_seconds() / 60)
+    if not minutes:
+        return ''
+    hours, rest = divmod(abs(minutes), 60)
+    size = (f'{hours} hour' + ('s' if hours != 1 else '') if not rest else
+            f'{hours} h {rest} min' if hours else f'{rest} min')
+    town = c['location']['name'].split(',')[0]
+    owner = town + ("'" if town.endswith('s') else "'s")
+    side = 'ahead of' if minutes > 0 else 'behind'
+    return f"Times here are {owner} ({c['location']['timezone']}), {size} {side} this computer's clock."
+
+
 def panel_data():
     """Everything the Omarchy bar panel shows, in one JSON object."""
     now = time.time()
@@ -1083,6 +1102,7 @@ def panel_data():
         next_sunset=sunset_next,
         next_sunset_today=next_is_today,
         tomorrow_sunset=sunset_tomorrow,
+        zone_hint=zone_hint(c, now),
     )
 
 

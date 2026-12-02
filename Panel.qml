@@ -39,6 +39,9 @@ Panel {
   property string note: ""
   property bool noteError: false
   property bool editingLocation: false
+  property bool settingsOpen: false   // the folded settings, closed whenever the panel opens (IMP-08)
+  readonly property bool settingsNeeded: root.loaded && root.solar && !root.cfg.location
+  readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
   property bool searching: false
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
   property var results: []
@@ -111,6 +114,8 @@ Panel {
     return "\udb81\udd94"
   }
   // Dimming is easy to forget by day: the tooltip says why the screen is darker than usual.
+  // What the folded settings hold, in a few words: the schedule's kind and place, the night colour.
+  function settingsSummary(): string { return ((root.solar ? (root.placeName() || "sun times") : (root.cfg.morning || "07:00") + "–" + (root.cfg.evening || "20:00")) + " · " + (Number(root.cfg.night) || 4000) + " K").toUpperCase() }
   function appTip(app: string): string { return app ? " (" + app + " in front)" : "" }
   // A dimming profile rules the screen over the slider: the slider's header says so (IMP-06).
   function brightnessOverride(profile: string, now: int, chosen: int): string { return profile && now !== chosen ? "now " + now + " % · " + profile : "" }
@@ -521,7 +526,7 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = "" } else root.editingLocation = false
+  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = ""; root.settingsOpen = false } else root.editingLocation = false
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
   onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
@@ -908,381 +913,419 @@ Panel {
             }
           }
 
-          // ---------- Schedule ----------
+          // ---------- Settings: schedule, colours, location ----------
+          // Set once and rarely changed, so folded away; the panel then fits small screens without scrolling to the
+          // app pause and Quit (IMP-08, the user's choice 02.12.: always folded when the panel opens). Open by
+          // itself while sun times have no place yet, and while the location search runs.
           PanelSeparator { foreground: root.fg }
+
+          SectionHead {
+            id: settingsHead
+            title: "SETTINGS"
+            value: (root.settingsShown ? "" : root.settingsSummary() + "  ") + (root.settingsShown ? "\u25be" : "\u25b8")
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              enabled: !root.settingsNeeded
+              onClicked: root.settingsOpen = !root.settingsOpen
+            }
+          }
 
           Column {
+            id: settingsBlock
+            visible: root.settingsShown
             width: parent.width
-            spacing: Style.space(10)
+            spacing: panelColumn.spacing
 
-            SectionHead {
-              title: "SCHEDULE"
-              value: root.solar ? root.placeName().toUpperCase() : "SAME TIMES EVERY DAY"
-            }
+            // ---------- Schedule ----------
+            PanelSeparator { foreground: root.fg }
 
-            Row {
-              id: modeRow
+            Column {
               width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing) / 2
+              spacing: Style.space(10)
 
-              PanelButton {
-                width: modeRow.cellWidth
-                text: "Fixed times"
-                active: root.loaded && !root.solar
-                onClicked: root.chooseMode("manual")
-              }
-              PanelButton {
-                width: modeRow.cellWidth
-                text: "Sun times"
-                active: root.solar
-                onClicked: root.chooseMode("solar")
-              }
-            }
-
-            TimeRow {
-              label: "Day starts"
-              value: root.solar ? (root.sched.morning || "—") : (root.cfg.morning || "—")
-              detail: root.solar
-                ? (root.info.sun && root.info.sun.sunrise ? "sunrise " + root.info.sun.sunrise + " · " + root.offsetText(root.cfg.sunrise_offset) : "no sunrise today · fixed time used")
-                : ""
-              step: root.solar ? 30 : 15
-              canDown: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360)
-              canUp: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) + 30 <= 360)
-              onMoved: function(delta) {
-                if (root.solar) root.change({ sunrise_offset: Number(root.cfg.sunrise_offset) + delta, mode: "solar" }, "Morning offset saved")
-                else root.change({ morning: root.shiftTime(root.cfg.morning, delta) }, "Day start saved")
-              }
-            }
-
-            TimeRow {
-              label: "Evening starts"
-              value: root.solar ? (root.sched.evening || "—") : (root.cfg.evening || "—")
-              detail: root.solar
-                ? (root.info.sun && root.info.sun.sunset ? "sunset " + root.info.sun.sunset + " · " + root.offsetText(root.cfg.sunset_offset) : "no sunset today · fixed time used")
-                : ""
-              step: root.solar ? 30 : 15
-              canDown: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) - 30 >= -360)
-              canUp: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) + 30 <= 360)
-              onMoved: function(delta) {
-                if (root.solar) root.change({ sunset_offset: Number(root.cfg.sunset_offset) + delta, mode: "solar" }, "Evening offset saved")
-                else root.change({ evening: root.shiftTime(root.cfg.evening, delta) }, "Evening start saved")
-              }
-            }
-          }
-
-          // ---------- Colors and fade ----------
-          PanelSeparator { foreground: root.fg }
-
-          SliderBlock {
-            title: "DAYTIME"
-            unit: "K"
-            key: "day"
-            minimum: 2500
-            maximum: 6500
-            step: 100
-            value: Number(root.cfg.day) || 6500
-          }
-
-          SliderBlock {
-            title: "EVENING"
-            unit: "K"
-            key: "night"
-            minimum: 1800
-            maximum: 6500
-            step: 100
-            value: Number(root.cfg.night) || 4000
-          }
-
-          SliderBlock {
-            title: "FADE"
-            unit: "min"
-            key: "transition"
-            minimum: 5
-            maximum: 180
-            step: 5
-            value: Number(root.cfg.transition) || 60
-          }
-
-          SliderBlock {
-            title: "BRIGHTNESS"
-            unit: "%"
-            key: "brightness"
-            override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100)
-            minimum: 40
-            maximum: 100
-            step: 5
-            value: Number(root.cfg.brightness) || 100
-          }
-
-          Note {
-            brief: "Lower Kelvin is warmer light. Fade is how long the change takes."
-            more: "Brightness dims below the screen's own minimum, day and night (also Super + brightness keys). Turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
-          }
-
-          // ---------- Location ----------
-          PanelSeparator { foreground: root.fg }
-
-          Column {
-            width: parent.width
-            spacing: Style.space(8)
-
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(locationHeader.implicitHeight, changeButton.implicitHeight)
-
-              PanelSectionHeader {
-                id: locationHeader
-                text: "LOCATION"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
+              SectionHead {
+                title: "SCHEDULE"
+                value: root.solar ? root.placeName().toUpperCase() : "SAME TIMES EVERY DAY"
               }
 
-              PanelButton {
-                id: changeButton
-                text: root.editingLocation ? "Cancel" : "Change"
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                onClicked: root.editingLocation = !root.editingLocation
+              Row {
+                id: modeRow
+                width: parent.width
+                spacing: Style.space(6)
+                readonly property real cellWidth: (width - spacing) / 2
+
+                PanelButton {
+                  width: modeRow.cellWidth
+                  text: "Fixed times"
+                  active: root.loaded && !root.solar
+                  onClicked: root.chooseMode("manual")
+                }
+                PanelButton {
+                  width: modeRow.cellWidth
+                  text: "Sun times"
+                  active: root.solar
+                  onClicked: root.chooseMode("solar")
+                }
+              }
+
+              TimeRow {
+                label: "Day starts"
+                value: root.solar ? (root.sched.morning || "—") : (root.cfg.morning || "—")
+                detail: root.solar
+                  ? (root.info.sun && root.info.sun.sunrise ? "sunrise " + root.info.sun.sunrise + " · " + root.offsetText(root.cfg.sunrise_offset) : "no sunrise today · fixed time used")
+                  : ""
+                step: root.solar ? 30 : 15
+                canDown: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360)
+                canUp: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) + 30 <= 360)
+                onMoved: function(delta) {
+                  if (root.solar) root.change({ sunrise_offset: Number(root.cfg.sunrise_offset) + delta, mode: "solar" }, "Morning offset saved")
+                  else root.change({ morning: root.shiftTime(root.cfg.morning, delta) }, "Day start saved")
+                }
+              }
+
+              TimeRow {
+                label: "Evening starts"
+                value: root.solar ? (root.sched.evening || "—") : (root.cfg.evening || "—")
+                detail: root.solar
+                  ? (root.info.sun && root.info.sun.sunset ? "sunset " + root.info.sun.sunset + " · " + root.offsetText(root.cfg.sunset_offset) : "no sunset today · fixed time used")
+                  : ""
+                step: root.solar ? 30 : 15
+                canDown: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) - 30 >= -360)
+                canUp: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) + 30 <= 360)
+                onMoved: function(delta) {
+                  if (root.solar) root.change({ sunset_offset: Number(root.cfg.sunset_offset) + delta, mode: "solar" }, "Evening offset saved")
+                  else root.change({ evening: root.shiftTime(root.cfg.evening, delta) }, "Evening start saved")
+                }
               }
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: root.cfg.location ? root.cfg.location.name + " · " + root.cfg.location.timezone : "No location chosen. Sun times need one."
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              wrapMode: Text.WordWrap
+            // ---------- Colors and fade ----------
+            PanelSeparator { foreground: root.fg }
+
+            SliderBlock {
+              title: "DAYTIME"
+              unit: "K"
+              key: "day"
+              minimum: 2500
+              maximum: 6500
+              step: 100
+              value: Number(root.cfg.day) || 6500
             }
 
-            Item {
-              id: suggestionRow
-              visible: !root.cfg.location && !!root.info.suggestion
-              width: parent.width
-              implicitHeight: Math.max(suggestionText.implicitHeight, useButton.implicitHeight)
-
-              Text {
-                id: suggestionText
-                anchors.left: parent.left
-                anchors.right: useButton.left
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-                textFormat: Text.PlainText
-                text: root.info.suggestion ? (root.info.suggestion.source === "weather" ? "Suggested from Omarchy's weather: " : "Suggested from your time zone: ") + root.info.suggestion.name : ""
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                wrapMode: Text.WordWrap
-              }
-
-              PanelButton {
-                id: useButton
-                text: "Use"
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                onClicked: root.choose(root.info.suggestion)
-              }
+            SliderBlock {
+              title: "EVENING"
+              unit: "K"
+              key: "night"
+              minimum: 1800
+              maximum: 6500
+              step: 100
+              value: Number(root.cfg.night) || 4000
             }
 
-            Item {
-              visible: root.editingLocation
-              width: parent.width
-              implicitHeight: Math.max(locationField.implicitHeight, searchButton.implicitHeight)
-              // Opening the search builds the place list's index if this version has none yet (a few seconds, once)
-              // while the user types; suggestions stay empty until it is ready.
-              onVisibleChanged: if (visible && !prepareProc.running && !root.unready) prepareProc.running = true
+            SliderBlock {
+              title: "FADE"
+              unit: "min"
+              key: "transition"
+              minimum: 5
+              maximum: 180
+              step: 5
+              value: Number(root.cfg.transition) || 60
+            }
 
-              TextField {
-                id: locationField
-                anchors.left: parent.left
-                anchors.right: searchButton.left
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-                placeholderText: "Town or postal code"
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
-                foreground: root.fg
-                horizontalPadding: Style.spacing.controlGap
-                verticalPadding: Style.spacing.controlPaddingY
-                onAccepted: root.accept(text)
-                onTextEdited: root.typed()
-                Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
-                Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
-                Keys.onEscapePressed: root.editingLocation = false
-                // The text of the search before is selected: typing replaces it.
-                onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })
-              }
-
-              PanelButton {
-                id: searchButton
-                text: root.searching ? "…" : "Search"
-                enabled: !root.searching
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                onClicked: root.search(locationField.text)
-              }
+            SliderBlock {
+              title: "BRIGHTNESS"
+              unit: "%"
+              key: "brightness"
+              override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100)
+              minimum: 40
+              maximum: 100
+              step: 5
+              value: Number(root.cfg.brightness) || 100
             }
 
             Note {
-              visible: root.editingLocation
-              brief: "A town or postal code is enough, no street address. Suggestions and Enter search a place list on this computer; nothing you type leaves it."
-              more: "Only when the list finds nothing, or you press Search online, the typed text goes to Open-Meteo" + (root.cfg.osm_search ? " and OpenStreetMap" : "") + ", with the country code of your time zone. Place list: GeoNames (CC BY 4.0)" + (root.cfg.osm_search ? "; online data © OpenStreetMap contributors." : ".")
+              brief: "Lower Kelvin is warmer light. Fade is how long the change takes."
+              more: "Brightness dims below the screen's own minimum, day and night (also Super + brightness keys). Turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
             }
 
-            Repeater {
-              model: root.results  // only filled while the search is open
+            // ---------- Location ----------
+            PanelSeparator { foreground: root.fg }
 
-              CursorSurface {
-                id: resultRow
-                required property var modelData
-                required property int index
-                readonly property bool isPicked: index === root.picked
-                onIsPickedChanged: if (isPicked) { var f = scrollArea.contentItem; f.contentY = root.scrollFor(resultRow.mapToItem(panelColumn, 0, 0).y, height, f.contentY, f.height) }
-                width: panelColumn.width
-                implicitHeight: resultText.implicitHeight + Style.spacing.lg
-                foreground: root.fg
-                hasCursor: resultRow.index === root.picked
+            Column {
+              width: parent.width
+              spacing: Style.space(8)
+
+              Item {
+                width: parent.width
+                implicitHeight: Math.max(locationHeader.implicitHeight, changeButton.implicitHeight)
+
+                PanelSectionHeader {
+                  id: locationHeader
+                  text: "LOCATION"
+                  foreground: root.fg
+                  fontFamily: root.fontFamily
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                }
+
+                PanelButton {
+                  id: changeButton
+                  text: root.editingLocation ? "Cancel" : "Change"
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  onClicked: root.editingLocation = !root.editingLocation
+                }
+              }
+
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: root.cfg.location ? root.cfg.location.name + " · " + root.cfg.location.timezone : "No location chosen. Sun times need one."
+                color: root.fg
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                wrapMode: Text.WordWrap
+              }
+
+              // The place's clock is not this computer's (a trip): the times in the panel follow the place (IMP-05).
+              Text {
+                visible: !!root.info.zone_hint
+                width: parent.width
+                textFormat: Text.PlainText
+                text: String(root.info.zone_hint || "")
+                color: root.fg
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+
+              Item {
+                id: suggestionRow
+                visible: !root.cfg.location && !!root.info.suggestion
+                width: parent.width
+                implicitHeight: Math.max(suggestionText.implicitHeight, useButton.implicitHeight)
 
                 Text {
-                  id: resultText
+                  id: suggestionText
                   anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.leftMargin: Style.space(6)
+                  anchors.right: useButton.left
                   anchors.rightMargin: Style.space(6)
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
-                  text: resultRow.modelData.name + "\n" + resultRow.modelData.timezone
-                  color: root.fg
+                  text: root.info.suggestion ? (root.info.suggestion.source === "weather" ? "Suggested from Omarchy's weather: " : "Suggested from your time zone: ") + root.info.suggestion.name : ""
+                  color: root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
                   wrapMode: Text.WordWrap
                 }
 
-                MouseArea {
-                  id: resultMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onEntered: { var g = resultMouse.mapToGlobal(resultMouse.mouseX, resultMouse.mouseY); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
-                  onPositionChanged: function(mouse) { var g = resultMouse.mapToGlobal(mouse.x, mouse.y); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
-                  onClicked: root.choose(resultRow.modelData)
+                PanelButton {
+                  id: useButton
+                  text: "Use"
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  onClicked: root.choose(root.info.suggestion)
+                }
+              }
+
+              Item {
+                visible: root.editingLocation
+                width: parent.width
+                implicitHeight: Math.max(locationField.implicitHeight, searchButton.implicitHeight)
+                // Opening the search builds the place list's index if this version has none yet (a few seconds, once)
+                // while the user types; suggestions stay empty until it is ready.
+                onVisibleChanged: if (visible && !prepareProc.running && !root.unready) prepareProc.running = true
+
+                TextField {
+                  id: locationField
+                  anchors.left: parent.left
+                  anchors.right: searchButton.left
+                  anchors.rightMargin: Style.space(6)
+                  anchors.verticalCenter: parent.verticalCenter
+                  placeholderText: "Town or postal code"
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                  foreground: root.fg
+                  horizontalPadding: Style.spacing.controlGap
+                  verticalPadding: Style.spacing.controlPaddingY
+                  onAccepted: root.accept(text)
+                  onTextEdited: root.typed()
+                  Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
+                  Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
+                  Keys.onEscapePressed: root.editingLocation = false
+                  // The text of the search before is selected: typing replaces it.
+                  onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })
+                }
+
+                PanelButton {
+                  id: searchButton
+                  text: root.searching ? "…" : "Search"
+                  enabled: !root.searching
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  onClicked: root.search(locationField.text)
+                }
+              }
+
+              Note {
+                visible: root.editingLocation
+                brief: "A town or postal code is enough, no street address. Suggestions and Enter search a place list on this computer; nothing you type leaves it."
+                more: "Only when the list finds nothing, or you press Search online, the typed text goes to Open-Meteo" + (root.cfg.osm_search ? " and OpenStreetMap" : "") + ", with the country code of your time zone. Place list: GeoNames (CC BY 4.0)" + (root.cfg.osm_search ? "; online data © OpenStreetMap contributors." : ".")
+              }
+
+              Repeater {
+                model: root.results  // only filled while the search is open
+
+                CursorSurface {
+                  id: resultRow
+                  required property var modelData
+                  required property int index
+                  readonly property bool isPicked: index === root.picked
+                  onIsPickedChanged: if (isPicked) { var f = scrollArea.contentItem; f.contentY = root.scrollFor(resultRow.mapToItem(panelColumn, 0, 0).y, height, f.contentY, f.height) }
+                  width: panelColumn.width
+                  implicitHeight: resultText.implicitHeight + Style.spacing.lg
+                  foreground: root.fg
+                  hasCursor: resultRow.index === root.picked
+
+                  Text {
+                    id: resultText
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(6)
+                    anchors.rightMargin: Style.space(6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: resultRow.modelData.name + "\n" + resultRow.modelData.timezone
+                    color: root.fg
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    wrapMode: Text.WordWrap
+                  }
+
+                  MouseArea {
+                    id: resultMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: { var g = resultMouse.mapToGlobal(resultMouse.mouseX, resultMouse.mouseY); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
+                    onPositionChanged: function(mouse) { var g = resultMouse.mapToGlobal(mouse.x, mouse.y); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
+                    onClicked: root.choose(resultRow.modelData)
+                  }
+                }
+              }
+
+              Row {
+                id: searchExtras
+                visible: root.editingLocation && (root.canSearchOnline || root.canForget)
+                width: parent.width
+                spacing: Style.space(6)
+                readonly property real cellWidth: (width - spacing) / 2
+
+                PanelButton {
+                  id: onlineButton
+                  visible: root.canSearchOnline
+                  width: searchExtras.cellWidth
+                  text: "Search online"
+                  onClicked: root.search(locationField.text, true)
+                }
+                PanelButton {
+                  id: forgetButton
+                  visible: root.canForget
+                  width: searchExtras.cellWidth
+                  text: "Forget searches"
+                  onClicked: root.forgetSearches()
+                }
+              }
+
+              Column {
+                id: osmRow
+                visible: root.editingLocation && root.loaded
+                width: parent.width
+                spacing: Style.space(6)
+
+                Text {
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  text: "Online search also asks OpenStreetMap"
+                  color: root.fg
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                }
+
+                Row {
+                  id: osmButtons
+                  width: parent.width
+                  spacing: Style.space(6)
+                  readonly property real cellWidth: (width - spacing) / 2
+
+                  PanelButton {
+                    width: osmButtons.cellWidth
+                    text: "Off"
+                    active: !root.cfg.osm_search
+                    enabled: root.loaded
+                    onClicked: if (root.cfg.osm_search) root.change({ osm_search: false }, "OpenStreetMap off · online search asks Open-Meteo only")
+                  }
+                  PanelButton {
+                    width: osmButtons.cellWidth
+                    text: "On"
+                    active: !!root.cfg.osm_search
+                    enabled: root.loaded
+                    onClicked: if (!root.cfg.osm_search) root.change({ osm_search: true }, "OpenStreetMap on · it finds streets and districts")
+                  }
+                }
+
+                Note {
+                  brief: "OpenStreetMap knows districts and every postal code. On: online searches also go to its Nominatim service."
+                  more: "At most one request a second, answers kept for 30 days, as Nominatim asks. Forget searches removes them."
                 }
               }
             }
 
-            Row {
-              id: searchExtras
-              visible: root.editingLocation && (root.canSearchOnline || root.canForget)
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing) / 2
-
-              PanelButton {
-                id: onlineButton
-                visible: root.canSearchOnline
-                width: searchExtras.cellWidth
-                text: "Search online"
-                onClicked: root.search(locationField.text, true)
-              }
-              PanelButton {
-                id: forgetButton
-                visible: root.canForget
-                width: searchExtras.cellWidth
-                text: "Forget searches"
-                onClicked: root.forgetSearches()
-              }
-            }
-
             Column {
-              id: osmRow
-              visible: root.editingLocation && root.loaded
+              id: wifiRow
+              visible: root.loaded && (root.editingLocation || !!root.cfg.auto_locate)  // cfg is empty before: "Off" would show for any setting
               width: parent.width
               spacing: Style.space(6)
 
               Text {
                 width: parent.width
                 textFormat: Text.PlainText
-                text: "Online search also asks OpenStreetMap"
+                text: "Find location via Wi-Fi"
                 color: root.fg
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
               }
 
               Row {
-                id: osmButtons
+                id: wifiButtons
                 width: parent.width
                 spacing: Style.space(6)
                 readonly property real cellWidth: (width - spacing) / 2
 
                 PanelButton {
-                  width: osmButtons.cellWidth
+                  width: wifiButtons.cellWidth
                   text: "Off"
-                  active: !root.cfg.osm_search
-                  enabled: root.loaded
-                  onClicked: if (root.cfg.osm_search) root.change({ osm_search: false }, "OpenStreetMap off · online search asks Open-Meteo only")
+                  active: !root.cfg.auto_locate && !root.locating
+                  enabled: root.loaded && !root.locating
+                  onClicked: root.setAutoLocate(false)
                 }
                 PanelButton {
-                  width: osmButtons.cellWidth
-                  text: "On"
-                  active: !!root.cfg.osm_search
-                  enabled: root.loaded
-                  onClicked: if (!root.cfg.osm_search) root.change({ osm_search: true }, "OpenStreetMap on · it finds streets and districts")
+                  width: wifiButtons.cellWidth
+                  text: root.locating ? "Finding …" : "On"
+                  active: !!root.cfg.auto_locate || root.locating
+                  enabled: root.loaded && !root.locating
+                  onClicked: root.setAutoLocate(true)
                 }
               }
 
               Note {
-                brief: "OpenStreetMap knows districts and every postal code. On: online searches also go to its Nominatim service."
-                more: "At most one request a second, answers kept for 30 days, as Nominatim asks. Forget searches removes them."
-              }
-            }
-          }
-
-          Column {
-            id: wifiRow
-            visible: root.loaded && (root.editingLocation || !!root.cfg.auto_locate)  // cfg is empty before: "Off" would show for any setting
-            width: parent.width
-            spacing: Style.space(6)
-
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: "Find location via Wi-Fi"
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-            }
-
-            Row {
-              id: wifiButtons
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing) / 2
-
-              PanelButton {
-                width: wifiButtons.cellWidth
-                text: "Off"
-                active: !root.cfg.auto_locate && !root.locating
-                enabled: root.loaded && !root.locating
-                onClicked: root.setAutoLocate(false)
-              }
-              PanelButton {
-                width: wifiButtons.cellWidth
-                text: root.locating ? "Finding …" : "On"
-                active: !!root.cfg.auto_locate || root.locating
-                enabled: root.loaded && !root.locating
-                onClicked: root.setAutoLocate(true)
+                visible: root.hints || !!root.cfg.auto_locate || root.locating
+                brief: root.locatedBrief()
+                more: root.locatedMore()
               }
             }
 
-            Note {
-              visible: root.hints || !!root.cfg.auto_locate || root.locating
-              brief: root.locatedBrief()
-              more: root.locatedMore()
-            }
           }
 
           // ---------- True colours: apps and full screen ----------

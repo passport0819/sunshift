@@ -44,12 +44,15 @@ own panels.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
   start it again (panel, right-click or `Super + Alt + N`) or log in next time.
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
-  during a pause or a profile a ring shows where the screen really is.
+  during a pause or a profile a ring shows where the screen really is. Schedule, colours and location, set once and
+  rarely changed, are folded under **Settings**, so pause, profiles, apps and Quit fit on a small screen.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
   or else the main city of your time zone, worked out on your computer. You can search for a town or postal code
   instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that comes
   with Sunshift: suggestions appear as you type, pick one with the arrow keys and Enter. Add a region or country after
   a comma when a name is common ("Springfield, Illinois"). Or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
+  Sun times follow the place's own clock: on a trip with the laptop still on home time, the panel says how far the
+  two clocks are apart.
 - **Takes over Omarchy's night light.** `Super + Alt + N` and the menu's night-light entries pause and
   resume Sunshift, Quattro's own night-light indicator is hidden, and `omarchy-toggle-nightlight` is
   handed to Sunshift (in programs started from your desktop), so the two don't fight. If something else still changes the temperature (for
