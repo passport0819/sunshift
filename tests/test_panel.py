@@ -269,20 +269,18 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
                                              'Sunshift · not running\nRight-click: start', ''])
         self.assertIn('root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")', QML)
 
-    def test_notes_are_short_and_unfold(self):
-        # 1.7.3: a note is one short sentence; "More" unfolds the rest, "Less" folds it. Its words are text,
-        # never markup, also when they come from an error message.
-        script = function('noteMarkup') + '\nconsole.log(JSON.stringify([["A & B.", "", false, "#fff"], ' \
-                 '["Short.", "Long <b>x</b>.", false, "#fff"], ["Short.", "Long <b>x</b>.", true, "#fff"]]' \
-                 '.map(a => noteMarkup(...a))))'
-        self.assertEqual(self.node(script), [
-            'A &amp; B.', 'Short. <font color="#fff"><b>More</b></font>',
-            'Short. Long &lt;b&gt;x&lt;/b&gt;. <font color="#fff"><b>Less</b></font>'])
+    def test_notes_show_whole(self):
+        # 03.12. (the user's choice): no "More" any more; "Show hints" is the one click and shows each note whole.
+        # Its words are text, never markup, also when they come from an error message.
+        script = function('noteWords') + '\nconsole.log(JSON.stringify([["A & B.", ""], ["Short.", "Long <b>x</b>."]]' \
+                 '.map(a => noteWords(...a))))'
+        self.assertEqual(self.node(script), ['A & B.', 'Short. Long <b>x</b>.'])
         note = re.search(r'component Note: Text \{(.*?)\n  \}\n', QML, re.S)[1]
-        for line in ('visible: root.hints', 'textFormat: Text.StyledText', 'onClicked: note.open = !note.open',
-                     'text: root.noteMarkup(note.brief, note.more, note.open, "" + root.fg)',
-                     'function onOpenedChanged() { if (!root.opened) note.open = false }'):
+        for line in ('visible: root.hints', 'textFormat: Text.PlainText', 'text: root.noteWords(note.brief, note.more)'):
             self.assertIn(line, note)
+        for gone in ('MouseArea', 'note.open', 'More'):
+            self.assertNotIn(gone, note)
+        self.assertNotIn('noteMarkup', QML)
         # The message line at the panel's foot is the item noteText: no function of that name (Antigravity F-005).
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
@@ -296,7 +294,8 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         # 1.7.3: one button hides every note and brings them back; the choice is saved with the settings.
         self.assertIn('readonly property bool hints: root.cfg.hints !== false', QML)
         self.assertIn('text: root.hints ? "Hide hints" : "Show hints"', QML)
-        self.assertIn('root.change({ hints: !root.hints }, root.hints ? "Hints hidden" : "Hints shown")', QML)
+        self.assertIn('root.change({ hints: !root.hints }, "")', QML)  # no "Hints hidden" message (03.12.)
+        self.assertNotIn('Hints hidden', QML)
         # What leaves the computer stays in sight where it happens: while searching, and while Wi-Fi location is on.
         self.assertRegex(QML, r'Note \{\s*visible: root\.editingLocation\s*brief: ')
         self.assertRegex(QML, r'Note \{\s*visible: root\.hints \|\| !!root\.cfg\.auto_locate \|\| root\.locating\s*brief: ')

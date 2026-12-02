@@ -325,9 +325,9 @@ Panel {
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
   function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
 
-  // A note's short sentence and, unfolded, the rest; "More" and "Less" in the text colour. The words are escaped:
-  // the text is styled, and an error message from a web service must stay text.
-  function noteMarkup(brief: string, more: string, open: bool, link: string): string { var plain = function(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }; return plain(brief) + (more ? (open ? " " + plain(more) : "") + " <font color=\"" + link + "\"><b>" + (open ? "Less" : "More") + "</b></font>" : "") }
+  // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
+  // Plain text, so an error message from a web service stays text.
+  function noteWords(brief: string, more: string): string { return more ? brief + " " + more : brief }
 
   // Whether the pointer really moved: rows scrolled under a resting pointer do not pick a result.
   function pointerMoved(x: real, y: real): bool { var moved = !root.pointer || root.pointer.x !== x || root.pointer.y !== y; root.pointer = { x: x, y: y }; return moved }
@@ -1085,7 +1085,7 @@ Panel {
               text: root.hints ? "Hide hints" : "Show hints"
               tooltipText: "The grey notes under the settings"
               enabled: root.loaded
-              onClicked: root.change({ hints: !root.hints }, root.hints ? "Hints hidden" : "Hints shown")
+              onClicked: root.change({ hints: !root.hints }, "")  // no message: the notes appearing or going say it
             }
           }
 
@@ -1531,34 +1531,21 @@ Panel {
     }
   }
 
-  // A grey note under a setting: one short sentence, the rest behind "More" (a click anywhere on the note).
+  // A grey note under a setting, whole: one short sentence and the rest.
   // Gone with the hints switched off, folded again when the panel closes.
   component Note: Text {
     id: note
     property string brief: ""
     property string more: ""
-    property bool open: false
 
     visible: root.hints
     width: parent ? parent.width : 0
-    textFormat: Text.StyledText
-    text: root.noteMarkup(note.brief, note.more, note.open, "" + root.fg)
+    textFormat: Text.PlainText
+    text: root.noteWords(note.brief, note.more)
     color: root.dim
     font.family: root.fontFamily
     font.pixelSize: Style.font.caption
     wrapMode: Text.WordWrap
-
-    MouseArea {
-      anchors.fill: parent
-      enabled: note.more !== ""
-      cursorShape: Qt.PointingHandCursor
-      onClicked: note.open = !note.open
-    }
-
-    Connections {
-      target: root
-      function onOpenedChanged() { if (!root.opened) note.open = false }
-    }
   }
 
   component PanelButton: Button {

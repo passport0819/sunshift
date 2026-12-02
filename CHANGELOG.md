@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.7 (2026-12-03)
+
+- **Show hints** shows every note whole, with no **More** to click; showing or hiding them no longer prints "Hints
+  shown" or "Hints hidden".
+
 ## 1.8.6 (2026-12-03)
 
 - **Show settings** is a button between **Quit Sunshift** and **Show hints**; schedule, colours and location unfold right
