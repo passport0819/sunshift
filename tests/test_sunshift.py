@@ -459,16 +459,30 @@ class ZoneHint(TempCase):
         london = dict(name='London', latitude=51.51, longitude=-0.13, timezone='Europe/London')
         athens = dict(name='Athens', latitude=37.98, longitude=23.73, timezone='Europe/Athens')
         delhi = dict(name='Delhi', latitude=28.61, longitude=77.21, timezone='Asia/Kolkata')
-        self.assertEqual(self.hint(london), "Times here are London's (Europe/London), 1 hour behind this computer's clock.")
-        self.assertEqual(self.hint(athens), "Times here are Athens' (Europe/Athens), 1 hour ahead of this computer's clock.")
-        self.assertEqual(self.hint(delhi), "Times here are Delhi's (Asia/Kolkata), 3 h 30 min ahead of this computer's clock.")
+        self.assertEqual(self.hint(london), "Times here are on Europe/London time, 1 hour behind this computer's clock.")
+        self.assertEqual(self.hint(athens), "Times here are on Europe/Athens time, 1 hour ahead of this computer's clock.")
+        self.assertEqual(self.hint(delhi), "Times here are on Asia/Kolkata time, 3 h 30 min ahead of this computer's clock.")
+        # A Wi-Fi place's name is no town name ("Near London · Wi-Fi"): the hint does not use it (review F-004).
+        self.assertNotIn('Wi-Fi', self.hint(london | dict(name='Near London · Wi-Fi')))
         self.assertEqual(self.hint(ZURICH), '')
         self.assertEqual(self.hint(london, mode='manual'), '')  # fixed times follow this computer's clock
+
+    def test_a_pause_ends_on_the_places_clock_too(self):
+        # Review F-004: the sunset button said 15:53 (London) and the pause then "until 16:53" (Berlin).
+        for zone in ('Europe/London', 'Asia/Kolkata', 'America/Denver'):
+            end = time.time() + 3 * 3600
+            with self.subTest(zone=zone):
+                self.assertTrue(sunshift.until_clock(end, ZoneInfo(zone)).endswith(
+                    dt.datetime.fromtimestamp(end, ZoneInfo(zone)).strftime('%H:%M')))
+        self.assertIn("'Paused · until ' + until_clock(until, tz)", inspect.getsource(sunshift.status_text))
 
     def test_the_panel_shows_the_hint(self):
         qml = (ROOT / 'Panel.qml').read_text()
         self.assertIn('text: String(root.info.zone_hint || "")', qml)
         self.assertIn('visible: !!root.info.zone_hint', qml)
+        # Under the curve, not in the folded settings: the curve and the pause times already follow the place.
+        fold = qml[qml.index('id: settingsBlock'):qml.index('// ---------- True colours')]
+        self.assertNotIn('root.info.zone_hint', fold)
 
 
 class Curve(TempCase):
@@ -1610,16 +1624,23 @@ class Runtime(TempCase):
         return subprocess.run([sys.executable, '-c', code, str(ROOT / 'share')], env=base | env, capture_output=True,
                               text=True, check=True).stdout.strip()
 
+    def test_a_shell_without_the_variable_finds_the_same_folder(self):
+        # Review F-008: a script or ssh without XDG_RUNTIME_DIR read the old place and took the service for stopped.
+        users = self.tmp / 'users'
+        (users / str(os.getuid())).mkdir(parents=True)
+        self.assertEqual(sunshift.runtime_dir({}, users), users / str(os.getuid()) / 'sunshift')
+        self.assertEqual(sunshift.runtime_dir({'XDG_RUNTIME_DIR': ''}, users), users / str(os.getuid()) / 'sunshift')
+        self.assertEqual(sunshift.runtime_dir({}, self.tmp / 'none'), sunshift.STATE)
+        self.assertEqual(sunshift.runtime_dir({'XDG_RUNTIME_DIR': '/r'}, users), Path('/r/sunshift'))
+
     def test_the_status_lives_in_memory(self):
         # IMP-04: status.json was written to the disk every 5 seconds, 17,280 times a day. The session's runtime
         # folder is kept in memory and emptied at logout, as "off until the next login" wants it.
         run = self.tmp / 'run'
         self.assertEqual(self.where(XDG_RUNTIME_DIR=str(run), XDG_STATE_HOME=str(self.tmp / 's')), str(run / 'sunshift'))
-        # Without one (su, ssh, a relative path), the state folder as before.
-        for value in (None, '', 'relative/run'):
-            env = dict(XDG_STATE_HOME=str(self.tmp / 's')) | ({} if value is None else dict(XDG_RUNTIME_DIR=value))
-            with self.subTest(value=value):
-                self.assertEqual(self.where(**env), str(self.tmp / 's/sunshift'))
+        # A relative path is no runtime folder: the user's own one, else the state folder.
+        expected = {str(Path('/run/user', str(os.getuid()), 'sunshift')), str(self.tmp / 's/sunshift')}
+        self.assertIn(self.where(XDG_RUNTIME_DIR='relative/run', XDG_STATE_HOME=str(self.tmp / 's')), expected)
 
     def test_the_status_and_the_key_request_use_it(self):
         source = inspect.getsource(sunshift)

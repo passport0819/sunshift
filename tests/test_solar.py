@@ -846,9 +846,10 @@ class WifiName(unittest.TestCase):
             self.assertIsNone(solar._place_near(48.14, 11.58))
         with mock.patch.object(places, 'connect', return_value=None):
             self.assertIsNone(solar._place_near(48.14, 11.58))
-        with mock.patch.object(places, 'connect', side_effect=OSError('disk')), \
-                contextlib.redirect_stderr(io.StringIO()):
+        errors = io.StringIO()
+        with mock.patch.object(places, 'connect', side_effect=OSError('disk')), contextlib.redirect_stderr(errors):
             self.assertIsNone(solar._place_near(48.14, 11.58))
+        self.assertEqual(errors.getvalue(), '')  # the panel took any line there for a failed lookup (review F-012)
 
     def test_a_city_within_sixty_kilometres_is_named(self):
         city = dict(name='Lucerne', latitude=47.05, longitude=8.31)

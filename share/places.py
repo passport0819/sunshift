@@ -133,7 +133,7 @@ def build(path):
     os.replace(temp, path)
 
 
-def connect(wait=True):
+def connect(wait=True, retry=True):
     """The index, built first if needed. With wait=False (suggestions while typing) None while another
     process is still building it, so typing never waits for the build."""
     path = index_path()
@@ -145,8 +145,11 @@ def connect(wait=True):
             except BlockingIOError:
                 return None
             if not path.exists():
-                # The index of an earlier data version, and halves left by a build that was stopped.
-                for old in [*path.parent.glob('index-*.sqlite'), *path.parent.glob('.index-*.sqlite.*')]:
+                # Halves left by a build that was stopped, and indexes of older lists. The newest other one stays:
+                # two versions side by side (an installed one and a test copy) must not delete each other's index
+                # on every switch (review F-011).
+                others = sorted(path.parent.glob('index-*.sqlite'), key=lambda p: p.stat().st_mtime_ns)
+                for old in [*others[:-1], *path.parent.glob('.index-*.sqlite.*')]:
                     old.unlink(missing_ok=True)
                 # Up to 1.8.3 the index lay next to the lists, in the program folder.
                 if path.parent != DATA:
@@ -157,7 +160,12 @@ def connect(wait=True):
                             pass
                 build(path)
     # As a URI, so the folder's name may hold '#', '?' or '%'.
-    return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    try:
+        return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    except sqlite3.OperationalError:
+        if path.exists() or not retry:
+            raise
+        return connect(wait, retry=False)  # removed by another version's build meanwhile: build it again
 
 
 def _zone(tz, cc, lat, lon):

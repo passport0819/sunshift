@@ -25,11 +25,26 @@ import solar
 # An empty variable counts as unset, as in the panel and the installer (DeepSeek R-003).
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'sunshift'
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
-# What changes every few seconds (the status) or lives only until it is read (a key's request) is kept in the session's
-# runtime folder, which lies in memory and is emptied at logout: no disk writes around the clock (IMP-04). Without one
-# (su, ssh), the state folder as before.
-_RUN = os.environ.get('XDG_RUNTIME_DIR') or ''
-RUNTIME = Path(_RUN) / 'sunshift' if _RUN.startswith('/') else STATE
+
+
+def runtime_dir(env, users=Path('/run/user')):
+    """What changes every few seconds (the status) or lives only until it is read (a key's request) is kept in the
+    session's runtime folder, which lies in memory and is emptied at logout: no disk writes around the clock (IMP-04).
+    A shell without the variable (a script, ssh) finds the same folder by the user's number, as systemd makes it, so
+    it reads the status the service writes (review F-008); without any, the state folder as before."""
+    run = env.get('XDG_RUNTIME_DIR') or ''
+    if run.startswith('/'):
+        return Path(run) / 'sunshift'
+    own = users / str(os.getuid())
+    try:
+        if own.is_dir() and own.stat().st_uid == os.getuid():
+            return own / 'sunshift'
+    except OSError:
+        pass
+    return STATE
+
+
+RUNTIME = runtime_dir(os.environ)
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False)
@@ -830,6 +845,10 @@ def daemon():
         pass
     try:
         while running:
+            # The sleep clock first, then the time: a suspend between the two counts in the next round, whose time
+            # is then after it (review F-010).
+            slept, before = asleep_so_far(), slept
+            woke = slept - before > WOKE_AFTER
             now = time.time()
             try:
                 zone = notice_zone_change(zone)
@@ -885,8 +904,7 @@ def daemon():
                 gamma_goal = target_gamma(c, is_paused, now, profile)
                 # Opened in the evening after a day closed: the quick fade, not 150 K a second for half a minute
                 # (IMP-07).
-                slept, before = asleep_so_far(), slept
-                if slept - before > WOKE_AFTER and abs(goal - current) > 150:
+                if woke and abs(goal - current) > 150:
                     quick_transition = True
                 tick = time.monotonic()
                 next_value = ramp(current, goal, tick - previous, (350 if quick_transition else 150) * speed)
@@ -995,21 +1013,22 @@ def dimming_to_end(c, profile):
     return c['brightness'] != 100 or bool(profile and profile['brightness'] is not None)
 
 
-def until_clock(until):
-    """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead."""
-    when = dt.datetime.fromtimestamp(until)
-    days = (when.date() - dt.date.today()).days
+def until_clock(until, tz=None):
+    """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead; on the schedule's clock (tz), like the other
+    times in the panel (review F-004)."""
+    when = dt.datetime.fromtimestamp(until, tz)
+    days = (when.date() - dt.datetime.now(tz).date()).days
     return when.strftime('%H:%M') if days <= 0 else ('tomorrow ' if days == 1 else when.strftime('%a ')) + when.strftime('%H:%M')
 
 
-def status_text(s):
+def status_text(s, tz=None):
     if s.get('stopped'):
         return 'Off · all screens neutral'
     if s.get('error'):
         return s['error']
     if s.get('paused'):
         until = s.get('until', -1)
-        return 'Paused · until you resume' if until == -1 else 'Paused · until ' + until_clock(until)
+        return 'Paused · until you resume' if until == -1 else 'Paused · until ' + until_clock(until, tz)
     if s.get('app'):
         return f"Paused · {s['app']} is in front"
     if s.get('profile'):
@@ -1030,10 +1049,9 @@ def zone_hint(c, now):
     hours, rest = divmod(abs(minutes), 60)
     size = (f'{hours} hour' + ('s' if hours != 1 else '') if not rest else
             f'{hours} h {rest} min' if hours else f'{rest} min')
-    town = c['location']['name'].split(',')[0]
-    owner = town + ("'" if town.endswith('s') else "'s")
     side = 'ahead of' if minutes > 0 else 'behind'
-    return f"Times here are {owner} ({c['location']['timezone']}), {size} {side} this computer's clock."
+    # The zone, not the place's name: a Wi-Fi place is called "Near … · Wi-Fi" or coordinates (review F-004).
+    return f"Times here are on {c['location']['timezone']} time, {size} {side} this computer's clock."
 
 
 def panel_data():
@@ -1084,9 +1102,9 @@ def panel_data():
         paused=active,
         app=s.get('app'),
         until=until,
-        until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until)),
+        until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until, tz)),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
-        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'])),
+        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name']), tz),
         profile=profile and dict(key=profile['key'], name=profile['name'], until_text='until ' + hm(profile['until'])),
         profiles=[dict(key=key, name=p['name'], temperature=p['temperature'], brightness=p['brightness'])
                   for key, p in PROFILES.items()],

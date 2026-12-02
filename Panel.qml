@@ -40,7 +40,9 @@ Panel {
   property bool noteError: false
   property bool editingLocation: false
   property bool settingsOpen: false   // the folded settings, closed whenever the panel opens (IMP-08)
-  readonly property bool settingsNeeded: root.loaded && root.solar && !root.cfg.location
+  // No place yet (a first start): the settings, with the suggested place, are open (review F-002; sun times without a
+  // place are refused, so the mode alone never asked for it).
+  readonly property bool settingsNeeded: root.loaded && !root.cfg.location
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
   property bool searching: false
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
@@ -118,7 +120,8 @@ Panel {
   function settingsSummary(): string { return ((root.solar ? (root.placeName() || "sun times") : (root.cfg.morning || "07:00") + "–" + (root.cfg.evening || "20:00")) + " · " + (Number(root.cfg.night) || 4000) + " K").toUpperCase() }
   function appTip(app: string): string { return app ? " (" + app + " in front)" : "" }
   // A dimming profile rules the screen over the slider: the slider's header says so (IMP-06).
-  function brightnessOverride(profile: string, now: int, chosen: int): string { return profile && now !== chosen ? "now " + now + " % · " + profile : "" }
+  // During a pause the screen is at full for the pause, not for the profile (review F-005).
+  function brightnessOverride(profile: string, now: int, chosen: int, paused: bool): string { return profile && !paused && now !== chosen ? "now " + now + " % · " + profile : "" }
   function brightnessTip(percent: int): string { return percent > 0 && percent < 100 ? " · " + percent + " % brightness" : "" }
   function profileTip(p) { return p.temperature + " K" + (p.brightness ? " · " + p.brightness + " % brightness" : "") + " until the morning" }
   function phaseName(phase) {
@@ -168,11 +171,24 @@ Panel {
     path: root.runtimeDir + "/status.json"
     watchChanges: false
     printErrors: false
-    onLoaded: root.readStatus(text())
-    onLoadFailed: root.readStatus("")
+    onLoaded: { root.statusNew = text(); root.readStatus(root.fresher(root.statusNew, root.statusOld)) }
+    onLoadFailed: { root.statusNew = ""; root.readStatus(root.statusOld) }
   }
+  // Where a service up to 1.8.3 writes it: after `omarchy plugin update` this panel is new before the service is
+  // (review F-009). Whichever was written last counts.
+  FileView {
+    id: oldStatusFile
+    path: root.stateDir + "/status.json"
+    watchChanges: false
+    printErrors: false
+    onLoaded: root.statusOld = text()
+    onLoadFailed: root.statusOld = ""
+  }
+  property string statusNew: ""
+  property string statusOld: ""
+  function fresher(a: string, b: string): string { var x = root.parse(a) || {}, y = root.parse(b) || {}; return Number(y.updated) > (Number(x.updated) || 0) ? b : a }
 
-  Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: statusFile.reload() }
+  Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: { if (root.runtimeDir !== root.stateDir) oldStatusFile.reload(); statusFile.reload() } }
   // What the status file does not hold: the "now" mark on the curve, a new day, the sun times.
   Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
@@ -433,7 +449,9 @@ Panel {
     onRunningChanged: if (!running) { root.searching = false; searchLimit.stop() }
   }
 
-  Process { id: prepareProc; command: [root.bin, "locate", "--prepare"]; onRunningChanged: if (!running && root.live) liveTimer.restart() }
+  // Once the index is there: suggestions go on, a search that waited for it gets its whole time limit for the network
+  // (review F-006), and the suggested place is worked out again with the place list's time zone (review F-003).
+  Process { id: prepareProc; command: [root.bin, "locate", "--prepare"]; onRunningChanged: if (!running) { if (root.live) liveTimer.restart(); if (searchProc.running) searchLimit.restart(); if (root.opened && !root.cfg.location) root.refresh() } }
 
   Process {
     id: liveProc
@@ -526,7 +544,10 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = ""; root.settingsOpen = false } else root.editingLocation = false
+  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false
+  onLoadedChanged: root.prepareFirstPlace()
+  // No place yet: the suggestion's time zone comes from the place list, whose index is built now (review F-003).
+  function prepareFirstPlace() { if (root.opened && root.loaded && !root.cfg.location && !root.unready && !prepareProc.running) prepareProc.running = true }
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
   onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
@@ -783,6 +804,19 @@ Panel {
             }
           }
 
+          // The place's clock is not this computer's (a trip): the curve and every time in the panel follow the place
+          // (IMP-05), so this stands under the curve, not in the folded settings (review F-004).
+          Text {
+            visible: !!root.info.zone_hint
+            width: parent.width
+            textFormat: Text.PlainText
+            text: String(root.info.zone_hint || "")
+            color: root.fg
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
           // ---------- Pause ----------
           PanelSeparator { foreground: root.fg }
 
@@ -927,7 +961,8 @@ Panel {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor
               enabled: !root.settingsNeeded
-              onClicked: root.settingsOpen = !root.settingsOpen
+              // Shown also for the running location search: one click folds it all, search included.
+              onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true
             }
           }
 
@@ -1037,7 +1072,7 @@ Panel {
               title: "BRIGHTNESS"
               unit: "%"
               key: "brightness"
-              override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100)
+              override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100, root.barPaused)
               minimum: 40
               maximum: 100
               step: 5
@@ -1088,18 +1123,6 @@ Panel {
                 wrapMode: Text.WordWrap
               }
 
-              // The place's clock is not this computer's (a trip): the times in the panel follow the place (IMP-05).
-              Text {
-                visible: !!root.info.zone_hint
-                width: parent.width
-                textFormat: Text.PlainText
-                text: String(root.info.zone_hint || "")
-                color: root.fg
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                wrapMode: Text.WordWrap
-              }
-
               Item {
                 id: suggestionRow
                 visible: !root.cfg.location && !!root.info.suggestion
@@ -1122,7 +1145,8 @@ Panel {
 
                 PanelButton {
                   id: useButton
-                  text: "Use"
+                  text: prepareProc.running ? "…" : "Use"
+                  enabled: !prepareProc.running  // until the place list can name the suggestion's time zone
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   onClicked: root.choose(root.info.suggestion)

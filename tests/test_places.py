@@ -235,7 +235,27 @@ class Index(TempCase):
         newer = self.tmp / 'index-b.sqlite'
         with mock.patch.object(places, 'index_path', return_value=newer):
             places.connect().close()
-        self.assertEqual(sorted(p.name for p in self.tmp.glob('index-*.sqlite')), ['index-b.sqlite'])
+        # The newest other one stays for a second version side by side (review F-011); older ones go.
+        self.assertEqual(sorted(p.name for p in self.tmp.glob('index-*.sqlite')), ['index-a.sqlite', 'index-b.sqlite'])
+        with mock.patch.object(places, 'index_path', return_value=self.tmp / 'index-c.sqlite'):
+            places.connect().close()
+        self.assertEqual(sorted(p.name for p in self.tmp.glob('index-*.sqlite')), ['index-b.sqlite', 'index-c.sqlite'])
+
+    def test_an_index_removed_meanwhile_is_built_again(self):
+        path = self.tmp / 'index-r.sqlite'
+        real, calls = places.sqlite3.connect, []
+
+        def vanish(target, *args, **kwargs):
+            calls.append(target)
+            if len(calls) == 2 and str(target).endswith('mode=ro'):
+                path.unlink()  # another version's build removed it between the check and the opening
+            return real(target, *args, **kwargs)
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+            with mock.patch.object(places.sqlite3, 'connect', vanish):
+                db = places.connect()
+        db.close()
+        self.assertTrue(path.exists())
 
     def test_suggestions_do_not_wait_for_a_build_in_progress(self):
         import fcntl

@@ -137,7 +137,8 @@ class InstallCase(unittest.TestCase):
         (self.config / 'hypr/hyprsunset.conf').write_text('profile { time = 7:00 }\n')
         self.data = self.home / '.local/share/sunshift'
         self.environment = dict(PATH=f'{tools}:/usr/bin:/bin', HOME=str(self.home), WAYLAND_DISPLAY='test',
-                                OMARCHY_PATH=str(self.omarchy), LC_ALL='C.UTF-8')
+                                OMARCHY_PATH=str(self.omarchy), LC_ALL='C.UTF-8',
+                                XDG_RUNTIME_DIR=str(self.tmp / 'run'))  # never the desktop's own status
 
     def run_script(self, name, *args, **env):
         done = subprocess.run([str(self.src / name), *args], env=self.environment | env, capture_output=True, text=True, timeout=60)

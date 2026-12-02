@@ -573,8 +573,9 @@ def _place_near(lat, lng, build=False):
             near = places.nearest(db, None, lat, lng)
         finally:
             db.close()
-    except (OSError, EOFError, ValueError, sqlite3.Error) as error:
-        print(f'sunshift: place list: {error}', file=sys.stderr)
+    except (OSError, EOFError, ValueError, sqlite3.Error):
+        # Quietly: the name and zone fall back to the old rules, and a line on stderr made the panel report a Wi-Fi
+        # lookup that worked as failed (review F-012).
         return None
     return (near[0], _km(lat, lng, near[1], near[2]), near[4]) if near else None
 

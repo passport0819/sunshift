@@ -50,9 +50,10 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 
     def test_the_brightness_header_names_a_profile_that_rules_it(self):
         script = function('brightnessOverride') + '\nconsole.log(JSON.stringify([["Candlelight", 60, 100], ' \
-                 '["", 80, 80], ["Reading", 80, 80], ["Late night", 45, 45]].map(a => brightnessOverride(...a))))'
-        self.assertEqual(self.node(script), ['now 60 % · Candlelight', '', '', ''])
-        self.assertIn('override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100)', QML)
+                 '["", 80, 80], ["Reading", 80, 80], ["Late night", 45, 45], ["Candlelight", 100, 80, true]]' \
+                 '.map(a => brightnessOverride(a[0], a[1], a[2], !!a[3]))))'
+        self.assertEqual(self.node(script), ['now 60 % · Candlelight', '', '', '', ''])  # paused: the pause rules (F-005)
+        self.assertIn('override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100, root.barPaused)', QML)
 
     def test_the_tooltip_names_the_app_that_pauses(self):
         script = function('appTip') + '\nconsole.log(JSON.stringify(["mpv", ""].map(appTip)))'
@@ -66,9 +67,10 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 
     def test_the_settings_are_folded_until_asked_for(self):
         # IMP-08 (the user's choice, 02.12.: always folded when the panel opens).
-        self.assertIn('root.note = ""; root.settingsOpen = false } else root.editingLocation = false', QML)
+        self.assertIn('root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false', QML)
         self.assertIn('readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation', QML)
-        self.assertIn('readonly property bool settingsNeeded: root.loaded && root.solar && !root.cfg.location', QML)
+        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location', QML)  # review F-002
+        self.assertIn('onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true', QML)
         fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- True colours')]
         for part in ('title: "SCHEDULE"', 'key: "day"', 'key: "brightness"', 'id: locationField'):
             self.assertIn(part, fold)
@@ -83,6 +85,13 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 const cases = [{solar: true, place: "Zurich", cfg: {night: 3400}}, {solar: false, place: "", cfg: {morning: "06:30", evening: "21:00", night: 4000}}]
 console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c.cfg, placeName: () => c.place}; return eval("(" + settingsSummary.toString() + ")")() })))"""
         self.assertEqual(self.node(script), ['ZURICH · 3400 K', '06:30–21:00 · 4000 K'])
+
+    def test_the_status_written_last_counts_during_an_update(self):
+        # Review F-009: after `omarchy plugin update` the new panel runs beside the old service for a while.
+        script = function('parse') + '\nconst root = { parse: parse }\n' + function('fresher') + \
+                 '\nconsole.log(JSON.stringify([fresher(\'{"updated": 5}\', \'{"updated": 9}\'), fresher(\'{"updated": 9}\', \'{"updated": 5}\'), ' \
+                 'fresher("", \'{"updated": 1}\'), fresher(\'{"updated": 1}\', "")]))'
+        self.assertEqual(self.node(script), ['{"updated": 9}', '{"updated": 9}', '{"updated": 1}', '{"updated": 1}'])
 
     def test_profile_buttons_say_what_they_do(self):
         script = function('profileTip') + '\nconsole.log(JSON.stringify([{temperature: 3400, brightness: null}, ' \
@@ -446,6 +455,17 @@ class Text(unittest.TestCase):
         self.assertLess(body.index('if (prepareProc.running)'), body.index('searchProc.running = false'))
         self.assertIn('searchLimit.restart()', body.split('if (prepareProc.running)')[1].split('return')[0])
         self.assertIn('root.preparing', re.search(r'function search\(text, online\) \{(.*?)\n  \}', QML, re.S)[1])
+
+    def test_a_search_that_waited_for_the_index_gets_its_whole_time(self):
+        # Review F-006: the index was ready after 22 s and the network had 3 s left.
+        self.assertIn('if (searchProc.running) searchLimit.restart()', QML.split('Process { id: prepareProc')[1].split('\n')[0])
+
+    def test_a_first_place_is_suggested_with_its_own_time_zone(self):
+        # Review F-003: without an index the weather suggestion took this computer's zone; the panel builds it on
+        # opening while no place is set, and "Use" waits for it.
+        self.assertIn('root.settingsOpen = false; root.prepareFirstPlace() }', QML)
+        self.assertIn('enabled: !prepareProc.running  // until the place list', QML)
+        self.assertIn('if (root.opened && !root.cfg.location) root.refresh()', QML.split('Process { id: prepareProc')[1].split('\n')[0])
 
     def test_online_search_openstreetmap_and_forgetting_are_offered(self):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.
