@@ -43,12 +43,16 @@ own panels.
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
   start it again (panel, right-click or `Super + Alt + N`) or log in next time.
-- **Today at a glance.** The panel draws today's temperature curve and marks the current time.
+- **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
+  during a pause or a profile a ring shows where the screen really is. Schedule, colours and location, set once and
+  rarely changed, are folded under **Settings**, so pause, profiles, apps and Quit fit on a small screen.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
   or else the main city of your time zone, worked out on your computer. You can search for a town or postal code
   instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that comes
   with Sunshift: suggestions appear as you type, pick one with the arrow keys and Enter. Add a region or country after
   a comma when a name is common ("Springfield, Illinois"). Or turn on Wi-Fi location (off by default). See [Privacy](#privacy).
+  Sun times follow the place's own clock: on a trip with the laptop still on home time, the panel says how far the
+  two clocks are apart.
 - **Takes over Omarchy's night light.** `Super + Alt + N` and the menu's night-light entries pause and
   resume Sunshift, Quattro's own night-light indicator is hidden, and `omarchy-toggle-nightlight` is
   handed to Sunshift (in programs started from your desktop), so the two don't fight. If something else still changes the temperature (for
@@ -63,13 +67,14 @@ own panels.
 - `hyprsunset` and `python3` (both part of Omarchy)
 - `jq`, `systemctl`, `hyprctl` and Omarchy's `omarchy` and `omarchy-shell` commands (all part of Omarchy; `install.sh` stops if one is missing)
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
-- About 50 MB of disk space: 6.5 MB for the place list, and an index of it built when you first open the location
-  search (about 43 MB, built once per version in a few seconds, removed with Sunshift)
+- About 60 MB of disk space: 6.5 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB),
+  built when you first open the location search (10 to 30 seconds, once for each version of the list: an update
+  that ships the same list keeps it) and removed with Sunshift
 
 Tested with Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0 and Python 3.14. hyprsunset older than 0.4.0 works too,
 but the first fade after a start begins from neutral instead of the colour the screen had.
 `omarchy plugin add` and `omarchy plugin update` follow the `main` branch; for a fixed version, clone a release tag
-(`git clone --branch v1.8.3 …`) and run `install.sh`.
+(`git clone --branch v1.8.4 …`) and run `install.sh`.
 
 ## Install
 
@@ -205,7 +210,8 @@ Network access happens only when you ask for it:
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
   after a try that failed (for example without network). Switching it off ends a lookup that is still running. Network
   names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address is not used
-  to guess the location. The result is stored rounded to about 1 km. Choosing a city in the search turns
+  to guess the location. The result is stored rounded to about 1 km and named after the nearest town of the place
+list on your computer. Choosing a city in the search turns
   Wi-Fi location off.
 
 Like any web request, these services see your IP address. Their own privacy policies apply.

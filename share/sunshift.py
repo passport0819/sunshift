@@ -18,12 +18,33 @@ import subprocess
 import sys
 import tempfile
 import time
+import time as _clock  # the real clocks, also where a test stands in for time
 from zoneinfo import ZoneInfo
 import solar
 
 # An empty variable counts as unset, as in the panel and the installer (DeepSeek R-003).
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'sunshift'
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
+
+
+def runtime_dir(env, users=Path('/run/user')):
+    """What changes every few seconds (the status) or lives only until it is read (a key's request) is kept in the
+    session's runtime folder, which lies in memory and is emptied at logout: no disk writes around the clock (IMP-04).
+    A shell without the variable (a script, ssh) finds the same folder by the user's number, as systemd makes it, so
+    it reads the status the service writes (review F-008); without any, the state folder as before."""
+    run = env.get('XDG_RUNTIME_DIR') or ''
+    if run.startswith('/'):
+        return Path(run) / 'sunshift'
+    own = users / str(os.getuid())
+    try:
+        if own.is_dir() and own.stat().st_uid == os.getuid():
+            return own / 'sunshift'
+    except OSError:
+        pass
+    return STATE
+
+
+RUNTIME = runtime_dir(os.environ)
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False)
@@ -133,7 +154,7 @@ def validate(config):
     if c['location'] is not None:
         c['location'] = solar.validate_location(c['location'])
     if c['mode'] == 'solar' and c['location'] is None:
-        raise ValueError('Choose a location on the Location tab first.')
+        raise ValueError('Choose a location under Location first.')
     if type(c['auto_locate']) is not bool:
         raise ValueError('Wi-Fi location must be on or off.')
     for key in ('sunrise_offset', 'sunset_offset'):
@@ -211,10 +232,11 @@ def schedule_events(c, now):
     return [event for sunrise, sunset in merged for event in ((sunrise, 'sunrise'), (sunset, 'sunset'))]
 
 
-def schedule_night(c, now):
+def schedule_night(c, now, events=None):
     """0 by day, 1 at night; smoothstep ramps start at each morning and evening. Fixed times count as dated
-    events too, so a ramp between 02:00 and 03:00 runs once on the night the clocks change (F-006)."""
-    events = schedule_events(c, now)
+    events too, so a ramp between 02:00 and 03:00 runs once on the night the clocks change (F-006). events:
+    schedule_events() of a moment less than a day away, worked out once for many moments (the panel's curve)."""
+    events = events or schedule_events(c, now)
     previous = max(event for event in events if event[0] <= now)
     following = min(event for event in events if event[0] > now)
     span = min(c['transition'] * 60, following[0] - previous[0])
@@ -223,8 +245,8 @@ def schedule_night(c, now):
     return 1 - eased if previous[1] == 'sunrise' else eased
 
 
-def schedule_temperature(c, now):
-    return c['day'] + (c['night'] - c['day']) * schedule_night(c, now)
+def schedule_temperature(c, now, events=None):
+    return c['day'] + (c['night'] - c['day']) * schedule_night(c, now, events)
 
 
 def phase(c, now):
@@ -257,7 +279,7 @@ def step_brightness(direction):
     keys do nothing."""
     if direction not in ('up', 'down'):
         raise ValueError('Use: sunshift brightness up|down')
-    if read_json(STATE / 'status.json', {}).get('stopped'):
+    if read_json(RUNTIME / 'status.json', {}).get('stopped'):
         return read_config()
     if direction == 'down' and paused(read_pause(), time.time()):
         pause_action('resume')
@@ -374,19 +396,19 @@ def brightness_key():
     if any(level >= 99.5 for level in levels.values()):
         with config_lock():
             if config_stamp() == pressed:  # else the slider moved meanwhile, and that later move wins
-                atomic_json(STATE / UNDIM_REQUEST, dict(config=pressed))
+                atomic_json(RUNTIME / UNDIM_REQUEST, dict(config=pressed))
 
 
 def undim_on_request():
     """If the brightness key asked to end the dimming and the settings have not changed since, set the slider back
     to 100 % and say so. The request is used up. Under the settings lock, so no slider move or key press slips in
     between reading the request and saving the slider."""
-    if not (STATE / UNDIM_REQUEST).exists():
+    if not (RUNTIME / UNDIM_REQUEST).exists():
         return False  # the usual case: no lock taken every round
     with config_lock():
-        request = read_json(STATE / UNDIM_REQUEST, {})
+        request = read_json(RUNTIME / UNDIM_REQUEST, {})
         try:
-            (STATE / UNDIM_REQUEST).unlink()
+            (RUNTIME / UNDIM_REQUEST).unlink()
         except FileNotFoundError:
             return False
         if 'config' not in request or request['config'] != config_stamp():
@@ -458,6 +480,15 @@ def chosen_values(c):
     return c['brightness'], c['day'], c['night']
 
 
+def asleep_so_far():
+    """Seconds this computer was suspended since it started: the boot clock counts them, the monotonic one does not.
+    Taken from the time module itself, so a test that stands in for sunshift.time does not see a suspend."""
+    return _clock.clock_gettime(_clock.CLOCK_BOOTTIME) - _clock.clock_gettime(_clock.CLOCK_MONOTONIC)
+
+
+WOKE_AFTER = 5  # seconds asleep between two rounds that count as a suspend
+
+
 def ramp(current, goal, elapsed, rate=150):
     # Cap elapsed time after suspend. The daily schedule itself is much slower.
     delta = rate * min(max(elapsed, 0), 1)
@@ -472,7 +503,7 @@ def ipc(*args):
 
 
 def snapshot():
-    state = read_json(STATE / 'status.json', {})
+    state = read_json(RUNTIME / 'status.json', {})
     if state.get('stopped'):
         return dict(stopped=True, error=None)
     updated = state.get('updated')
@@ -788,8 +819,11 @@ def daemon():
     was_paused, quick_transition, warm_sent = transition_state(False, None), False, False
     gamma, gamma_sent = 100., 100
     speed = fade_speed()
+    slept = asleep_so_far()
     screens, chosen, stamp = backlight(), None, None
-    (STATE / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
+    (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
+    if RUNTIME != STATE:
+        (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
     locator, locate_due = None, 0.
     events, events_due, restart_due, tidy_due = None, 0., 0., 0.
     watch = Watch()
@@ -811,6 +845,10 @@ def daemon():
         pass
     try:
         while running:
+            # The sleep clock first, then the time: a suspend between the two counts in the next round, whose time
+            # is then after it (review F-010).
+            slept, before = asleep_so_far(), slept
+            woke = slept - before > WOKE_AFTER
             now = time.time()
             try:
                 zone = notice_zone_change(zone)
@@ -864,6 +902,10 @@ def daemon():
                 was_paused = transition_state(is_paused, profile)
                 goal = target_temperature(c, is_paused, now, profile)
                 gamma_goal = target_gamma(c, is_paused, now, profile)
+                # Opened in the evening after a day closed: the quick fade, not 150 K a second for half a minute
+                # (IMP-07).
+                if woke and abs(goal - current) > 150:
+                    quick_transition = True
                 tick = time.monotonic()
                 next_value = ramp(current, goal, tick - previous, (350 if quick_transition else 150) * speed)
                 next_gamma = ramp(gamma, gamma_goal, tick - previous, (14 if quick_transition else 6) * speed)
@@ -913,7 +955,7 @@ def daemon():
             # Only when it changed, else as a heartbeat (Neon F-003, Fable R-015).
             if status_due(written, status, written_at, time.monotonic()):
                 with contextlib.suppress(OSError):
-                    atomic_json(STATE / 'status.json', status | dict(updated=time.time()))
+                    atomic_json(RUNTIME / 'status.json', status | dict(updated=time.time()))
                     written, written_at = status, time.monotonic()
             if not events and time.monotonic() >= events_due:
                 events, events_due = hyprland_events(), time.monotonic() + 10
@@ -921,7 +963,7 @@ def daemon():
             # Not every tenth of a second while something fails: the next round would only fail again (Fable R-008).
             events, added = wait_for_screens(events, .1 if quick_transition and not failing else 1, watch,
                                              lambda: not running or matters and backlight() != screens  # noqa: B023
-                                             or watched_files() != stamp or (STATE / UNDIM_REQUEST).exists())  # noqa: B023
+                                             or watched_files() != stamp or (RUNTIME / UNDIM_REQUEST).exists())  # noqa: B023
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
@@ -935,7 +977,7 @@ def daemon():
                 ipc(*command)
             except (RuntimeError, OSError, subprocess.TimeoutExpired):
                 pass
-        atomic_json(STATE / 'status.json', dict(updated=time.time(), stopped=True, error=None))
+        atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
 
 
 def notice_zone_change(known):
@@ -971,26 +1013,45 @@ def dimming_to_end(c, profile):
     return c['brightness'] != 100 or bool(profile and profile['brightness'] is not None)
 
 
-def until_clock(until):
-    """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead."""
-    when = dt.datetime.fromtimestamp(until)
-    days = (when.date() - dt.date.today()).days
+def until_clock(until, tz=None):
+    """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead; on the schedule's clock (tz), like the other
+    times in the panel (review F-004)."""
+    when = dt.datetime.fromtimestamp(until, tz)
+    days = (when.date() - dt.datetime.now(tz).date()).days
     return when.strftime('%H:%M') if days <= 0 else ('tomorrow ' if days == 1 else when.strftime('%a ')) + when.strftime('%H:%M')
 
 
-def status_text(s):
+def status_text(s, tz=None):
     if s.get('stopped'):
         return 'Off · all screens neutral'
     if s.get('error'):
         return s['error']
     if s.get('paused'):
         until = s.get('until', -1)
-        return 'Paused · until you resume' if until == -1 else 'Paused · until ' + until_clock(until)
+        return 'Paused · until you resume' if until == -1 else 'Paused · until ' + until_clock(until, tz)
     if s.get('app'):
         return f"Paused · {s['app']} is in front"
     if s.get('profile'):
         return f"{s['profile']} · until the morning"
     return 'Following your schedule'
+
+
+def zone_hint(c, now):
+    """With sun times the schedule runs on the place's clock, which a traveller's laptop may not show (IMP-05): say
+    so, and by how much. Empty when both clocks agree or the times are fixed ones of this computer."""
+    if c['mode'] != 'solar' or not c['location']:
+        return ''
+    place = dt.datetime.fromtimestamp(now, ZoneInfo(c['location']['timezone'])).utcoffset()
+    here = dt.datetime.fromtimestamp(now).astimezone().utcoffset()
+    minutes = round((place - here).total_seconds() / 60)
+    if not minutes:
+        return ''
+    hours, rest = divmod(abs(minutes), 60)
+    size = (f'{hours} hour' + ('s' if hours != 1 else '') if not rest else
+            f'{hours} h {rest} min' if hours else f'{rest} min')
+    side = 'ahead of' if minutes > 0 else 'behind'
+    # The zone, not the place's name: a Wi-Fi place is called "Near … · Wi-Fi" or coordinates (review F-004).
+    return f"Times here are on {c['location']['timezone']} time, {size} {side} this computer's clock."
 
 
 def panel_data():
@@ -1014,12 +1075,16 @@ def panel_data():
     effective = dated_schedule(c, date)
     clock = dt.datetime.fromtimestamp(now, tz)  # what the labels under the curve mean, also when the clocks change
     midnight = dt.datetime.combine(date, dt.time(), tzinfo=tz)
-    curve = [round(schedule_temperature(c, (midnight + dt.timedelta(minutes=15 * step)).timestamp())) for step in range(97)]
+    # Every 5 minutes, so a 5-minute fade looks like one; the day's events are worked out once, at noon, for all
+    # points (IMP-03: 700 calendar reads per call before).
+    events = schedule_events(c, (midnight + dt.timedelta(hours=12)).timestamp())
+    curve = [round(schedule_temperature(c, (midnight + dt.timedelta(minutes=5 * step)).timestamp(), events))
+             for step in range(289)]
     sun = None
     if c['location']:
         location_tz = ZoneInfo(c['location']['timezone'])
         local_date = dt.datetime.now(location_tz).date()
-        solar.prepare(STATE, c['location'], local_date.year)
+        # solar.day() makes a missing calendar itself; the next year's is made when the settings are saved.
         raw = solar.day(STATE, c['location'], local_date)
         sun = {key: dt.datetime.fromtimestamp(raw[key], location_tz).strftime('%H:%M') if raw[key] is not None else None
                for key in ('sunrise', 'sunset')}
@@ -1037,9 +1102,9 @@ def panel_data():
         paused=active,
         app=s.get('app'),
         until=until,
-        until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until)),
+        until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until, tz)),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
-        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'])),
+        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name']), tz),
         profile=profile and dict(key=profile['key'], name=profile['name'], until_text='until ' + hm(profile['until'])),
         profiles=[dict(key=key, name=p['name'], temperature=p['temperature'], brightness=p['brightness'])
                   for key, p in PROFILES.items()],
@@ -1055,6 +1120,7 @@ def panel_data():
         next_sunset=sunset_next,
         next_sunset_today=next_is_today,
         tomorrow_sunset=sunset_tomorrow,
+        zone_hint=zone_hint(c, now),
     )
 
 
@@ -1188,7 +1254,7 @@ def quit_sunshift():
     service('stop')
     # Also when the daemon was dead already and could not say so itself (Carbon F-013).
     with contextlib.suppress(OSError):
-        atomic_json(STATE / 'status.json', dict(updated=time.time(), stopped=True, error=None))
+        atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
     # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).
     neutral = restart_colors()
     if neutral:
@@ -1229,8 +1295,20 @@ def osm_search():
         return False
 
 
+PANEL_IDS = ('passport0819.sunshift', 'sunshift.panel')  # added with `omarchy plugin add`, or by ./install.sh
+
+
 def open_panel():
-    """Open the Sunshift panel in the Omarchy bar."""
+    """Open the Sunshift panel in the Omarchy bar: through the shell, which finds the widget of the active bar
+    (IMP-09), else through the panel's own target, as before 1.8.4 and with shells that lack `shell summon`."""
+    for plugin in PANEL_IDS:
+        try:
+            done = subprocess.run(['omarchy-shell', 'shell', 'summon', plugin, ''], capture_output=True, text=True,
+                                  timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            break
+        if done.returncode == 0 and done.stdout.strip() == 'ok':
+            raise SystemExit(0)
     raise SystemExit(subprocess.run(['omarchy-shell', 'sunshift', 'open']).returncode)
 
 

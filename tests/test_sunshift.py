@@ -437,6 +437,98 @@ class Panel(TempCase):
             self.assertTrue(sunshift.panel_data()['next_sunset_today'])
 
 
+class ZoneHint(TempCase):
+    def hint(self, location, mode='solar', system='Europe/Berlin', when=(2026, 7, 1, 12, 0)):
+        old = os.environ.get('TZ')
+        os.environ['TZ'] = system
+        time.tzset()
+
+        def back():
+            if old is None:
+                os.environ.pop('TZ', None)
+            else:
+                os.environ['TZ'] = old
+            time.tzset()
+        self.addCleanup(back)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode=mode, location=location))
+        with mock.patch.object(sunshift.time, 'time', return_value=at(system, *when)):
+            return sunshift.panel_data()['zone_hint']
+
+    def test_the_panel_says_when_the_towns_clock_is_not_this_computers(self):
+        # IMP-05 part 2: the place's own zone is used now, so the times shown can differ from the laptop's clock.
+        london = dict(name='London', latitude=51.51, longitude=-0.13, timezone='Europe/London')
+        athens = dict(name='Athens', latitude=37.98, longitude=23.73, timezone='Europe/Athens')
+        delhi = dict(name='Delhi', latitude=28.61, longitude=77.21, timezone='Asia/Kolkata')
+        self.assertEqual(self.hint(london), "Times here are on Europe/London time, 1 hour behind this computer's clock.")
+        self.assertEqual(self.hint(athens), "Times here are on Europe/Athens time, 1 hour ahead of this computer's clock.")
+        self.assertEqual(self.hint(delhi), "Times here are on Asia/Kolkata time, 3 h 30 min ahead of this computer's clock.")
+        # A Wi-Fi place's name is no town name ("Near London · Wi-Fi"): the hint does not use it (review F-004).
+        self.assertNotIn('Wi-Fi', self.hint(london | dict(name='Near London · Wi-Fi')))
+        self.assertEqual(self.hint(ZURICH), '')
+        self.assertEqual(self.hint(london, mode='manual'), '')  # fixed times follow this computer's clock
+
+    def test_a_pause_ends_on_the_places_clock_too(self):
+        # Review F-004: the sunset button said 15:53 (London) and the pause then "until 16:53" (Berlin).
+        for zone in ('Europe/London', 'Asia/Kolkata', 'America/Denver'):
+            end = time.time() + 3 * 3600
+            with self.subTest(zone=zone):
+                self.assertTrue(sunshift.until_clock(end, ZoneInfo(zone)).endswith(
+                    dt.datetime.fromtimestamp(end, ZoneInfo(zone)).strftime('%H:%M')))
+        self.assertIn("'Paused · until ' + until_clock(until, tz)", inspect.getsource(sunshift.status_text))
+
+    def test_the_panel_shows_the_hint(self):
+        qml = (ROOT / 'Panel.qml').read_text()
+        self.assertIn('text: String(root.info.zone_hint || "")', qml)
+        self.assertIn('visible: !!root.info.zone_hint', qml)
+        # Under the curve, not in the folded settings: the curve and the pause times already follow the place.
+        fold = qml[qml.index('id: settingsBlock'):qml.index('// ---------- True colours')]
+        self.assertNotIn('root.info.zone_hint', fold)
+
+
+class Curve(TempCase):
+    def test_the_curve_is_the_schedule_every_five_minutes(self):
+        # IMP-03/IMP-06: the events are worked out once for the day, not once for each point, and a 5-minute fade
+        # shows as 5 minutes. Every point must still be what the schedule says at that moment, also on the days
+        # the clocks change and next to polar day and night.
+        self.env(XDG_STATE_HOME=str(self.tmp / 'xdg'))
+        days = ((2026, 3, 29), (2026, 10, 25), (2026, 6, 21), (2026, 12, 21), (2026, 1, 15), (2026, 5, 24),
+                (2026, 12, 31))
+        settings = [dict(mode='solar', location=place) for place in SUN_PLACES]
+        settings += [dict(mode='solar', location=TROMSO, morning='08:00', evening='01:00'),
+                     dict(mode='solar', location=INUVIK, morning='01:00', evening='20:00'),
+                     dict(morning='02:15', evening='20:00', transition=5), dict(morning='08:00', evening='01:00')]
+        for changes in settings:
+            c = config(**changes)
+            sunshift.atomic_json(sunshift.CONFIG / 'config.json', c)
+            tz = sunshift.schedule_zone(c)
+            for day in days:
+                midnight = dt.datetime(*day, tzinfo=tz)
+                with self.subTest(place=(c['location'] or {}).get('name'), day=day, **{k: v for k, v in changes.items()
+                                                                                       if k != 'location'}), \
+                        mock.patch.object(sunshift.time, 'time', return_value=(midnight + dt.timedelta(hours=9)).timestamp()):
+                    curve = sunshift.panel_data()['curve']
+                    self.assertEqual(len(curve), 289)
+                    expected = [round(sunshift.schedule_temperature(c, (midnight + dt.timedelta(minutes=5 * n)).timestamp()))
+                                for n in range(289)]
+                    self.assertEqual(curve, expected)
+
+    def test_a_five_minute_fade_shows_on_the_curve(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00', transition=5,
+                                                                      day=6500, night=3000))
+        with mock.patch.object(sunshift.time, 'time', return_value=dt.datetime(2026, 7, 1, 12, 0).timestamp()):
+            curve = sunshift.panel_data()['curve']
+        evening = 20 * 12
+        self.assertEqual((curve[evening], curve[evening + 1]), (6500, 3000))
+        self.assertEqual(sum(1 for k in curve if 3000 < k < 6500), 0)  # no 15-minute slope
+
+    def test_the_panel_does_not_check_next_years_calendar(self):
+        # IMP-03: the panel asked for two years' calendars on every read (3 s); the year it shows is enough.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH))
+        with mock.patch.object(sunshift.solar, 'prepare') as prepare:
+            sunshift.panel_data()
+        prepare.assert_not_called()
+
+
 class Pause(TempCase):
     def test_pausing_is_serialized(self):
         sunshift.pause_action('pause', 10)
@@ -1172,7 +1264,7 @@ exit 0''',
         self.assertEqual(process.wait(15), 0)
 
     def status(self):
-        return sunshift.read_json(self.tmp / 'st/sunshift/status.json', {})
+        return sunshift.read_json(self.tmp / 'run/sunshift/status.json', {})
 
     def calls(self):
         return self.log.read_text().splitlines()
@@ -1316,12 +1408,12 @@ exit 0''',
     def test_a_request_left_while_sunshift_was_off_is_dropped(self):
         def left_over():
             found = (self.tmp / 'cfg/sunshift/config.json').stat()
-            sunshift.atomic_json(self.tmp / 'st/sunshift/undim', dict(config=[found.st_mtime_ns, found.st_ino]))
+            sunshift.atomic_json(self.tmp / 'run/sunshift/undim', dict(config=[found.st_mtime_ns, found.st_ino]))
         self.screen(100)
         self.start(**self.night(), brightness=60, gamma_reply='60', prepare=left_over)
         self.until(lambda: self.status().get('brightness') == 60)
         self.settled()
-        self.assertFalse((self.tmp / 'st/sunshift/undim').exists())
+        self.assertFalse((self.tmp / 'run/sunshift/undim').exists())
         self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 60)
 
     def test_without_dimming_gamma_is_never_set(self):
@@ -1344,7 +1436,7 @@ exit 0''',
         self.until(lambda: self.status().get('app') == 'mpv')
         self.assertTrue(self.status()['paused'])
         self.assertEqual(self.status()['target'], 6500)
-        self.assertNotIn('private', (self.tmp / 'st/sunshift/status.json').read_text())
+        self.assertNotIn('private', (self.tmp / 'run/sunshift/status.json').read_text())
         connection.sendall(b'activewindow>>foot,shell\n')
         self.until(lambda: self.status().get('app') is None and self.status().get('target') == 4000
                    and self.status().get('temperature', 6500) < 6000)
@@ -1407,7 +1499,7 @@ exit 0''',
         connection, _ = server.accept()
         self.addCleanup(connection.close)
         self.until(lambda: self.status().get('app') == 'mpv' and self.status().get('target') == 6500)
-        self.assertNotIn('private', (self.tmp / 'st/sunshift/status.json').read_text())
+        self.assertNotIn('private', (self.tmp / 'run/sunshift/status.json').read_text())
         for window, mode, paused in (('mpv', 1, False), ('mpv', 2, True), ('org.omarchy.screensaver', 2, False)):
             (self.tmp / 'window').write_text(json.dumps({'class': window, 'fullscreen': mode}))
             connection.sendall(b'fullscreen>>%d\n' % (mode > 0))
@@ -1513,7 +1605,7 @@ exit 0''',
         # DeepSeek R-005, Neon F-003, Carbon F-019, Fable R-015: a new status file every second, around the clock.
         self.start(day=6500, night=6500)
         self.until(lambda: self.status().get('updated'))
-        path = self.tmp / 'st/sunshift/status.json'
+        path = self.tmp / 'run/sunshift/status.json'
         writes, last = 0, path.stat().st_ino
         deadline = time.monotonic() + 3  # a measuring window
         while time.monotonic() < deadline:
@@ -1521,6 +1613,74 @@ exit 0''',
             if path.stat().st_ino != last:
                 writes, last = writes + 1, path.stat().st_ino
         self.assertLessEqual(writes, 1)
+
+
+class Runtime(TempCase):
+    CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
+
+    def where(self, **env):
+        code = 'import sys; sys.path.insert(0, sys.argv[1]); import sunshift; print(sunshift.RUNTIME)'
+        base = {k: v for k, v in os.environ.items() if k != 'XDG_RUNTIME_DIR'}
+        return subprocess.run([sys.executable, '-c', code, str(ROOT / 'share')], env=base | env, capture_output=True,
+                              text=True, check=True).stdout.strip()
+
+    def test_a_shell_without_the_variable_finds_the_same_folder(self):
+        # Review F-008: a script or ssh without XDG_RUNTIME_DIR read the old place and took the service for stopped.
+        users = self.tmp / 'users'
+        (users / str(os.getuid())).mkdir(parents=True)
+        self.assertEqual(sunshift.runtime_dir({}, users), users / str(os.getuid()) / 'sunshift')
+        self.assertEqual(sunshift.runtime_dir({'XDG_RUNTIME_DIR': ''}, users), users / str(os.getuid()) / 'sunshift')
+        self.assertEqual(sunshift.runtime_dir({}, self.tmp / 'none'), sunshift.STATE)
+        self.assertEqual(sunshift.runtime_dir({'XDG_RUNTIME_DIR': '/r'}, users), Path('/r/sunshift'))
+
+    def test_the_status_lives_in_memory(self):
+        # IMP-04: status.json was written to the disk every 5 seconds, 17,280 times a day. The session's runtime
+        # folder is kept in memory and emptied at logout, as "off until the next login" wants it.
+        run = self.tmp / 'run'
+        self.assertEqual(self.where(XDG_RUNTIME_DIR=str(run), XDG_STATE_HOME=str(self.tmp / 's')), str(run / 'sunshift'))
+        # A relative path is no runtime folder: the user's own one, else the state folder.
+        expected = {str(Path('/run/user', str(os.getuid()), 'sunshift')), str(self.tmp / 's/sunshift')}
+        self.assertIn(self.where(XDG_RUNTIME_DIR='relative/run', XDG_STATE_HOME=str(self.tmp / 's')), expected)
+
+    def test_the_status_and_the_key_request_use_it(self):
+        source = inspect.getsource(sunshift)
+        # Only the clean-up of the old place names it (versions up to 1.8.3 wrote it there).
+        self.assertEqual(source.count("STATE / 'status.json'"), 1)
+        self.assertIn("(STATE / 'status.json').unlink(missing_ok=True)", source)
+        self.assertNotIn('STATE / UNDIM_REQUEST', source)
+
+    def test_the_panel_reads_the_same_place(self):
+        qml = (ROOT / 'Panel.qml').read_text()
+        self.assertIn('readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir', qml)
+        self.assertIn('path: root.runtimeDir + "/status.json"', qml)
+
+
+class OpenPanel(TempCase):
+    def open(self, answers):
+        """Runs `sunshift` without a command against a stand-in omarchy-shell; answers: summon id -> its reply."""
+        fake = self.tmp / 'bin'
+        fake.mkdir()
+        cases = ''.join(f'  "shell summon {key} ") echo {value} ;;\n' for key, value in answers.items())
+        (fake / 'omarchy-shell').write_text(f'#!/bin/bash\necho "$*" >> {self.tmp}/calls\ncase "$*" in\n{cases}esac\nexit 0\n')
+        (fake / 'omarchy-shell').chmod(0o755)
+        self.env(PATH=self.path(fake))
+        with self.assertRaises(SystemExit) as done:
+            sunshift.open_panel()
+        return done.exception.code, (self.tmp / 'calls').read_text().splitlines()
+
+    def test_the_shell_opens_the_panel_on_the_screen_in_use(self):
+        # IMP-09: the shell's own route finds the live widget of the active bar; the panel's IPC target picks one of
+        # the widgets on all monitors.
+        self.assertEqual(self.open({'passport0819.sunshift': 'ok'}), (0, ['shell summon passport0819.sunshift ']))
+
+    def test_the_panel_of_install_sh_and_the_old_route_follow(self):
+        self.assertEqual(self.open({'passport0819.sunshift': 'unknown', 'sunshift.panel': 'ok'}),
+                         (0, ['shell summon passport0819.sunshift ', 'shell summon sunshift.panel ']))
+
+    def test_an_older_shell_uses_the_panels_own_target(self):
+        code, calls = self.open({})
+        self.assertEqual(calls[-1], 'sunshift open')
+        self.assertEqual(code, 0)
 
 
 class DaemonRound(TempCase):
@@ -1583,6 +1743,40 @@ class DaemonRound(TempCase):
         check = self.round(brightness=100)
         self.screen(80)
         self.assertFalse(check())  # nothing to undim: the backlight is not read five times a second
+
+    def test_after_a_suspend_the_screen_fades_quickly(self):
+        # IMP-07: closed by day, opened in the evening: a jerk of 150 K a second for half a minute before. Now the
+        # quick fade (ten steps a second) runs when the laptop slept between two rounds and the goal is far off.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(day=3000, night=3000))
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.patch(sunshift, 'hyprland_events', lambda: None)
+        self.patch(sunshift, 'restart_colors', lambda: None)
+        self.patch(sunshift, 'ipc', lambda *args: '6500' if args == ('temperature',) else '')
+        slept = iter([0., 0., 3600., 3600.])
+        self.patch(sunshift, 'asleep_so_far', lambda: next(slept))
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        waits = []
+
+        def wait(sock, seconds, watch, check=None):
+            waits.append(seconds)
+            if len(waits) == 2:
+                raise self.Stop
+            return sock, False
+        self.patch(sunshift, 'wait_for_screens', wait)
+        locks, flock = [], sunshift.fcntl.flock
+        self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
+        try:
+            with self.assertRaises(self.Stop):
+                sunshift.daemon()
+        finally:
+            for lock in locks:
+                if str(getattr(lock, 'name', '')).endswith('daemon.lock'):
+                    lock.close()
+        self.assertEqual(waits, [1, .1])
+
+    def test_sleep_time_is_what_the_boot_clock_counts_beyond_the_monotonic_one(self):
+        self.assertGreater(sunshift.asleep_so_far(), -.01)  # the two clocks are read one after the other
 
     def test_status_time_is_taken_when_it_is_written(self):
         # Restarting the colours can take seconds; a status stamped with the round's start looked old to the panel.

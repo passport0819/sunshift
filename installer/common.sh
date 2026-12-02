@@ -6,6 +6,16 @@
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/sunshift
 STATE_ROOT=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/sunshift  # the index of the place list, made from the shipped lists
+# The status, in memory: the session's runtime folder, else the user's own one as systemd makes it, else none (the
+# same choice as share/sunshift.py).
+if [[ ${XDG_RUNTIME_DIR:-} == /* ]]; then
+  RUNTIME=$XDG_RUNTIME_DIR/sunshift
+elif [[ -d /run/user/$(id -u) && -O /run/user/$(id -u) ]]; then
+  RUNTIME=/run/user/$(id -u)/sunshift
+else
+  RUNTIME=
+fi
 BIN=$HOME/.local/bin
 UNITS=$CONFIG_HOME/systemd/user
 PLUGINS=$CONFIG_HOME/omarchy/plugins

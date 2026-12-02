@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.8.4 (2026-12-02)
+
+New:
+
+- The curve in the panel has a point every 5 minutes instead of 15, so a short fade looks as short as it is. During
+  a pause or a profile a ring marks where the screen really is.
+- The header of the brightness slider says when a profile dims the screen instead ("now 60 % · Candlelight").
+- The bar's tooltip names the app that pauses Sunshift ("paused (mpv in front)"); after **Quit Sunshift** the panel
+  shows the off sign as the bar does.
+- Wi-Fi location names the nearest town of the place list ("Near Munich · Wi-Fi") instead of coordinates wherever the
+  main city of the time zone is far.
+- `sunshift` without a command opens the panel through the shell, on the screen in use.
+- Schedule, colours and location are folded under **Settings** whenever the panel opens (open by themselves while sun
+  times still need a place), so pause, profiles, apps and Quit fit on a small screen.
+- Wi-Fi location and the weather suggestion take the time zone of the town found, also on a trip with the laptop still
+  on home time; the panel then says how far the place's clock is from this computer's.
+
+Faster and lighter:
+
+- The index of the place list lives in `~/.cache/sunshift` and is named after the list's content: an update that
+  ships the same list no longer builds it again. The first search after an install waits for it with "Preparing the
+  place list" instead of ending as a connection problem.
+- The open panel reads its data every 30 seconds instead of every 3, and at once when the status changes; working
+  it out takes about a third of the time.
+- The service keeps its status in the session's runtime folder (in memory) instead of writing it to the disk every
+  5 seconds.
+- After the laptop slept, the screen fades to the evening colour in a few seconds, smoothly, instead of in steps of
+  150 K a second for half a minute.
+
+Fixed:
+
+- The panel names Omarchy's colours in full (`Commons.Color`), as Omarchy's check asks for Qt 6.12, where QtQuick
+  brings a `Color` type of its own (`qt612-unqualified-color`); the curve is drawn again when only the theme's accent
+  colour changes.
+- Searching nearby places across the date line (Fiji, Samoa) works.
+- "Choose a location on the Location tab first" names the panel's **Location** section; there are no tabs.
+- The manifest names the bar section beside the clock as `centerEnd`, where Omarchy 4.5 already put `center`, as the
+  marketplace's check for Omarchy 4.5 / 4.6 asks.
+
 ## 1.8.3 (2026-12-01)
 
 New:

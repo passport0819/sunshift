@@ -1,8 +1,9 @@
 """Offline place search: GeoNames places of 1,000 people or more and postal codes of about 120 countries,
 shipped with Sunshift (share/places, CC BY 4.0). Nothing here goes online.
 
-The shipped lists are packed text. The first search unpacks them into an SQLite index next to them
-(a few seconds, once per installed version); every later search reads only the rows it needs."""
+The shipped lists are packed text. The first search unpacks them into an SQLite index in the user's cache folder
+(about half a minute, once per version of the lists: an update that ships the same lists keeps it); every later
+search reads only the rows it needs."""
 import fcntl
 import gzip
 import hashlib
@@ -16,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DATA = Path(__file__).resolve().parent / 'places'
 FILES = ('places.tsv.gz', 'postcodes.tsv.gz', 'countries.tsv', 'areas.tsv.gz')
-SCHEMA = 7  # raise when the index layout changes
+SCHEMA = 8  # raise when the index layout changes
 LIMIT = 6
 
 
@@ -31,16 +32,44 @@ def postal_key(text):
     return re.sub(r'[\s\-]', '', str(text)).upper()
 
 
+def cache_dir():
+    return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'sunshift' / 'places'
+
+
+def _digest():
+    """A hash of the lists' content. Hashing 7 MB takes about 20 ms, so it is kept next to the index under the
+    files' sizes and dates and only made again when those change."""
+    stamp = '|'.join(f'{name}:{(DATA / name).stat().st_size}:{(DATA / name).stat().st_mtime_ns}' for name in FILES)
+    stamp = f'{SCHEMA}|{DATA}|{stamp}'
+    saved = cache_dir() / 'stamp'
+    try:
+        kept, digest = saved.read_text(encoding='utf-8').split('\n')[:2]
+        if kept == stamp and re.fullmatch(r'[0-9a-f]{12}', digest):
+            return digest
+    except (OSError, ValueError):
+        pass
+    hashed = hashlib.sha256(str(SCHEMA).encode())
+    for name in FILES:
+        hashed.update(f'{name}:'.encode())
+        hashed.update((DATA / name).read_bytes())
+    digest = hashed.hexdigest()[:12]
+    try:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        temp = saved.with_name(f'.stamp.{os.getpid()}')
+        temp.write_text(f'{stamp}\n{digest}\n', encoding='utf-8')
+        os.replace(temp, saved)
+    except OSError:
+        pass  # a read-only cache only costs the hash next time
+    return digest
+
+
 def index_path():
-    """The index belongs to exactly these data files: a new version builds a new one."""
+    """The index belongs to exactly the content of these data files: new lists build a new one, an update that
+    only copies the same lists again keeps it (IMP-01)."""
     override = os.environ.get('SUNSHIFT_PLACES_INDEX')
     if override:
         return Path(override)
-    digest = hashlib.sha256(str(SCHEMA).encode())
-    for name in FILES:
-        stat = (DATA / name).stat()
-        digest.update(f'{name}:{stat.st_size}:{int(stat.st_mtime)}'.encode())
-    return DATA / f'index-{digest.hexdigest()[:12]}.sqlite'
+    return cache_dir() / f'index-{_digest()}.sqlite'
 
 
 def available():
@@ -68,7 +97,7 @@ def build(path):
             CREATE TABLE names(key TEXT, id INTEGER, label TEXT, pop INTEGER, PRIMARY KEY(key, id)) WITHOUT ROWID;
             CREATE TABLE postcodes(code TEXT, cc TEXT, lat REAL, lon REAL, merged INTEGER,
                                    PRIMARY KEY(code, cc)) WITHOUT ROWID;
-            CREATE TABLE countries(cc TEXT PRIMARY KEY, name TEXT, key TEXT);
+            CREATE TABLE countries(cc TEXT PRIMARY KEY, name TEXT);
             CREATE TABLE areas(key TEXT, cc TEXT, region TEXT, PRIMARY KEY(key, cc, region)) WITHOUT ROWID;
         ''')
         places, names = [], {}
@@ -88,12 +117,13 @@ def build(path):
         db.execute('CREATE TABLE lengths AS SELECT cc, length(code) AS n, count(*) AS count FROM postcodes '
                    'WHERE merged = 0 GROUP BY cc, n')
         countries = [line.split('\t') for line in (DATA / 'countries.tsv').read_text(encoding='utf-8').splitlines()]
-        db.executemany('INSERT INTO countries VALUES (?,?,?)', ((cc, name, norm(name)) for cc, name in countries))
+        db.executemany('INSERT INTO countries VALUES (?,?)', countries)
         # Other names of countries and regions ('' for the country): "Zürich, Schweiz" (review FEAT-001).
         db.executemany('INSERT OR IGNORE INTO areas VALUES (?,?,?)',
                        ((key, cc, region) for cc, region, others in _rows('areas.tsv.gz')
                         for key in map(norm, others.split('|')) if key))
         db.execute('CREATE INDEX near ON places(cc, lat)')
+        db.execute('CREATE INDEX places_lat ON places(lat)')  # nearest() of any country
         db.commit()
         done = True
     finally:
@@ -103,7 +133,7 @@ def build(path):
     os.replace(temp, path)
 
 
-def connect(wait=True):
+def connect(wait=True, retry=True):
     """The index, built first if needed. With wait=False (suggestions while typing) None while another
     process is still building it, so typing never waits for the build."""
     path = index_path()
@@ -115,12 +145,27 @@ def connect(wait=True):
             except BlockingIOError:
                 return None
             if not path.exists():
-                # The index of an earlier data version, and halves left by a build that was stopped.
-                for old in [*path.parent.glob('index-*.sqlite'), *path.parent.glob('.index-*.sqlite.*')]:
+                # Halves left by a build that was stopped, and indexes of older lists. The newest other one stays:
+                # two versions side by side (an installed one and a test copy) must not delete each other's index
+                # on every switch (review F-011).
+                others = sorted(path.parent.glob('index-*.sqlite'), key=lambda p: p.stat().st_mtime_ns)
+                for old in [*others[:-1], *path.parent.glob('.index-*.sqlite.*')]:
                     old.unlink(missing_ok=True)
+                # Up to 1.8.3 the index lay next to the lists, in the program folder.
+                if path.parent != DATA:
+                    for old in DATA.glob('index-*.sqlite'):
+                        try:
+                            old.unlink()
+                        except OSError:
+                            pass
                 build(path)
     # As a URI, so the folder's name may hold '#', '?' or '%'.
-    return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    try:
+        return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    except sqlite3.OperationalError:
+        if path.exists() or not retry:
+            raise
+        return connect(wait, retry=False)  # removed by another version's build meanwhile: build it again
 
 
 def _zone(tz, cc, lat, lon):
@@ -164,23 +209,24 @@ def search_names(db, query, country=None):
     key, qualifiers = parts[0], [p for p in parts[1:] if p]
     if len(key) < 2:
         return []
-    rows = list(db.execute('SELECT key, id, label FROM names WHERE key = ?', (key,)))
+    # The places come with the names in one query each, not one query per place (IMP-01: "san" 49 -> 33 ms).
+    rows = list(db.execute('SELECT n.key, n.id, n.label, p.name, p.lat, p.lon, p.cc, p.region, p.tz, p.pop '
+                           'FROM names n JOIN places p ON p.id = n.id WHERE n.key = ?', (key,)))
     if len(key) >= 3:
         # A short beginning ("san") fits thousands of names: the biggest places come first, not the first letters.
-        rows += db.execute('SELECT key, id, label FROM names WHERE key > ? AND key < ? ORDER BY pop DESC LIMIT 3000',
-                           (key, key + '\U0010ffff'))
+        rows += db.execute('SELECT n.key, n.id, n.label, p.name, p.lat, p.lon, p.cc, p.region, p.tz, p.pop '
+                           'FROM (SELECT key, id, label FROM names WHERE key > ? AND key < ? '
+                           'ORDER BY pop DESC LIMIT 3000) n JOIN places p ON p.id = n.id', (key, key + '\U0010ffff'))
     best = {}
-    for found, number, label in rows:
+    for found, number, label, *place in rows:
         exact = found == key
         # An exact match beats a beginning; between equals the place's own name beats another language's.
         if number not in best or (exact, not label) > (best[number][0], not best[number][1]):
-            best[number] = (exact, label)
+            best[number] = (exact, label, place)
     countries = _country_names(db)
     areas = _areas(db, qualifiers)
     found = []
-    for number, (exact, label) in best.items():
-        name, lat, lon, cc, region, tz, pop = db.execute(
-            'SELECT name, lat, lon, cc, region, tz, pop FROM places WHERE id = ?', (number,)).fetchone()
+    for exact, label, (name, lat, lon, cc, region, tz, pop) in best.values():
         if not _qualifies(qualifiers, cc, region, countries, areas):
             continue
         found.append((not exact, cc != country, -pop, label or name, lat, lon, cc, region, tz))
@@ -209,6 +255,12 @@ def _apart(places):
     return places
 
 
+def _east(a, b):
+    """Degrees of longitude between two places, the short way round: 179.9° and -179.9° are 0.2° apart (Fiji)."""
+    d = abs(a - b) % 360
+    return min(d, 360 - d)
+
+
 def nearest(db, cc, lat, lon):
     """The place of that country (of any country with cc None) next to a postal code, for its name and time zone."""
     for spread in (0.25, 1, 5):
@@ -218,11 +270,11 @@ def nearest(db, cc, lat, lon):
         else:
             rows = db.execute('SELECT name, lat, lon, region, tz, pop FROM places WHERE cc = ? AND lat BETWEEN ? AND ?',
                               (cc, lat - spread, lat + spread)).fetchall()
-        rows = [r for r in rows if abs(r[2] - lon) <= spread / max(0.1, math.cos(math.radians(lat)))]
+        rows = [r for r in rows if _east(r[2], lon) <= spread / max(0.1, math.cos(math.radians(lat)))]
         if rows:
             # Within a few km, the bigger place names the area better than the closest hamlet.
             def score(r):
-                distance = math.dist((r[1], r[2] * math.cos(math.radians(lat))), (lat, lon * math.cos(math.radians(lat))))
+                distance = math.hypot(r[1] - lat, _east(r[2], lon) * math.cos(math.radians(lat)))
                 return distance - (0.03 if r[5] >= 50_000 else 0)
             return min(rows, key=score)
     return None

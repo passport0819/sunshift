@@ -235,7 +235,27 @@ class Index(TempCase):
         newer = self.tmp / 'index-b.sqlite'
         with mock.patch.object(places, 'index_path', return_value=newer):
             places.connect().close()
-        self.assertEqual(sorted(p.name for p in self.tmp.glob('index-*.sqlite')), ['index-b.sqlite'])
+        # The newest other one stays for a second version side by side (review F-011); older ones go.
+        self.assertEqual(sorted(p.name for p in self.tmp.glob('index-*.sqlite')), ['index-a.sqlite', 'index-b.sqlite'])
+        with mock.patch.object(places, 'index_path', return_value=self.tmp / 'index-c.sqlite'):
+            places.connect().close()
+        self.assertEqual(sorted(p.name for p in self.tmp.glob('index-*.sqlite')), ['index-b.sqlite', 'index-c.sqlite'])
+
+    def test_an_index_removed_meanwhile_is_built_again(self):
+        path = self.tmp / 'index-r.sqlite'
+        real, calls = places.sqlite3.connect, []
+
+        def vanish(target, *args, **kwargs):
+            calls.append(target)
+            if len(calls) == 2 and str(target).endswith('mode=ro'):
+                path.unlink()  # another version's build removed it between the check and the opening
+            return real(target, *args, **kwargs)
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+            with mock.patch.object(places.sqlite3, 'connect', vanish):
+                db = places.connect()
+        db.close()
+        self.assertTrue(path.exists())
 
     def test_suggestions_do_not_wait_for_a_build_in_progress(self):
         import fcntl
@@ -325,10 +345,42 @@ class Index(TempCase):
         self.assertEqual(places._zone('X', 'XX', 47.0, 8.5), 'Europe/Zurich')
 
     def test_the_name_of_the_index_follows_the_data(self):
-        with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': ''}):
+        with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': '', 'XDG_CACHE_HOME': str(self.tmp)}):
             name = places.index_path()
-        self.assertEqual(name.parent, places.DATA)
+        # A cache of its own, not next to the program: an update replaces the program folder (IMP-01).
+        self.assertEqual(name.parent, self.tmp / 'sunshift' / 'places')
         self.assertRegex(name.name, r'^index-[0-9a-f]{12}\.sqlite$')
+
+    def _own_data(self):
+        data = self.tmp / 'data'
+        data.mkdir()
+        for name in places.FILES:
+            shutil.copy(places.DATA / name, data / name)
+        return data
+
+    def test_an_update_with_the_same_data_keeps_the_index(self):
+        # An update copies the files again (new dates, same content): the 30-second build must not run again.
+        data = self._own_data()
+        with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': '', 'XDG_CACHE_HOME': str(self.tmp)}), \
+                mock.patch.object(places, 'DATA', data):
+            before = places.index_path()
+            for name in places.FILES:
+                os.utime(data / name, (1_000_000, 1_000_000))
+            self.assertEqual(places.index_path(), before)
+            with open(data / 'countries.tsv', 'a', encoding='utf-8') as f:
+                f.write('ZZ\tNowhere\n')
+            self.assertNotEqual(places.index_path(), before)
+
+    def test_an_index_left_next_to_the_program_is_removed(self):
+        # Versions up to 1.8.3 built it in share/places: that 46 MB file must not stay behind.
+        data = self._own_data()
+        old = data / 'index-0123456789ab.sqlite'
+        old.write_bytes(b'x')
+        with mock.patch.dict('os.environ', {'SUNSHIFT_PLACES_INDEX': '', 'XDG_CACHE_HOME': str(self.tmp)}), \
+                mock.patch.object(places, 'DATA', data):
+            places.connect().close()
+            self.assertTrue(places.index_path().exists())
+        self.assertFalse(old.exists())
 
     def test_without_the_list_the_search_is_empty(self):
         with mock.patch.object(places, 'DATA', self.tmp / 'missing'):
@@ -337,6 +389,37 @@ class Index(TempCase):
 
     def test_a_zone_this_computer_does_not_know_falls_back_to_zone_tab(self):
         self.assertEqual(places._zone('Nowhere/Gone', 'CH', 47.37, 8.54), 'Europe/Zurich')
+
+
+class Nearest(unittest.TestCase):
+    def db(self, *rows):
+        db = sqlite3.connect(':memory:')
+        db.execute('CREATE TABLE places(id INTEGER PRIMARY KEY, name TEXT, lat REAL, lon REAL, cc TEXT, region TEXT, '
+                   'tz TEXT, pop INTEGER)')
+        db.executemany('INSERT INTO places(name, lat, lon, cc, region, tz, pop) VALUES (?,?,?,?,?,?,?)', rows)
+        return db
+
+    def test_the_nearest_place_across_the_date_line(self):
+        # Taveuni in Fiji lies across 180°: a point just east of it is 10 km away, not 359° (IMP-11).
+        db = self.db(('Far', -16.8, 170.0, 'FJ', '', 'Pacific/Fiji', 2000),
+                     ('Across', -16.8, -179.95, 'FJ', '', 'Pacific/Fiji', 2000))
+        self.assertEqual(places.nearest(db, 'FJ', -16.8, 179.95)[0], 'Across')
+        self.assertEqual(places.nearest(db, None, -16.8, 179.95)[0], 'Across')
+
+    def test_the_index_has_the_latitude_for_any_country(self):
+        db = places.connect()
+        try:
+            names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        finally:
+            db.close()
+        self.assertIn('places_lat', names)
+
+    def test_countries_hold_no_unused_column(self):
+        db = places.connect()
+        try:
+            self.assertEqual([r[1] for r in db.execute('PRAGMA table_info(countries)')], ['cc', 'name'])
+        finally:
+            db.close()
 
 
 class ShippedData(unittest.TestCase):

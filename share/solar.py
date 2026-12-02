@@ -481,7 +481,7 @@ def weather_suggestion():
         place = json.loads(path.read_text())
         location = validate_location(place | dict(timezone='UTC'))
         location.update(latitude=round(location['latitude'], 2), longitude=round(location['longitude'], 2))
-        return validate_location(location | dict(timezone=zone_near(location['latitude'], location['longitude'])))
+        return validate_location(location | dict(timezone=place_zone(location['latitude'], location['longitude'])))
     except (OSError, ValueError, TypeError):
         return None
 
@@ -555,11 +555,49 @@ def locate_wifi():
     except (KeyError, TypeError, ValueError):
         raise ValueError('Wi-Fi location returned an invalid answer. Your saved location is unchanged.') from None
     return validate_location(dict(name=_wifi_name(lat, lng), latitude=round(lat, 2),
-                                  longitude=round(lng, 2), timezone=zone_near(lat, lng)))
+                                  longitude=round(lng, 2), timezone=place_zone(lat, lng, build=True)))
 
 
-def _wifi_name(lat, lng):
-    """'Near Vienna · Wi-Fi' when the time zone's main city is close, else plain coordinates."""
+def _place_near(lat, lng, build=False):
+    """The town of the shipped place list next to these coordinates, any country, as (name, km, time zone); None
+    without the list, while another process builds its index, without an index unless build (the panel's read must
+    not wait half a minute for one), or on an error. Never asks the network."""
+    import sqlite3
+    import places
+    try:
+        ready = places.available() and (build or places.index_path().exists())
+        db = places.connect(wait=False) if ready else None
+        if db is None:
+            return None
+        try:
+            near = places.nearest(db, None, lat, lng)
+        finally:
+            db.close()
+    except (OSError, EOFError, ValueError, sqlite3.Error):
+        # Quietly: the name and zone fall back to the old rules, and a line on stderr made the panel report a Wi-Fi
+        # lookup that worked as failed (review F-012).
+        return None
+    return (near[0], _km(lat, lng, near[1], near[2]), near[4]) if near else None
+
+
+def place_zone(lat, lng, build=False):
+    """The time zone of the nearest town of the place list, also when it is not this computer's (a traveller's
+    clock still at home: the user's choice, 02.12., IMP-05); far from any town, or without the list, zone_near()."""
+    near = _place_near(lat, lng, build)
+    if near and near[1] <= 100:
+        import places
+        zone = places._zone(near[2], '', lat, lng)
+        if zone:
+            return zone
+    return zone_near(lat, lng)
+
+
+def _wifi_name(lat, lng, near=None):
+    """'Near Munich · Wi-Fi' after the nearest town of the place list (IMP-05), else the time zone's main city when it
+    is close, else plain coordinates."""
+    near = near or _place_near(lat, lng, build=True)
+    if near and near[1] <= 25:
+        return f'Near {near[0]} · Wi-Fi'
     city = timezone_suggestion()
     if city:
         if _km(lat, lng, city['latitude'], city['longitude']) <= 60:
