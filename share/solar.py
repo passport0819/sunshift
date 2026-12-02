@@ -558,8 +558,31 @@ def locate_wifi():
                                   longitude=round(lng, 2), timezone=zone_near(lat, lng)))
 
 
+def _place_near(lat, lng):
+    """The town of the shipped place list next to these coordinates, any country, as (name, km); None without the
+    list, while another process builds its index, or on an error. Never asks the network."""
+    import sqlite3
+    import places
+    try:
+        db = places.connect(wait=False) if places.available() else None
+        if db is None:
+            return None
+        try:
+            near = places.nearest(db, None, lat, lng)
+        finally:
+            db.close()
+    except (OSError, EOFError, ValueError, sqlite3.Error) as error:
+        print(f'sunshift: place list: {error}', file=sys.stderr)
+        return None
+    return (near[0], _km(lat, lng, near[1], near[2])) if near else None
+
+
 def _wifi_name(lat, lng):
-    """'Near Vienna · Wi-Fi' when the time zone's main city is close, else plain coordinates."""
+    """'Near Munich · Wi-Fi' after the nearest town of the place list (IMP-05), else the time zone's main city when it
+    is close, else plain coordinates."""
+    near = _place_near(lat, lng)
+    if near and near[1] <= 25:
+        return f'Near {near[0]} · Wi-Fi'
     city = timezone_suggestion()
     if city:
         if _km(lat, lng, city['latitude'], city['longitude']) <= 60:

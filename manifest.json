@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "passport0819.sunshift",
   "name": "Sunshift",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "author": "passport0819",
   "description": "Night light on a schedule: the icon in the bar and a panel under it with pause timer, schedule, colors and location",
   "kinds": [

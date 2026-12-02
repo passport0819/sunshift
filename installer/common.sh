@@ -6,6 +6,8 @@
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/sunshift
 STATE_ROOT=${XDG_STATE_HOME:-$HOME/.local/state}/sunshift
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/sunshift  # the index of the place list, made from the shipped lists
+RUNTIME=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/sunshift}  # the status, in memory; empty without a runtime folder
 BIN=$HOME/.local/bin
 UNITS=$CONFIG_HOME/systemd/user
 PLUGINS=$CONFIG_HOME/omarchy/plugins

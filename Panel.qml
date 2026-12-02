@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Sunshift in the bar: the night-light icon, and under it a panel in the look of
@@ -21,6 +22,8 @@ Panel {
 
   readonly property string bin: Quickshell.env("HOME") + "/.local/bin/sunshift"
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sunshift"
+  // Where the service keeps its status: the session's runtime folder, as Sunshift itself decides (IMP-04).
+  readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir
 
   property var info: ({})            // what `sunshift panel` said
   readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0
@@ -32,6 +35,7 @@ Panel {
   property string barPhase: ""
   property int barBrightness: 100     // what the screen shows now, in percent
   property string barProfile: ""      // the quick profile in use, by name
+  property string barApp: ""          // the app in front that pauses Sunshift
   property string note: ""
   property bool noteError: false
   property bool editingLocation: false
@@ -58,8 +62,10 @@ Panel {
   property int setupSeq: 0  // counts clicks: a check started before the last click is stale (Antigravity F-003)
   readonly property bool unready: root.setup === "setup" || root.setup === "running" || root.setup === "failed"
 
-  readonly property color fg: root.bar ? root.bar.foreground : Color.foreground
+  readonly property color fg: root.bar ? root.bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(fg, 1.4)
+  // Qualified: from Qt 6.12 on, QtQuick has a Color type of its own (Omarchy's validator: qt612-unqualified-color).
+  readonly property color accent: Commons.Color.accent
   readonly property string fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
   readonly property var cfg: info.config || ({})
   readonly property var sched: info.schedule || ({})
@@ -71,7 +77,8 @@ Panel {
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: (root.stopped || root.barError === "Sunshift is not running.") && !root.unready
-  readonly property int temperature: info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : barTemperature
+  // The status file is read every 2 s, the panel's data only every 30 s: the fresher one counts (IMP-03).
+  readonly property int temperature: barTemperature > 0 ? barTemperature : info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : 0
 
   // ------------------------------------------------------------ helpers
   function parse(text) { try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null } }
@@ -104,6 +111,9 @@ Panel {
     return "\udb81\udd94"
   }
   // Dimming is easy to forget by day: the tooltip says why the screen is darker than usual.
+  function appTip(app: string): string { return app ? " (" + app + " in front)" : "" }
+  // A dimming profile rules the screen over the slider: the slider's header says so (IMP-06).
+  function brightnessOverride(profile: string, now: int, chosen: int): string { return profile && now !== chosen ? "now " + now + " % · " + profile : "" }
   function brightnessTip(percent: int): string { return percent > 0 && percent < 100 ? " · " + percent + " % brightness" : "" }
   function profileTip(p) { return p.temperature + " K" + (p.brightness ? " · " + p.brightness + " % brightness" : "") + " until the morning" }
   function phaseName(phase) {
@@ -120,7 +130,7 @@ Panel {
   }
 
   // ------------------------------------------------------------ reading
-  // Sunshift's service writes status.json every second; older than 12 s means it
+  // Sunshift's service writes status.json when it changes, else every 5 s; older than 12 s means it
   // is not running (the same rule as `sunshift status`), unless it was quit on purpose.
   function readStatus(text) {
     var s = root.parse(text) || {}
@@ -133,7 +143,14 @@ Panel {
     root.barPhase = fresh && s.phase ? String(s.phase) : ""
     root.barBrightness = fresh && s.brightness !== undefined ? Number(s.brightness) : 100
     root.barProfile = fresh && s.profile ? String(s.profile) : ""
+    root.barApp = fresh && s.app ? String(s.app) : ""
+    // A pause, an app in front, a profile, a new phase or an error: the open panel reads its data at once instead
+    // of at the next 30-second read (IMP-03).
+    var seen = root.statusKey(s, fresh)
+    if (seen !== root.lastStatus) { root.lastStatus = seen; if (root.opened) root.refresh() }
   }
+  property string lastStatus: ""
+  function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0] : [!!s.stopped, "old"]) }
 
   function refresh() {
     if (infoProc.running) { root.refreshAgain = true; return }
@@ -143,7 +160,7 @@ Panel {
 
   FileView {
     id: statusFile
-    path: root.stateDir + "/status.json"
+    path: root.runtimeDir + "/status.json"
     watchChanges: false
     printErrors: false
     onLoaded: root.readStatus(text())
@@ -151,7 +168,8 @@ Panel {
   }
 
   Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: statusFile.reload() }
-  Timer { interval: 3000; running: root.opened; repeat: true; onTriggered: root.refresh() }
+  // What the status file does not hold: the "now" mark on the curve, a new day, the sun times.
+  Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
   // Asked once when the bar loads the panel, and again every few seconds while something is left to do.
   Timer { interval: 3000; running: !root.setupChecked || root.setup !== ""; repeat: true; triggeredOnStart: true; onTriggered: root.checkSetup() }
@@ -161,7 +179,11 @@ Panel {
   // Suggestions come from the place list on this computer, once typing pauses for a moment.
   Timer { id: liveTimer; interval: 150; onTriggered: root.suggest(locationField.text) }
   // A search gives up after 20 seconds in Sunshift itself; this is the panel's own limit on top (F-015).
-  Timer { id: searchLimit; interval: 25000; onTriggered: if (searchProc.running) { root.searchSeq++; searchProc.running = false; root.say("Location search took too long. Check your connection and try again. Your saved location is unchanged.", true) } }
+  Timer { id: searchLimit; interval: 25000; onTriggered: root.searchOverdue() }
+  // The first search after an install or a new place list waits for the list's index to be built (IMP-01): that is
+  // no network problem, so the limit starts again once it is done.
+  readonly property string preparing: "Preparing the place list on this computer, once per version …"
+  function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.say("Location search took too long. Check your connection and try again. Your saved location is unchanged.", true) }
 
   Process {
     id: setupCheck
@@ -252,7 +274,7 @@ Panel {
     root.searchedOnline = false
     root.results = []  // results for the text before must not be chosen any more, by click or key (F-007)
     // A search for the text before stops: it would block suggestions and Enter for up to 20 seconds (review F-003).
-    if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false; if (/^Searching/.test(root.note)) root.note = "" }
+    if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false; if (/^(Searching|Preparing)/.test(root.note)) root.note = "" }
     if (root.clean(locationField.text).length < root.shortest(locationField.text)) { liveTimer.stop(); return }
     liveTimer.restart()
   }
@@ -297,7 +319,7 @@ Panel {
     root.searching = true
     root.searchedOnline = !!online
     root.results = []
-    root.say(online ? "Searching online …" : "Searching …", false)
+    root.say(prepareProc.running ? root.preparing : online ? "Searching online …" : "Searching …", false)
     searchProc.query = root.clean(text)
     searchProc.command = [root.bin, "locate"].concat(online ? ["--online"] : []).concat(["--", String(text || "")])
     searchProc.seq = ++root.searchSeq
@@ -392,7 +414,7 @@ Panel {
         root.searching = false
         searchLimit.stop()
         if (searchProc.seq !== root.searchSeq) return  // the search was closed meanwhile, also when it is open again
-        if (root.live || searchProc.query !== root.clean(locationField.text)) { if (/^Searching/.test(root.note)) root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
+        if (root.live || searchProc.query !== root.clean(locationField.text)) { if (/^(Searching|Preparing)/.test(root.note)) root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
         var d = root.parse(text)
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
@@ -505,6 +527,8 @@ Panel {
   onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
+  onAccentChanged: curve.requestPaint()
+  onTemperatureChanged: curve.requestPaint()
 
   BarIconButton {
     id: button
@@ -512,7 +536,7 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit or died.
@@ -552,7 +576,7 @@ Panel {
         anchors.bottom: parent.bottom
         textFormat: Text.PlainText
         text: root.note
-        color: root.noteError ? Color.urgent : root.dim
+        color: root.noteError ? Commons.Color.urgent : root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         font.bold: true
@@ -602,7 +626,7 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: root.setupText(root.setup)
-              color: root.setup === "failed" ? Color.urgent : root.fg
+              color: root.setup === "failed" ? Commons.Color.urgent : root.fg
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               wrapMode: Text.Wrap
@@ -627,7 +651,7 @@ Panel {
             Text {
               id: heroIcon
               textFormat: Text.PlainText
-              text: root.phaseIcon(root.info.phase || root.barPhase)
+              text: root.stopped ? "\uf011" : root.phaseIcon(root.info.phase || root.barPhase)
               color: root.fg
               font.family: root.fontFamily
               font.pixelSize: Style.font.display
@@ -659,7 +683,7 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 text: String(root.stopped ? "Off · all screens neutral" : (root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …"))).toUpperCase()
-                color: !root.stopped && (root.info.error || root.barError) ? Color.urgent : root.dim
+                color: !root.stopped && (root.info.error || root.barError) ? Commons.Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -710,27 +734,37 @@ Panel {
               ctx.stroke()
 
               if (pts.length > 1) {
+                var step = 1440 / (pts.length - 1)  // minutes between points: 5 since 1.8.4, 15 before
                 ctx.beginPath()
                 for (var i = 0; i < pts.length; i++) {
                   if (i === 0) ctx.moveTo(x(0), y(pts[0]))
-                  else ctx.lineTo(x(i * 15), y(pts[i]))
+                  else ctx.lineTo(x(i * step), y(pts[i]))
                 }
                 ctx.lineWidth = 2
-                ctx.strokeStyle = root.css(Color.accent, 1)
+                ctx.strokeStyle = root.css(root.accent, 1)
                 ctx.stroke()
                 ctx.lineTo(x(1440), bottom)
                 ctx.lineTo(x(0), bottom)
                 ctx.closePath()
-                ctx.fillStyle = root.css(Color.accent, 0.10)
+                ctx.fillStyle = root.css(root.accent, 0.10)
                 ctx.fill()
 
                 var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
-                var at = Math.min(pts.length - 1, Math.floor(now / 15))
-                var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / 15 - at) : pts[at]
+                var at = Math.min(pts.length - 1, Math.floor(now / step))
+                var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / step - at) : pts[at]
                 ctx.fillStyle = root.css(root.fg, 1)
                 ctx.beginPath()
                 ctx.arc(x(now), y(kelvin), Style.space(4), 0, Math.PI * 2)
                 ctx.fill()
+                // A pause or a profile: a ring where the screen really is (IMP-06).
+                var shown = root.temperature
+                if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50) {
+                  ctx.lineWidth = 2
+                  ctx.strokeStyle = root.css(root.fg, 1)
+                  ctx.beginPath()
+                  ctx.arc(x(now), y(Math.max(1800, Math.min(6500, shown))), Style.space(4), 0, Math.PI * 2)
+                  ctx.stroke()
+                }
               }
 
               ctx.fillStyle = root.css(root.fg, 0.55)
@@ -974,6 +1008,7 @@ Panel {
             title: "BRIGHTNESS"
             unit: "%"
             key: "brightness"
+            override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100)
             minimum: 40
             maximum: 100
             step: 5
@@ -1557,6 +1592,7 @@ Panel {
     property string title: ""
     property string unit: ""
     property string key: ""
+    property string override: ""  // what rules the screen instead of the slider for now
     property real minimum: 0
     property real maximum: 1
     property real step: 1
@@ -1582,7 +1618,7 @@ Panel {
       Text {
         id: blockValue
         textFormat: Text.PlainText
-        text: Math.round((slider.dragging ? slider.liveValue : block.value) / block.step) * block.step + " " + block.unit
+        text: Math.round((slider.dragging ? slider.liveValue : block.value) / block.step) * block.step + " " + block.unit + (block.override ? " · " + block.override : "")
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption

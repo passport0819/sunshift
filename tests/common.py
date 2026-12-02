@@ -11,6 +11,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'share'))
+# Sunshift keeps its status in the session's runtime folder: a test must never read or write the real one, where
+# the running Sunshift of this desktop keeps its own (IMP-04).
+_RUNTIME = tempfile.mkdtemp(prefix='sunshift-run-')
+atexit.register(shutil.rmtree, _RUNTIME, True)
+os.environ['XDG_RUNTIME_DIR'] = _RUNTIME
 import solar  # noqa: E402
 import sunshift  # noqa: E402
 
@@ -45,6 +50,7 @@ class TempCase(unittest.TestCase):
         self.tmp = Path(holder.name)
         self.patch(sunshift, 'CONFIG', self.tmp / 'config')
         self.patch(sunshift, 'STATE', self.tmp / 'state')
+        self.patch(sunshift, 'RUNTIME', self.tmp / 'state')  # one folder, as without a runtime folder
         solar._calendar.cache_clear()
         self.addCleanup(solar._calendar.cache_clear)
         self.desktop = self.tmp / 'desktop'
@@ -53,7 +59,8 @@ class TempCase(unittest.TestCase):
             (self.desktop / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.tmp}/desktop-calls"\nexit 1\n')
             (self.desktop / name).chmod(0o755)
         # Code that falls back to the user's own folders finds the test's folders instead.
-        self.env(PATH=self.path(), XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_CONFIG_HOME=str(self.tmp / 'xdg-config'))
+        self.env(PATH=self.path(), XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_CONFIG_HOME=str(self.tmp / 'xdg-config'),
+                 XDG_RUNTIME_DIR=str(self.tmp / 'xdg-run'))
 
     def path(self, *first):
         """A search path for a test's own programs: theirs first, then the stand-ins, then the system."""

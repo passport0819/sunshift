@@ -832,6 +832,17 @@ class Roundtrip(InstallCase):
 
 
 
+    def test_the_index_of_the_place_list_goes_with_the_program(self):
+        # IMP-01: the index lies in the cache folder now; it is made from the shipped lists, so it goes even
+        # without --purge.
+        self.install()
+        index = self.home / '.cache/sunshift/places/index-0123456789ab.sqlite'
+        index.parent.mkdir(parents=True)
+        index.write_bytes(b'x')
+        self.uninstall()
+        self.assertFalse((self.home / '.cache/sunshift').exists())
+
+
 class PluginRoute(InstallCase):
     """`omarchy plugin add` clones the whole repository to plugins/passport0819.sunshift; the panel's button runs its install.sh."""
 

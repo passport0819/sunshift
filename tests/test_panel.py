@@ -40,6 +40,33 @@ class Functions(unittest.TestCase):
         self.assertEqual(self.node(script), ['', ' · 75 % brightness', ' · 40 % brightness', ''])
         self.assertIn('+ root.brightnessTip(root.barBrightness)', QML)
 
+    def test_only_a_change_the_panel_shows_reads_it_again(self):
+        script = function('statusKey') + """
+const a = {paused: false, phase: "day", temperature: 6500, target: 6500, updated: 1}
+const keys = [a, {...a, temperature: 6400, target: 6000, updated: 2}, {...a, paused: true, app: "mpv"}, {...a, phase: "sunset"},
+              {...a, profile: "Candlelight"}, {...a, error: "x"}, {...a, stopped: true}].map(s => statusKey(s, true))
+console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, statusKey(a, false) === statusKey({}, false)]))"""
+        self.assertEqual(self.node(script), [True, 6, True])
+
+    def test_the_brightness_header_names_a_profile_that_rules_it(self):
+        script = function('brightnessOverride') + '\nconsole.log(JSON.stringify([["Candlelight", 60, 100], ' \
+                 '["", 80, 80], ["Reading", 80, 80], ["Late night", 45, 45]].map(a => brightnessOverride(...a))))'
+        self.assertEqual(self.node(script), ['now 60 % · Candlelight', '', '', ''])
+        self.assertIn('override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100)', QML)
+
+    def test_the_tooltip_names_the_app_that_pauses(self):
+        script = function('appTip') + '\nconsole.log(JSON.stringify(["mpv", ""].map(appTip)))'
+        self.assertEqual(self.node(script), [' (mpv in front)', ''])
+        self.assertIn('"paused" + root.appTip(root.barApp)', QML)
+        self.assertIn('root.barApp = fresh && s.app ? String(s.app) : ""', QML)
+
+    def test_a_ring_marks_the_screen_when_it_is_off_the_schedule(self):
+        self.assertIn('if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50)', QML)
+        self.assertIn('onTemperatureChanged: curve.requestPaint()', QML)
+
+    def test_the_panel_shows_the_off_sign_after_quit(self):
+        self.assertIn('text: root.stopped ? "\\uf011" : root.phaseIcon(root.info.phase || root.barPhase)', QML)
+
     def test_profile_buttons_say_what_they_do(self):
         script = function('profileTip') + '\nconsole.log(JSON.stringify([{temperature: 3400, brightness: null}, ' \
                  '{temperature: 2300, brightness: 60}].map(profileTip)))'
@@ -265,6 +292,20 @@ class Text(unittest.TestCase):
     def test_now_marker_stays_on_the_curve(self):
         self.assertRegex(QML, r'Math\.max\(0, Math\.min\(1440, Number\(root\.info\.now_minute\)')
 
+    def test_the_open_panel_reads_its_data_seldom_but_follows_the_status(self):
+        # IMP-03: `sunshift panel` every 3 s cost most of a second of processor time each; the status file
+        # (every 2 s) now says when something the panel shows has changed.
+        self.assertIn('Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }', QML)
+        self.assertNotIn('Timer { interval: 3000; running: root.opened', QML)
+        self.assertIn('if (seen !== root.lastStatus) { root.lastStatus = seen; if (root.opened) root.refresh() }', QML)
+
+    def test_the_shown_temperature_is_the_freshest(self):
+        self.assertIn('readonly property int temperature: barTemperature > 0 ? barTemperature :', QML)
+
+    def test_the_curve_takes_any_number_of_points(self):
+        self.assertIn('var step = 1440 / (pts.length - 1)', QML)
+        self.assertNotIn('/ 15', QML)
+
     def test_the_repository_is_an_omarchy_plugin(self):
         # `omarchy plugin add` takes the whole repository: one panel at the top, under a name of its own (account.name, as the marketplace asks), so it does
         # not collide with the panel install.sh puts in place (sunshift.panel).
@@ -360,7 +401,7 @@ class Text(unittest.TestCase):
     def test_a_slow_search_does_not_cover_newer_typing(self):
         # 1.7.3: typing while an Enter search runs makes its answer stale: drop it, suggest for the new text instead.
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
-        self.assertRegex(search, r'(?s)if \(root\.live \|\| searchProc\.query !== root\.clean\(locationField\.text\)\) \{ if \(/\^Searching/\.test\(root\.note\)\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
+        self.assertRegex(search, r'(?s)if \(root\.live \|\| searchProc\.query !== root\.clean\(locationField\.text\)\) \{ if \(/\^\(Searching\|Preparing\)/\.test\(root\.note\)\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
 
     def test_results_for_older_text_cannot_be_chosen(self):
         # F-007: typing on left the results of the text before clickable until the new answer came.
@@ -375,9 +416,18 @@ class Text(unittest.TestCase):
 
     def test_the_whole_search_has_a_time_limit(self):
         # F-015: the panel gives up too, a little after Sunshift's own 20 seconds.
-        self.assertRegex(QML, r'Timer \{ id: searchLimit; interval: 25000; onTriggered: if \(searchProc\.running\) \{ root\.searchSeq\+\+; searchProc\.running = false')
+        self.assertIn('Timer { id: searchLimit; interval: 25000; onTriggered: root.searchOverdue() }', QML)
+        self.assertRegex(QML, r'function searchOverdue\(\) \{ if \(!searchProc\.running\) return; .*root\.searchSeq\+\+; searchProc\.running = false')
         self.assertIn('searchLimit.restart()', re.search(r'function search\(text, online\) \{(.*?)\n  \}', QML, re.S)[1])
         self.assertIn('liveProc.running = false', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
+
+    def test_the_first_build_of_the_place_list_is_no_network_timeout(self):
+        # IMP-01: the first search after an install waits for the index (about half a minute on a slow laptop);
+        # that must not end as "check your connection".
+        body = re.search(r'function searchOverdue\(\) \{(.*)\}$', QML, re.M)[1]
+        self.assertLess(body.index('if (prepareProc.running)'), body.index('searchProc.running = false'))
+        self.assertIn('searchLimit.restart()', body.split('if (prepareProc.running)')[1].split('return')[0])
+        self.assertIn('root.preparing', re.search(r'function search\(text, online\) \{(.*?)\n  \}', QML, re.S)[1])
 
     def test_online_search_openstreetmap_and_forgetting_are_offered(self):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.

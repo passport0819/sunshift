@@ -1,4 +1,6 @@
+import contextlib
 import datetime as dt
+import io
 import json
 import subprocess
 import sys
@@ -779,8 +781,29 @@ class WifiFailures(unittest.TestCase):
 
 class WifiName(unittest.TestCase):
     def name(self, city, lat=47.0, lng=8.0):
-        with mock.patch.object(solar, 'timezone_suggestion', return_value=city):
+        with mock.patch.object(solar, 'timezone_suggestion', return_value=city), \
+                mock.patch.object(solar, '_place_near', return_value=None):
             return solar._wifi_name(lat, lng)
+
+    def test_the_nearest_town_of_the_place_list_is_named(self):
+        # IMP-05: only the main city of the time zone was named; Munich showed as coordinates.
+        with mock.patch.object(solar, 'timezone_suggestion', return_value=None):
+            self.assertEqual(solar._wifi_name(48.14, 11.58), 'Near Munich · Wi-Fi')  # GeoNames' own name
+            self.assertEqual(solar._wifi_name(53.55, 9.99), 'Near Hamburg · Wi-Fi')
+
+    def test_far_from_any_town_the_coordinates_remain(self):
+        with mock.patch.object(solar, 'timezone_suggestion', return_value=None):
+            self.assertEqual(solar._wifi_name(-40.0, -30.0), 'Wi-Fi location · -40.00, -30.00')  # the South Atlantic
+
+    def test_without_the_place_list_or_while_it_is_built(self):
+        import places
+        with mock.patch.object(places, 'available', return_value=False):
+            self.assertIsNone(solar._place_near(48.14, 11.58))
+        with mock.patch.object(places, 'connect', return_value=None):
+            self.assertIsNone(solar._place_near(48.14, 11.58))
+        with mock.patch.object(places, 'connect', side_effect=OSError('disk')), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(solar._place_near(48.14, 11.58))
 
     def test_a_city_within_sixty_kilometres_is_named(self):
         city = dict(name='Lucerne', latitude=47.05, longitude=8.31)

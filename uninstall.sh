@@ -110,7 +110,8 @@ fi
 hyprctl reload >/dev/null 2>&1 || true
 
 say "Removing the program"
-rm -rf -- "$DATA"
+rm -rf -- "$DATA" "$CACHE"
+if [[ $RUNTIME == /* ]]; then rm -rf -- "$RUNTIME"; fi
 rm -f -- "$BIN/sunshift"
 # The copy of `omarchy plugin add`, as `omarchy plugin remove passport0819.sunshift` would take it away. Last, because this
 # script may run from it.
