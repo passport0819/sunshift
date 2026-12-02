@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.5 (2026-12-02)
+
+- **Settings** sit at the very bottom of the panel, below Quit, folded or not; unfolding them scrolls them into view.
+
 ## 1.8.4 (2026-12-02)
 
 New:

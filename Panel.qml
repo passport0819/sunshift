@@ -44,6 +44,8 @@ Panel {
   // place are refused, so the mode alone never asked for it).
   readonly property bool settingsNeeded: root.loaded && !root.cfg.location
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
+  // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight.
+  onSettingsOpenChanged: if (settingsOpen) Qt.callLater(function() { var f = scrollArea.contentItem; f.contentY = Math.max(0, Math.min(panelColumn.implicitHeight - scrollArea.height, settingsHead.mapToItem(panelColumn, 0, 0).y)) })
   property bool searching: false
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
   property var results: []
@@ -947,10 +949,144 @@ Panel {
             }
           }
 
+          // ---------- True colours: apps and full screen ----------
+          PanelSeparator { visible: !root.stopped; foreground: root.fg }
+
+          Column {
+            id: appsBlock
+            visible: !root.stopped
+            width: parent.width
+            spacing: Style.space(6)
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Pause for apps"
+              color: root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+            }
+
+            Repeater {
+              id: appsRepeater
+              model: root.cfg.pause_apps || []
+
+              Item {
+                id: appRow
+                required property var modelData
+                width: appsBlock.width
+                implicitHeight: Math.max(appName.implicitHeight, removeButton.implicitHeight)
+
+                Text {
+                  id: appName
+                  anchors.left: parent.left
+                  anchors.right: removeButton.left
+                  anchors.rightMargin: Style.space(6)
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: appRow.modelData
+                  color: root.fg
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  elide: Text.ElideRight
+                }
+
+                PanelButton {
+                  id: removeButton
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Remove"
+                  onClicked: root.run(["app", "remove", "--", appRow.modelData], appRow.modelData + " removed")
+                }
+              }
+            }
+
+            PanelButton {
+              width: parent.width
+              text: "Add the app in front"
+              onClicked: root.run(["app", "add"], "App added · true colours while it is in front")
+            }
+
+            Note {
+              brief: "True colours while one of these apps is in front."
+              more: "For photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
+            }
+          }
+
+          Column {
+            id: fullscreenRow
+            visible: !root.stopped
+            width: parent.width
+            spacing: Style.space(6)
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Pause in full screen"
+              color: root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+            }
+
+            Row {
+              id: fullscreenButtons
+              width: parent.width
+              spacing: Style.space(6)
+              readonly property real cellWidth: (width - spacing) / 2
+
+              PanelButton {
+                width: fullscreenButtons.cellWidth
+                text: "Off"
+                active: !root.cfg.pause_fullscreen
+                onClicked: root.change({ pause_fullscreen: false }, "Full-screen pause off")
+              }
+              PanelButton {
+                width: fullscreenButtons.cellWidth
+                text: "On"
+                active: !!root.cfg.pause_fullscreen
+                onClicked: root.change({ pause_fullscreen: true }, "Full-screen pause on · true colours in full screen")
+              }
+            }
+
+            Note {
+              brief: "On: true colours while a window fills the screen (Super + F)."
+              more: "For films and games. Full width and the screensaver do not count."
+            }
+          }
+
+          // ---------- Quit and hints ----------
+          PanelSeparator { foreground: root.fg }
+
+          // From the right: Quit, and left of it the button for the notes (also there when Sunshift is off).
+          Row {
+            anchors.right: parent.right
+            layoutDirection: Qt.RightToLeft
+            spacing: Style.space(6)
+
+            PanelButton {
+              visible: !root.stopped
+              text: "Quit Sunshift"
+              onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
+            }
+
+            PanelButton {
+              text: root.hints ? "Hide hints" : "Show hints"
+              tooltipText: "The grey notes under the settings"
+              enabled: root.loaded
+              onClicked: root.change({ hints: !root.hints }, root.hints ? "Hints hidden" : "Hints shown")
+            }
+          }
+
+          Note {
+            visible: root.hints && !root.stopped
+            brief: "Quit turns the filter off on every screen until you start Sunshift again or log in next time."
+          }
+
           // ---------- Settings: schedule, colours, location ----------
           // Set once and rarely changed, so folded away; the panel then fits small screens without scrolling to the
           // app pause and Quit (IMP-08, the user's choice 02.12.: always folded when the panel opens). Open by
-          // itself while sun times have no place yet, and while the location search runs.
+          // itself while sun times have no place yet, and while the location search runs. At the very bottom, folded or not
+          // (the user's choice, 02.12.): what is used every day stays at the top.
           PanelSeparator { foreground: root.fg }
 
           SectionHead {
@@ -1351,139 +1487,7 @@ Panel {
             }
 
           }
-
-          // ---------- True colours: apps and full screen ----------
-          PanelSeparator { visible: !root.stopped; foreground: root.fg }
-
-          Column {
-            id: appsBlock
-            visible: !root.stopped
-            width: parent.width
-            spacing: Style.space(6)
-
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: "Pause for apps"
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-            }
-
-            Repeater {
-              id: appsRepeater
-              model: root.cfg.pause_apps || []
-
-              Item {
-                id: appRow
-                required property var modelData
-                width: appsBlock.width
-                implicitHeight: Math.max(appName.implicitHeight, removeButton.implicitHeight)
-
-                Text {
-                  id: appName
-                  anchors.left: parent.left
-                  anchors.right: removeButton.left
-                  anchors.rightMargin: Style.space(6)
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  text: appRow.modelData
-                  color: root.fg
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                  elide: Text.ElideRight
-                }
-
-                PanelButton {
-                  id: removeButton
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: "Remove"
-                  onClicked: root.run(["app", "remove", "--", appRow.modelData], appRow.modelData + " removed")
-                }
-              }
-            }
-
-            PanelButton {
-              width: parent.width
-              text: "Add the app in front"
-              onClicked: root.run(["app", "add"], "App added · true colours while it is in front")
-            }
-
-            Note {
-              brief: "True colours while one of these apps is in front."
-              more: "For photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title."
-            }
-          }
-
-          Column {
-            id: fullscreenRow
-            visible: !root.stopped
-            width: parent.width
-            spacing: Style.space(6)
-
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: "Pause in full screen"
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-            }
-
-            Row {
-              id: fullscreenButtons
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing) / 2
-
-              PanelButton {
-                width: fullscreenButtons.cellWidth
-                text: "Off"
-                active: !root.cfg.pause_fullscreen
-                onClicked: root.change({ pause_fullscreen: false }, "Full-screen pause off")
-              }
-              PanelButton {
-                width: fullscreenButtons.cellWidth
-                text: "On"
-                active: !!root.cfg.pause_fullscreen
-                onClicked: root.change({ pause_fullscreen: true }, "Full-screen pause on · true colours in full screen")
-              }
-            }
-
-            Note {
-              brief: "On: true colours while a window fills the screen (Super + F)."
-              more: "For films and games. Full width and the screensaver do not count."
-            }
-          }
-
-          // ---------- Quit and hints ----------
-          PanelSeparator { foreground: root.fg }
-
-          // From the right: Quit, and left of it the button for the notes (also there when Sunshift is off).
-          Row {
-            anchors.right: parent.right
-            layoutDirection: Qt.RightToLeft
-            spacing: Style.space(6)
-
-            PanelButton {
-              visible: !root.stopped
-              text: "Quit Sunshift"
-              onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
-            }
-
-            PanelButton {
-              text: root.hints ? "Hide hints" : "Show hints"
-              tooltipText: "The grey notes under the settings"
-              enabled: root.loaded
-              onClicked: root.change({ hints: !root.hints }, root.hints ? "Hints hidden" : "Hints shown")
-            }
-          }
-
-          Note {
-            visible: root.hints && !root.stopped
-            brief: "Quit turns the filter off on every screen until you start Sunshift again or log in next time."
-          }
+          // ---------- End of the settings ----------
 
           Item {
             width: parent.width

@@ -481,7 +481,7 @@ class ZoneHint(TempCase):
         self.assertIn('text: String(root.info.zone_hint || "")', qml)
         self.assertIn('visible: !!root.info.zone_hint', qml)
         # Under the curve, not in the folded settings: the curve and the pause times already follow the place.
-        fold = qml[qml.index('id: settingsBlock'):qml.index('// ---------- True colours')]
+        fold = qml[qml.index('id: settingsBlock'):qml.index('// ---------- End of the settings')]
         self.assertNotIn('root.info.zone_hint', fold)
 
 

@@ -71,11 +71,21 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         self.assertIn('readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation', QML)
         self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location', QML)  # review F-002
         self.assertIn('onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true', QML)
-        fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- True colours')]
+        fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- End of the settings')]
         for part in ('title: "SCHEDULE"', 'key: "day"', 'key: "brightness"', 'id: locationField'):
             self.assertIn(part, fold)
         for part in ('title: "PAUSE"', 'title: "PROFILE"', 'Quit Sunshift'):
             self.assertNotIn(part, fold)
+
+    def test_the_settings_are_the_last_part_of_the_panel(self):
+        # The user's choice, 02.12.: at the very bottom, folded or not; pause, profiles, apps and Quit above them.
+        order = [QML.index(mark) for mark in ('title: "PAUSE"', 'title: "PROFILE"', '// ---------- True colours',
+                                              'text: "Quit Sunshift"', 'id: settingsHead', 'id: settingsBlock',
+                                              '// ---------- End of the settings')]
+        self.assertEqual(order, sorted(order))
+        rest = QML[QML.index('// ---------- End of the settings'):QML.index('component SectionHead')]
+        self.assertNotIn('PanelButton', rest)  # nothing but the bottom margin after them
+        self.assertIn('onSettingsOpenChanged: if (settingsOpen) Qt.callLater(', QML)
 
     def test_the_panel_shows_the_off_sign_after_quit(self):
         self.assertIn('text: root.stopped ? "\\uf011" : root.phaseIcon(root.info.phase || root.barPhase)', QML)
