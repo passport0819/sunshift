@@ -45,7 +45,7 @@ Panel {
   readonly property bool settingsNeeded: root.loaded && !root.cfg.location
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
   // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight.
-  onSettingsOpenChanged: if (settingsOpen) Qt.callLater(function() { var f = scrollArea.contentItem; f.contentY = Math.max(0, Math.min(panelColumn.implicitHeight - scrollArea.height, settingsHead.mapToItem(panelColumn, 0, 0).y)) })
+  onSettingsOpenChanged: if (settingsOpen) Qt.callLater(function() { var f = scrollArea.contentItem; f.contentY = Math.max(0, Math.min(panelColumn.implicitHeight - scrollArea.height, bottomButtons.mapToItem(panelColumn, 0, 0).y)) })
   property bool searching: false
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
   property var results: []
@@ -1057,9 +1057,11 @@ Panel {
           // ---------- Quit and hints ----------
           PanelSeparator { foreground: root.fg }
 
-          // From the right: Quit, and left of it the button for the notes (also there when Sunshift is off).
-          Row {
-            anchors.right: parent.right
+          // From the right: Quit, the settings and the button for the notes (the last two also when Sunshift is off).
+          // A Flow, so a narrow panel wraps the buttons instead of cutting them off.
+          Flow {
+            id: bottomButtons
+            width: parent.width
             layoutDirection: Qt.RightToLeft
             spacing: Style.space(6)
 
@@ -1067,6 +1069,16 @@ Panel {
               visible: !root.stopped
               text: "Quit Sunshift"
               onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
+            }
+
+            // Schedule, colours and location unfold right under these buttons (the user's choice, 02.12.). Shown also
+            // for the running location search: one click folds it all, search included.
+            PanelButton {
+              id: settingsButton
+              text: root.settingsShown ? "Hide settings" : "Show settings"
+              tooltipText: root.settingsShown ? "" : root.settingsSummary()
+              enabled: !root.settingsNeeded
+              onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true
             }
 
             PanelButton {
@@ -1077,31 +1089,10 @@ Panel {
             }
           }
 
-          Note {
-            visible: root.hints && !root.stopped
-            brief: "Quit turns the filter off on every screen until you start Sunshift again or log in next time."
-          }
-
           // ---------- Settings: schedule, colours, location ----------
-          // Set once and rarely changed, so folded away; the panel then fits small screens without scrolling to the
-          // app pause and Quit (IMP-08, the user's choice 02.12.: always folded when the panel opens). Open by
-          // itself while sun times have no place yet, and while the location search runs. At the very bottom, folded or not
-          // (the user's choice, 02.12.): what is used every day stays at the top.
-          PanelSeparator { foreground: root.fg }
-
-          SectionHead {
-            id: settingsHead
-            title: "SETTINGS"
-            value: (root.settingsShown ? "" : root.settingsSummary() + "  ") + (root.settingsShown ? "\u25be" : "\u25b8")
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              enabled: !root.settingsNeeded
-              // Shown also for the running location search: one click folds it all, search included.
-              onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true
-            }
-          }
-
+          // Set once and rarely changed, so folded away behind "Show settings"; the panel then fits small screens
+          // (IMP-08, the user's choice 02.12.: always folded when the panel opens, unfolding under the bottom buttons).
+          // Open by itself while there is no place yet, and while the location search runs.
           Column {
             id: settingsBlock
             visible: root.settingsShown
@@ -1488,6 +1479,11 @@ Panel {
 
           }
           // ---------- End of the settings ----------
+
+          Note {
+            visible: root.hints && !root.stopped
+            brief: "Quit turns the filter off on every screen until you start Sunshift again or log in next time."
+          }
 
           Item {
             width: parent.width

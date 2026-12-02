@@ -79,12 +79,20 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 
     def test_the_settings_are_the_last_part_of_the_panel(self):
         # The user's choice, 02.12.: at the very bottom, folded or not; pause, profiles, apps and Quit above them.
+        # Since 02.12. late: a "Show settings" button between Quit and the hints button; the settings unfold
+        # right under these buttons.
         order = [QML.index(mark) for mark in ('title: "PAUSE"', 'title: "PROFILE"', '// ---------- True colours',
-                                              'text: "Quit Sunshift"', 'id: settingsHead', 'id: settingsBlock',
+                                              'text: "Quit Sunshift"', 'id: settingsButton',
+                                              'text: root.hints ? "Hide hints" : "Show hints"', 'id: settingsBlock',
                                               '// ---------- End of the settings')]
+        self.assertIn('text: root.settingsShown ? "Hide settings" : "Show settings"', QML)
+        self.assertNotIn('id: settingsHead', QML)
+        between = QML[QML.index('id: bottomButtons'):QML.index('id: settingsBlock')]
+        self.assertEqual(between.count('PanelButton {'), 3)
+        self.assertNotIn('Note {', between)  # nothing between the buttons and the settings
         self.assertEqual(order, sorted(order))
         rest = QML[QML.index('// ---------- End of the settings'):QML.index('component SectionHead')]
-        self.assertNotIn('PanelButton', rest)  # nothing but the bottom margin after them
+        self.assertNotIn('PanelButton', rest)  # only Quit's note and the bottom margin after them
         self.assertIn('onSettingsOpenChanged: if (settingsOpen) Qt.callLater(', QML)
 
     def test_the_panel_shows_the_off_sign_after_quit(self):

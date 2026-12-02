@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.6 (2026-12-03)
+
+- **Show settings** is a button between **Quit Sunshift** and **Show hints**; schedule, colours and location unfold right
+  under the three buttons.
+
 ## 1.8.5 (2026-12-02)
 
 - **Settings** sit at the very bottom of the panel, below Quit, folded or not; unfolding them scrolls them into view.
