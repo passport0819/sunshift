@@ -365,9 +365,10 @@ class Text(unittest.TestCase):
 
     def test_default_place_in_the_bar(self):
         manifest = json.loads((ROOT / 'manifest.json').read_text())
-        # The plugin marketplace accepts only left, center or right; Omarchy puts "center"
-        # beside the clock (centerEnd). The setup leaves an icon that is already in the bar.
-        self.assertEqual(manifest['barWidget']['defaultSection'], 'center')
+        # Beside the clock. Omarchy 4.5 puts "center" there too, and the marketplace's check asks to name it
+        # (bar-widget-center-section-note); it accepts centerEnd since its 4.5 rules. The setup leaves an icon
+        # that is already in the bar.
+        self.assertEqual(manifest['barWidget']['defaultSection'], 'centerEnd')
 
     def head_value(self):
         # The state text of SectionHead, the head of PAUSE, PROFILE and SCHEDULE.

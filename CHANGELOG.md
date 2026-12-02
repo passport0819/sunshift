@@ -36,6 +36,8 @@ Fixed:
   colour changes.
 - Searching nearby places across the date line (Fiji, Samoa) works.
 - "Choose a location on the Location tab first" names the panel's **Location** section; there are no tabs.
+- The manifest names the bar section beside the clock as `centerEnd`, where Omarchy 4.5 already put `center`, as the
+  marketplace's check for Omarchy 4.5 / 4.6 asks.
 
 ## 1.8.3 (2026-12-01)
 

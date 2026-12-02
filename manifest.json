@@ -16,6 +16,6 @@
     "description": "Night light on a schedule, with pause timer, schedule, colors and location",
     "category": "System",
     "allowMultiple": false,
-    "defaultSection": "center"
+    "defaultSection": "centerEnd"
   }
 }
