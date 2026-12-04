@@ -51,8 +51,9 @@ Panel {
   property var results: []
   property bool live: false          // results are suggestions while typing, not a full search
   property bool searchedOnline: false // the shown results already include the network: no "Search online" then
+  property bool missedOffline: false  // Enter found nothing in the place list: "Search online" is offered (marketplace review)
   // From the search's state, not from the buttons' visible: a hidden row makes its buttons report hidden too.
-  readonly property bool canSearchOnline: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching
+  readonly property bool canSearchOnline: (root.results.length > 0 || root.missedOffline) && !root.live && !root.searchedOnline && !root.searching
   readonly property bool canForget: !!root.info.search_history
   property string liveQuery: ""      // text the running suggestion lookup asked for
   property int picked: -1            // result chosen with the arrow keys, -1 while typing
@@ -295,6 +296,7 @@ Panel {
     root.picked = -1  // the pick belonged to the text before: Enter searches for the new one
     root.live = true
     root.searchedOnline = false
+    root.missedOffline = false
     root.results = []  // results for the text before must not be chosen any more, by click or key (F-007)
     // A search for the text before stops: it would block suggestions and Enter for up to 20 seconds (review F-003).
     if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false; if (/^(Searching|Preparing)/.test(root.note)) root.note = "" }
@@ -341,6 +343,7 @@ Panel {
     root.live = false
     root.searching = true
     root.searchedOnline = !!online
+    root.missedOffline = false
     root.results = []
     root.say(prepareProc.running ? root.preparing : online ? "Searching online …" : "Searching …", false)
     searchProc.query = root.clean(text)
@@ -442,9 +445,10 @@ Panel {
         if (!d) { root.say("Location search failed.", true); return }
         if (d.ok === false) { root.say(d.error, true); return }
         root.results = d.results || []
-        if (d.online) root.searchedOnline = true  // Enter already asked the network: no second "Search online" (review F-002)
-        root.say(root.results.length ? (root.searchedOnline ? "Choose a result. Sun times are then calculated on this computer." : "Choose a result. Not listed? Search online.") : "No results. Try a town name or postal code.", false)
-        if (!root.results.length) root.searchedOnline = true  // nothing here: Sunshift asked the network already
+        if (d.online) root.searchedOnline = true  // the answer holds the network's: no second "Search online" (review F-002)
+        // Enter searches only this computer (marketplace review of 1.8.7): a miss there offers the network instead.
+        root.missedOffline = !root.results.length && !d.online
+        root.say(root.results.length ? (root.searchedOnline ? "Choose a result. Sun times are then calculated on this computer." : "Choose a result. Not listed? Search online.") : root.missedOffline ? "Not in the place list on this computer. Search online?" : "No results. Try a town name or postal code.", false)
       }
     }
     // Also when the command could not be started at all.
@@ -552,7 +556,7 @@ Panel {
   function prepareFirstPlace() { if (root.opened && root.loaded && !root.cfg.location && !root.unready && !prepareProc.running) prepareProc.running = true }
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
-  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
+  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.missedOffline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
   onAccentChanged: curve.requestPaint()
@@ -1322,7 +1326,7 @@ Panel {
               Note {
                 visible: root.editingLocation
                 brief: "A town or postal code is enough, no street address. Suggestions and Enter search a place list on this computer; nothing you type leaves it."
-                more: "Only when the list finds nothing, or you press Search online, the typed text goes to Open-Meteo" + (root.cfg.osm_search ? " and OpenStreetMap" : "") + ", with the country code of your time zone. Place list: GeoNames (CC BY 4.0)" + (root.cfg.osm_search ? "; online data © OpenStreetMap contributors." : ".")
+                more: "Only when you press Search online does the typed text go to Open-Meteo" + (root.cfg.osm_search ? " and OpenStreetMap (for a postal code with the country code of your time zone)" : "") + ". Place list: GeoNames (CC BY 4.0)" + (root.cfg.osm_search ? "; online data © OpenStreetMap contributors." : ".")
               }
 
               Repeater {
