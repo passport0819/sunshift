@@ -29,6 +29,7 @@ Panel {
   readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0
   readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
   property int remaining: 0          // seconds of pause left, counted down here between reads
+  property int holdRemaining: 0      // seconds a held colour has left, the same way (FEAT-001)
   property string barError: ""
   property bool barPaused: false
   property bool stopped: false       // quit from the panel: off until started again or the next login
@@ -196,6 +197,7 @@ Panel {
   // What the status file does not hold: the "now" mark on the curve, a new day, the sun times.
   Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
+  Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }
   // Asked once when the bar loads the panel, and again every few seconds while something is left to do.
   Timer { interval: 3000; running: !root.setupChecked || root.setup !== ""; repeat: true; triggeredOnStart: true; onTriggered: root.checkSetup() }
   // `omarchy plugin update` does not reload the panel: opening it asks again (Antigravity F-002).
@@ -242,6 +244,7 @@ Panel {
         if (d.ok === false) { root.say(d.error, true); return }
         root.info = d
         root.remaining = Number(d.remaining) || 0
+        root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0
       }
     }
     onRunningChanged: if (!running && root.refreshAgain) { root.refreshAgain = false; root.refresh() }
@@ -279,6 +282,10 @@ Panel {
   // With Fade through twilight the morning starts at dawn and the evening fades until dusk: the detail line names them
   // (review 04.12., F-002), so "Day starts 04:48" does not stand beside a sunrise at 05:29 alone.
   function twilightText(name: string, time: string, lead: string): string { return root.cfg.twilight && time ? (lead ? lead + "until " : "from ") + name + " " + time + (lead ? "" : " · ") : "" }
+  // With Fade through twilight, the fade slider says how long tonight's fade lasts, or that its minutes count (FEAT-001).
+  function fadeOverride(tw, on: bool): string { return !on ? "" : tw && tw.evening ? "twilight · " + tw.evening + " min today" : "no twilight today · these minutes" }
+  // A held colour's name carries its Kelvin, which the tooltip names anyway (review 04.12., F-008).
+  function profileLabel(p: string): string { return p.replace(/^Hold \d+ K$/, "Hold") }
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   function hold(length) { root.run(["hold", String(holdBlock.kelvin)].concat(length), "Holding " + holdBlock.kelvin + " K") }
   function chooseMode(mode) {
@@ -575,7 +582,7 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit or died.
@@ -984,7 +991,7 @@ Panel {
               maximum: holdBlock.range.maximum
               step: holdBlock.range.step
               value: holdBlock.kelvin
-              override: root.holding ? String(root.info.profile.until_text) : ""
+              override: root.holding ? (holdBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + String(root.info.profile.until_text) : ""
               pick: function(k) {
                 if (root.holding) root.run(["hold", "colour", String(k)], "Holding " + k + " K")
                 else holdBlock.chosen = k
@@ -1332,7 +1339,7 @@ Panel {
             SliderBlock {
               title: "FADE"
               unit: "min"
-              override: root.solar && root.cfg.twilight ? "twilight rules" : ""
+              override: root.fadeOverride(root.info.twilight, root.solar && !!root.cfg.twilight)
               key: "transition"
               minimum: 5
               maximum: 180

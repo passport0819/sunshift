@@ -373,6 +373,19 @@ class Schedule(TempCase):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH, twilight=True))
         self.assertEqual(set(sunshift.panel_data()['sun']), {'sunrise', 'sunset', 'dawn', 'dusk'})
 
+    def test_the_panel_says_how_long_twilight_lasts_today(self):
+        # FEAT-001 (review 04.12., chosen by the user): "twilight · 41 min today", or none in white nights.
+        c, _ = self.twilight_day(ZURICH, dt.date(2026, 6, 21))
+        minutes = sunshift.twilight_minutes(c, sunshift.dated_schedule(c, dt.date(2026, 6, 21)))
+        self.assertTrue(35 <= minutes['morning'] <= 50 and 35 <= minutes['evening'] <= 50, minutes)
+        c, _ = self.twilight_day(REYKJAVIK, dt.date(2026, 6, 21))
+        self.assertEqual(sunshift.twilight_minutes(c, sunshift.dated_schedule(c, dt.date(2026, 6, 21))),
+                         dict(morning=None, evening=None))
+        plain = config(mode='solar', location=ZURICH)
+        self.assertIsNone(sunshift.twilight_minutes(plain, sunshift.dated_schedule(plain, dt.date(2026, 6, 21))))
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH, twilight=True))
+        self.assertEqual(set(sunshift.panel_data()['twilight']), {'morning', 'evening'})
+
     def test_twilight_is_only_for_sun_times(self):
         manual = dict(morning='07:00', evening='20:00')
         now = time.mktime((2026, 6, 21, 20, 30, 0, 0, 0, -1))
@@ -1086,6 +1099,11 @@ class Hold(TempCase):
         self.assertEqual(state(), {})
         self.assertIn('1800', run('9000', ok=False).stderr)
         run('4200', '--until', 'week', ok=False)
+        # Review 04.12. (F-007): options that do not fit are refused, as with a pause, not passed over.
+        for words in (('4200', '--minutes', '15', '--until', 'evening'), ('extend', '--until', 'evening'),
+                      ('colour', '3000', '--minutes', '15'), ('off', '--minutes', '15'), ('off', '--until', 'evening')):
+            with self.subTest(words=words):
+                run(*words, ok=False)
 
 class Events(unittest.TestCase):
     def test_screens_and_windows(self):
@@ -2449,12 +2467,13 @@ class PolarTransitions(TempCase):
                     for date in solar.dates(2026):
                         today = solar.day(sunshift.STATE, location, date)
                         tomorrow = solar.day(sunshift.STATE, location, date + dt.timedelta(days=1))
-                        if None in today.values():
+                        # Sun times only: dawn and dusk are missing in white nights, which must be checked too (F-009).
+                        if None in (today['sunrise'], today['sunset']):
                             continue
                         noon = (today['sunrise'] + today['sunset']) / 2
                         if today['sunset'] - today['sunrise'] > 2 * 3600 + 60:
                             self.assertEqual(round(sunshift.schedule_temperature(c, noon)), 6500, date)
-                        if None not in tomorrow.values() and tomorrow['sunrise'] - today['sunset'] > 2 * 3600 + 60:
+                        if None not in (tomorrow['sunrise'], tomorrow['sunset']) and tomorrow['sunrise'] - today['sunset'] > 2 * 3600 + 60:
                             midnight = (today['sunset'] + tomorrow['sunrise']) / 2
                             self.assertEqual(round(sunshift.schedule_temperature(c, midnight)), 3000, date)
 

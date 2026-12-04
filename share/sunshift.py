@@ -1180,6 +1180,15 @@ def zone_hint(c, now):
     return f"Times here are on {c['location']['timezone']} time, {size} {side} this computer's clock."
 
 
+def twilight_minutes(c, schedule):
+    """How long today's fades through twilight last, in minutes; None for a fade without twilight that day (white
+    nights), and no answer at all when the fades do not follow twilight (FEAT-001)."""
+    if c['mode'] != 'solar' or not c['twilight']:
+        return None
+    return {name: round(schedule[span] / 60) if schedule.get(span) else None
+            for name, span in (('morning', 'rise_span'), ('evening', 'set_span'))}
+
+
 def panel_data():
     """Everything the Omarchy bar panel shows, in one JSON object."""
     now = time.time()
@@ -1243,6 +1252,7 @@ def panel_data():
                                  until=profile['until'], until_text=profile_until_text,
                                  remaining=-1 if profile['until'] == -1 else max(0, math.ceil(profile['until'] - now))),
         hold=HOLD,
+        twilight=twilight_minutes(c, effective),
         profiles=[dict(key=key, name=p['name'], temperature=p['temperature'], brightness=p['brightness'])
                   for key, p in PROFILES.items()],
         config=c,
@@ -1513,13 +1523,16 @@ def main():
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'hold':
         try:
-            if args.value == 'off' and args.name is None:
+            # Options that do not fit are refused, as with a pause, not passed over (review 04.12., F-007).
+            if args.value == 'off' and args.name is None and args.minutes is None and args.until is None:
                 hold_action(None)
-            elif args.value == 'extend' and args.name is None:
+            elif args.value == 'extend' and args.name is None and args.until is None:
                 hold_extend(60 if args.minutes is None else args.minutes)
-            elif args.value == 'colour' and args.name and re.fullmatch(r'[0-9]{1,5}', args.name):
+            elif (args.value == 'colour' and args.name and re.fullmatch(r'[0-9]{1,5}', args.name)
+                  and args.minutes is None and args.until is None):
                 hold_colour(int(args.name))
-            elif args.value and args.name is None and re.fullmatch(r'[0-9]{1,5}', args.value):
+            elif (args.value and args.name is None and re.fullmatch(r'[0-9]{1,5}', args.value)
+                  and (args.minutes is None or args.until is None)):
                 hold_action(int(args.value), 60 if args.minutes is None else args.minutes, args.until)
             else:
                 parser.error('Use: sunshift hold <Kelvin> [--minutes N | --until evening|tomorrow], '

@@ -9,6 +9,8 @@
 - With sun times the fades can follow **twilight**: the evening from sunset until civil dusk, the morning from civil
   dawn until sunrise (`"twilight": true`). Days without civil twilight keep the Fade minutes. The saved sun calendars
   are made again once, now with dawn and dusk.
+- While a colour is held for a time, the panel counts it down like a pause; with twilight fades the Fade slider says
+  how long today's evening fade lasts, and the schedule names dawn and dusk beside sunrise and sunset.
 - The README starts with a short overview; the full description moved to **In detail**.
 
 ## 1.8.8 (2026-12-04)

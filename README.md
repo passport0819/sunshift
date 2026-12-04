@@ -160,7 +160,8 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
   instead of switching at once. With sun times you can instead **fade through twilight**: the evening fades from
   sunset until civil dusk ends (the sun 6° below the horizon), the morning from the start of civil dawn until
   sunrise, so the fade is longer in summer and further north. Offsets move both ends. On days without civil twilight
-  (white nights in the far north) the minutes you chose apply.
+  (white nights in the far north) the minutes you chose apply. The Fade slider then says how long today's evening
+  fade lasts.
 - **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until the next
   sunset, or until tomorrow's sunset. A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
@@ -186,7 +187,8 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
   three hours, until the next sunset, until tomorrow's sunset, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
   goes back to your schedule. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
-  the profile. Brightness stays with its slider.
+  the profile. Brightness stays with its slider. The bar icon shows a light bulb and its tooltip says "Hold" while a
+  colour is held; a timed hold counts down in the panel like a pause.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys change it in 5 % steps; turning a laptop's own screen up past half
   brightness, or pressing the brightness-up key when it is already at full, sets it back to 100 % at once
