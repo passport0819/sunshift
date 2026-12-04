@@ -287,7 +287,8 @@ Panel {
   // A held colour's name carries its Kelvin, which the tooltip names anyway (review 04.12., F-008).
   function profileLabel(p: string): string { return p.replace(/^Hold \d+ K$/, "Hold") }
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
-  function hold(length) { root.run(["hold", String(holdBlock.kelvin)].concat(length), "Holding " + holdBlock.kelvin + " K") }
+  // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
+  function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), "Holding " + k + " K") }
   function chooseMode(mode) {
     if (!root.loaded) return
     if (mode === root.cfg.mode) return
@@ -993,7 +994,11 @@ Panel {
               value: holdBlock.kelvin
               override: root.holding ? (holdBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + String(root.info.profile.until_text) : ""
               pick: function(k) {
-                if (root.holding) root.run(["hold", "colour", String(k)], "Holding " + k + " K")
+                if (root.holding) {
+                  // Shown at once, not only after the next read (reaudit 05.12., F-004).
+                  root.info = Object.assign({}, root.info, { profile: Object.assign({}, root.info.profile, { temperature: k }) })
+                  root.run(["hold", "colour", String(k)], "Holding " + k + " K")
+                }
                 else holdBlock.chosen = k
               }
             }
@@ -1830,7 +1835,12 @@ Panel {
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         font.bold: true
+        // A long value (a countdown, a twilight note) is cut short instead of running over the title (F-013).
+        anchors.left: blockHeader.right
+        anchors.leftMargin: Style.space(8)
         anchors.right: parent.right
+        horizontalAlignment: Text.AlignRight
+        elide: Text.ElideRight
         anchors.rightMargin: Style.space(6)
         anchors.verticalCenter: parent.verticalCenter
       }

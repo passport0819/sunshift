@@ -569,8 +569,9 @@ def hold_kelvin(value):
 
 
 def active_hold(state, now):
-    """The held colour in use now, or None. Until the evening or tomorrow's evening follows the schedule like such a
-    pause; -1 is until the user lets go."""
+    """The held colour in use now, or None; -1 is until the user lets go. The end is the one saved: a hold until an
+    evening follows a schedule saved in Sunshift (hold_follows_schedule), never a file changed by hand, which could
+    bring an ended hold back (reaudit 05.12., F-006)."""
     try:
         temperature = hold_kelvin(state.get('temperature'))
     except ValueError:
@@ -578,15 +579,8 @@ def active_hold(state, now):
     until, mode, started = state.get('until'), state.get('mode'), state.get('started')
     if type(until) not in (int, float) or mode not in (None, 'evening', 'tomorrow'):
         return None
-    if mode:
-        if type(started) not in (int, float):
-            return None
-        if until != -1 and until <= now:
-            return None  # over at the end saved last; a later evening saved afterwards does not bring it back (F-006)
-        try:
-            until = (next_evening if mode == 'evening' else tomorrow_evening)(started)
-        except (KeyError, ValueError, TypeError, OverflowError, OSError):
-            pass  # the end saved when the hold began
+    if mode and type(started) not in (int, float):
+        return None
     if until != -1 and until <= now:
         return None
     return dict(key='hold', name=f'Hold {temperature} K', temperature=temperature, brightness=None, until=until,
@@ -594,16 +588,22 @@ def active_hold(state, now):
 
 
 def hold_follows_schedule(state, now, config):
-    """Under the settings lock, after the schedule changed: a colour held until an evening saves that evening's new
-    time, or ends now if the evening has passed. One that has ended stays over (review 04.12., F-006)."""
+    """Under the settings lock, after the schedule changed: a colour held until an evening lasts until the evening of
+    the day it was to end, at its new time, or ends now if that has passed; like a profile's morning (reaudit 05.12.,
+    F-014: from the hold's start an evening moved before it meant the next day). One that has ended stays over (F-006)."""
     if state.get('mode') not in ('evening', 'tomorrow') or type(state.get('started')) not in (int, float):
         return
     saved = state.get('until')
+    if type(saved) not in (int, float) or saved <= now:
+        atomic_json(STATE / 'profile.json', {})
+        return
     try:
-        until = (next_evening if state['mode'] == 'evening' else tomorrow_evening)(state['started'], config)
+        zone = schedule_zone(config)
+        day = dt.datetime.fromtimestamp(saved, zone).date()
+        until = next_evening(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
-    if type(saved) in (int, float) and saved <= now or until <= now:
+    if until <= now:
         atomic_json(STATE / 'profile.json', {})
     elif until != saved:
         atomic_json(STATE / 'profile.json', state | dict(until=until))

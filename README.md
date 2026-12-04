@@ -102,7 +102,7 @@ in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes t
 ## Using it
 
 Click the icon in the bar to open the panel. The icon shows the time of day: sun, sunset, moon or
-sunrise, a pause sign while paused and a power sign after you quit Sunshift. Right-click the icon to
+sunrise, a pause sign while paused, a light bulb during a profile or a held colour and a power sign after you quit Sunshift. Right-click the icon to
 pause or resume, or to start Sunshift again after quitting it.
 
 From a terminal or a key binding:
@@ -200,8 +200,8 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
   start it again (panel, right-click or `Super + Alt + N`) or log in next time.
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
-  during a pause or a profile a ring shows where the screen really is. Schedule, colours and location, set once and
-  rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause, profiles, apps and Quit fit on a small screen.
+  during a pause, a profile or a held colour a ring shows where the screen really is. Schedule, colours and location, set once and
+  rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause, profiles, hold, apps and Quit fit on a small screen.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
   or else the main city of your time zone, worked out on your computer. You can search for a town or postal code
   instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that comes

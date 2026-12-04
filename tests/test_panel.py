@@ -77,6 +77,21 @@ class Functions(unittest.TestCase):
         self.assertIn('override: root.holding ? (holdBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + '
                       'String(root.info.profile.until_text) : ""', QML)
 
+    def test_the_hold_slider_shows_the_new_colour_at_once(self):
+        # Reaudit 05.12. (F-004 rest): after letting go of the slider it showed the old colour until the next read.
+        self.assertIn('root.info = Object.assign({}, root.info, { profile: Object.assign({}, root.info.profile, { temperature: k }) })', QML)
+
+    def test_a_new_hold_forgets_the_choice_before_it(self):
+        # Reaudit 05.12. (F-005 rest): after Let go in the same open panel the slider jumped to the choice before.
+        self.assertIn('function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0;', QML)
+
+    def test_long_slider_values_are_cut_short(self):
+        # Reaudit 05.12. (F-013): "3500 K · 25:23:45 · until tomorrow 20:00" could run over the slider's title.
+        block = QML[QML.index('component SliderBlock: Column {'):]
+        value = block[block.index('id: blockValue'):block.index('Item {', block.index('id: blockValue'))]
+        for line in ('anchors.left: blockHeader.right', 'horizontalAlignment: Text.AlignRight', 'elide: Text.ElideRight'):
+            self.assertIn(line, value)
+
     def test_the_hold_buttons_are_the_pauses(self):
         # The user's choice, 04.12.: the same lengths as a pause, and until you let go.
         block = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]

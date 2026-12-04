@@ -956,6 +956,30 @@ class Hold(TempCase):
         sunshift.hold_action(4000, 0, None, now)
         self.assertEqual(sunshift.active_profile(now + 400 * 86400)['until'], -1)
 
+    def test_an_evening_moved_before_the_holds_start_ends_it(self):
+        # Reaudit 05.12. (F-014): begun at 19:55 until the 20:00 evening, the evening moved to 19:45 at 19:57 meant
+        # 19:45 the next day; like a profile's morning, it is the evening of the day the hold was to end: over now.
+        start = at('Europe/Zurich', 2026, 12, 4, 19, 55)
+        sunshift.hold_action(3500, 60, 'evening', start)
+        sunshift.set_config(dict(evening='19:45'), now=start + 120)
+        self.assertIsNone(sunshift.active_profile(start + 180))
+        self.assertEqual(json.loads((sunshift.STATE / 'profile.json').read_text()), {})
+        # Moved later on that day instead, it lasts until then.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00'))
+        sunshift.hold_action(3500, 60, 'tomorrow', start)
+        sunshift.set_config(dict(evening='20:30'), now=start + 120)
+        self.assertEqual(sunshift.active_profile(start + 180)['until'], at('Europe/Zurich', 2026, 12, 5, 20, 30))
+
+    def test_a_hand_edited_schedule_does_not_bring_an_ended_hold_back(self):
+        # Reaudit 05.12. (F-006 rest): the daemon read the end again from a config.json changed by hand.
+        start = at('Europe/Zurich', 2026, 12, 4, 15, 0)
+        sunshift.hold_action(3500, 60, 'evening', start)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='19:00'))
+        self.assertEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 12, 4, 19, 30))['until'],
+                         at('Europe/Zurich', 2026, 12, 4, 20, 0))  # the end saved, until the settings are saved
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='21:00'))
+        self.assertIsNone(sunshift.active_profile(at('Europe/Zurich', 2026, 12, 4, 20, 30)))
+
     def test_until_the_evening_follows_the_schedule(self):
         now = at('Europe/Zurich', 2026, 12, 4, 15, 0)
         sunshift.hold_action(3600, 60, 'evening', now)
@@ -2427,14 +2451,16 @@ class PolarTransitions(TempCase):
 
     def test_events_alternate_all_year_everywhere(self):
         settings = (dict(), dict(morning='08:00', evening='01:00'), dict(morning='01:00', evening='20:00'),
-                    dict(sunrise_offset=60, sunset_offset=-60))
+                    dict(sunrise_offset=60, sunset_offset=-60), dict(twilight=True),
+                    dict(twilight=True, sunrise_offset=-60, sunset_offset=60))  # twilight: review 04.12. (F-009)
         for location in SUN_PLACES:
             tz = ZoneInfo(location['timezone'])
             for changes in settings:
                 c = config(mode='solar', location=location, **changes)
                 with self.subTest(place=location['name'], **changes):
                     try:
-                        solar.check_offsets(sunshift.STATE, location, 2026, c['sunrise_offset'], c['sunset_offset'])
+                        solar.check_offsets(sunshift.STATE, location, 2026, c['sunrise_offset'], c['sunset_offset'],
+                                            c['twilight'])
                     except ValueError:
                         continue  # the settings refuse these offsets here
                     # The truth: every event of the year and a bit, each taken from the middle of a window,
