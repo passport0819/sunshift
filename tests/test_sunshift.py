@@ -970,6 +970,17 @@ class Hold(TempCase):
         sunshift.set_config(dict(evening='20:30'), now=start + 120)
         self.assertEqual(sunshift.active_profile(start + 180)['until'], at('Europe/Zurich', 2026, 12, 5, 20, 30))
 
+    def test_a_sunset_after_midnight_stays_the_same_evening(self):
+        # CodeRabbit 05.12.: in Reykjavik the evening of 21 June starts after midnight; moved an hour earlier, before
+        # midnight, the hold searched from 22 June and lasted a day longer.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=REYKJAVIK))
+        raw = solar.day(sunshift.STATE, REYKJAVIK, dt.date(2026, 6, 21))
+        self.assertEqual(dt.datetime.fromtimestamp(raw['sunset'], ZoneInfo('Atlantic/Reykjavik')).date(), dt.date(2026, 6, 22))
+        start = at('Atlantic/Reykjavik', 2026, 6, 21, 20, 0)
+        self.assertEqual(sunshift.hold_action(3500, 60, 'evening', start)['until'], raw['sunset'])
+        sunshift.set_config(dict(sunset_offset=-60), now=start + 60)
+        self.assertEqual(sunshift.active_profile(start + 120)['until'], raw['sunset'] - 3600)
+
     def test_a_hand_edited_schedule_does_not_bring_an_ended_hold_back(self):
         # Reaudit 05.12. (F-006 rest): the daemon read the end again from a config.json changed by hand.
         start = at('Europe/Zurich', 2026, 12, 4, 15, 0)

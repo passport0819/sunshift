@@ -584,7 +584,20 @@ def active_hold(state, now):
     if until != -1 and until <= now:
         return None
     return dict(key='hold', name=f'Hold {temperature} K', temperature=temperature, brightness=None, until=until,
-                started=started if type(started) in (int, float) else None, mode=mode)
+                started=started if type(started) in (int, float) else None, mode=mode,
+                day=state.get('day') if mode and isinstance(state.get('day'), str) else None)
+
+
+def evening_day(c, stamp):
+    """The day of the schedule whose evening starts at stamp: in Iceland a June evening can start after midnight."""
+    date = dt.datetime.fromtimestamp(stamp, schedule_zone(c)).date()
+    for day in (date, date - dt.timedelta(days=1)):
+        try:
+            if dated_schedule(c, day)['sunset'] == stamp:
+                return day.isoformat()
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            pass
+    return None
 
 
 def hold_follows_schedule(state, now, config):
@@ -598,9 +611,13 @@ def hold_follows_schedule(state, now, config):
         atomic_json(STATE / 'profile.json', {})
         return
     try:
-        zone = schedule_zone(config)
-        day = dt.datetime.fromtimestamp(saved, zone).date()
-        until = next_evening(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
+        if isinstance(state.get('day'), str):
+            # The evening of the day saved when the hold began, wherever it now falls (CodeRabbit 05.12.).
+            until = dated_schedule(config, dt.date.fromisoformat(state['day']))['sunset']
+        else:
+            zone = schedule_zone(config)
+            day = dt.datetime.fromtimestamp(saved, zone).date()
+            until = next_evening(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
     if until <= now:
@@ -627,8 +644,14 @@ def hold_action(kelvin, minutes=60, until=None, now=None):
                 atomic_json(STATE / 'profile.json', {})
             return {}
         if until:
-            state = dict(key='hold', temperature=kelvin, mode=until, started=now,
-                         until=(next_evening if until == 'evening' else tomorrow_evening)(now))
+            end = (next_evening if until == 'evening' else tomorrow_evening)(now)
+            state = dict(key='hold', temperature=kelvin, mode=until, started=now, until=end)
+            try:
+                day = evening_day(load_config(), end)
+            except (ValueError, TypeError, OSError):
+                day = None
+            if day:
+                state['day'] = day
         else:
             state = dict(key='hold', temperature=kelvin, started=now, until=-1 if minutes == 0 else now + minutes * 60)
         atomic_json(STATE / 'profile.json', state)
@@ -643,6 +666,8 @@ def _change_hold(now, change):
         state = dict(key='hold', temperature=hold['temperature'], until=hold['until'], started=hold['started'] or now)
         if hold['mode']:
             state['mode'] = hold['mode']
+            if isinstance(hold.get('day'), str):
+                state['day'] = hold['day']
         state = change(state)
         atomic_json(STATE / 'profile.json', state)
         return state
@@ -658,6 +683,7 @@ def hold_extend(minutes, now=None):
         if state['until'] == -1:
             raise ValueError('This colour is held until you let go; there is nothing to extend.')
         state.pop('mode', None)
+        state.pop('day', None)
         state['until'] += minutes * 60
         if state['until'] - now > MAX_PAUSE_MINUTES * 60:
             raise ValueError(f'A colour can be held for at most {MAX_PAUSE_MINUTES // 1440} days, or until you let go.')
