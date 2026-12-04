@@ -35,6 +35,35 @@ class Functions(unittest.TestCase):
                  f'\nconsole.log(JSON.stringify({json.dumps(list(test_solar.Postal.YES + test_solar.Postal.NO))}.map(postal)))'
         self.assertEqual(self.node(script), [True] * len(test_solar.Postal.YES) + [False] * len(test_solar.Postal.NO))
 
+    def test_the_hold_slider_starts_at_the_screens_colour(self):
+        script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \
+                 'console.log(JSON.stringify([4321, 4350, 1000, 9000, 0, NaN].map(t => holdStart(t, r))))'
+        self.assertEqual(self.node(script), [4300, 4400, 1800, 6500, 4000, 4000])
+
+    def test_the_hold_buttons_are_the_pauses(self):
+        # The user's choice, 04.12.: the same lengths as a pause, and until you let go.
+        block = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]
+        for minutes in ('15', '60', '180', '0'):
+            self.assertIn(f'root.hold(["--minutes", "{minutes}"]', block)
+        for until in ('evening', 'tomorrow'):
+            self.assertIn(f'root.hold(["--until", "{until}"]', block)
+        for text in ('"15 min"', '"1 hour"', '"3 hours"', '"Until next sunset"', '"Until tomorrow\'s sunset"',
+                     '"Until you let go"', '"+5 min"', '"+1 hour"', '"Let go"'):
+            self.assertIn(text, block)
+        self.assertIn('root.run(["hold", "extend", "--minutes", "5"]', block)
+        self.assertIn('root.run(["hold", "extend", "--minutes", "60"]', block)
+        self.assertIn('root.run(["hold", "off"]', block)
+        self.assertIn('root.run(["hold", "colour", String(k)]', block)  # a held colour moved: same end
+
+    def test_sun_times_can_fade_through_twilight(self):
+        self.assertIn('root.change({ twilight: true }, "Fades follow the twilight")', QML)
+        self.assertIn('root.change({ twilight: false }, "Fades last the minutes under Fade")', QML)
+        self.assertIn('override: root.solar && root.cfg.twilight ? "twilight rules" : ""', QML)
+
+    def test_the_profile_head_does_not_claim_a_held_colour(self):
+        self.assertIn('readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"', QML)
+        self.assertIn('value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : "OFF"', QML)
+
     def test_tooltip_names_the_brightness_when_dimmed(self):
         script = function('brightnessTip') + '\nconsole.log(JSON.stringify([100, 75, 40, 0].map(brightnessTip)))'
         self.assertEqual(self.node(script), ['', ' · 75 % brightness', ' · 40 % brightness', ''])
@@ -285,7 +314,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 7)
+        self.assertEqual(len(uses), 8)  # 1.9.0: one under the hold slider
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)

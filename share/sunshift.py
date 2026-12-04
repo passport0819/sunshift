@@ -47,7 +47,7 @@ def runtime_dir(env, users=Path('/run/user')):
 RUNTIME = runtime_dir(os.environ)
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
-               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False)
+               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 HEARTBEAT = 5  # seconds between status writes when nothing changed; the panel gives up on a status after 12
@@ -62,6 +62,8 @@ PROFILES = {
     'candlelight': dict(name='Candlelight', temperature=2300, brightness=60),
     'late-night': dict(name='Late night', temperature=2700, brightness=45),
 }
+# A colour of the user's own, held as long as a pause can last or until the user lets go; the slider's range.
+HOLD = dict(minimum=1800, maximum=6500, step=100)
 
 
 def fade_speed():
@@ -142,7 +144,7 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
-    for key in ('pause_fullscreen', 'hints', 'osm_search'):  # hints: the panel's grey notes
+    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight'):  # hints: the panel's grey notes
         if type(c[key]) is not bool:
             raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:
@@ -204,32 +206,39 @@ def dated_schedule(c, date):
     if c.get('mode') != 'solar':
         return fixed(False)
     raw = solar.day(STATE, c['location'], date)
-    if None in raw.values():
+    if None in (raw['sunrise'], raw['sunset']):
         return fixed(True)
-    return dict(sunrise=raw['sunrise'] + c['sunrise_offset'] * 60,
+    # With twilight (the user's choice, 04.12.) the morning fades from civil dawn until sunrise and the evening
+    # from sunset until civil dusk; in white nights, without dawn or dusk, the fade length stays.
+    rise_span = raw['sunrise'] - raw['dawn'] if c.get('twilight') and raw.get('dawn') is not None else None
+    set_span = raw['dusk'] - raw['sunset'] if c.get('twilight') and raw.get('dusk') is not None else None
+    return dict(sunrise=raw['sunrise'] + c['sunrise_offset'] * 60 - (rise_span or 0),
                 sunset=raw['sunset'] + c['sunset_offset'] * 60, fallback=False,
-                raw_sunrise=raw['sunrise'], raw_sunset=raw['sunset'])
+                raw_sunrise=raw['sunrise'], raw_sunset=raw['sunset'], rise_span=rise_span, set_span=set_span)
 
 
 def schedule_events(c, now):
-    """Sunrises and sunsets around now, strictly alternating. Next to polar day or night a real sunset after
-    midnight can fall after the next day's fixed morning; overlapping days then count as one long day
-    (Carbon F-015)."""
+    """Sunrises and sunsets around now, strictly alternating, each with the seconds its fade lasts (None: the fade
+    length of the settings). Next to polar day or night a real sunset after midnight can fall after the next day's
+    fixed morning; overlapping days then count as one long day (Carbon F-015)."""
     date = dt.datetime.fromtimestamp(now, schedule_zone(c)).date()
     days = []
     for offset in range(-3, 4):
         schedule = dated_schedule(c, date + dt.timedelta(days=offset))
         sunrise, sunset = schedule['sunrise'], schedule['sunset']
+        spans = [schedule.get('rise_span'), schedule.get('set_span')]
         if sunrise > sunset:  # offsets that leave no day at all, which check_offsets refuses: an empty day
             sunrise = sunset = (sunrise + sunset) / 2
-        days.append([sunrise, sunset])
+        days.append([sunrise, sunset, *spans])
     merged = []
-    for sunrise, sunset in sorted(days):
+    for sunrise, sunset, rise_span, set_span in sorted(days, key=lambda day: day[:2]):
         if merged and sunrise <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], sunset)
+            if sunset > merged[-1][1]:
+                merged[-1][1], merged[-1][3] = sunset, set_span
         else:
-            merged.append([sunrise, sunset])
-    return [event for sunrise, sunset in merged for event in ((sunrise, 'sunrise'), (sunset, 'sunset'))]
+            merged.append([sunrise, sunset, rise_span, set_span])
+    return [event for sunrise, sunset, rise_span, set_span in merged
+            for event in ((sunrise, 'sunrise', rise_span), (sunset, 'sunset', set_span))]
 
 
 def schedule_night(c, now, events=None):
@@ -237,9 +246,9 @@ def schedule_night(c, now, events=None):
     events too, so a ramp between 02:00 and 03:00 runs once on the night the clocks change (F-006). events:
     schedule_events() of a moment less than a day away, worked out once for many moments (the panel's curve)."""
     events = events or schedule_events(c, now)
-    previous = max(event for event in events if event[0] <= now)
-    following = min(event for event in events if event[0] > now)
-    span = min(c['transition'] * 60, following[0] - previous[0])
+    previous = max((event for event in events if event[0] <= now), key=lambda event: event[0])
+    following = min((event for event in events if event[0] > now), key=lambda event: event[0])
+    span = min(previous[2] or c['transition'] * 60, following[0] - previous[0])
     progress = min(1., (now - previous[0]) / max(1., span))
     eased = progress * progress * (3 - 2 * progress)
     return 1 - eased if previous[1] == 'sunrise' else eased
@@ -516,7 +525,7 @@ def _next_turn(now, config, key, kind):
     """Next start of the user's evening or morning transition, in the system's local timezone."""
     c = load_config() if config is None else config
     if c.get('mode') == 'solar':
-        return min(stamp for stamp, found in schedule_events(c, now) if found == kind and stamp > now)
+        return min(stamp for stamp, found, _ in schedule_events(c, now) if found == kind and stamp > now)
     hour, minute = map(int, c[key].split(':'))
     today = dt.datetime.fromtimestamp(now).date()
     for offset in (0, 1, 2):
@@ -551,9 +560,100 @@ def next_morning(now, config=None):
     return _next_turn(now, config, 'morning', 'sunrise')
 
 
+def hold_kelvin(value):
+    """A held colour as the slider gives it: whole hundreds of Kelvin within its range."""
+    if type(value) is not int or not HOLD['minimum'] <= value <= HOLD['maximum'] or value % HOLD['step']:
+        raise ValueError(f"Hold a colour between {HOLD['minimum']} and {HOLD['maximum']} K, in steps of {HOLD['step']}.")
+    return value
+
+
+def active_hold(state, now):
+    """The held colour in use now, or None. Until the evening or tomorrow's evening follows the schedule like such a
+    pause; -1 is until the user lets go."""
+    try:
+        temperature = hold_kelvin(state.get('temperature'))
+    except ValueError:
+        return None
+    until, mode, started = state.get('until'), state.get('mode'), state.get('started')
+    if type(until) not in (int, float) or mode not in (None, 'evening', 'tomorrow'):
+        return None
+    if mode:
+        if type(started) not in (int, float):
+            return None
+        try:
+            until = (next_evening if mode == 'evening' else tomorrow_evening)(started)
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            pass  # the end saved when the hold began
+    if until != -1 and until <= now:
+        return None
+    return dict(key='hold', name=f'Hold {temperature} K', temperature=temperature, brightness=None, until=until,
+                started=started if type(started) in (int, float) else None, mode=mode)
+
+
+def hold_action(kelvin, minutes=60, until=None, now=None):
+    """Hold a colour for some minutes (0: until the user lets go), until the evening starts or until tomorrow's
+    evening, the lengths of a pause. None lets go. A held colour takes the place of a quick profile and the other
+    way round."""
+    now = time.time() if now is None else now
+    if kelvin is not None:
+        hold_kelvin(kelvin)
+        if type(minutes) is not int or not 0 <= minutes <= MAX_PAUSE_MINUTES:
+            raise ValueError(f'Hold a colour for 0 to {MAX_PAUSE_MINUTES} minutes; 0 holds it until you let go.')
+        if until not in (None, 'evening', 'tomorrow'):
+            raise ValueError('Hold until evening or tomorrow.')
+    with config_lock():
+        if kelvin is None:
+            state = {}
+        elif until:
+            state = dict(key='hold', temperature=kelvin, mode=until, started=now,
+                         until=(next_evening if until == 'evening' else tomorrow_evening)(now))
+        else:
+            state = dict(key='hold', temperature=kelvin, started=now, until=-1 if minutes == 0 else now + minutes * 60)
+        atomic_json(STATE / 'profile.json', state)
+    return state
+
+
+def _change_hold(now, change):
+    with config_lock():
+        hold = active_profile(now)
+        if not hold or hold['key'] != 'hold':
+            raise ValueError('Hold a colour first.')
+        state = dict(key='hold', temperature=hold['temperature'], until=hold['until'], started=hold['started'] or now)
+        if hold['mode']:
+            state['mode'] = hold['mode']
+        state = change(state)
+        atomic_json(STATE / 'profile.json', state)
+        return state
+
+
+def hold_extend(minutes, now=None):
+    """Like extending a pause: a held colour with an end lasts some minutes longer, from then on to a fixed time."""
+    now = time.time() if now is None else now
+    if type(minutes) is not int or minutes <= 0:
+        raise ValueError('Extension must be positive.')
+
+    def extend(state):
+        if state['until'] == -1:
+            raise ValueError('This colour is held until you let go; there is nothing to extend.')
+        state.pop('mode', None)
+        state['until'] += minutes * 60
+        if state['until'] - now > MAX_PAUSE_MINUTES * 60:
+            raise ValueError(f'A colour can be held for at most {MAX_PAUSE_MINUTES // 1440} days, or until you let go.')
+        return state
+    return _change_hold(now, extend)
+
+
+def hold_colour(kelvin, now=None):
+    """Another colour for the hold in use, which ends when it would have ended."""
+    hold_kelvin(kelvin)
+    return _change_hold(time.time() if now is None else now, lambda state: state | dict(temperature=kelvin))
+
+
 def active_profile(now):
-    """The quick profile in use now, with its key, or None."""
+    """The quick profile or held colour in use now, with its key, or None."""
     state = read_json(STATE / 'profile.json', {})
+    if state.get('key') == 'hold':
+        return active_hold(state, now)
     if state.get('key') not in PROFILES:
         return None
     until = state.get('until')
@@ -590,8 +690,8 @@ def profile_follows_morning(now, config):
     schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
     the old end's day: a morning moved before the profile's start ends it, not a day later."""
     profile = active_profile(now)
-    if not profile or profile['started'] is None:
-        return
+    if not profile or profile['started'] is None or profile['key'] == 'hold':
+        return  # a held colour ends after its minutes, or with the evening, which it follows itself
     try:
         zone = schedule_zone(config)  # the place's day with sun times, the computer's with fixed times
         day = dt.datetime.fromtimestamp(profile['until'], zone).date()
@@ -1032,7 +1132,7 @@ def status_text(s, tz=None):
     if s.get('app'):
         return f"Paused · {s['app']} is in front"
     if s.get('profile'):
-        return f"{s['profile']} · until the morning"
+        return f"{s['profile']} · {s.get('profile_until') or 'until the morning'}"
     return 'Following your schedule'
 
 
@@ -1072,6 +1172,13 @@ def panel_data():
     def hm(stamp):
         return dt.datetime.fromtimestamp(stamp, tz).strftime('%H:%M')
 
+    profile_until = profile_until_text = None
+    if profile and profile['key'] == 'hold':
+        profile_until = profile_until_text = ('until you let go' if profile['until'] == -1
+                                              else 'until ' + until_clock(profile['until'], tz))
+    elif profile:
+        profile_until_text = 'until ' + hm(profile['until'])
+
     effective = dated_schedule(c, date)
     clock = dt.datetime.fromtimestamp(now, tz)  # what the labels under the curve mean, also when the clocks change
     midnight = dt.datetime.combine(date, dt.time(), tzinfo=tz)
@@ -1104,8 +1211,12 @@ def panel_data():
         until=until,
         until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until, tz)),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
-        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name']), tz),
-        profile=profile and dict(key=profile['key'], name=profile['name'], until_text='until ' + hm(profile['until'])),
+        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'],
+                                    profile_until=profile_until), tz),
+        profile=profile and dict(key=profile['key'], name=profile['name'], temperature=profile['temperature'],
+                                 until=profile['until'], until_text=profile_until_text,
+                                 remaining=-1 if profile['until'] == -1 else max(0, math.ceil(profile['until'] - now))),
+        hold=HOLD,
         profiles=[dict(key=key, name=p['name'], temperature=p['temperature'], brightness=p['brightness'])
                   for key, p in PROFILES.items()],
         config=c,
@@ -1314,10 +1425,11 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'app'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · app: add (the app in front pauses Sunshift), list or remove · pause, extend: minutes, as with --minutes')
-    parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list')
-    parser.add_argument('--minutes', type=int, help='pause, extend: how long, 60 if not given; 0 = until you resume')
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'hold', 'app'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · pause, extend: minutes, as with --minutes')
+    parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin')
+    parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
+    parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing, from the place list on this computer')
     parser.add_argument('--online', action='store_true', help='locate: also ask the network (Open-Meteo; OpenStreetMap if osm_search is on)')
     parser.add_argument('--forget', action='store_true', help='locate: remove the saved online searches')
@@ -1371,6 +1483,21 @@ def main():
     elif args.command == 'profile':
         try:
             profile_action(args.value or '')
+        except (ValueError, OSError) as error:
+            raise SystemExit(f'sunshift: {error}') from None
+    elif args.command == 'hold':
+        try:
+            if args.value == 'off' and args.name is None:
+                hold_action(None)
+            elif args.value == 'extend' and args.name is None:
+                hold_extend(60 if args.minutes is None else args.minutes)
+            elif args.value == 'colour' and args.name and re.fullmatch(r'[0-9]{1,5}', args.name):
+                hold_colour(int(args.name))
+            elif args.value and args.name is None and re.fullmatch(r'[0-9]{1,5}', args.value):
+                hold_action(int(args.value), 60 if args.minutes is None else args.minutes, args.until)
+            else:
+                parser.error('Use: sunshift hold <Kelvin> [--minutes N | --until evening|tomorrow], '
+                             'sunshift hold extend [--minutes N], sunshift hold colour <Kelvin> or sunshift hold off')
         except (ValueError, OSError) as error:
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'brightness' and args.value == 'key':
