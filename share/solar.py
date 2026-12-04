@@ -244,16 +244,17 @@ def search_locations(query, cache_root=None, online=False, osm=False):
 
 def find_locations(query, cache_root=None, online=False, osm=False):
     """Places for the typed text, and whether the answer holds the network's (asked now or its saved answer): the
-    panel then offers no second "Search online" (review F-002). First the place list shipped with Sunshift, on this computer. The network only
-    when that finds nothing or when asked (online=True, the panel's "Search online"): Open-Meteo, and
-    OpenStreetMap's Nominatim only if switched on (osm=True). Only the typed text is sent."""
+    panel then offers no second "Search online" (review F-002). The place list shipped with Sunshift, on this computer.
+    The network only when asked (online=True, the panel's "Search online"), never because the list found nothing
+    (marketplace review of 1.8.7): Open-Meteo, and OpenStreetMap's Nominatim only if switched on (osm=True). Only the
+    typed text is sent."""
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
     country = system_country()
     postal = is_postal(query)
     offline = _offline_search(query, country, postal)
-    if offline and not online:
+    if not online:
         return _best(offline), False
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
     # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.

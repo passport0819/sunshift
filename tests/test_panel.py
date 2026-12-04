@@ -485,11 +485,23 @@ class Text(unittest.TestCase):
         self.assertIn('enabled: !prepareProc.running  // until the place list', QML)
         self.assertIn('if (root.opened && !root.cfg.location) root.refresh()', QML.split('Process { id: prepareProc')[1].split('\n')[0])
 
+    def test_a_miss_in_the_place_list_offers_search_online(self):
+        # Marketplace review of 1.8.7: Enter stays on this computer, so a miss there is not "No results" but an offer
+        # to search online, and the hint says that nothing typed leaves the computer without that button.
+        self.assertIn('property bool missedOffline: false', QML)
+        self.assertIn('root.missedOffline = !root.results.length && !d.online', QML)
+        self.assertIn('"Not in the place list on this computer. Search online?"', QML)
+        self.assertNotIn('nothing here: Sunshift asked the network already', QML)
+        for place in ('function typed() {', 'function search(text, online) {', 'onEditingLocationChanged:'):
+            self.assertIn('root.missedOffline = false', QML.split(place)[1].split('\n  }')[0].split('\n')[0 if place.startswith('on') else None] if place.startswith('on') else QML.split(place)[1].split('\n  }')[0])
+        self.assertIn('Only when you press Search online', QML)
+        self.assertNotIn('Only when the list finds nothing', QML)
+
     def test_online_search_openstreetmap_and_forgetting_are_offered(self):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.
         self.assertIn('text: "Search online"', QML)
         self.assertIn('onClicked: root.search(locationField.text, true)', QML)
-        self.assertIn('readonly property bool canSearchOnline: root.results.length > 0 && !root.live && !root.searchedOnline && !root.searching', QML)
+        self.assertIn('readonly property bool canSearchOnline: (root.results.length > 0 || root.missedOffline) && !root.live && !root.searchedOnline && !root.searching', QML)
         # Review 01.12. (F-002): Enter that already asked the network offers no second online search.
         self.assertIn('if (d.online) root.searchedOnline = true', QML)
         # Review 01.12. (F-002, second part): forgetting stops a search that would save its answer afterwards.

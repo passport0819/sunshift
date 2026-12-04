@@ -74,7 +74,7 @@ own panels.
 Tested with Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0 and Python 3.14. hyprsunset older than 0.4.0 works too,
 but the first fade after a start begins from neutral instead of the colour the screen had.
 `omarchy plugin add` and `omarchy plugin update` follow the `main` branch; for a fixed version, clone a release tag
-(`git clone --branch v1.8.7 …`) and run `install.sh`.
+(`git clone --branch v1.8.8 …`) and run `install.sh`.
 
 ## Install
 
@@ -179,7 +179,7 @@ sunshift app list                                         # prints the apps that
 sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
 sunshift set '{"hints": false}'                           # as "Hide hints": no grey notes, except what is sent while you
                                                           # search for a place or Wi-Fi location is on
-sunshift locate 'Springfield, Illinois'                   # search the place list (online only if nothing is found)
+sunshift locate 'Springfield, Illinois'                   # search the place list on this computer only
 sunshift locate --online Bern                             # also ask the network, as "Search online" does
 sunshift set '{"osm_search": true}'                       # online searches also ask OpenStreetMap
 sunshift locate --forget                                  # remove the saved online searches
@@ -196,10 +196,10 @@ settings on disk; its time zone is looked up in the same table). Sunrise and sun
 
 Network access happens only when you ask for it:
 
-- **Location search** looks in the place list that comes with Sunshift first, on your computer: suggestions while
-  you type and the search on Enter send nothing. A town or postal code is enough; no street address is needed. Only when
-  the list finds nothing, or when you press **Search online**, the typed text goes to [Open-Meteo](https://open-meteo.com)'s
-  geocoding service. [OpenStreetMap Nominatim](https://nominatim.org) is asked too only if you switch it on in the
+- **Location search** looks in the place list that comes with Sunshift, on your computer: suggestions while you
+  type and the search on Enter send nothing, also when the list finds nothing. A town or postal code is enough; no
+  street address is needed. Only when you press **Search online** (offered after a search) does the typed text go to
+  [Open-Meteo](https://open-meteo.com)'s geocoding service. [OpenStreetMap Nominatim](https://nominatim.org) is asked too only if you switch it on in the
   search ("Online search also asks OpenStreetMap", or `sunshift set '{"osm_search": true}'`); it then also gets the
   two-letter country code of your computer's time zone for a postal code, so codes in your own country come first, and
   Sunshift keeps to one request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy

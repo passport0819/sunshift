@@ -222,7 +222,7 @@ class SearchCache(TempCase):
                  mock.patch.object(places, 'search', return_value=[]), \
                  mock.patch.object(solar, '_nominatim', side_effect=lambda q, c=None, *_: nominatim(q, c)) as asked, \
                  mock.patch.object(solar, '_open_meteo', return_value=[]):
-                found.append(solar.search_locations('8001', self.tmp, osm=True)[0]['name'])
+                found.append(solar.search_locations('8001', self.tmp, online=True, osm=True)[0]['name'])
                 found.append(asked.call_count)
         self.assertEqual(found, ['8001 CH', 1, '8001 DE', 1, '8001 CH', 0])
 
@@ -429,7 +429,7 @@ class SearchFlow(TempCase):
     BERN = [spot('Bern', 46.95, 7.45)]
     CACHE = 'search-cache.json'
 
-    def search(self, query='Bern', country='CH', nominatim=None, meteo=None, offline=(), online=False, osm=True):
+    def search(self, query='Bern', country='CH', nominatim=None, meteo=None, offline=(), online=True, osm=True):
         nominatim = nominatim if nominatim is not None else self.BERN
         meteo = meteo if meteo is not None else self.BERN
         with mock.patch.object(solar, 'system_country', return_value=country), \
@@ -442,10 +442,18 @@ class SearchFlow(TempCase):
         return found, osm_asked, weather
 
     def test_found_on_this_computer_asks_nobody(self):
-        found, osm, weather = self.search(offline=[spot('Bern, Bern, Switzerland', 46.95, 7.45)])
+        found, osm, weather = self.search(offline=[spot('Bern, Bern, Switzerland', 46.95, 7.45)], online=False)
         self.assertEqual([p['name'] for p in found], ['Bern, Bern, Switzerland'])
         self.assertEqual((osm.call_count, weather.call_count), (0, 0))
         self.assertFalse((self.tmp / self.CACHE).exists())
+
+    def test_an_ordinary_search_stays_on_this_computer_also_when_the_list_finds_nothing(self):
+        # Marketplace review of 1.8.7: Enter sent the typed text to Open-Meteo when the list found nothing, while the
+        # panel says the ordinary search is local. The network only on "Search online"; a saved answer is not used either.
+        self.search(online=True)  # an answer of the network saved before
+        found, osm, weather = self.search(online=False)
+        self.assertEqual(found, [])
+        self.assertEqual((osm.call_count, weather.call_count), (0, 0))
 
     def test_search_online_adds_the_network_after_the_list(self):
         found, osm, weather = self.search(offline=[spot('Bern, Switzerland', 46.95, 7.45)], online=True,
@@ -469,7 +477,8 @@ class SearchFlow(TempCase):
                  mock.patch.object(places, 'search', side_effect=damage), \
                  mock.patch.object(places, 'connect', side_effect=damage), \
                  mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
-                self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp)], ['Bern'])
+                self.assertEqual(solar.search_locations('Bern', self.tmp), [])  # the network only when asked
+                self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp, online=True)], ['Bern'])
                 self.assertEqual(solar.suggest_locations('Bern'), [])
                 self.assertEqual(solar._offline_zone('CH', 46.9, 7.4), 'Europe/Zurich')
 
@@ -498,14 +507,16 @@ class SearchFlow(TempCase):
     def test_the_answer_says_whether_the_network_was_asked(self):
         # Review 01.12. (F-002): Enter that went online because the list found nothing must not offer
         # "Search online" again, which would only repeat the saved answer.
-        cases = [(dict(offline=[spot('Bern, Switzerland', 46.95, 7.45)]), False),
-                 (dict(), True),  # the list finds nothing: the network is asked
-                 (dict(), True)]  # the same text again: served from the saved answer of the network
-        for options, online in cases:
+        # Since the marketplace review of 1.8.7 only "Search online" asks it, also when the list finds nothing.
+        cases = [(dict(offline=[spot('Bern, Switzerland', 46.95, 7.45)]), False, False),
+                 (dict(), False, False),  # the list finds nothing: the panel then offers "Search online"
+                 (dict(), True, True),  # "Search online": the network is asked
+                 (dict(), True, True)]  # the same text again: served from the saved answer of the network
+        for options, asked, online in cases:
             with mock.patch.object(solar, 'system_country', return_value='CH'), \
                  mock.patch.object(places, 'search', return_value=list(options.get('offline', ()))), \
                  mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
-                self.assertIs(solar.find_locations('Bern', self.tmp)[1], online)
+                self.assertIs(solar.find_locations('Bern', self.tmp, online=asked)[1], online)
 
     def test_search_online_without_the_network_says_so(self):
         # Review 01.12. (F-001): the button showed the list's places again as if the network had answered.
@@ -559,7 +570,7 @@ class SearchFlow(TempCase):
              mock.patch.object(solar, '_polite_wait', return_value=open(self.tmp / 'lock', 'a+')), \
              mock.patch.object(solar.OPENER, 'open', side_effect=slow) as opened:
             with self.assertRaisesRegex(ValueError, r'^Location search took too long\.'):
-                solar.search_locations('8001', self.tmp, osm=True)
+                solar.search_locations('8001', self.tmp, online=True, osm=True)
         self.assertLessEqual(clock[0] - 1000, solar.SEARCH_SECONDS)
         self.assertEqual(opened.call_count, 2)  # OpenStreetMap twice; nothing left for Open-Meteo
 
@@ -574,7 +585,7 @@ class SearchFlow(TempCase):
         with mock.patch.object(solar, 'system_country', return_value='CH'), \
              mock.patch.object(places, 'search', return_value=[]), \
              mock.patch.object(solar.OPENER, 'open', side_effect=answer):
-            found = solar.search_locations('Bern', self.tmp, osm=True)
+            found = solar.search_locations('Bern', self.tmp, online=True, osm=True)
             self.assertEqual([p['name'] for p in found], ['Bern'])
         with mock.patch.object(solar.OPENER, 'open', side_effect=http.client.BadStatusLine('x')):
             with self.assertRaises(OSError):

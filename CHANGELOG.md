@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.8 (2026-12-04)
+
+- The location search on Enter stays on this computer also when the place list finds nothing: the typed text goes to
+  Open-Meteo (and OpenStreetMap, if switched on) only when you press **Search online**, which the panel now offers after
+  such a miss. `sunshift locate` without `--online` no longer goes online either.
+
 ## 1.8.7 (2026-12-03)
 
 - **Show hints** shows every note whole, with no **More** to click; showing or hiding them no longer prints "Hints
