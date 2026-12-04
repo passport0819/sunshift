@@ -359,6 +359,20 @@ class Schedule(TempCase):
         self.assertAlmostEqual(sunshift.schedule_night(c, raw['sunset'] + 1800), .5)
         self.assertEqual(sunshift.schedule_night(c, raw['sunset'] + 3600), 1)
 
+    def test_offsets_that_with_twilight_would_swallow_a_night_are_refused(self):
+        # Review 04.12. (F-003): the check knew only sunrise and sunset; with twilight the morning starts at dawn, and
+        # in Helsinki -2 h / +2 h ran it into the evening before, so 34 nights in June vanished.
+        helsinki = dict(name='Helsinki', latitude=60.17, longitude=24.94, timezone='Europe/Helsinki')
+        changes = dict(mode='solar', location=helsinki, sunrise_offset=-120, sunset_offset=120)
+        self.assertEqual(sunshift.solar_settings(config(**changes))['sunrise_offset'], -120)  # fine without twilight
+        with self.assertRaises(ValueError):
+            sunshift.solar_settings(config(twilight=True, **changes))
+        self.assertTrue(sunshift.solar_settings(config(twilight=True, **changes | dict(sunrise_offset=0, sunset_offset=0)))['twilight'])
+
+    def test_the_panel_gets_dawn_and_dusk(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH, twilight=True))
+        self.assertEqual(set(sunshift.panel_data()['sun']), {'sunrise', 'sunset', 'dawn', 'dusk'})
+
     def test_twilight_is_only_for_sun_times(self):
         manual = dict(morning='07:00', evening='20:00')
         now = time.mktime((2026, 6, 21, 20, 30, 0, 0, 0, -1))
@@ -869,8 +883,8 @@ class Profiles(TempCase):
         before = sunshift.transition_state(False, sunshift.active_profile(time.time()))
         sunshift.end_profile_brightness(time.time())
         after = sunshift.transition_state(False, sunshift.active_profile(time.time()))
-        self.assertEqual(before, (False, 'late-night', 45))
-        self.assertEqual(after, (False, 'late-night', None))  # the colour stays, only the brightness lets go
+        self.assertEqual(before, (False, 'late-night', 45, 2700))
+        self.assertEqual(after, (False, 'late-night', None, 2700))  # the colour stays, only the brightness lets go
 
     def test_super_brighter_never_gets_darker(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=40))
@@ -934,6 +948,27 @@ class Hold(TempCase):
         sunshift.hold_action(3600, 60, 'evening', now)
         sunshift.set_config(dict(evening='21:00'), now=now + 60)
         self.assertEqual(sunshift.active_profile(now + 120)['until'], at('Europe/Zurich', 2026, 12, 4, 21, 0))
+
+    def test_a_hold_until_the_evening_that_ended_stays_over(self):
+        # Review 04.12. (F-006), both ways: ended by an earlier evening, or by reaching it; a later evening saved
+        # afterwards must not bring the old colour back.
+        start = at('Europe/Zurich', 2026, 12, 4, 15, 0)
+        for moves in (((at('Europe/Zurich', 2026, 12, 4, 19, 30), '19:00'), (at('Europe/Zurich', 2026, 12, 4, 19, 35), '21:00')),
+                      ((at('Europe/Zurich', 2026, 12, 4, 20, 15), '21:00'),)):
+            with self.subTest(moves=moves):
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00'))
+                sunshift.hold_action(3500, 60, 'evening', start)
+                for when, evening in moves:
+                    sunshift.set_config(dict(evening=evening), now=when)
+                    self.assertIsNone(sunshift.active_profile(when + 1))
+                self.assertEqual(json.loads((sunshift.STATE / 'profile.json').read_text()), {})
+
+    def test_let_go_ends_only_a_hold(self):
+        # Review 04.12. (F-012): a "Let go" waiting in the panel's queue wiped a profile chosen meanwhile.
+        now = time.time()
+        sunshift.profile_action('movie', now)
+        sunshift.hold_action(None, now=now)
+        self.assertEqual(sunshift.active_profile(now)['key'], 'movie')
 
     def test_extend_like_a_pause(self):
         now = time.time()
@@ -1014,6 +1049,12 @@ class Hold(TempCase):
         self.assertGreater(sunshift.panel_data()['profile']['remaining'], 3500)
         sunshift.profile_action('reading', now)
         self.assertRegex(sunshift.panel_data()['status'], '^Reading · until the morning$')
+
+    def test_a_new_held_colour_fades_quickly(self):
+        # Review 04.12. (F-004): changing the held colour kept the key "hold", so the daemon faded slowly in steps.
+        hold = lambda k: sunshift.PROFILES['reading'] | dict(key='hold', temperature=k, brightness=None)
+        self.assertNotEqual(sunshift.transition_state(False, hold(3000)), sunshift.transition_state(False, hold(4000)))
+        self.assertEqual(sunshift.transition_state(False, hold(3000)), sunshift.transition_state(False, hold(3000)))
 
     def test_brightness_keys_leave_it(self):
         sunshift.hold_action(3500, 0, None, time.time())

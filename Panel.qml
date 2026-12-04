@@ -276,6 +276,9 @@ Panel {
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], "Paused · the filter fades out") }
   // The hold slider before a hold: the screen's colour now, on the slider's steps (4000 K before the first read).
+  // With Fade through twilight the morning starts at dawn and the evening fades until dusk: the detail line names them
+  // (review 04.12., F-002), so "Day starts 04:48" does not stand beside a sunrise at 05:29 alone.
+  function twilightText(name: string, time: string, lead: string): string { return root.cfg.twilight && time ? (lead ? lead + "until " : "from ") + name + " " + time + (lead ? "" : " · ") : "" }
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   function hold(length) { root.run(["hold", String(holdBlock.kelvin)].concat(length), "Holding " + holdBlock.kelvin + " K") }
   function chooseMode(mode) {
@@ -969,7 +972,8 @@ Panel {
             spacing: Style.space(10)
             readonly property var range: root.info.hold || ({ minimum: 1800, maximum: 6500, step: 100 })
             readonly property bool timed: root.holding && Number(root.info.profile.until) !== -1
-            property int chosen: 0  // the slider's choice before a hold; 0: the screen's colour now
+            property int chosen: 0  // the slider's choice before a hold, until the panel closes (F-005); 0: the screen's colour now
+            Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }
             readonly property int kelvin: root.holding ? Number(root.info.profile.temperature)
                                                        : (chosen || root.holdStart(root.barTemperature, range))
 
@@ -1250,7 +1254,7 @@ Panel {
                 label: "Day starts"
                 value: root.solar ? (root.sched.morning || "—") : (root.cfg.morning || "—")
                 detail: root.solar
-                  ? (root.info.sun && root.info.sun.sunrise ? "sunrise " + root.info.sun.sunrise + " · " + root.offsetText(root.cfg.sunrise_offset) : "no sunrise today · fixed time used")
+                  ? (root.info.sun && root.info.sun.sunrise ? root.twilightText("dawn", root.info.sun.dawn, "") + "sunrise " + root.info.sun.sunrise + " · " + root.offsetText(root.cfg.sunrise_offset) : "no sunrise today · fixed time used")
                   : ""
                 step: root.solar ? 30 : 15
                 canDown: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360)
@@ -1265,7 +1269,7 @@ Panel {
                 label: "Evening starts"
                 value: root.solar ? (root.sched.evening || "—") : (root.cfg.evening || "—")
                 detail: root.solar
-                  ? (root.info.sun && root.info.sun.sunset ? "sunset " + root.info.sun.sunset + " · " + root.offsetText(root.cfg.sunset_offset) : "no sunset today · fixed time used")
+                  ? (root.info.sun && root.info.sun.sunset ? "sunset " + root.info.sun.sunset + root.twilightText("dusk", root.info.sun.dusk, " ") + " · " + root.offsetText(root.cfg.sunset_offset) : "no sunset today · fixed time used")
                   : ""
                 step: root.solar ? 30 : 15
                 canDown: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) - 30 >= -360)

@@ -40,6 +40,19 @@ class Functions(unittest.TestCase):
                  'console.log(JSON.stringify([4321, 4350, 1000, 9000, 0, NaN].map(t => holdStart(t, r))))'
         self.assertEqual(self.node(script), [4300, 4400, 1800, 6500, 4000, 4000])
 
+    def test_the_schedule_names_dawn_and_dusk_when_the_fades_follow_them(self):
+        # Review 04.12. (F-002): "Day starts 04:48" stood beside "sunrise 05:29" alone.
+        script = 'const root = {cfg: {twilight: true}}\n' + function('twilightText') + \
+                 '\nconst out = [twilightText("dawn", "04:48", ""), twilightText("dusk", "22:08", " "), twilightText("dusk", null, " ")]' \
+                 '\nroot.cfg.twilight = false; out.push(twilightText("dawn", "04:48", "")); console.log(JSON.stringify(out))'
+        self.assertEqual(self.node(script), ['from dawn 04:48 · ', ' until dusk 22:08', '', ''])
+        self.assertIn('root.twilightText("dawn", root.info.sun.dawn, "") + "sunrise "', QML)
+        self.assertIn('"sunset " + root.info.sun.sunset + root.twilightText("dusk", root.info.sun.dusk, " ")', QML)
+
+    def test_the_hold_slider_starts_afresh_when_the_panel_opens(self):
+        # Review 04.12. (F-005): a choice made once stayed for good, though the slider starts at the screen's colour.
+        self.assertIn('Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }', QML)
+
     def test_the_hold_buttons_are_the_pauses(self):
         # The user's choice, 04.12.: the same lengths as a pause, and until you let go.
         block = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]

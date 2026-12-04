@@ -681,9 +681,10 @@ def build_calendar(location, year):
                   for name, calculate in [('sunrise', sunrise), ('sunset', sunset)]}
         if None not in events.values() and events['sunrise'] >= events['sunset']:
             events = dict(sunrise=None, sunset=None)
-        # Civil twilight, the sun 6 degrees down; none in white nights, or on polar days and nights.
+        # Civil twilight, the sun 6 degrees down; none in white nights, on polar days and nights, and on a day next to
+        # them with only a sunrise or only a sunset (review 04.12., F-001), which falls back to fixed times anyway.
         events['dawn'] = events['dusk'] = None
-        if events['sunrise'] is not None:
+        if None not in (events['sunrise'], events['sunset']):
             for name, calculate, sun, side in (('dawn', dawn, 'sunrise', 1), ('dusk', dusk, 'sunset', -1)):
                 stamp = _event(calculate, observer, solar_date(date), tz)
                 if stamp is not None and 0 < (events[sun] - stamp) * side < TWILIGHT_LIMIT:
@@ -769,8 +770,9 @@ def prepare(root, location, year):
         calendar(root, location, selected_year)
 
 
-def check_offsets(root, location, year, rise_offset, set_offset):
-    """Refuse offsets that would swap day and night on some day of the next two years."""
+def check_offsets(root, location, year, rise_offset, set_offset, twilight=False):
+    """Refuse offsets that would swap day and night on some day of the next two years. With twilight the morning
+    starts at dawn where there is one, so that start must stay after the evening before (review 04.12., F-003)."""
     shift = dict(sunrise=rise_offset * 60, sunset=set_offset * 60)
     previous = None
     for selected_year in (year, year + 1):
@@ -779,11 +781,12 @@ def check_offsets(root, location, year, rise_offset, set_offset):
             if None in (today['sunrise'], today['sunset']):
                 previous = None
                 continue
+            starts = dict(today, sunrise=today['dawn'] if twilight and today['dawn'] is not None else today['sunrise'])
             for name in ('sunrise', 'sunset'):
                 if previous:
-                    gap = today[name] - previous[1]
+                    gap = starts[name] - previous[1]
                     moved = gap + shift[name] - shift[previous[0]]
                     # Short nights and days near the poles are real; only offsets can be wrong.
                     if moved < min(300, gap):
                         raise ValueError('These offsets would reverse sunrise and sunset on some days. Keep at least 5 minutes between them.')
-                previous = (name, today[name])
+                previous = (name, starts[name])

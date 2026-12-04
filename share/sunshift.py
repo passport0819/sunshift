@@ -452,7 +452,7 @@ def solar_settings(c):
     if c['mode'] == 'solar':
         year = dt.datetime.now(schedule_zone(c)).year
         solar.prepare(STATE, c['location'], year)
-        solar.check_offsets(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'])
+        solar.check_offsets(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight'])
     return c
 
 
@@ -480,8 +480,9 @@ def read_round(now):
 
 
 def transition_state(is_paused, profile):
-    """What starts a quick fade when it changes: a pause, a profile, or the end of a profile's own brightness."""
-    return is_paused, profile and profile['key'], profile and profile['brightness']
+    """What starts a quick fade when it changes: a pause, a profile, the end of a profile's own brightness, or another
+    held colour (review 04.12., F-004)."""
+    return is_paused, profile and profile['key'], profile and profile['brightness'], profile and profile['temperature']
 
 
 def chosen_values(c):
@@ -580,6 +581,8 @@ def active_hold(state, now):
     if mode:
         if type(started) not in (int, float):
             return None
+        if until != -1 and until <= now:
+            return None  # over at the end saved last; a later evening saved afterwards does not bring it back (F-006)
         try:
             until = (next_evening if mode == 'evening' else tomorrow_evening)(started)
         except (KeyError, ValueError, TypeError, OverflowError, OSError):
@@ -588,6 +591,22 @@ def active_hold(state, now):
         return None
     return dict(key='hold', name=f'Hold {temperature} K', temperature=temperature, brightness=None, until=until,
                 started=started if type(started) in (int, float) else None, mode=mode)
+
+
+def hold_follows_schedule(state, now, config):
+    """Under the settings lock, after the schedule changed: a colour held until an evening saves that evening's new
+    time, or ends now if the evening has passed. One that has ended stays over (review 04.12., F-006)."""
+    if state.get('mode') not in ('evening', 'tomorrow') or type(state.get('started')) not in (int, float):
+        return
+    saved = state.get('until')
+    try:
+        until = (next_evening if state['mode'] == 'evening' else tomorrow_evening)(state['started'], config)
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return
+    if type(saved) in (int, float) and saved <= now or until <= now:
+        atomic_json(STATE / 'profile.json', {})
+    elif until != saved:
+        atomic_json(STATE / 'profile.json', state | dict(until=until))
 
 
 def hold_action(kelvin, minutes=60, until=None, now=None):
@@ -603,8 +622,11 @@ def hold_action(kelvin, minutes=60, until=None, now=None):
             raise ValueError('Hold until evening or tomorrow.')
     with config_lock():
         if kelvin is None:
-            state = {}
-        elif until:
+            # Only a hold lets go: a profile chosen meanwhile, while this waited in the panel's queue, stays (F-012).
+            if read_json(STATE / 'profile.json', {}).get('key') == 'hold':
+                atomic_json(STATE / 'profile.json', {})
+            return {}
+        if until:
             state = dict(key='hold', temperature=kelvin, mode=until, started=now,
                          until=(next_evening if until == 'evening' else tomorrow_evening)(now))
         else:
@@ -689,9 +711,13 @@ def profile_follows_morning(now, config):
     """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
     schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
     the old end's day: a morning moved before the profile's start ends it, not a day later."""
+    state = read_json(STATE / 'profile.json', {})
+    if state.get('key') == 'hold':
+        hold_follows_schedule(state, now, config)
+        return
     profile = active_profile(now)
-    if not profile or profile['started'] is None or profile['key'] == 'hold':
-        return  # a held colour ends after its minutes, or with the evening, which it follows itself
+    if not profile or profile['started'] is None:
+        return
     try:
         zone = schedule_zone(config)  # the place's day with sun times, the computer's with fixed times
         day = dt.datetime.fromtimestamp(profile['until'], zone).date()
@@ -1193,8 +1219,8 @@ def panel_data():
         local_date = dt.datetime.now(location_tz).date()
         # solar.day() makes a missing calendar itself; the next year's is made when the settings are saved.
         raw = solar.day(STATE, c['location'], local_date)
-        sun = {key: dt.datetime.fromtimestamp(raw[key], location_tz).strftime('%H:%M') if raw[key] is not None else None
-               for key in ('sunrise', 'sunset')}
+        sun = {key: dt.datetime.fromtimestamp(raw[key], location_tz).strftime('%H:%M') if raw.get(key) is not None else None
+               for key in ('sunrise', 'sunset', 'dawn', 'dusk')}
     try:
         evening_next, evening_tomorrow = next_evening(now, c), tomorrow_evening(now, c)
         sunset_next, sunset_tomorrow = hm(evening_next), hm(evening_tomorrow)

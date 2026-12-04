@@ -120,6 +120,18 @@ class Offsets(TempCase):
         self.assertLess(today['dawn'], today['sunrise'])
         self.assertLess(today['sunset'], today['dusk'])
 
+    def test_a_day_with_a_sunrise_and_no_sunset_has_no_twilight(self):
+        # Review 04.12. (F-001): next to the polar night Astral finds a sunrise but no sunset on some days; the dusk
+        # beside the missing sunset broke the whole calendar of these places from the shipped place list.
+        for zone, lat, lon, year in (('America/Cambridge_Bay', 67.827, -115.096, 2026), ('America/Iqaluit', 72.699, -77.960, 2026),
+                                     ('America/Nuuk', 72.784, -56.149, 2027), ('Europe/Oslo', 69.314, 16.119, 2027),
+                                     ('Europe/Oslo', 70.051, 24.972, 2027)):
+            with self.subTest(zone=zone, lat=lat, year=year):
+                days = solar.build_calendar(place(zone, lat, lon), year)['days']
+                for date, events in days.items():
+                    if None in (events['sunrise'], events['sunset']):
+                        self.assertEqual((events['dawn'], events['dusk']), (None, None), date)
+
     def test_white_nights_have_no_twilight_times(self):
         # In Reykjavik the sun stays above 6 degrees down in midsummer: sun times, but no dawn or dusk.
         today = solar.day(self.tmp, place('Atlantic/Reykjavik', 64.15, -21.85), dt.date(2026, 6, 21))
