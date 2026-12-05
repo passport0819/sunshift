@@ -91,7 +91,7 @@ Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then d
 ```
 
 (or `./uninstall.sh` in the cloned folder), in your desktop session: it removes nothing while the panel's Set up is
-running or when systemd cannot confirm that Sunshift stopped. It also takes away the plugin folder of `omarchy plugin add`.
+running or when systemd cannot confirm that Sunshift stopped. It also takes away the plugin folder of `omarchy plugin add`, unless you changed something in it: then the folder stays, off the bar.
 `omarchy plugin remove passport0819.sunshift` alone removes only the icon and panel; the service keeps running until you run the
 line above.
 
@@ -147,6 +147,7 @@ sunshift set '{"hints": false}'                           # as "Hide hints": no 
                                                           # search for a place or Wi-Fi location is on
 sunshift locate 'Springfield, Illinois'                   # search the place list on this computer only
 sunshift locate --online Bern                             # also ask the network, as "Search online" does
+sunshift locate --online --no-osm Bern                    # the same, but never OpenStreetMap, whatever its switch says
 sunshift set '{"osm_search": true}'                       # online searches also ask OpenStreetMap
 sunshift locate --forget                                  # remove the saved online searches
 ```

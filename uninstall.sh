@@ -23,6 +23,7 @@ elif (( $# > 0 )); then
   echo "Usage: ./uninstall.sh [--purge]" >&2
   exit 2
 fi
+one_at_a_time "${BASH_SOURCE[0]}" "$@"
 [[ -e $BACKUP/done ]] || echo "No install backup found in $BACKUP; removing Sunshift's own files only."
 
 # restore <file> <name>: put the saved copy back (a link as the link), or remove the file if there was none
@@ -95,8 +96,10 @@ widgets=()
 # Also after `omarchy plugin remove passport0819.sunshift`, when the bar may still hold its place.
 { from_plugin || placed "$PLUGIN_ID"; } && widgets+=("$PLUGIN_ID")
 for widget in "${widgets[@]}"; do
-  if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1 || [[ $widget == "$PLUGIN_ID" && ! -e $CLONE ]]; then
-    # A broken bar file: asking again does not mend it, so ask once and go on.
+  if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1 || [[ $widget == "$PLUGIN_ID" && ! -e $CLONE ]] ||
+     [[ $widget == sunshift.panel && ! -e $PLUGIN ]]; then
+    # A broken bar file, or a panel whose folder is gone (Omarchy does not know it then; Neon on 1.9.2, F-009):
+    # asking again does not mend it, so ask once and go on.
     omarchy plugin disable "$widget" >/dev/null 2>&1 || true
   else
     patiently omarchy plugin disable "$widget" || true
@@ -105,14 +108,16 @@ done
 rm -rf -- "$PLUGIN"
 omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 
-# Bring Quattro's night-light indicator back to where it was.
-if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]]; then
+# Bring Quattro's night-light indicator back to where it was. Not into a list the user made later, when the bar had no
+# indicators at the install and Sunshift hid nothing since (Neon on 1.9.2, F-007).
+if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]] && [[ ! -e $BACKUP/indicators.absent || -e $BACKUP/nightlight-hidden ]]; then
   saved=$(cat "$BACKUP/indicator-items.json")
   [[ $saved == null || -z $saved ]] && saved=$(indicator_defaults)
   current=$(indicator_items "$SHELL_JSON" 2>/dev/null) ||
     { current=null; echo "Note: $SHELL_JSON could not be read, so the night-light indicator was not put back. Add \"NightLight\" under omarchy.indicators there."; }
-  if [[ $current != null ]] && jq -e --argjson saved "$saved" '($saved | index("NightLight")) != null and index("NightLight") == null' <<<"$current" >/dev/null; then
-    items=$(jq -c --argjson saved "$saved" '($saved | index("NightLight")) as $at | .[:$at] + ["NightLight"] + .[$at:]' <<<"$current")
+  if [[ $current != null ]] && jq -e --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) != null and (map(name) | index("NightLight")) == null' <<<"$current" >/dev/null; then
+    # The saved entry itself, with its own settings if it had any.
+    items=$(jq -c --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) as $at | .[:$at] + [$saved[$at]] + .[$at:]' <<<"$current")
     patiently omarchy bar set omarchy.indicators items "$items" --json || echo "Could not restore the night-light indicator; add it back under omarchy.indicators in $SHELL_JSON."
   fi
 fi
@@ -128,7 +133,8 @@ fi
 if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU"; then
   if python3 "$SRC/installer/menu.py" remove "$MENU"; then
     # Sunshift made the file, or added the braces to one that had none.
-    if [[ -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
+    # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
+    if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
       rm -f -- "$MENU"
     elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
                                                     cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
@@ -147,8 +153,12 @@ rm -f -- "$BIN/sunshift"
 # The copy of `omarchy plugin add`, as `omarchy plugin remove passport0819.sunshift` would take it away. Last, because this
 # script may run from it.
 if from_plugin; then
-  rm -rf -- "$CLONE"
-  omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+  if clone_untouched; then
+    rm -rf -- "$CLONE"
+    omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+  else
+    echo "Note: $CLONE holds changes of your own, so it stays (it is off the bar). Remove it with: omarchy plugin remove $PLUGIN_ID"
+  fi
 fi
 # The state goes either way: without the service nothing removes online searches after 30 days, and a pause or hold
 # would come back with a later install (review of 1.9.2, F-002).

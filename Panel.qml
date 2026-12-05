@@ -354,6 +354,10 @@ Panel {
 
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
+  // What the panel shows counts for the search: the OpenStreetMap switch is saved by a command in the queue, and a
+  // search started meanwhile would still read "on" from the settings file (Neon on 1.9.2, F-001).
+  function searchFlags(online: bool, osm: bool) { return online ? (osm ? ["--online"] : ["--online", "--no-osm"]) : ["--offline"] }
+
   function search(text, online) {
     if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     if (root.setup === "update") { root.say("Update Sunshift first (Set up, at the top).", true); return }
@@ -367,7 +371,7 @@ Panel {
     root.say(prepareProc.running ? root.preparing : online ? "Searching online …" : "Searching …", false)
     searchProc.query = root.clean(text)
     // Said out loud: a program older than the panel (until Set up updates it) refuses --offline instead of going online.
-    searchProc.command = [root.bin, "locate", online ? "--online" : "--offline", "--", String(text || "")]
+    searchProc.command = [root.bin, "locate"].concat(root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])
     searchProc.seq = ++root.searchSeq
     searchProc.running = true
     searchLimit.restart()
@@ -381,6 +385,8 @@ Panel {
     if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return
     root.locating = on
     if (on) root.say("Finding this place via Wi-Fi …", false)
+    // The lookup names the town from the place list but never builds its index (the queue waits for it): beside it.
+    if (on && !prepareProc.running) prepareProc.running = true
     root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)
   }
 
@@ -587,8 +593,8 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
-    active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    active: root.barError !== "" || root.stoppedError !== ""
+    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off" + (root.stoppedError ? " · " + root.stoppedError : "") + "\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit or died.
@@ -735,12 +741,14 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 text: String(root.stopped ? (root.stoppedError ? "Off · " + root.stoppedError : "Off · all screens neutral") : (root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …"))).toUpperCase()
-                color: !root.stopped && (root.info.error || root.barError) ? Commons.Color.urgent : root.dim
+                color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 font.letterSpacing: 1.2
-                elide: Text.ElideRight
+                // Colours that were not reset: in full, with the command that mends it (Neon on 1.9.2, F-008).
+                wrapMode: root.stopped && root.stoppedError ? Text.WordWrap : Text.NoWrap
+                elide: root.stopped && root.stoppedError ? Text.ElideNone : Text.ElideRight
                 width: parent.width
               }
             }

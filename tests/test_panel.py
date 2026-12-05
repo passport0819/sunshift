@@ -499,7 +499,7 @@ class Text(unittest.TestCase):
     def test_search_text_cannot_be_read_as_an_option(self):
         # A text starting with "-" must reach `locate` as text (Antigravity F-005).
         self.assertIn('[root.bin, "locate", "--live", "--offline", "--", query]', QML)
-        self.assertIn('[root.bin, "locate", online ? "--online" : "--offline", "--", String(text || "")]', QML)
+        self.assertIn('[root.bin, "locate"].concat(root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])', QML)
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
@@ -581,9 +581,28 @@ class Text(unittest.TestCase):
         # Marketplace review of 1.9.0 (#16856): after `omarchy plugin update` the panel can be newer than the program
         # install.sh put in place, and up to 1.8.7 that program went online on a miss. The panel says --offline (older
         # programs refuse it) and asks for the update first.
-        self.assertIn('searchProc.command = [root.bin, "locate", online ? "--online" : "--offline", "--", String(text || "")]', QML)
+        self.assertIn('searchProc.command = [root.bin, "locate"].concat(root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])', QML)
         self.assertIn('if (root.setup === "update") { root.say("Update Sunshift first (Set up, at the top).", true); return }',
                       QML.split('function search(text, online) {')[1].split('\n  }')[0])
+
+    def test_a_search_right_after_switching_openstreetmap_off_says_so(self):
+        # Neon on 1.9.2 (F-001): the switch shows "Off" at once, but is saved by a command in the queue; a search
+        # started meanwhile read "on" from the settings file. The panel now says what it shows.
+        script = function('searchFlags') + '\nconsole.log(JSON.stringify([searchFlags(true, false), searchFlags(true, true), ' \
+                                           'searchFlags(false, true), searchFlags(false, false)]))'
+        self.assertEqual(Functions.node(self, script), [['--online', '--no-osm'], ['--online'], ['--offline'], ['--offline']])
+
+    def test_colours_that_were_not_reset_are_said_in_red_and_in_full(self):
+        # Neon on 1.9.2 (F-008): grey, cut off before the command that mends it, and the bar said plain "off".
+        self.assertIn('color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim', QML)
+        self.assertIn('wrapMode: root.stopped && root.stoppedError ? Text.WordWrap : Text.NoWrap', QML)
+        self.assertIn('active: root.barError !== "" || root.stoppedError !== ""', QML)
+        self.assertIn('root.stopped ? "Sunshift · off" + (root.stoppedError ? " · " + root.stoppedError : "") + "\\nRight-click: start"', QML)
+
+    def test_switching_wifi_on_prepares_the_place_list_beside_the_queue(self):
+        # Neon on 1.9.2 (F-005): the lookup no longer builds the index, so the panel starts it in the background.
+        body = QML.split('function setAutoLocate(on) {')[1].split('\n  }')[0]
+        self.assertIn('if (on && !prepareProc.running) prepareProc.running = true', body)
 
     def test_off_says_neutral_only_without_an_error(self):
         # Review of 1.9.2 (F-009): after a failed reset the title said "all screens neutral" once the note was gone.

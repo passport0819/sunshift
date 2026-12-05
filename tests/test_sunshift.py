@@ -199,7 +199,7 @@ class Locking(TempCase):
             return real(c)
         elsewhere = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
         self.patch(sunshift, 'solar_settings', settings)
-        self.patch(solar, 'locate_wifi', lambda: elsewhere)
+        self.patch(solar, 'locate_wifi', lambda build=False: elsewhere)
         background = threading.Thread(target=sunshift.relocate, name='relocate')
         background.start()
         self.assertTrue(slow.wait(10))
@@ -215,7 +215,7 @@ class Locking(TempCase):
     def test_wifi_switched_off_meanwhile_stays_off(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
 
-        def lookup():
+        def lookup(build=False):
             sunshift.set_config(dict(auto_locate=False))
             return ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
         self.patch(solar, 'locate_wifi', lookup)
@@ -225,12 +225,46 @@ class Locking(TempCase):
     def test_network_lookup_does_not_hold_the_lock(self):
         sunshift.STATE.mkdir(parents=True)
 
-        def lookup():
+        def lookup(build=False):
             self.assert_unlocked()
             return ZURICH
         self.patch(solar, 'locate_wifi', lookup)
         self.assertTrue(sunshift.set_config(dict(auto_locate=True))['auto_locate'])
         sunshift.relocate()
+
+    def test_only_the_background_lookup_builds_the_place_index(self):
+        # Neon on 1.9.2 (F-005): the panel's queue waits for the switch, so that lookup must not build the index
+        # (15 s and more on top of the 20 s limit); the daemon's own lookup in the background may.
+        asked = []
+        self.patch(solar, 'locate_wifi', lambda build=False: asked.append(build) or ZURICH)
+        sunshift.set_config(dict(auto_locate=True))
+        sunshift.relocate()
+        self.assertEqual(asked, [False, True])
+
+    def test_a_lookup_that_ends_after_the_uninstall_brings_nothing_back(self):
+        # Neon on 1.9.2 (F-002): uninstall.sh --purge during a Wi-Fi lookup; its answer made the settings and the
+        # state folder again, with the place just found.
+        def lookup(build=False):
+            shutil.rmtree(sunshift.STATE, ignore_errors=True)
+            shutil.rmtree(sunshift.CONFIG, ignore_errors=True)
+            return ZURICH
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaisesRegex(ValueError, 'removed'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.STATE.exists() or sunshift.CONFIG.exists())
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        with self.assertRaises(SystemExit):
+            sunshift.relocate()
+        self.assertFalse(sunshift.STATE.exists() or sunshift.CONFIG.exists())
+
+    def test_a_failed_lookup_after_the_uninstall_brings_nothing_back(self):
+        def lookup(build=False):
+            shutil.rmtree(sunshift.STATE, ignore_errors=True)
+            raise ValueError('Wi-Fi location is unavailable right now.')
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.STATE.exists())
 
     def test_lock_is_released_after_an_error(self):
         with self.assertRaises(ValueError):
@@ -256,6 +290,16 @@ class LocateCommand(TempCase):
                          [dict(online=False, osm=False), dict(online=True, osm=True)])
         with self.assertRaisesRegex(ValueError, r'^osm_search: Use true or false\.$'):
             sunshift.set_config(dict(osm_search='yes'))
+
+    def test_the_panel_can_say_that_openstreetmap_is_off(self):
+        # Neon on 1.9.2 (F-001): the panel shows the switch as off at once, but saves it in a command of its own; a
+        # search started right after still read "on" from the settings file and asked OpenStreetMap.
+        sunshift.set_config(dict(osm_search=True))
+        with mock.patch.object(solar, 'find_locations', return_value=([], True)) as search:
+            self.run_locate('--online', '--no-osm', '--', 'Bern')
+            self.run_locate('--online', '--', 'Bern')
+        self.assertEqual([c.kwargs for c in search.call_args_list],
+                         [dict(online=True, osm=False), dict(online=True, osm=True)])
 
     def test_offline_is_said_out_loud(self):
         # Marketplace review of 1.9.0 (#16856): a newer panel over an older program reached a search that went online
@@ -468,10 +512,28 @@ class Schedule(TempCase):
         self.assertEqual(first.date(), dt.date(2026, 6, 22))
         self.assertEqual(second.date(), dt.date(2026, 6, 23))
 
-    def test_tomorrow_with_evening_at_midnight(self):
-        c = config(evening='00:00', morning='08:00')
-        now = dt.datetime(2026, 6, 21, 12, 0).timestamp()
-        self.assertEqual(dt.datetime.fromtimestamp(sunshift.tomorrow_evening(now, c)), dt.datetime(2026, 6, 22, 0, 0))
+    def test_tomorrow_with_an_evening_after_midnight(self):
+        # Neon on 1.9.2 (F-006): with fixed times and an evening after midnight (a day from 08:00 to 01:00) "tomorrow's
+        # evening" was the next one for 23 hours of the day: no button for it, and `sunshift tomorrow` ended a day early.
+        # The evening that ends today's day is today's, also at 00:00 sharp.
+        for evening in ('01:00', '00:00'):
+            c = config(evening=evening, morning='08:00')
+            hour = int(evening[:2])
+            for now, first, second in ((dt.datetime(2026, 6, 22, 12, 0), 23, 24), (dt.datetime(2026, 6, 22, 22, 0), 23, 24),
+                                       (dt.datetime(2026, 6, 23, 0, 30), 23 if hour else 24, 24 if hour else 25),
+                                       (dt.datetime(2026, 6, 23, 2, 0), 24, 25)):
+                with self.subTest(evening=evening, now=now):
+                    stamp = now.timestamp()
+                    self.assertEqual(dt.datetime.fromtimestamp(sunshift.next_evening(stamp, c)), dt.datetime(2026, 6, first, hour, 0))
+                    self.assertEqual(dt.datetime.fromtimestamp(sunshift.tomorrow_evening(stamp, c)), dt.datetime(2026, 6, second, hour, 0))
+
+    def test_tomorrow_with_fixed_times_in_one_day(self):
+        c = config(evening='20:00', morning='07:00')
+        for now, first in ((dt.datetime(2026, 6, 22, 12, 0), 22), (dt.datetime(2026, 6, 22, 21, 0), 23), (dt.datetime(2026, 6, 22, 0, 30), 22)):
+            with self.subTest(now=now):
+                stamp = now.timestamp()
+                self.assertEqual(dt.datetime.fromtimestamp(sunshift.next_evening(stamp, c)), dt.datetime(2026, 6, first, 20, 0))
+                self.assertEqual(dt.datetime.fromtimestamp(sunshift.tomorrow_evening(stamp, c)), dt.datetime(2026, 6, 23, 20, 0))
 
     def test_tomorrow_is_the_next_day(self):
         c = config(mode='solar', location=ZURICH)
@@ -555,6 +617,20 @@ class ZoneHint(TempCase):
                 self.assertTrue(sunshift.until_clock(end, ZoneInfo(zone)).endswith(
                     dt.datetime.fromtimestamp(end, ZoneInfo(zone)).strftime('%H:%M')))
         self.assertIn("'Paused · until ' + until_clock(until, tz)", inspect.getsource(sunshift.status_text))
+
+    def test_one_reading_of_the_panel_is_one_moment(self):
+        # Carbon on 1.9.2 (F-008): the panel's data took the time once and the date again from the clock, so a
+        # reading across midnight mixed two days.
+        zone = ZoneInfo('Europe/Zurich')
+        asked = at('Europe/Zurich', 2026, 6, 21, 23, 59)
+        end = at('Europe/Zurich', 2026, 6, 22, 18, 0)
+        later = dt.datetime(2026, 6, 22, 0, 0, 1, tzinfo=zone)
+        with mock.patch.object(sunshift.dt, 'datetime', wraps=dt.datetime) as clock:
+            clock.now.return_value = later
+            self.assertEqual(sunshift.until_clock(end, zone, asked), 'tomorrow 18:00')
+        source = inspect.getsource(sunshift.panel_data)
+        self.assertNotIn('datetime.now(', source)
+        self.assertEqual(source.count('until_clock('), source.count(', tz, now)'))
 
     def test_the_panel_shows_the_hint(self):
         qml = (ROOT / 'Panel.qml').read_text()
@@ -2059,6 +2135,13 @@ class OpenPanel(TempCase):
         self.assertEqual(self.open({'passport0819.sunshift': 'unknown', 'sunshift.panel': 'ok'}),
                          (0, ['shell summon passport0819.sunshift ', 'shell summon sunshift.panel ']))
 
+    def test_without_omarchy_shell_there_is_a_message_not_a_traceback(self):
+        # Neon on 1.9.2 (F-009).
+        self.env(PATH=str(self.tmp / 'nothing'))
+        with self.assertRaises(SystemExit) as done:
+            sunshift.open_panel()
+        self.assertRegex(str(done.exception.code), r'^sunshift: .*omarchy-shell')
+
     def test_an_older_shell_uses_the_panels_own_target(self):
         code, calls = self.open({})
         self.assertEqual(calls[-1], 'sunshift open')
@@ -2181,6 +2264,18 @@ class DaemonRound(TempCase):
 
 class Robustness(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
+
+    def test_an_empty_runtime_variable_is_no_folder_of_its_own(self):
+        # Neon on 1.9.2 (F-009): XDG_RUNTIME_DIR="" made Hyprland's socket a path below the folder Sunshift runs in.
+        self.env(XDG_RUNTIME_DIR='', HYPRLAND_INSTANCE_SIGNATURE='x')
+        with mock.patch.object(sunshift.socket, 'socket') as made:
+            sunshift.hyprland_events()
+        made.return_value.connect.assert_called_once_with(f'/run/user/{os.getuid()}/hypr/x/.socket2.sock')
+
+    def test_the_last_status_cannot_fail_the_shutdown(self):
+        # Neon on 1.9.2 (F-009): the status written when the daemon ends was the one write without a guard.
+        end = inspect.getsource(sunshift.daemon).split('    finally:')[-1]
+        self.assertIn("with contextlib.suppress(OSError):\n            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))", end)
 
     def cli(self, *args):
         env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))
@@ -2321,7 +2416,7 @@ class Robustness(TempCase):
         path.chmod(0)
         self.addCleanup(path.chmod, 0o600)
         self.patch(sunshift, 'wifi_location', lambda: ZURICH)
-        self.patch(solar, 'locate_wifi', lambda: ZURICH)
+        self.patch(solar, 'locate_wifi', lambda build=False: ZURICH)
         with mock.patch.object(sunshift, 'front_info', lambda: ('mpv', 0)):
             for call in (sunshift.load_config, lambda: sunshift.set_config(dict(brightness=80)),
                          lambda: sunshift.set_config(dict(auto_locate=True)), lambda: sunshift.step_brightness('down'),

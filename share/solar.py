@@ -168,7 +168,10 @@ def _polite_wait(root, deadline=None):
     import fcntl
     state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
     path = Path(root or state) / 'nominatim.lock'  # in the user's own folder, never a shared one
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if root is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    # A search's own folder is made when the search starts: gone since then, uninstall.sh removed it, and the lock
+    # must not bring it back (open() fails, the search counts OpenStreetMap as down; Neon on 1.9.2, F-002).
     stream = open(path, 'a+')  # noqa: SIM115 - held until the request was sent, closed by _nominatim
     while True:
         try:
@@ -346,6 +349,9 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
     # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
     key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
+    if cache_root is not None:
+        # Before anything is asked: a folder that is gone afterwards was removed, and nothing is saved then.
+        Path(cache_root).mkdir(parents=True, exist_ok=True)
     cached = _cache(cache_root, key)
     if cached is not None:
         return _best(_make_room(offline, cached) + _home_first(cached, country)), True
@@ -627,9 +633,11 @@ def nearby_wifi():
     return [dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items()]
 
 
-def locate_wifi():
+def locate_wifi(build=False):
     """Ask BeaconDB where the nearby access points are. Sends their hardware addresses
-    and signal strengths, never network names; the answer is rounded to about 1 km."""
+    and signal strengths, never network names; the answer is rounded to about 1 km. The place list names the town
+    and its time zone; its index is built first only when asked (build: the daemon's lookup in the background), never
+    while the panel's queue waits, which the 20 seconds are for (Neon on 1.9.2, F-005)."""
     deadline = time.monotonic() + WIFI_SECONDS  # from the start: listing the networks may take a while (F-005)
     try:
         points = _within(deadline, nearby_wifi)
@@ -658,8 +666,9 @@ def locate_wifi():
         lat, lng = float(payload['location']['lat']), float(payload['location']['lng'])
     except (KeyError, TypeError, ValueError):
         raise ValueError('Wi-Fi location returned an invalid answer. Your saved location is unchanged.') from None
-    return validate_location(dict(name=_wifi_name(lat, lng), latitude=round(lat, 2),
-                                  longitude=round(lng, 2), timezone=place_zone(lat, lng, build=True)))
+    near = _place_near(lat, lng, build)  # asked once, for the name and the zone
+    return validate_location(dict(name=_wifi_name(lat, lng, near), latitude=round(lat, 2),
+                                  longitude=round(lng, 2), timezone=place_zone(lat, lng, near=near)))
 
 
 def _place_near(lat, lng, build=False):
@@ -684,10 +693,14 @@ def _place_near(lat, lng, build=False):
     return (near[0], _km(lat, lng, near[1], near[2]), near[4]) if near else None
 
 
-def place_zone(lat, lng, build=False):
+_ASK = object()  # "look the town up": None is an answer, no town found
+
+
+def place_zone(lat, lng, build=False, near=_ASK):
     """The time zone of the nearest town of the place list, also when it is not this computer's (a traveller's
     clock still at home: the user's choice, 02.12., IMP-05); far from any town, or without the list, zone_near()."""
-    near = _place_near(lat, lng, build)
+    if near is _ASK:
+        near = _place_near(lat, lng, build)
     if near and near[1] <= 100:
         import places
         zone = places._zone(near[2], '', lat, lng)
@@ -696,10 +709,11 @@ def place_zone(lat, lng, build=False):
     return zone_near(lat, lng)
 
 
-def _wifi_name(lat, lng, near=None):
+def _wifi_name(lat, lng, near=_ASK):
     """'Near Munich · Wi-Fi' after the nearest town of the place list (IMP-05), else the time zone's main city when it
     is close, else plain coordinates."""
-    near = near or _place_near(lat, lng, build=True)
+    if near is _ASK:
+        near = _place_near(lat, lng)
     if near and near[1] <= 25:
         return f'Near {near[0]} · Wi-Fi'
     city = timezone_suggestion()

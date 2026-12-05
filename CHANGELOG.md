@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.2 (2026-12-05)
+## 1.9.2 (2026-12-06)
 
 - From the marketplace review of 1.9.1: `uninstall.sh` puts the earlier `~/.config/hypr/hyprsunset.conf` back only
   while the file still holds Sunshift's note. A file changed since the install stays as it is, and the earlier one is
@@ -20,6 +20,30 @@
 - The panel offers Set up again when an earlier one was cut off halfway (a power cut), not only after an error.
 - When quitting could not reset the colours, the panel keeps saying so instead of "all screens neutral".
 - A quick profile keeps its morning when the new place lies several time zones west.
+- A search right after OpenStreetMap was switched off no longer reaches it: the panel says what its switch shows
+  (`sunshift locate --online --no-osm`) instead of the search reading a setting that was still being saved.
+- An online search or a Wi-Fi lookup that ends after `uninstall.sh` brings nothing back: not the state folder with
+  the lock file and the saved searches, and not the settings with the place just found.
+- `install.sh`, the panel's Set up and `uninstall.sh` run one at a time; a second one says so and changes nothing.
+- A menu file that is a link to a file that does not exist is left alone: `install.sh` made that file in the
+  dotfiles, and `uninstall.sh` then removed the link. A menu file linked after the install keeps its link.
+- `uninstall.sh` keeps the plugin folder of `omarchy plugin add` when you changed something in it (an edited file, a
+  file or a commit of your own); it only comes off the bar.
+- Quattro's indicator list is read as Quattro reads it: the older `indicators` field and entries with settings of
+  their own count, and an empty list means the defaults. A night-light indicator that is the only one stays, as
+  hiding it brought back all seven. `uninstall.sh` puts the night light back only where Sunshift hid it, not into a
+  list made later.
+- Switching Wi-Fi location on keeps to its 20 seconds: the place list's index is no longer built while the panel
+  waits, but beside it. Until it is ready, the place is named after the time zone's city or by its coordinates.
+- Fixed times with an evening after midnight (a day from 08:00 to 01:00): "until tomorrow's evening" is offered and
+  ends a day later than "until the evening", also for `sunshift tomorrow` and `sunshift hold … --until tomorrow`.
+  An evening at 00:00 sharp counts the same way: tonight's midnight ends today.
+- Colours that could not be reset when quitting are said in red and in full, with the command that mends it, and the
+  bar icon says so too.
+- Smaller things: the daemon's last status write cannot fail its shutdown, `sunshift` without `omarchy-shell` gives a
+  message instead of a traceback, an empty `XDG_RUNTIME_DIR` counts as unset for Hyprland's socket too,
+  `uninstall.sh` asks once for a panel whose folder is gone, and one reading of the panel takes its date from one
+  moment.
 
 ## 1.9.1 (2026-12-05)
 

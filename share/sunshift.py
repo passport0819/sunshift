@@ -548,14 +548,11 @@ def tomorrow_evening(now, config=None):
     c = load_config() if config is None else config
     zone = schedule_zone(c)
     date = dt.datetime.fromtimestamp(now, zone).date()
-    if zone:
-        # By date, not by the clock: in summer a sunset in Iceland falls after midnight. Just
-        # before such a sunset, the one still to come belongs to yesterday.
-        if next_evening(now, c) == dated_schedule(c, date - dt.timedelta(days=1))['sunset']:
-            return dated_schedule(c, date)['sunset']
-        return dated_schedule(c, date + dt.timedelta(days=1))['sunset']
-    # A second before tomorrow starts, so an evening set to 00:00 counts as tomorrow's.
-    return next_evening(dt.datetime.combine(date + dt.timedelta(days=1), dt.time()).timestamp() - 1, c)
+    # By date, not by the clock: in summer a sunset in Iceland falls after midnight, and so does a fixed evening
+    # at 01:00 (Neon on 1.9.2, F-006). Just before such an evening, the one still to come belongs to yesterday.
+    if next_evening(now, c) == dated_schedule(c, date - dt.timedelta(days=1))['sunset']:
+        return dated_schedule(c, date)['sunset']
+    return dated_schedule(c, date + dt.timedelta(days=1))['sunset']
 
 
 def next_morning(now, config=None):
@@ -911,7 +908,8 @@ def restart_colors():
 
 def hyprland_events():
     """Hyprland's event socket, where it announces screens being plugged in, or None."""
-    root = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'hypr'
+    # An empty variable counts as unset, as everywhere else (Neon on 1.9.2, F-009).
+    root = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'hypr'
     signature = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
     try:
         path = root / signature / '.socket2.sock' if signature else max(root.glob('*/.socket2.sock'), key=lambda p: p.stat().st_mtime)
@@ -1182,7 +1180,8 @@ def daemon():
                 ipc(*command)
             except (RuntimeError, OSError, subprocess.TimeoutExpired):
                 pass
-        atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
+        with contextlib.suppress(OSError):
+            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
 
 
 def notice_zone_change(known):
@@ -1218,11 +1217,12 @@ def dimming_to_end(c, profile):
     return c['brightness'] != 100 or bool(profile and profile['brightness'] is not None)
 
 
-def until_clock(until, tz=None):
+def until_clock(until, tz=None, now=None):
     """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead; on the schedule's clock (tz), like the other
-    times in the panel (review F-004)."""
+    times in the panel (review F-004). Seen from now, the moment the panel's other values were taken at, so a
+    reading across midnight does not mix two days (Carbon on 1.9.2, F-008)."""
     when = dt.datetime.fromtimestamp(until, tz)
-    days = (when.date() - dt.datetime.now(tz).date()).days
+    days = (when.date() - dt.datetime.fromtimestamp(time.time() if now is None else now, tz).date()).days
     return when.strftime('%H:%M') if days <= 0 else ('tomorrow ' if days == 1 else when.strftime('%a ')) + when.strftime('%H:%M')
 
 
@@ -1289,7 +1289,7 @@ def panel_data():
     profile_until = profile_until_text = None
     if profile and profile['key'] == 'hold':
         profile_until = profile_until_text = ('until you let go' if profile['until'] == -1
-                                              else 'until ' + until_clock(profile['until'], tz))
+                                              else 'until ' + until_clock(profile['until'], tz, now))
     elif profile:
         profile_until_text = 'until ' + hm(profile['until'])
 
@@ -1304,7 +1304,7 @@ def panel_data():
     sun = None
     if c['location']:
         location_tz = ZoneInfo(c['location']['timezone'])
-        local_date = dt.datetime.now(location_tz).date()
+        local_date = dt.datetime.fromtimestamp(now, location_tz).date()
         # solar.day() makes a missing calendar itself; the next year's is made when the settings are saved.
         raw = solar.day(STATE, c['location'], local_date)
         sun = {key: dt.datetime.fromtimestamp(raw[key], location_tz).strftime('%H:%M') if raw.get(key) is not None else None
@@ -1323,7 +1323,7 @@ def panel_data():
         paused=active,
         app=s.get('app'),
         until=until,
-        until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until, tz)),
+        until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until, tz, now)),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
         status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'],
                                     profile_until=profile_until), tz),
@@ -1431,13 +1431,22 @@ def wifi_due(locate_due, now, located):
     return locate_due if locate_due else next_wifi_lookup(now, located)
 
 
-def wifi_location():
-    """Look the place up via Wi-Fi and note when, so the panel can say so."""
+REMOVED = 'Sunshift was removed meanwhile, so nothing was saved.'
+
+
+def wifi_location(build=False):
+    """Look the place up via Wi-Fi and note when, so the panel can say so. The lookup takes up to 20 seconds: when
+    uninstall.sh took the state folder away meanwhile, nothing is written and the caller saves nothing either, or the
+    place just found would bring the removed folders back (Neon on 1.9.2, F-002)."""
+    STATE.mkdir(parents=True, exist_ok=True)
     try:
-        location = solar.locate_wifi()
+        location = solar.locate_wifi(build=True) if build else solar.locate_wifi()
     except ValueError as error:
-        atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
+        if STATE.is_dir():
+            atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
         raise
+    if not STATE.is_dir():
+        raise ValueError(REMOVED)
     atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
     return location
 
@@ -1447,7 +1456,7 @@ def relocate():
     try:
         if not load_config()['auto_locate']:
             return
-        location = wifi_location()
+        location = wifi_location(build=True)  # in the background: this one may build the index of the place list
         with config_lock():
             before = c = load_config()
             if c['auto_locate'] and c['location'] != location:
@@ -1544,7 +1553,10 @@ def open_panel():
             break
         if done.returncode == 0 and done.stdout.strip() == 'ok':
             raise SystemExit(0)
-    raise SystemExit(subprocess.run(['omarchy-shell', 'sunshift', 'open']).returncode)
+    try:
+        raise SystemExit(subprocess.run(['omarchy-shell', 'sunshift', 'open'], timeout=10).returncode)
+    except (OSError, subprocess.TimeoutExpired):
+        raise SystemExit('sunshift: could not open the panel: omarchy-shell is missing or does not answer.') from None
 
 
 def main():
@@ -1556,6 +1568,7 @@ def main():
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing, from the place list on this computer')
     parser.add_argument('--online', action='store_true', help='locate: also ask the network (Open-Meteo; OpenStreetMap if osm_search is on)')
+    parser.add_argument('--no-osm', action='store_true', help='locate --online: do not ask OpenStreetMap, whatever osm_search says (the panel says so right after its switch was turned off)')
     parser.add_argument('--offline', action='store_true', help='locate: only the place list on this computer (the default; said by the panel, so a program older than 1.9.1 refuses instead of going online)')
     parser.add_argument('--forget', action='store_true', help='locate: remove the saved online searches')
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
@@ -1583,7 +1596,7 @@ def main():
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
             def search():
-                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=osm_search())
+                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=not args.no_osm and osm_search())
                 return dict(results=results, online=online)
             answer(search)
     elif args.command in ('quit', 'start') or args.command == 'toggle' and (

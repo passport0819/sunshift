@@ -2,6 +2,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -815,6 +816,38 @@ class SearchFlow(TempCase):
         finally:
             held.close()
 
+    def test_a_removed_folder_is_not_made_again_for_the_lock(self):
+        # Neon on 1.9.2 (F-002): uninstall.sh during an OpenStreetMap search; the lock file made the state folder
+        # again, and the answer was then saved into it.
+        gone = self.tmp / 'removed'
+        with self.assertRaises(OSError):
+            solar._polite_wait(gone)
+        self.assertFalse(gone.exists())
+
+    def test_a_search_that_ends_after_the_uninstall_leaves_nothing(self):
+        state = self.tmp / 'state'
+
+        def answer(request, timeout):
+            shutil.rmtree(state)  # uninstall.sh, while the first answer is on its way
+            return reply([dict(lat='46.95', lon='7.45', display_name='Bern', name='Bern', address=dict(country_code='ch'))]
+                         if 'nominatim' in request.full_url else dict(results=[]))
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar.OPENER, 'open', side_effect=answer):
+            with contextlib.suppress(ValueError):
+                solar.find_locations('3011', state, online=True, osm=True)
+        self.assertFalse(state.exists())
+
+    def test_a_first_online_search_makes_its_folder(self):
+        state = self.tmp / 'fresh/state'
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_nominatim', return_value=[]) as asked, \
+             mock.patch.object(solar, '_open_meteo', return_value=[]):
+            solar.find_locations('Bern', state, online=True, osm=True)
+        self.assertTrue(state.is_dir())
+        self.assertEqual(asked.call_args.args[2], state)
+
     def test_without_a_folder_the_lock_is_in_the_users_state(self):
         with mock.patch.dict('os.environ', {'XDG_STATE_HOME': str(self.tmp / 'st')}):
             solar._polite_done(solar._polite_wait(None))
@@ -1015,9 +1048,23 @@ class PlaceZone(unittest.TestCase):
                 mock.patch.object(solar, 'zone_near', return_value='Atlantic/Azores'):
             self.assertEqual(solar.place_zone(40.0, -20.0), 'Atlantic/Azores')
 
+    def test_wifi_asks_the_place_list_once_and_builds_no_index_in_the_panels_queue(self):
+        # Neon on 1.9.2 (F-005): the name and the zone each asked, with build=True and after the 20 s limit: a first
+        # index build (15 s and more) kept the panel's queue waiting.
+        data = json.dumps(dict(location=dict(lat=51.51, lng=-0.13))).encode()
+        answer = mock.MagicMock()
+        answer.__enter__.side_effect = lambda: io.BytesIO(data)
+        for build in (False, True):
+            with mock.patch.object(solar, 'nearby_wifi', return_value=[dict(macAddress='aa', signalStrength=-50)] * 2), \
+                 mock.patch.object(solar.OPENER, 'open', return_value=answer), \
+                 mock.patch.object(solar, 'system_timezone', return_value='Europe/Berlin'), \
+                 mock.patch.object(solar, '_place_near', wraps=solar._place_near) as near:
+                location = solar.locate_wifi(build=True) if build else solar.locate_wifi()
+            self.assertEqual([c.args[2:] or (c.kwargs.get('build', False),) for c in near.call_args_list], [(build,)])
+            self.assertEqual((location['name'], location['timezone']), ('Near London · Wi-Fi', 'Europe/London'))
+
     def test_wifi_and_weather_use_it(self):
         import inspect
-        self.assertIn('timezone=place_zone(lat, lng, build=True)', inspect.getsource(solar.locate_wifi))
         self.assertIn("place_zone(location['latitude'], location['longitude'])", inspect.getsource(solar.weather_suggestion))
 
 

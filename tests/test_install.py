@@ -1,4 +1,5 @@
 """install.sh and uninstall.sh in a made-up home directory, with fake desktop tools."""
+import fcntl
 import hashlib
 import json
 import os
@@ -288,6 +289,32 @@ class Menu(InstallCase):
         self.assertIn('trigger.toggle.nightlight-on', self.menu_items())
         self.assertEqual(list(self.tmp.glob('**/*.sunshift-new')), [])
 
+    def test_a_menu_link_to_nowhere_is_left_alone(self):
+        # Neon on 1.9.2 (F-004): a dotfiles link whose target does not exist yet. install.sh made the target, and
+        # uninstall.sh removed the user's link and left "{}" in the dotfiles.
+        target = self.tmp / 'dotfiles/omarchy-menu.jsonc'
+        target.parent.mkdir()
+        self.menu.symlink_to(target)
+        out = self.install()
+        self.assertIn('leaves the menu alone', out)
+        self.assertTrue(self.menu.is_symlink())
+        self.assertFalse(target.exists())
+        self.uninstall()
+        self.assertTrue(self.menu.is_symlink())
+        self.assertEqual(os.readlink(self.menu), str(target))
+        self.assertEqual(list(target.parent.iterdir()), [])
+
+    def test_a_menu_file_linked_after_the_install_keeps_its_link(self):
+        self.menu.unlink(missing_ok=True)
+        self.install()
+        target = self.tmp / 'dotfiles/omarchy-menu.jsonc'
+        target.parent.mkdir()
+        shutil.move(self.menu, target)
+        self.menu.symlink_to(target)
+        self.uninstall()
+        self.assertTrue(self.menu.is_symlink())
+        self.assertNotIn('sunshift', target.read_text())
+
     def load_menu_module(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('menu_under_test', self.src / 'installer/menu.py')
@@ -455,6 +482,83 @@ class Bar(InstallCase):
         self.uninstall()
         self.assertEqual(self.indicators(), ['Dnd', 'NightLight', 'Reminder'])
 
+    def set_indicators(self, **entry):
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0].update(entry)
+        self.shell.write_text(json.dumps(layout))
+
+    def entry(self):
+        return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators')
+
+    def test_night_light_as_the_only_indicator_stays(self):
+        # Carbon on 1.9.2 (F-005): Quattro reads an empty list as "the defaults", so hiding the only indicator
+        # brought back all seven, night light included.
+        self.set_indicators(items=['NightLight'])
+        self.assertIn('only one', self.install())
+        self.assertEqual(self.indicators(), ['NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), ['NightLight'])
+
+    def test_an_empty_list_means_the_defaults_as_in_quattro(self):
+        self.set_indicators(items=[])
+        self.install()
+        self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
+    def test_the_older_indicators_field_counts(self):
+        # Quattro still reads "indicators" when there are no "items"; Sunshift wrote the defaults over that list.
+        self.set_indicators(indicators=['Dnd', 'NightLight'])
+        self.install()
+        self.assertEqual(self.indicators(), ['Dnd'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), ['Dnd', 'NightLight'])
+
+    def test_indicators_with_settings_of_their_own_count(self):
+        # An entry may be {"id": "NightLight", ...}: it was not seen, so it stayed, and came back as a plain name.
+        mine = [dict(id='NightLight', tint=True), 'Dnd']
+        self.set_indicators(items=mine)
+        self.install()
+        self.assertEqual(self.indicators(), ['Dnd'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), mine)
+
+    def bar_without_indicators(self):
+        self.shell.write_text(json.dumps(dict(bar=dict(center=[dict(id='omarchy.clock')]))))
+
+    def add_indicators(self, **entry):
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'].insert(0, dict(id='omarchy.indicators', **entry))
+        self.shell.write_text(json.dumps(layout))
+
+    def test_indicators_added_later_without_night_light_stay_without(self):
+        # Neon on 1.9.2 (F-007): no indicators in the bar at the install, so Sunshift hid nothing; uninstall.sh put
+        # NightLight into the list the user made later.
+        self.bar_without_indicators()
+        self.install()
+        self.add_indicators(items=['Dnd', 'StayAwake'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), ['Dnd', 'StayAwake'])
+
+    def test_night_light_hidden_by_an_update_comes_back(self):
+        self.bar_without_indicators()
+        self.install()
+        self.add_indicators()
+        self.install()
+        self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
+    def test_a_backup_of_an_earlier_version_still_brings_night_light_back(self):
+        # Installed before 1.9.2: no note of what was hidden. NightLight comes back as before.
+        self.install()
+        backup = self.home / '.local/state/sunshift/install-backup'
+        for name in ('nightlight-hidden', 'indicators.absent'):
+            (backup / name).unlink(missing_ok=True)
+        self.install()
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
     def test_omarchy_path_is_found_without_the_variable(self):
         script = f'. "{self.src}/installer/common.sh"; OMARCHY_DIRS=("{self.tmp}/nowhere" "{self.omarchy}"); indicator_defaults'
         environment = {k: v for k, v in self.environment.items() if k != 'OMARCHY_PATH'}
@@ -593,7 +697,66 @@ class Arguments(InstallCase):
         self.assertFalse((self.home / '.local').exists())
 
 
+class OneAtATime(InstallCase):
+    """Neon on 1.9.2 (F-003): install.sh, the panel's Set up and uninstall.sh could run at the same time."""
+
+    def hold_the_lock(self):
+        run = self.tmp / 'run'
+        run.mkdir(exist_ok=True)
+        held = open(run / 'sunshift-setup.lock', 'a')  # noqa: SIM115 - held until the test ends
+        self.addCleanup(held.close)
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return held
+
+    def test_install_waits_for_nothing_and_changes_nothing(self):
+        self.hold_the_lock()
+        before = self.files()
+        done = self.run_failing('install.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('right now', done.stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_uninstall_during_an_install_removes_nothing(self):
+        self.install()
+        held = self.hold_the_lock()
+        before = self.files()
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('right now', done.stderr)
+        self.assertEqual(self.files(), before)
+        self.assertNotIn('stop sunshift.service', (self.home / 'systemctl.log').read_text())
+        held.close()
+        self.uninstall()
+        self.assertFalse(self.data.exists())
+
+    def test_the_lock_is_free_again_afterwards(self):
+        self.install()
+        self.install()
+        self.hold_the_lock()
+
+    def test_help_and_a_typing_mistake_need_no_lock(self):
+        self.hold_the_lock()
+        self.assertEqual(self.run_failing('install.sh', '--help').returncode, 0)
+        self.assertEqual(self.run_failing('uninstall.sh', '--purge', 'x').returncode, 2)
+
+    def test_the_exit_code_of_the_script_is_kept(self):
+        self.install()
+        (self.home / 'stop-fails').touch()
+        self.assertEqual(self.run_failing('uninstall.sh').returncode, 1)
+        self.assertEqual(self.run_failing('install.sh', 'x').returncode, 2)
+
+
 class Uninstall(InstallCase):
+    def test_a_panel_in_the_bar_whose_folder_is_gone_is_asked_for_once(self):
+        # Neon on 1.9.2 (F-009): Omarchy refuses to disable a plugin it does not know, and that was asked for a minute.
+        self.install()
+        shutil.rmtree(self.config / 'omarchy/plugins/sunshift.panel')
+        tool = self.tmp / 'tools/omarchy'
+        tool.write_text(tool.read_text().replace('"plugin disable")', '"plugin disable") exit 1 ;;\n  "never")'))
+        (self.home / 'omarchy.log').write_text('')
+        self.uninstall(SUNSHIFT_BAR_PATIENCE='3')
+        self.assertEqual((self.home / 'omarchy.log').read_text().splitlines().count('plugin disable sunshift.panel'), 1)
+
     def test_a_service_that_will_not_stop_is_reported_and_nothing_is_removed(self):
         # F-005 of the 1.8.1 audit: "removed" must not be printed while the old process keeps running.
         self.install()
@@ -1230,6 +1393,29 @@ class PluginRoute(InstallCase):
         self.run_in(self.clone / 'uninstall.sh', '--purge')
         self.assertFalse(self.clone.exists())
         self.assertEqual(self.files(), before)
+
+    def test_a_clone_with_changes_of_the_users_own_stays(self):
+        # Carbon on 1.9.2 (F-001): uninstall.sh deleted the plugin folder whatever was in it; Omarchy's own update
+        # and remove look first.
+        for change in ('edited', 'new file', 'commit'):
+            with self.subTest(change=change):
+                self.add_plugin()
+                self.set_up()
+                if change == 'new file':
+                    (self.clone / 'my notes.txt').write_text('mine\n')
+                else:
+                    (self.clone / 'Panel.qml').write_text((self.clone / 'Panel.qml').read_text() + '// mine\n')
+                if change == 'commit':
+                    subprocess.run(self.git + ['remote', 'add', 'origin', str(self.src)], check=True, capture_output=True, env=self.environment)
+                    subprocess.run(self.git + ['update-ref', 'refs/remotes/origin/main', 'HEAD'], check=True, capture_output=True, env=self.environment)
+                    subprocess.run(self.git + ['branch', '--set-upstream-to=origin/main'], check=True, capture_output=True, env=self.environment)
+                    subprocess.run(self.git + ['commit', '-qam', 'mine'], check=True, capture_output=True, env=self.environment)
+                out = self.run_in(self.data / 'uninstall.sh')
+                self.assertIn('changes of your own', out)
+                self.assertTrue((self.clone / 'Panel.qml').exists())
+                self.assertNotIn('passport0819.sunshift', self.bar())
+                self.assertFalse(self.data.exists())
+                shutil.rmtree(self.clone)
 
     def test_the_way_back_is_installed_on_the_install_sh_route_too(self):
         self.as_jq_writes_it()

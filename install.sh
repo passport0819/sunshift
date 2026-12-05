@@ -34,6 +34,7 @@ for tool in python3 jq omarchy omarchy-shell hyprsunset systemctl hyprctl; do
   command -v "$tool" >/dev/null || fail "$tool is missing. Sunshift needs Omarchy with its Quattro shell."
 done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || fail "run this inside your Omarchy desktop session, not over SSH or a TTY."
+one_at_a_time "${BASH_SOURCE[0]}" "$@"
 # Written again only at the very end: an install cut off halfway (a power cut during the panel's Set up) is offered
 # again by the panel (review of 1.9.2, F-007).
 rm -f -- "$STATE_ROOT/installed"
@@ -52,13 +53,16 @@ if [[ ! -e $BACKUP/done ]]; then
   else
     save "$HYPR/hyprsunset.conf" hyprsunset.conf
   fi
-  save "$MENU" omarchy-menu.jsonc
+  # A link to nowhere is neither a file to copy nor "no file": it is left alone below (Neon on 1.9.2, F-004).
+  if [[ ! -L $MENU || -e $MENU ]]; then save "$MENU" omarchy-menu.jsonc; fi
   save "$HYPR/hyprland.lua" hyprland.lua
   systemctl --user is-active --quiet hyprsunset.service && : > "$BACKUP/hyprsunset-was-active"
   # Where Quattro's own night-light indicator sat, so it can come back to the same place.
   # A fresh Omarchy has no shell.json yet: "null" means the defaults, so uninstall.sh puts them back (Neon F-014).
   if [[ -e $SHELL_JSON ]]; then
     indicator_items "$SHELL_JSON" > "$BACKUP/indicator-items.json" || true
+    # No indicators in the bar at all: there is nothing to bring back later, unless an update hides it (below).
+    if no_indicators "$SHELL_JSON"; then : > "$BACKUP/indicators.absent"; fi
   else
     echo null > "$BACKUP/indicator-items.json"
   fi
@@ -187,9 +191,17 @@ fi
 # No items list means Quattro's defaults; read them from Quattro so none go missing.
 defaults=$(indicator_defaults)
 items=$(indicator_items "$SHELL_JSON" "$defaults" 2>/dev/null || echo null)
-if [[ $items != null ]] && jq -e 'index("NightLight") != null' <<<"$items" >/dev/null; then
-  patiently omarchy bar set omarchy.indicators items "$(jq -c 'map(select(. != "NightLight"))' <<<"$items")" --json ||
+if [[ $items != null ]] && jq -e "$INDICATOR_NAME"' map(name) | index("NightLight") != null' <<<"$items" >/dev/null; then
+  rest=$(jq -c "$INDICATOR_NAME"' map(select(name != "NightLight"))' <<<"$items")
+  if [[ $rest == '[]' ]]; then
+    # Quattro reads an empty list as its defaults: all indicators would appear, the night light among them.
+    echo "Note: Quattro's night-light indicator is the only one in your bar, so it stays (an empty list would bring back all of Quattro's indicators). It shows Sunshift's warm hours as night light on."
+  # Noted, so uninstall.sh brings back only what Sunshift hid (Neon on 1.9.2, F-007).
+  elif patiently omarchy bar set omarchy.indicators items "$rest" --json; then
+    [[ ! -d $BACKUP ]] || : > "$BACKUP/nightlight-hidden"
+  else
     echo "Note: could not hide Quattro's night-light indicator. Run ./install.sh again."
+  fi
 fi
 
 # ---------------------------------------------------------------- shortcut, menu, command
@@ -247,12 +259,17 @@ elif ! python3 "$SRC/installer/menu.py" required "$HYPR/hyprland.lua"; then
 fi
 
 mkdir -p "$(dirname "$MENU")"
-python3 "$SRC/installer/menu.py" add "$MENU" "$BIN/sunshift" "$COMMANDS/omarchy-toggle-nightlight" \
-  "$(omarchy_file default/omarchy/omarchy-menu.jsonc)" || case $? in
-  3) echo "Note: $MENU already changes the night-light entries, so Sunshift leaves the menu alone." ;;
-  4) echo "Note: $MENU is not a menu file Sunshift understands, so it leaves the menu alone." ;;
-  *) fail "could not change $MENU." ;;
-esac
+if [[ -L $MENU && ! -e $MENU ]]; then
+  # Writing through it would make a file in the user's dotfiles that nobody asked for (Neon on 1.9.2, F-004).
+  echo "Note: $MENU is a link to a file that does not exist, so Sunshift leaves the menu alone. Create that file and run ./install.sh again for the menu's night-light entries."
+else
+  python3 "$SRC/installer/menu.py" add "$MENU" "$BIN/sunshift" "$COMMANDS/omarchy-toggle-nightlight" \
+    "$(omarchy_file default/omarchy/omarchy-menu.jsonc)" || case $? in
+    3) echo "Note: $MENU already changes the night-light entries, so Sunshift leaves the menu alone." ;;
+    4) echo "Note: $MENU is not a menu file Sunshift understands, so it leaves the menu alone." ;;
+    *) fail "could not change $MENU." ;;
+  esac
+fi
 
 hyprctl reload >/dev/null || true
 if errors=$(hyprctl configerrors 2>/dev/null) && [[ -n ${errors//[[:space:]]/} && $errors != *"no errors"* ]]; then
