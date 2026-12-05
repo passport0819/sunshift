@@ -5,15 +5,23 @@ import json
 import math
 import os
 import re
-import shutil
-import socket
-import subprocess
-import threading
 from pathlib import Path
+import shutil
 import sys
-import tempfile
+import threading
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+# Imported where they are used: Python starts anew for every key press and every look of the panel, and these are
+# needed only by the service, a search online, a pause or a write (Neon review I-002). Callers and tests still
+# reach them as module attributes.
+_LATER = frozenset({'select', 'socket', 'subprocess', 'tempfile'})
+
+
+def __getattr__(name):
+    if name in _LATER:
+        return __import__(name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'vendor'))  # Astral, imported in build_calendar
 
@@ -455,16 +463,20 @@ def _best(found):
     return locations
 
 
-def _connect_ipv4_first(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, **_):
+_DEFAULT_TIMEOUT = object()  # socket's own default, without loading socket when this module is imported
+
+
+def _connect_ipv4_first(address, timeout=_DEFAULT_TIMEOUT, source_address=None, **_):
     """Like socket.create_connection, but IPv4 first: on networks with broken IPv6 every
     request would otherwise wait for the IPv6 attempt to time out."""
+    import socket
     host, port = address
     infos = sorted(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM), key=lambda info: info[0] != socket.AF_INET)
     error = OSError(f'Cannot resolve {host}')
     for family, kind, proto, _, addr in infos:
         sock = socket.socket(family, kind, proto)
         try:
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            if timeout is not _DEFAULT_TIMEOUT and timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
                 sock.settimeout(timeout)
             if source_address:
                 sock.bind(source_address)
@@ -615,6 +627,7 @@ def _nmcli_fields(line):
 
 def nearby_wifi():
     """Access points NetworkManager already sees: hardware address and signal in dBm, no names."""
+    import subprocess
     try:
         listing = subprocess.run(['nmcli', '-t', '-e', 'yes', '-f', 'SSID,BSSID,SIGNAL', 'device', 'wifi', 'list'],
                                  capture_output=True, text=True, timeout=15, check=True).stdout
@@ -728,6 +741,7 @@ def location_key(location):
 
 
 def _write(path, value):
+    import tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, filename = tempfile.mkstemp(dir=path.parent, prefix='.calendar-')
     try:

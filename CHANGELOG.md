@@ -48,6 +48,10 @@
   (the index it builds is the same, row for row).
 - Tests: the index tests run on a small made-up list in the shipped format instead of building the real one
   eleven times, and they no longer touch the cache folder of the user who runs them.
+- The panel, the keys and suggestions while typing start faster (here `sunshift status` 80 -> 56 ms, suggestions
+  103 -> 64 ms): the program is compiled at install and imported by the `sunshift` command, modules only the service
+  or the network needs are loaded where they are used, and opening the place list no longer loads the web modules.
+  `sunshift --help` names itself `sunshift`.
 
 ## 1.9.1 (2026-12-05)
 

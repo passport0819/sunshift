@@ -86,10 +86,16 @@ install -m 0755 "$SRC/uninstall.sh" "$DATA.new/uninstall.sh"
 install -D -m 0644 -t "$DATA.new/installer" "$SRC/installer/common.sh" "$SRC/installer/menu.py"
 rm -rf -- "$DATA"
 mv -- "$DATA.new" "$DATA"
+# Compiled once here: every key press and every look of the panel starts Python anew. The command imports the
+# program instead of running it as a script, so its compiled form is used too (a script is compiled on every start);
+# -P keeps the current folder out of the search path, as running the script did. Without the compiled files (a
+# read-only folder) everything still works, only slower to start.
+/usr/bin/python3 -m compileall -q -- "$DATA" > /dev/null || true
 # The folder is written into the command and the service, so both find it without XDG_DATA_HOME. Sunshift's own files
 # replace a link in their place instead of writing into its target (Fable review of 1.9.2).
 rm -f -- "$BIN/sunshift"
-printf '#!/bin/sh\nexec /usr/bin/python3 %s "$@"\n' "$(jq -rn --arg path "$DATA/sunshift.py" '$path | @sh')" > "$BIN/sunshift"
+printf '#!/bin/sh\nexec /usr/bin/python3 -P -c %s "$@"\n' "$(jq -rn --arg dir "$DATA" \
+  '"import sys; sys.argv[0] = \"sunshift\"; sys.path.insert(0, \($dir | tojson)); import sunshift; sunshift.main()" | @sh')" > "$BIN/sunshift"
 chmod 0755 "$BIN/sunshift"
 
 # ---------------------------------------------------------------- services

@@ -167,9 +167,11 @@ def connect(wait=True, retry=True):
                         except OSError:
                             pass
                 build(path)
-    # As a URI, so the folder's name may hold '#', '?' or '%'.
+    # As a URI, so the folder's name may hold '#', '?' or '%'. Written here, not with Path.as_uri(): that loads
+    # urllib.request with ssl and email, 17 ms on every suggestion while typing.
+    uri = 'file://' + re.sub(r'[%?#]', lambda m: f'%{ord(m[0]):02X}', str(path.resolve())) + '?mode=ro'
     try:
-        return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+        return sqlite3.connect(uri, uri=True)
     except sqlite3.OperationalError:
         if path.exists() or not retry:
             raise

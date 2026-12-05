@@ -2622,6 +2622,38 @@ class Version(unittest.TestCase):
         self.assertEqual(shown.stdout.strip(), f'Sunshift {version}')
 
 
+class Startup(TempCase):
+    """What a press of a key or a look of the panel loads: Python starts anew each time, so modules only the
+    service, the network or a pause need are loaded where they are used (Neon review I-002, Carbon I-005)."""
+    # Not shutil and threading: argparse and Python's own start load them anyway.
+    HEAVY = ('subprocess', 'socket', 'select', 'tempfile', 'urllib.request', 'http.client')
+
+    def loaded(self, *args):
+        code = ('import sys\n'
+                f'sys.path.insert(0, {str(ROOT / "share")!r})\n'
+                f'sys.argv = ["sunshift", *{list(args)!r}]\n'
+                'import sunshift\n'
+                'try:\n    sunshift.main()\n'
+                'finally:\n'
+                f'    sys.stderr.write("LOADED " + " ".join(m for m in {self.HEAVY!r} if m in sys.modules) + "\\n")\n')
+        done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=os.environ)
+        line = [x for x in done.stderr.splitlines() if x.startswith('LOADED')]
+        self.assertTrue(line, done.stderr)
+        return line[-1].split()[1:]
+
+    def test_the_panel_and_the_status_load_only_what_they_use(self):
+        for args in (['status'], ['panel'], ['locate', '--live', 'Bern'], ['--version']):
+            self.assertEqual(self.loaded(*args), [], args)
+
+    def test_modules_loaded_later_are_still_reachable_by_name(self):
+        # Tests and callers reach them as sunshift.subprocess, solar.socket and so on.
+        for module in (sunshift, solar):
+            for name in ('subprocess', 'socket', 'tempfile', 'select'):
+                self.assertIs(getattr(module, name), __import__(name))
+        with self.assertRaises(AttributeError):
+            sunshift.no_such_thing  # noqa: B018
+
+
 # Package Q2: sun times at polar day and night transitions (Carbon F-015), checked across whole years.
 import bisect  # noqa: E402
 TROMSO = dict(name='Tromso', latitude=69.65, longitude=18.96, timezone='Europe/Oslo')

@@ -187,6 +187,36 @@ class Program(InstallCase):
         self.install(XDG_DATA_HOME=str(data))
         self.check_service(data / 'sunshift')
 
+    def test_the_command_starts_from_compiled_files(self):
+        # Every press of a key and every look of the panel starts Python anew: compiled once at install, the program
+        # is not compiled again each time (Neon review I-002). The main file is imported for that, not run as a script.
+        self.install()
+        cache = {p.name.split('.')[0] for p in (self.data / '__pycache__').glob('*.pyc')}
+        self.assertLessEqual({'sunshift', 'solar', 'places'}, cache)
+        command = (self.home / '.local/bin/sunshift').read_text()
+        self.assertIn('import sunshift', command)
+
+    def test_the_command_with_quotes_in_the_folder(self):
+        data = self.tmp / "it's \\ \"odd\" $HOME"
+        self.install(XDG_DATA_HOME=str(data))
+        done = subprocess.run([str(self.home / '.local/bin/sunshift'), '--version'], env=self.environment,
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        self.assertTrue(done.stdout.startswith('Sunshift '))
+
+    def test_the_command_takes_no_module_from_the_current_folder(self):
+        # Run as a script, Python looks first in the script's folder; started from -c, in the current one.
+        self.install()
+        here = self.tmp / 'here'
+        here.mkdir()
+        (here / 'solar.py').write_text('raise SystemExit("the wrong solar")\n')
+        done = subprocess.run([str(self.home / '.local/bin/sunshift'), '--version'], env=self.environment, cwd=here,
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        wrong = subprocess.run([str(self.home / '.local/bin/sunshift'), 'nonsense'], env=self.environment,
+                               capture_output=True, text=True)
+        self.assertIn('usage: sunshift ', wrong.stderr)
+
     def check_service(self, data):
         self.assertTrue((data / 'sunshift.py').is_file())
         unit = (self.config / 'systemd/user/sunshift.service').read_text()

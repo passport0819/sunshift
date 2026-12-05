@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -261,6 +263,19 @@ class Index(TempCase):
         finally:
             db.close()
         self.assertEqual(places.search('3000', 'CH', postal=True)[0]['timezone'], 'Europe/Zurich')
+
+    def test_opening_the_index_loads_no_network_code(self):
+        # Path.as_uri() loads urllib.request with ssl and email (17 ms), on every suggestion while typing.
+        path = self.tmp / 'empty.sqlite'
+        sqlite3.connect(path).execute('CREATE TABLE t(a)').connection.close()
+        code = ('import sys\n'
+                f'sys.path.insert(0, {str(ROOT / "share")!r})\n'
+                'import places\n'
+                'places.connect().close()\n'
+                'print(" ".join(m for m in ("urllib.request", "http.client", "ssl") if m in sys.modules))\n')
+        done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                              env={**os.environ, 'SUNSHIFT_PLACES_INDEX': str(path)})
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, '', ''))
 
     def test_built_once_and_rebuilt_for_new_data(self):
         path = self.tmp / 'index-a.sqlite'

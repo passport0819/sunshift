@@ -10,17 +10,24 @@ import math
 import os
 from pathlib import Path
 import re
-import select
 import shutil
 import signal
-import socket
-import subprocess
 import sys
-import tempfile
 import time
 import time as _clock  # the real clocks, also where a test stands in for time
 from zoneinfo import ZoneInfo
 import solar
+
+# Imported where they are used: Python starts anew for every key press and every look of the panel, and these are
+# needed only by the service, a search online, a pause or a write (Neon review I-002). Callers and tests still
+# reach them as module attributes.
+_LATER = frozenset({'select', 'socket', 'subprocess', 'tempfile'})
+
+
+def __getattr__(name):
+    if name in _LATER:
+        return __import__(name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 # An empty variable counts as unset, as in the panel and the installer (DeepSeek R-003).
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'sunshift'
@@ -77,6 +84,7 @@ def fade_speed():
 
 
 def atomic_json(path, data):
+    import tempfile
     path = Path(os.path.realpath(path))  # a linked file (dotfiles) stays a link, as the menu file does (DeepSeek R-004)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
@@ -287,6 +295,7 @@ def step_brightness(direction):
     Darker also ends a timed pause, which would keep the screen bright; a pause for an app stays until the app
     goes. Both keys end a profile's own dimming and step from what the screen shows. While Sunshift is quit, the
     keys do nothing."""
+    import subprocess
     if direction not in ('up', 'down'):
         raise ValueError('Use: sunshift brightness up|down')
     if read_json(RUNTIME / 'status.json', {}).get('stopped'):
@@ -366,6 +375,7 @@ INTERNAL_SCREEN = re.compile(r'(eDP|LVDS|DSI)-')  # how Omarchy tells a laptop's
 
 def focused_monitor():
     """Name of the monitor that has the focus, e.g. 'eDP-1'; None if Hyprland does not say."""
+    import subprocess
     try:
         result = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=3)
         if result.returncode:
@@ -379,6 +389,7 @@ def focused_monitor():
 def panel_device():
     """The backlight Omarchy turns up with its key, e.g. 'intel_backlight'; None if Omarchy does not say. On
     dual-GPU Macs the backlight of the GPU that no longer drives the screen can stay where it was."""
+    import subprocess
     try:
         result = subprocess.run(['omarchy-hw-display'], capture_output=True, text=True, timeout=3,
                                 env=os.environ | dict(OMARCHY_BACKLIGHT_PATH=str(BACKLIGHT)))
@@ -507,6 +518,7 @@ def ramp(current, goal, elapsed, rate=150):
 
 
 def ipc(*args):
+    import subprocess
     result = subprocess.run(['hyprctl', 'hyprsunset', *map(str, args)], capture_output=True, text=True, timeout=3)
     if result.returncode or any(x in result.stdout.lower() for x in ('error', "couldn't", 'unknown', 'invalid')):
         raise RuntimeError((result.stderr or result.stdout).strip() or 'Cannot reach the color service.')
@@ -876,6 +888,7 @@ def pause_action(action, duration=60):
 
 def stop_process(process):
     """End a helper process, forcibly if it does not end within a second. Returns None, the process that is left."""
+    import subprocess
     process.terminate()
     try:
         process.wait(timeout=1)
@@ -889,6 +902,7 @@ def restart_colors():
     long as hyprsunset runs, also for a screen hyprsunset no longer reaches (a TV that was plugged
     in again stayed warm). When it exits, Hyprland sets every screen back to neutral, and the new
     one binds the screens connected now. True once the new one answers."""
+    import subprocess
     try:
         result = subprocess.run(['systemctl', '--user', 'restart', 'hyprsunset.service'], capture_output=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
@@ -908,6 +922,7 @@ def restart_colors():
 
 def hyprland_events():
     """Hyprland's event socket, where it announces screens being plugged in, or None."""
+    import socket
     # An empty variable counts as unset, as everywhere else (Neon on 1.9.2, F-009).
     root = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'hypr'
     signature = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
@@ -953,6 +968,7 @@ class Watch:
 
 def front_info():
     """Class and full-screen mode of the window in front, (None, 0) if Hyprland does not say. No title."""
+    import subprocess
     try:
         result = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=3)
         if result.returncode:
@@ -969,6 +985,7 @@ def wait_for_screens(sock, seconds, watch, check=None):
     """Sleep like time.sleep, but wake up when another window comes to the front, or when check(),
     asked every 0.2 seconds, says something changed. Returns the socket (None once Hyprland closed
     it) and whether a screen was plugged in meanwhile."""
+    import select
     deadline, added = time.monotonic() + seconds, False
     while (left := deadline - time.monotonic()) > 0:
         if check and check():
@@ -1003,6 +1020,7 @@ def forget_old_searches():
 
 
 def daemon():
+    import subprocess
     STATE.mkdir(parents=True, exist_ok=True)
     lock = (STATE / 'daemon.lock').open('w')
     try:
@@ -1482,6 +1500,7 @@ def answer(work):
 
 
 def service(action):
+    import subprocess
     try:
         result = subprocess.run(['systemctl', '--user', action, 'sunshift.service'], capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:
@@ -1492,6 +1511,7 @@ def service(action):
 
 def quit_sunshift():
     """Stop until started again or the next login, with every screen neutral."""
+    import subprocess
     service('stop')
     # Also when the daemon was dead already and could not say so itself (Carbon F-013).
     with contextlib.suppress(OSError):
@@ -1545,6 +1565,7 @@ PANEL_IDS = ('passport0819.sunshift', 'sunshift.panel')  # added with `omarchy p
 def open_panel():
     """Open the Sunshift panel in the Omarchy bar: through the shell, which finds the widget of the active bar
     (IMP-09), else through the panel's own target, as before 1.8.4 and with shells that lack `shell summon`."""
+    import subprocess
     for plugin in PANEL_IDS:
         try:
             done = subprocess.run(['omarchy-shell', 'shell', 'summon', plugin, ''], capture_output=True, text=True,
@@ -1560,7 +1581,7 @@ def open_panel():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'hold', 'app'])
     parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · pause, extend: minutes, as with --minutes')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin')
