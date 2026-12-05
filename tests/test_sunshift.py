@@ -688,9 +688,23 @@ class Pause(TempCase):
     def test_an_old_pause_finds_an_evening_after_midnight(self):
         # Review 05.12. (F-007): without a saved day, an evening at 00:10 belongs to the day before; moved to 23:50
         # it is that day's 23:50, not the next day's.
-        c = config(morning='07:00', evening='23:50')
+        before, c = config(morning='07:00', evening='00:10'), config(morning='07:00', evening='23:50')
         saved = dt.datetime(2026, 6, 22, 0, 10).timestamp()
-        self.assertEqual(sunshift.planned_evening(c, None, saved), dt.datetime(2026, 6, 21, 23, 50).timestamp())
+        self.assertEqual(sunshift.planned_evening(c, None, saved, before), dt.datetime(2026, 6, 21, 23, 50).timestamp())
+        # CodeRabbit 05.12.: the day comes from the settings it was saved with, not from the closest new evening.
+        before, c = config(morning='07:00', evening='23:00'), config(morning='07:00', evening='09:00')
+        saved = dt.datetime(2026, 3, 3, 23, 0).timestamp()
+        self.assertEqual(sunshift.planned_evening(c, None, saved, before), dt.datetime(2026, 3, 3, 9, 0).timestamp())
+
+    def test_an_old_pause_gets_its_day_with_the_schedule_change(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='23:00'))
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(
+            until=dt.datetime(2026, 3, 3, 23, 0).timestamp(), mode='evening', started=dt.datetime(2026, 3, 3, 8).timestamp()))
+        now = dt.datetime(2026, 3, 3, 8, 30).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            sunshift.set_config(dict(evening='10:00'), now=now)
+        saved = json.loads((sunshift.STATE / 'pause.json').read_text())
+        self.assertEqual((saved['day'], saved['until']), ('2026-03-03', dt.datetime(2026, 3, 3, 10, 0).timestamp()))
 
     def test_a_pause_saved_before_the_day_was_kept_still_follows(self):
         # pause.json from 1.9.0 or older has no day: the evening of the day the saved end falls on.
