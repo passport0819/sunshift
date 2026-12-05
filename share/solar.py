@@ -269,8 +269,14 @@ def _forgotten(root):
 def _fresh_cache(root):
     if not Path(root).is_dir():
         return Path(root) / 'search-cache.json', {}  # nothing saved, and no folder made just to look
-    with _CacheLock(root):
+    try:
+        lock = _CacheLock(root).__enter__()
+    except OSError:
+        return _fresh_cache_locked(root)  # a read-only folder: nothing is written there, so nothing to take turns with
+    try:
         return _fresh_cache_locked(root)
+    finally:
+        lock.__exit__()
 
 
 def _fresh_cache_locked(root):
@@ -328,6 +334,7 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     The network only when asked (online=True, the panel's "Search online"), never because the list found nothing
     (marketplace review of 1.8.7): Open-Meteo, and OpenStreetMap's Nominatim only if switched on (osm=True). Only the
     typed text is sent."""
+    asked = time.time()  # before any work: "Forget searches" meanwhile also counts (CodeRabbit on 1.9.2)
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
@@ -343,7 +350,6 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     if cached is not None:
         return _best(_make_room(offline, cached) + _home_first(cached, country)), True
     deadline = time.monotonic() + SEARCH_SECONDS
-    asked = time.time()
     found, failures, local_postal = [], 0, False
     if osm:
         try:

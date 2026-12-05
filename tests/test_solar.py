@@ -692,6 +692,21 @@ class SearchFlow(TempCase):
             solar.find_locations('Bern', self.tmp, online=True)
         self.assertTrue(solar.has_searches(self.tmp))
 
+    def test_saved_searches_can_be_read_in_a_read_only_folder(self):
+        # CodeRabbit on 1.9.2: the lock could not be made there, and even looking failed.
+        (self.tmp / self.CACHE).write_text(json.dumps({'recent': [time.time(), [2]]}))
+        self.tmp.chmod(0o555)
+        self.addCleanup(self.tmp.chmod, 0o755)
+        self.assertTrue(solar.has_searches(self.tmp))
+
+    def test_forgetting_during_the_offline_part_counts_too(self):
+        # CodeRabbit on 1.9.2: the search counted as asked only after the place list, so forgetting meanwhile was missed.
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', side_effect=lambda *a, **k: solar.forget_searches(self.tmp) or []), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+            solar.find_locations('Bern', self.tmp, online=True)
+        self.assertFalse(solar.has_searches(self.tmp))
+
     def test_an_answer_after_the_removal_makes_no_folder(self):
         # Review of 1.9.2 (F-008): an online search still on its way when uninstall.sh removed the state folder
         # saved its answer there again.
