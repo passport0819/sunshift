@@ -353,6 +353,7 @@ Panel {
 
   function search(text, online) {
     if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
+    if (root.setup === "update") { root.say("Update Sunshift first (Set up, at the top).", true); return }
     if (searchProc.running) return
     liveTimer.stop()
     root.live = false
@@ -362,7 +363,8 @@ Panel {
     root.results = []
     root.say(prepareProc.running ? root.preparing : online ? "Searching online …" : "Searching …", false)
     searchProc.query = root.clean(text)
-    searchProc.command = [root.bin, "locate"].concat(online ? ["--online"] : []).concat(["--", String(text || "")])
+    // Said out loud: a program older than the panel (until Set up updates it) refuses --offline instead of going online.
+    searchProc.command = [root.bin, "locate", online ? "--online" : "--offline", "--", String(text || "")]
     searchProc.seq = ++root.searchSeq
     searchProc.running = true
     searchLimit.restart()

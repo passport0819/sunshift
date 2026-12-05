@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.1 (2026-12-05)
+
+- A pause until the evening ends at the evening of the day it was meant for. When the evening was moved to a time
+  that had already passed, the pause lasted until the next day's evening; one that had ended came back when the
+  evening was set later.
+- From the marketplace review of 1.9.0: the panel's search on Enter says `--offline`, so an older Sunshift program
+  that the panel's update has not reached yet refuses it instead of going online, and the panel asks for Set up first.
+  Place searches and the Wi-Fi lookup end after 20 seconds in all, also when a server answers very slowly, and follow
+  no redirect to another address. `uninstall.sh` removes nothing when systemd cannot confirm that the service stopped
+  or while the panel's Set up is running.
+
 ## 1.9.0 (2026-12-04)
 
 - **Hold** a colour of your own: pick 1800 to 6500 K on a slider and keep it day and night for 15 minutes, an hour,

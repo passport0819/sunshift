@@ -257,6 +257,16 @@ class LocateCommand(TempCase):
         with self.assertRaisesRegex(ValueError, r'^osm_search: Use true or false\.$'):
             sunshift.set_config(dict(osm_search='yes'))
 
+    def test_offline_is_said_out_loud(self):
+        # Marketplace review of 1.9.0 (#16856): a newer panel over an older program reached a search that went online
+        # on a miss. The panel now says --offline, which older programs refuse instead of searching.
+        with mock.patch.object(solar, 'find_locations', return_value=([], False)) as search:
+            self.run_locate('--offline', '--', 'Bern')
+        self.assertEqual(search.call_args.kwargs['online'], False)
+        with mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--offline', '--online', '--', 'Bern']), \
+             contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            sunshift.main()
+
     def test_prepare_builds_the_index_of_the_place_list(self):
         path = self.tmp / 'index-x.sqlite'
         with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
@@ -623,13 +633,13 @@ class Pause(TempCase):
         with mock.patch.object(sunshift.time, 'time', return_value=now):
             sunshift.pause_action('evening')
             saved = json.loads((sunshift.STATE / 'pause.json').read_text())  # kept if the schedule cannot be read later
-            self.assertEqual(saved, dict(until=local(3, 20, 0), mode='evening', started=now))
+            self.assertEqual(saved, dict(until=local(3, 20, 0), mode='evening', started=now, day='2026-03-03'))
             self.assertEqual(sunshift.read_pause(), saved)
             sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='19:00'))
             self.assertEqual(sunshift.read_pause()['until'], local(3, 19, 0))  # follows a moved evening
             sunshift.pause_action('tomorrow')
             saved = json.loads((sunshift.STATE / 'pause.json').read_text())
-            self.assertEqual(saved, dict(until=local(4, 19, 0), mode='tomorrow', started=now))
+            self.assertEqual(saved, dict(until=local(4, 19, 0), mode='tomorrow', started=now, day='2026-03-04'))
             self.assertEqual(sunshift.read_pause(), saved)
             sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='21:00'))
             self.assertEqual(sunshift.read_pause()['until'], local(4, 21, 0))
@@ -637,6 +647,73 @@ class Pause(TempCase):
             self.assertEqual(sunshift.read_pause(), dict(until=0))
             sunshift.pause_action('toggle')  # none runs: an hour
             self.assertEqual(sunshift.read_pause(), dict(until=now + 3600))
+
+    def test_an_evening_moved_before_the_pause_ends_it(self):
+        # Like a hold (reaudit 05.12., F-014): begun at 19:55 until the 20:00 evening, an evening moved to 19:45 meant
+        # the next day's evening, counted from the pause's start. It ends at the evening of the day it was for.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00'))
+        start, later = dt.datetime(2026, 3, 3, 19, 55).timestamp(), dt.datetime(2026, 3, 3, 19, 57).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=start):
+            sunshift.pause_action('evening')
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='19:45'))
+        with mock.patch.object(sunshift.time, 'time', return_value=later):
+            pause = sunshift.read_pause()
+        self.assertEqual(pause['until'], dt.datetime(2026, 3, 3, 19, 45).timestamp())
+        self.assertFalse(sunshift.paused(pause, later))
+
+    def test_a_pause_that_ended_stays_over_when_the_evening_moves_later(self):
+        # Review 05.12. (F-001): read again after every change, an ended pause came back with an evening set later.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00'))
+        start, after = dt.datetime(2026, 3, 3, 19, 0).timestamp(), dt.datetime(2026, 3, 3, 20, 15).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=start):
+            sunshift.pause_action('evening')
+        with mock.patch.object(sunshift.time, 'time', return_value=after):
+            sunshift.set_config(dict(evening='21:00'), now=after)
+            self.assertFalse(sunshift.paused(sunshift.read_pause(), after))
+
+    def test_a_running_pause_keeps_an_evening_moved_later(self):
+        # The other half of F-001: the new evening is saved, so the pause does not end at the old one.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00'))
+        start, change = dt.datetime(2026, 3, 3, 19, 0).timestamp(), dt.datetime(2026, 3, 3, 19, 57).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=start):
+            sunshift.pause_action('evening')
+        with mock.patch.object(sunshift.time, 'time', return_value=change):
+            sunshift.set_config(dict(evening='21:00'), now=change)
+        saved = json.loads((sunshift.STATE / 'pause.json').read_text())
+        self.assertEqual(saved['until'], dt.datetime(2026, 3, 3, 21, 0).timestamp())
+        later = dt.datetime(2026, 3, 3, 20, 30).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=later):
+            self.assertTrue(sunshift.paused(sunshift.read_pause(), later))
+
+    def test_an_old_pause_finds_an_evening_after_midnight(self):
+        # Review 05.12. (F-007): without a saved day, an evening at 00:10 belongs to the day before; moved to 23:50
+        # it is that day's 23:50, not the next day's.
+        before, c = config(morning='07:00', evening='00:10'), config(morning='07:00', evening='23:50')
+        saved = dt.datetime(2026, 6, 22, 0, 10).timestamp()
+        self.assertEqual(sunshift.planned_evening(c, None, saved, before), dt.datetime(2026, 6, 21, 23, 50).timestamp())
+        # CodeRabbit 05.12.: the day comes from the settings it was saved with, not from the closest new evening.
+        before, c = config(morning='07:00', evening='23:00'), config(morning='07:00', evening='09:00')
+        saved = dt.datetime(2026, 3, 3, 23, 0).timestamp()
+        self.assertEqual(sunshift.planned_evening(c, None, saved, before), dt.datetime(2026, 3, 3, 9, 0).timestamp())
+
+    def test_an_old_pause_gets_its_day_with_the_schedule_change(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='23:00'))
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(
+            until=dt.datetime(2026, 3, 3, 23, 0).timestamp(), mode='evening', started=dt.datetime(2026, 3, 3, 8).timestamp()))
+        now = dt.datetime(2026, 3, 3, 8, 30).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            sunshift.set_config(dict(evening='10:00'), now=now)
+        saved = json.loads((sunshift.STATE / 'pause.json').read_text())
+        self.assertEqual((saved['day'], saved['until']), ('2026-03-03', dt.datetime(2026, 3, 3, 10, 0).timestamp()))
+
+    def test_a_pause_saved_before_the_day_was_kept_still_follows(self):
+        # pause.json from 1.9.0 or older has no day: the evening of the day the saved end falls on.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='19:45'))
+        start = dt.datetime(2026, 3, 3, 19, 55).timestamp()
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(
+            until=dt.datetime(2026, 3, 3, 20, 0).timestamp(), mode='evening', started=start))
+        with mock.patch.object(sunshift.time, 'time', return_value=start):
+            self.assertEqual(sunshift.read_pause()['until'], dt.datetime(2026, 3, 3, 19, 45).timestamp())
 
 
 class Profiles(TempCase):

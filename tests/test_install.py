@@ -41,7 +41,7 @@ esac''',
     'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
     'hyprsunset': '',
     'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
-    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n[[ $* == *is-active*sunshift-setup* ]] && exit 3\n# A service that systemd refuses to stop stays active.\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails ]] && exit 0; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n# The state is printed unless --quiet, as systemctl does.\nsay() { [[ $* == *--quiet* ]] || echo "$state"; }\n# Without the user\'s bus systemd can say nothing at all.\n[[ -e $HOME/no-bus ]] && { echo "Failed to connect to bus" >&2; exit 1; }\n[[ $* == *is-active*sunshift-setup* ]] && { [[ -e $HOME/setup-running ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n# A service that systemd refuses to stop stays active.\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
     'mv': 'echo "$*" >> "$HOME/mv.log"; exec /usr/bin/mv "$@"',
     'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
     # Runs the command at once, in the foreground, with the options left out.
@@ -162,7 +162,7 @@ class InstallCase(unittest.TestCase):
         return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
 
     def files(self):
-        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails')
+        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails', 'no-bus', 'setup-running')
         return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
 
@@ -730,8 +730,32 @@ class Uninstall(InstallCase):
         self.uninstall()
         self.assertEqual(self.indicators(), DEFAULTS)
 
+    def test_a_stop_systemd_cannot_confirm_removes_nothing(self):
+        # Marketplace review of 1.9.0 (#16856): without an answer from systemd the service counted as stopped.
+        self.install()
+        before = self.files()
+        (self.home / 'no-bus').write_text('')
+        done = self.run_failing('uninstall.sh')
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn('could not confirm that the Sunshift service stopped', done.stderr)
+        self.assertEqual(self.files(), before)
+        (self.home / 'no-bus').unlink()
+        self.uninstall()
+        self.assertFalse(self.data.exists())
+
+    def test_a_running_setup_is_not_undone_halfway(self):
+        # Review 05.12. (F-008): the panel's Set up runs as its own unit and may start the service again after the check.
+        self.install()
+        before = self.files()
+        (self.home / 'setup-running').write_text('')
+        done = self.run_failing('uninstall.sh')
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn('Sunshift is being set up', done.stderr)
+        self.assertEqual(self.files(), before)
+
     def test_failing_systemd_does_not_stop_the_removal(self):
-        # Fable R-010: without the user's systemd bus the rest must still be removed.
+        # Fable R-010: a systemd that stops answering after the confirmed stop does not stop the removal (without the
+        # user's bus from the start nothing is removed, see test_a_stop_systemd_cannot_confirm_removes_nothing).
         self.install()
         (self.home / 'systemctl-fails').write_text('')
         self.uninstall()

@@ -600,7 +600,32 @@ def evening_day(c, stamp):
     return None
 
 
-def hold_follows_schedule(state, now, config):
+def planned_evening(c, day, saved, before=None):
+    """When an evening a pause or hold was set for starts now: that of the day saved when it began, wherever it now
+    falls (CodeRabbit 05.12.). Without a day (saved by 1.9.0 or older) the day is found with the settings it was saved
+    under (before, if they just changed): an evening at 00:10 belongs to the day before (review 05.12., F-007; CodeRabbit
+    05.12.). Failing that, the first evening of the day the saved end falls on. None if the saved end is no time."""
+    valid = type(saved) in (int, float) and saved > 0
+    if not isinstance(day, str) and valid:
+        day = evening_day(c if before is None else before, saved)
+    if isinstance(day, str):
+        return dated_schedule(c, dt.date.fromisoformat(day))['sunset']
+    if not valid:
+        return None
+    zone = schedule_zone(c)
+    date = dt.datetime.fromtimestamp(saved, zone).date()
+    return next_evening(dt.datetime.combine(date, dt.time(), tzinfo=zone).timestamp() - 1, c)
+
+
+def _with_day(state, saved, before, config):
+    """The state with its evening's day, found once under the settings it was saved with (CodeRabbit 05.12.)."""
+    if isinstance(state.get('day'), str):
+        return state
+    day = evening_day(config if before is None else before, saved)
+    return state | dict(day=day) if day else state
+
+
+def hold_follows_schedule(state, now, config, before=None):
     """Under the settings lock, after the schedule changed: a colour held until an evening lasts until the evening of
     the day it was to end, at its new time, or ends now if that has passed; like a profile's morning (reaudit 05.12.,
     F-014: from the hold's start an evening moved before it meant the next day). One that has ended stays over (F-006)."""
@@ -611,18 +636,13 @@ def hold_follows_schedule(state, now, config):
         atomic_json(STATE / 'profile.json', {})
         return
     try:
-        if isinstance(state.get('day'), str):
-            # The evening of the day saved when the hold began, wherever it now falls (CodeRabbit 05.12.).
-            until = dated_schedule(config, dt.date.fromisoformat(state['day']))['sunset']
-        else:
-            zone = schedule_zone(config)
-            day = dt.datetime.fromtimestamp(saved, zone).date()
-            until = next_evening(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
+        state = _with_day(state, saved, before, config)
+        until = planned_evening(config, state.get('day'), saved)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
     if until <= now:
         atomic_json(STATE / 'profile.json', {})
-    elif until != saved:
+    elif until != saved or state != read_json(STATE / 'profile.json', {}):
         atomic_json(STATE / 'profile.json', state | dict(until=until))
 
 
@@ -733,13 +753,32 @@ def end_profile_brightness(now, seen=None):
         return profile['brightness']
 
 
-def profile_follows_morning(now, config):
+def pause_follows_schedule(now, config, before=None):
+    """Under the settings lock, after the schedule changed: a pause until an evening keeps the new time of that evening,
+    so it does not end at the old one; one that has ended stays over (review 05.12., F-001)."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / 'pause.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = read_json(STATE / 'pause.json', {})
+        saved = state.get('until')
+        if state.get('mode') not in ('evening', 'tomorrow') or type(saved) not in (int, float) or saved <= now:
+            return
+        try:
+            changed = _with_day(state, saved, before, config)
+            until = planned_evening(config, changed.get('day'), saved)
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            return
+        if until is not None and (until != saved or changed != state):
+            atomic_json(STATE / 'pause.json', changed | dict(until=until))
+
+
+def profile_follows_morning(now, config, before=None):
     """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
     schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
     the old end's day: a morning moved before the profile's start ends it, not a day later."""
     state = read_json(STATE / 'profile.json', {})
     if state.get('key') == 'hold':
-        hold_follows_schedule(state, now, config)
+        hold_follows_schedule(state, now, config, before)
         return
     profile = active_profile(now)
     if not profile or profile['started'] is None:
@@ -774,12 +813,16 @@ def profile_action(key, now=None):
 
 def read_pause(config=None):
     state = read_json(STATE / 'pause.json', {})
+    if state.get('mode') not in ('evening', 'tomorrow'):
+        return state
+    if type(state.get('until')) not in (int, float) or state['until'] <= time.time():
+        return state  # over is over: a later evening does not bring it back (review 05.12., F-001)
     try:
-        # Follows schedule changes; the time saved at pause start stays if that fails.
-        if state.get('mode') == 'evening':
-            state['until'] = next_evening(state['started'], config)
-        elif state.get('mode') == 'tomorrow':
-            state['until'] = tomorrow_evening(state['started'], config)
+        # Follows schedule changes; the time saved at pause start stays if that fails. The evening of the day it was
+        # for, like a hold: from the pause's start an evening moved before it meant the next day (F-014).
+        until = planned_evening(load_config() if config is None else config, state.get('day'), state['until'])
+        if until is not None:
+            state['until'] = until
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         pass
     return state
@@ -821,6 +864,12 @@ def pause_action(action, duration=60):
         state = {'until': until}
         if action in ('evening', 'tomorrow'):
             state.update(mode=action, started=now)
+            try:
+                day = evening_day(load_config(), until)
+            except (ValueError, TypeError, OSError):
+                day = None
+            if day:
+                state['day'] = day
         atomic_json(STATE / 'pause.json', state)
 
 
@@ -1350,9 +1399,14 @@ def set_config(changes, now=None):
     with config_lock():
         saved = read_config()
         c = solar_settings(saved | changes)
+        try:
+            before = load_config()  # the schedule an older pause or hold was saved under
+        except (ValueError, TypeError, OSError):
+            before = None
         seen = active_profile(time.time())  # the profile the slider moved in: only that one lets go
         atomic_json(CONFIG / 'config.json', c)
-        profile_follows_morning(time.time() if now is None else now, c)
+        profile_follows_morning(time.time() if now is None else now, c, before)
+        pause_follows_schedule(time.time() if now is None else now, c, before)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
         end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
@@ -1391,11 +1445,12 @@ def relocate():
             return
         location = wifi_location()
         with config_lock():
-            c = load_config()
+            before = c = load_config()
             if c['auto_locate'] and c['location'] != location:
                 c = solar_settings(c | dict(location=location))
                 atomic_json(CONFIG / 'config.json', c)
-                profile_follows_morning(time.time(), c)
+                profile_follows_morning(time.time(), c, before)
+                pause_follows_schedule(time.time(), c, before)
     except (ValueError, TypeError, OSError):
         raise SystemExit(1)  # noqa: B904
 
@@ -1494,6 +1549,7 @@ def main():
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing, from the place list on this computer')
     parser.add_argument('--online', action='store_true', help='locate: also ask the network (Open-Meteo; OpenStreetMap if osm_search is on)')
+    parser.add_argument('--offline', action='store_true', help='locate: only the place list on this computer (the default; said by the panel, so a program older than 1.9.1 refuses instead of going online)')
     parser.add_argument('--forget', action='store_true', help='locate: remove the saved online searches')
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
@@ -1509,6 +1565,8 @@ def main():
     elif args.command == 'set':
         answer(lambda: dict(config=set_config(json.loads(args.value or 'null'))))
     elif args.command == 'locate':
+        if args.offline and args.online:
+            parser.error('Use --online or --offline, not both.')
         if args.forget:
             answer(lambda: solar.forget_searches(STATE) or {})
         elif args.prepare:

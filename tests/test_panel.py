@@ -499,7 +499,7 @@ class Text(unittest.TestCase):
     def test_search_text_cannot_be_read_as_an_option(self):
         # A text starting with "-" must reach `locate` as text (Antigravity F-005).
         self.assertIn('[root.bin, "locate", "--live", "--", query]', QML)
-        self.assertIn('[root.bin, "locate"].concat(online ? ["--online"] : []).concat(["--", String(text || "")])', QML)
+        self.assertIn('[root.bin, "locate", online ? "--online" : "--offline", "--", String(text || "")]', QML)
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
@@ -576,6 +576,14 @@ class Text(unittest.TestCase):
             self.assertIn('root.missedOffline = false', QML.split(place)[1].split('\n  }')[0].split('\n')[0 if place.startswith('on') else None] if place.startswith('on') else QML.split(place)[1].split('\n  }')[0])
         self.assertIn('Only when you press Search online', QML)
         self.assertNotIn('Only when the list finds nothing', QML)
+
+    def test_enter_never_reaches_an_older_program_that_would_go_online(self):
+        # Marketplace review of 1.9.0 (#16856): after `omarchy plugin update` the panel can be newer than the program
+        # install.sh put in place, and up to 1.8.7 that program went online on a miss. The panel says --offline (older
+        # programs refuse it) and asks for the update first.
+        self.assertIn('searchProc.command = [root.bin, "locate", online ? "--online" : "--offline", "--", String(text || "")]', QML)
+        self.assertIn('if (root.setup === "update") { root.say("Update Sunshift first (Set up, at the top).", true); return }',
+                      QML.split('function search(text, online) {')[1].split('\n  }')[0])
 
     def test_online_search_openstreetmap_and_forgetting_are_offered(self):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.

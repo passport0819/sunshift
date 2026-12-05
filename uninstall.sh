@@ -36,19 +36,33 @@ restore() {
 }
 
 say "Stopping the Sunshift service"
+# The panel's Set up runs as a unit of its own and starts the service at its end: undone halfway, it could start it
+# again after the check below (review 05.12., F-008).
+case $(systemctl --user is-active sunshift-setup.service 2>/dev/null) in
+  active|activating|reloading|refreshing)
+    echo "Error: Sunshift is being set up right now, so nothing was removed. Wait until the setup has finished, then run this uninstall again." >&2
+    exit 1 ;;
+esac
 # Stopped first, disabled only then: a service that is still active after the stop would go on running the old
-# program, so nothing is removed or disabled then (F-005 of the 1.8.1 audit). Without the user's systemd bus nothing
-# can be asked and nothing runs from this session.
+# program, so nothing is removed or disabled then (F-005 of the 1.8.1 audit). Only "inactive" or "failed" counts as
+# stopped: without the user's systemd bus (su, ssh) there is no answer, and the service may still run in the desktop
+# session (marketplace review of 1.9.0, #16856).
 systemctl --user stop sunshift.service 2>/dev/null || true
-if systemctl --user is-active --quiet sunshift.service 2>/dev/null; then
-  echo "Error: systemd did not stop the Sunshift service, so nothing was removed. Run 'systemctl --user stop sunshift.service', then this uninstall again." >&2
-  exit 1
-fi
+state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
+case $state in
+  inactive|failed) ;;
+  active|activating|deactivating|reloading|refreshing)
+    echo "Error: systemd did not stop the Sunshift service, so nothing was removed. Run 'systemctl --user stop sunshift.service', then this uninstall again." >&2
+    exit 1 ;;
+  *)
+    echo "Error: systemd could not confirm that the Sunshift service stopped, so nothing was removed. Run this uninstall in your desktop session." >&2
+    exit 1 ;;
+esac
 systemctl --user disable sunshift.service 2>/dev/null || true
 rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 restore "$HYPR/hyprsunset.conf" hyprsunset.conf
-# Without the user's systemd bus (su, ssh) these fail; the rest must still be removed (Fable R-010).
+# Once the service is confirmed stopped, a systemd that stops answering does not stop the removal (Fable R-010).
 systemctl --user daemon-reload || echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."
 if [[ -e $BACKUP/hyprsunset-was-active || ! -e $BACKUP/done ]]; then
   systemctl --user restart hyprsunset.service || true

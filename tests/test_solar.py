@@ -211,8 +211,9 @@ class Wifi(TempCase):
                          {'aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:0f'})
 
     def test_place_abroad_gets_its_own_zone(self):
+        data = json.dumps(dict(location=dict(lat=40.7123, lng=-74.0061))).encode()
         reply = mock.MagicMock()
-        reply.__enter__.return_value.read.return_value = json.dumps(dict(location=dict(lat=40.7123, lng=-74.0061))).encode()
+        reply.__enter__.side_effect = lambda: io.BytesIO(data)
         points = [dict(macAddress='aa', signalStrength=-50)] * 2
         with mock.patch.object(solar, 'nearby_wifi', return_value=points), \
              mock.patch.object(solar.OPENER, 'open', return_value=reply) as sent, \
@@ -466,9 +467,96 @@ def spot(name, lat, lon, country='CH'):
 
 
 def reply(payload):
+    """An answer that can be read in parts like a real one, afresh each time it is opened."""
     answer = mock.MagicMock()
-    answer.__enter__.return_value.read.return_value = json.dumps(payload).encode()
+    data = json.dumps(payload).encode()
+    answer.__enter__.side_effect = lambda: io.BytesIO(data)
     return answer
+
+
+class Dripping:
+    """A server that sends one byte every few seconds: each read is within the socket's timeout, the whole is not."""
+    def __init__(self, clock, seconds=4):
+        self.clock, self.seconds = clock, seconds
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read1(self, size=-1):
+        self.clock[0] += self.seconds
+        return b' '
+
+    read = read1
+
+
+class Limits(unittest.TestCase):
+    """Marketplace review of 1.9.0 (#16856): the socket timeout bounded each read, not the whole lookup, and a
+    redirect could take the typed text to another host."""
+
+    def test_a_dripping_search_answer_ends_at_the_deadline(self):
+        clock = [1000.]
+        with mock.patch.object(solar.time, 'monotonic', side_effect=lambda: clock[0]), \
+             mock.patch.object(solar.OPENER, 'open', return_value=Dripping(clock)), \
+             self.assertRaisesRegex(OSError, 'too long'):
+            solar._fetch_json('https://example.test/', 'Test', deadline=1000. + solar.SEARCH_SECONDS)
+        self.assertLessEqual(clock[0] - 1000, solar.SEARCH_SECONDS + 4)
+
+    def test_a_dripping_wifi_answer_ends_too(self):
+        clock = [1000.]
+        with mock.patch.object(solar.time, 'monotonic', side_effect=lambda: clock[0]), \
+             mock.patch.object(solar, 'nearby_wifi', return_value=[dict(macAddress='aa', signalStrength=-50)] * 2), \
+             mock.patch.object(solar.OPENER, 'open', return_value=Dripping(clock)), \
+             self.assertRaisesRegex(ValueError, r'^Wi-Fi location is unavailable right now\.'):
+            solar.locate_wifi()
+        self.assertLessEqual(clock[0] - 1000, solar.WIFI_SECONDS + 4)
+
+    def test_the_wifi_lookup_has_a_whole_time_limit(self):
+        seen = []
+
+        def slow(request, timeout):
+            seen.append(timeout)
+            raise TimeoutError('timed out')
+        with mock.patch.object(solar, 'nearby_wifi', return_value=[dict(macAddress='aa', signalStrength=-50)] * 2), \
+             mock.patch.object(solar.OPENER, 'open', side_effect=slow), self.assertRaises(ValueError):
+            solar.locate_wifi()
+        self.assertLessEqual(seen[0], solar.WIFI_SECONDS)
+
+    def test_a_hanging_connection_ends_at_the_deadline(self):
+        # Review 05.12. (F-002): the socket's own timeout came on top of the 20 seconds; the whole now has one limit.
+        release = threading.Event()
+        self.addCleanup(release.set)
+        began = time.monotonic()
+        with mock.patch.object(solar.OPENER, 'open', side_effect=lambda *a, **k: release.wait(10)), \
+             self.assertRaisesRegex(OSError, 'too long'):
+            solar._fetch_json('https://example.test/', 'Test', deadline=time.monotonic() + 2)
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_the_wifi_limit_includes_listing_the_networks(self):
+        # Review 05.12. (F-005): nmcli may take 15 seconds before the 20 started.
+        release = threading.Event()
+        self.addCleanup(release.set)
+        began = time.monotonic()
+        with mock.patch.object(solar, 'WIFI_SECONDS', 0.3), \
+             mock.patch.object(solar, 'nearby_wifi', side_effect=lambda: release.wait(10) and []), \
+             self.assertRaisesRegex(ValueError, r'^Wi-Fi location is unavailable right now\.'):
+            solar.locate_wifi()
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_redirects_are_not_followed(self):
+        import urllib.error
+        import urllib.request
+        opener = solar._build_opener()
+        handlers = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+        self.assertTrue(handlers)
+        request = urllib.request.Request('https://geocoding-api.open-meteo.com/v1/search?name=Bern')
+        for handler in handlers:
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                handler.redirect_request(request, None, 302, 'Found', {}, 'http://elsewhere.test/?name=Bern')
+            caught.exception.close()
+            self.assertIsInstance(caught.exception, OSError)  # counts as a network failure like any other
 
 
 class SearchFlow(TempCase):
