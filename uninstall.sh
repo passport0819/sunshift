@@ -64,7 +64,7 @@ rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 # Put back only while it still holds Sunshift's note: a file changed since the install is the user's and stays. The
 # backup goes at the end, so the earlier file is put beside it (marketplace review of 1.9.1, #16856).
 conf=$HYPR/hyprsunset.conf
-if [[ ! -e $conf ]] || cmp -s -- "$conf" <(hyprsunset_note); then
+if [[ ! -e $conf && ! -L $conf ]] || cmp -s -- "$conf" <(hyprsunset_note); then
   restore "$conf" hyprsunset.conf
 elif [[ -e $BACKUP/hyprsunset.conf ]] && ! cmp -s -- "$conf" "$BACKUP/hyprsunset.conf"; then
   beside=$conf.before-sunshift

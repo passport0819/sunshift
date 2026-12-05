@@ -899,6 +899,16 @@ class Roundtrip(InstallCase):
         self.assertEqual(conf.read_text(), 'mine\n')
         self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
 
+    def test_a_link_to_nowhere_the_user_put_there_stays(self):
+        # CodeRabbit on 1.9.2: a link whose target is missing is not an absent file.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        conf.unlink()
+        conf.symlink_to(self.tmp / 'dotfiles/hyprsunset.conf')
+        self.uninstall()
+        self.assertTrue(conf.is_symlink())
+
     def test_a_removed_hyprsunset_conf_gets_the_old_one_back(self):
         conf = self.config / 'hypr/hyprsunset.conf'
         self.install()
