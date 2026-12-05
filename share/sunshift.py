@@ -600,6 +600,19 @@ def evening_day(c, stamp):
     return None
 
 
+def planned_evening(c, day, saved):
+    """When an evening a pause or hold was set for starts now: that of the day saved when it began, wherever it now
+    falls (CodeRabbit 05.12.); without a day (saved by 1.9.0 or older), the first evening of the day the saved end
+    falls on. None if the saved end is no time."""
+    if isinstance(day, str):
+        return dated_schedule(c, dt.date.fromisoformat(day))['sunset']
+    if type(saved) not in (int, float) or saved <= 0:
+        return None
+    zone = schedule_zone(c)
+    date = dt.datetime.fromtimestamp(saved, zone).date()
+    return next_evening(dt.datetime.combine(date, dt.time(), tzinfo=zone).timestamp() - 1, c)
+
+
 def hold_follows_schedule(state, now, config):
     """Under the settings lock, after the schedule changed: a colour held until an evening lasts until the evening of
     the day it was to end, at its new time, or ends now if that has passed; like a profile's morning (reaudit 05.12.,
@@ -611,13 +624,7 @@ def hold_follows_schedule(state, now, config):
         atomic_json(STATE / 'profile.json', {})
         return
     try:
-        if isinstance(state.get('day'), str):
-            # The evening of the day saved when the hold began, wherever it now falls (CodeRabbit 05.12.).
-            until = dated_schedule(config, dt.date.fromisoformat(state['day']))['sunset']
-        else:
-            zone = schedule_zone(config)
-            day = dt.datetime.fromtimestamp(saved, zone).date()
-            until = next_evening(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
+        until = planned_evening(config, state.get('day'), saved)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
     if until <= now:
@@ -774,12 +781,14 @@ def profile_action(key, now=None):
 
 def read_pause(config=None):
     state = read_json(STATE / 'pause.json', {})
+    if state.get('mode') not in ('evening', 'tomorrow'):
+        return state
     try:
-        # Follows schedule changes; the time saved at pause start stays if that fails.
-        if state.get('mode') == 'evening':
-            state['until'] = next_evening(state['started'], config)
-        elif state.get('mode') == 'tomorrow':
-            state['until'] = tomorrow_evening(state['started'], config)
+        # Follows schedule changes; the time saved at pause start stays if that fails. The evening of the day it was
+        # for, like a hold: from the pause's start an evening moved before it meant the next day (F-014).
+        until = planned_evening(load_config() if config is None else config, state.get('day'), state['until'])
+        if until is not None:
+            state['until'] = until
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         pass
     return state
@@ -821,6 +830,12 @@ def pause_action(action, duration=60):
         state = {'until': until}
         if action in ('evening', 'tomorrow'):
             state.update(mode=action, started=now)
+            try:
+                day = evening_day(load_config(), until)
+            except (ValueError, TypeError, OSError):
+                day = None
+            if day:
+                state['day'] = day
         atomic_json(STATE / 'pause.json', state)
 
 
