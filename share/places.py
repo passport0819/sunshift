@@ -21,11 +21,19 @@ SCHEMA = 8  # raise when the index layout changes
 LIMIT = 6
 
 
+_NON_WORD = re.compile(r'[\W_]+')
+
+
 def norm(text):
-    """Lower case, no accents, punctuation as spaces: 'St. Pölten' and 'st polten' are the same key."""
-    text = unicodedata.normalize('NFKD', str(text).casefold())
+    """Lower case, no accents, punctuation as spaces: 'St. Pölten' and 'st polten' are the same key.
+    Plain ASCII has no accents to take off and folds like lower(): building the index takes this short way
+    for three of five names."""
+    text = str(text)
+    if text.isascii():
+        return ' '.join(_NON_WORD.sub(' ', text.lower()).split())
+    text = unicodedata.normalize('NFKD', text.casefold())
     text = ''.join(c for c in text if not unicodedata.combining(c))
-    return ' '.join(re.sub(r'[\W_]+', ' ', text).split())
+    return ' '.join(_NON_WORD.sub(' ', text).split())
 
 
 def postal_key(text):

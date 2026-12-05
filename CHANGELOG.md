@@ -44,6 +44,8 @@
   message instead of a traceback, an empty `XDG_RUNTIME_DIR` counts as unset for Hyprland's socket too,
   `uninstall.sh` asks once for a panel whose folder is gone, and one reading of the panel takes its date from one
   moment.
+- The first search prepares the place list about a fifth faster: names in plain ASCII skip the accent folding
+  (the index it builds is the same, row for row).
 
 ## 1.9.1 (2026-12-05)
 

@@ -2,6 +2,7 @@
 import fcntl
 import gzip
 import json
+import itertools
 import os
 from pathlib import Path
 import shutil
@@ -420,6 +421,34 @@ class Nearest(unittest.TestCase):
             self.assertEqual([r[1] for r in db.execute('PRAGMA table_info(countries)')], ['cc', 'name'])
         finally:
             db.close()
+
+
+class Norm(unittest.TestCase):
+    @staticmethod
+    def slow(text):
+        """The full way of norm(), which the shortcut for plain ASCII must match."""
+        import re
+        import unicodedata
+        text = unicodedata.normalize('NFKD', str(text).casefold())
+        text = ''.join(c for c in text if not unicodedata.combining(c))
+        return ' '.join(re.sub(r'[\W_]+', ' ', text).split())
+
+    def test_plain_ascii_skips_the_unicode_work(self):
+        # Three of five names in the lists are plain ASCII; building the index calls norm() half a million times.
+        with mock.patch.object(places.unicodedata, 'normalize', side_effect=AssertionError('not for ASCII')):
+            self.assertEqual(places.norm('St. Paul_Park  (MN)'), 'st paul park mn')
+
+    def test_the_shortcut_gives_the_same_keys(self):
+        samples = [chr(i) for i in range(128)] + [
+            'St. Pölten', 'A_B', '  x  ', 'ǅ', 'ﬁ', 'İstanbul', 'Straße', 'L’Andorre', 'São Paulo', '東京',
+            "Parròquia d'Andorra la Vella", 'Ñuñoa', 'x\u0301y', 42, 'AD100', 'Saint-Étienne-du-Rouvray']
+        for text in samples:
+            self.assertEqual(places.norm(text), self.slow(text), repr(text))
+        with gzip.open(places.DATA / 'places.tsv.gz', 'rt', encoding='utf-8') as stream:
+            for line in itertools.islice(stream, 3000):
+                name, others = line.split('\t')[:2]
+                for text in [name, *others.split('|')]:
+                    self.assertEqual(places.norm(text), self.slow(text), repr(text))
 
 
 class ShippedData(unittest.TestCase):
