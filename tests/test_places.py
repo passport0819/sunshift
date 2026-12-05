@@ -226,6 +226,42 @@ class Offline(TempCase):
 
 
 class Index(TempCase):
+    """How the index is built, found, locked and cleaned up. These tests build it again and again, so they use a
+    small made-up list in the shipped format; Offline builds the real one once and checks what it holds."""
+    PLACES = [('Bern', 'Berne|Berna', '46.948', '7.447', 'CH', 'Bern', 'Europe/Zurich', '121631'),
+              ('Zürich', 'Zurich|Zuerich', '47.367', '8.550', 'CH', 'Zurich', 'Europe/Zurich', '341730'),
+              ('Bern', '', '35.108', '-77.044', 'US', 'North Carolina', 'America/New_York', '29524')]
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.mkdtemp(prefix='sunshift-places-small-')
+        cls.addClassCleanup(shutil.rmtree, folder)
+        cls.data = Path(folder)
+        rows = {'places.tsv.gz': cls.PLACES,
+                'postcodes.tsv.gz': [('CH', '3000', '46.95', '7.44', ''), ('CH', '80', '47.37', '8.54', '*')],
+                'areas.tsv.gz': [('CH', '', 'Schweiz|Suisse'), ('CH', 'Zurich', 'Zürich')]}
+        for name, lines in rows.items():
+            with gzip.open(cls.data / name, 'wt', encoding='utf-8') as stream:
+                stream.writelines('\t'.join(row) + '\n' for row in lines)
+        (cls.data / 'countries.tsv').write_text('CH\tSwitzerland\nUS\tUnited States\n', encoding='utf-8')
+
+    def setUp(self):
+        super().setUp()
+        self.patch(places, 'DATA', self.data)
+        # Never the index the run shares with the other classes, nor the user's cache: both hold the real list.
+        self.env(SUNSHIFT_PLACES_INDEX=str(self.tmp / 'own' / 'index.sqlite'), XDG_CACHE_HOME=str(self.tmp / 'cache'))
+
+    def test_the_small_list_is_built_like_the_real_one(self):
+        db = places.connect()
+        try:
+            self.assertEqual(db.execute('SELECT count(*) FROM places').fetchone()[0], len(self.PLACES))
+            self.assertEqual(places.search_names(db, 'zurich')[0]['name'], 'Zürich, Zurich, Switzerland')
+            self.assertEqual(places.search_names(db, 'bern, schweiz')[0]['name'], 'Bern, Switzerland')
+            self.assertEqual(db.execute('SELECT n, count FROM lengths').fetchall(), [(4, 1)])
+        finally:
+            db.close()
+        self.assertEqual(places.search('3000', 'CH', postal=True)[0]['timezone'], 'Europe/Zurich')
+
     def test_built_once_and_rebuilt_for_new_data(self):
         path = self.tmp / 'index-a.sqlite'
         with mock.patch.object(places, 'index_path', return_value=path):

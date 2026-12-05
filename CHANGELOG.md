@@ -46,6 +46,8 @@
   moment.
 - The first search prepares the place list about a fifth faster: names in plain ASCII skip the accent folding
   (the index it builds is the same, row for row).
+- Tests: the index tests run on a small made-up list in the shipped format instead of building the real one
+  eleven times, and they no longer touch the cache folder of the user who runs them.
 
 ## 1.9.1 (2026-12-05)
 
