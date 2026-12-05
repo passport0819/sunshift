@@ -602,15 +602,17 @@ def evening_day(c, stamp):
 
 def planned_evening(c, day, saved):
     """When an evening a pause or hold was set for starts now: that of the day saved when it began, wherever it now
-    falls (CodeRabbit 05.12.); without a day (saved by 1.9.0 or older), the first evening of the day the saved end
-    falls on. None if the saved end is no time."""
+    falls (CodeRabbit 05.12.); without a day (saved by 1.9.0 or older), the evening closest to the saved end. None if
+    the saved end is no time."""
     if isinstance(day, str):
         return dated_schedule(c, dt.date.fromisoformat(day))['sunset']
     if type(saved) not in (int, float) or saved <= 0:
         return None
-    zone = schedule_zone(c)
-    date = dt.datetime.fromtimestamp(saved, zone).date()
-    return next_evening(dt.datetime.combine(date, dt.time(), tzinfo=zone).timestamp() - 1, c)
+    # The evening closest to the saved end: one at 00:10 belongs to the day before, and moved to 23:50 it is that
+    # day's (review 05.12., F-007).
+    date = dt.datetime.fromtimestamp(saved, schedule_zone(c)).date()
+    return min((dated_schedule(c, date + dt.timedelta(days=d))['sunset'] for d in (-1, 0, 1)),
+               key=lambda when: abs(when - saved))
 
 
 def hold_follows_schedule(state, now, config):
@@ -740,6 +742,24 @@ def end_profile_brightness(now, seen=None):
         return profile['brightness']
 
 
+def pause_follows_schedule(now, config):
+    """Under the settings lock, after the schedule changed: a pause until an evening keeps the new time of that evening,
+    so it does not end at the old one; one that has ended stays over (review 05.12., F-001)."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / 'pause.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = read_json(STATE / 'pause.json', {})
+        saved = state.get('until')
+        if state.get('mode') not in ('evening', 'tomorrow') or type(saved) not in (int, float) or saved <= now:
+            return
+        try:
+            until = planned_evening(config, state.get('day'), saved)
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            return
+        if until is not None and until != saved:
+            atomic_json(STATE / 'pause.json', state | dict(until=until))
+
+
 def profile_follows_morning(now, config):
     """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
     schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
@@ -783,6 +803,8 @@ def read_pause(config=None):
     state = read_json(STATE / 'pause.json', {})
     if state.get('mode') not in ('evening', 'tomorrow'):
         return state
+    if type(state.get('until')) not in (int, float) or state['until'] <= time.time():
+        return state  # over is over: a later evening does not bring it back (review 05.12., F-001)
     try:
         # Follows schedule changes; the time saved at pause start stays if that fails. The evening of the day it was
         # for, like a hold: from the pause's start an evening moved before it meant the next day (F-014).
@@ -1368,6 +1390,7 @@ def set_config(changes, now=None):
         seen = active_profile(time.time())  # the profile the slider moved in: only that one lets go
         atomic_json(CONFIG / 'config.json', c)
         profile_follows_morning(time.time() if now is None else now, c)
+        pause_follows_schedule(time.time() if now is None else now, c)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
         end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
@@ -1411,6 +1434,7 @@ def relocate():
                 c = solar_settings(c | dict(location=location))
                 atomic_json(CONFIG / 'config.json', c)
                 profile_follows_morning(time.time(), c)
+                pause_follows_schedule(time.time(), c)
     except (ValueError, TypeError, OSError):
         raise SystemExit(1)  # noqa: B904
 

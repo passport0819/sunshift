@@ -90,7 +90,8 @@ Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then d
 ~/.local/share/sunshift/uninstall.sh
 ```
 
-(or `./uninstall.sh` in the cloned folder). It also takes away the plugin folder of `omarchy plugin add`.
+(or `./uninstall.sh` in the cloned folder), in your desktop session: it removes nothing while the panel's Set up is
+running or when systemd cannot confirm that Sunshift stopped. It also takes away the plugin folder of `omarchy plugin add`.
 `omarchy plugin remove passport0819.sunshift` alone removes only the icon and panel; the service keeps running until you run the
 line above.
 

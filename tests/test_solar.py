@@ -524,6 +524,27 @@ class Limits(unittest.TestCase):
             solar.locate_wifi()
         self.assertLessEqual(seen[0], solar.WIFI_SECONDS)
 
+    def test_a_hanging_connection_ends_at_the_deadline(self):
+        # Review 05.12. (F-002): the socket's own timeout came on top of the 20 seconds; the whole now has one limit.
+        release = threading.Event()
+        self.addCleanup(release.set)
+        began = time.monotonic()
+        with mock.patch.object(solar.OPENER, 'open', side_effect=lambda *a, **k: release.wait(10)), \
+             self.assertRaisesRegex(OSError, 'too long'):
+            solar._fetch_json('https://example.test/', 'Test', deadline=time.monotonic() + 2)
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_the_wifi_limit_includes_listing_the_networks(self):
+        # Review 05.12. (F-005): nmcli may take 15 seconds before the 20 started.
+        release = threading.Event()
+        self.addCleanup(release.set)
+        began = time.monotonic()
+        with mock.patch.object(solar, 'WIFI_SECONDS', 0.3), \
+             mock.patch.object(solar, 'nearby_wifi', side_effect=lambda: release.wait(10) and []), \
+             self.assertRaisesRegex(ValueError, r'^Wi-Fi location is unavailable right now\.'):
+            solar.locate_wifi()
+        self.assertLess(time.monotonic() - began, 5)
+
     def test_redirects_are_not_followed(self):
         import urllib.error
         import urllib.request

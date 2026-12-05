@@ -8,6 +8,7 @@ import re
 import shutil
 import socket
 import subprocess
+import threading
 from pathlib import Path
 import sys
 import tempfile
@@ -88,6 +89,26 @@ SEARCH_SECONDS = 20  # a whole search gives up after this, however many services
 WIFI_SECONDS = 20  # the same for the Wi-Fi lookup: the panel's queue waits for it (marketplace review of 1.9.0)
 
 
+def _within(deadline, work):
+    """work() by the deadline, whatever it waits for: name lookup, connecting to each address, reading, nmcli. Left
+    behind past the deadline, it ends on its own at its next read (review 05.12., F-002, F-005)."""
+    box = {}
+
+    def run():
+        try:
+            box['value'] = work()
+        except BaseException as error:  # noqa: BLE001  handed to the caller below
+            box['error'] = error
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(max(0., deadline - time.monotonic()))
+    if worker.is_alive():
+        raise OSError('Search took too long')
+    if 'error' in box:
+        raise box['error']
+    return box['value']
+
+
 def _read_within(response, limit, deadline):
     """The answer, at most limit bytes, by the deadline: the socket's timeout bounds each read, not the whole, so a
     server sending a byte now and then kept a lookup going for minutes (marketplace review of 1.9.0, #16856)."""
@@ -113,9 +134,11 @@ def _fetch_json(url, what, deadline=None):
     if timeout <= 0.5:
         raise OSError('Search took too long')
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})  # noqa: S310
-    try:
+    def ask():
         with OPENER.open(request, timeout=timeout) as response:
-            payload = json.loads(_read_within(response, 512_000, deadline))
+            return _read_within(response, 512_000, deadline)
+    try:
+        payload = json.loads(_within(deadline, ask))
     except http.client.HTTPException as error:
         # A cut-off answer (IncompleteRead, BadStatusLine) is a network failure like any other.
         raise OSError(f'Broken answer ({type(error).__name__})') from None
@@ -558,7 +581,11 @@ def nearby_wifi():
 def locate_wifi():
     """Ask BeaconDB where the nearby access points are. Sends their hardware addresses
     and signal strengths, never network names; the answer is rounded to about 1 km."""
-    points = nearby_wifi()
+    deadline = time.monotonic() + WIFI_SECONDS  # from the start: listing the networks may take a while (F-005)
+    try:
+        points = _within(deadline, nearby_wifi)
+    except OSError:
+        raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
     if len(points) < 2:
         raise ValueError('Not enough Wi-Fi networks nearby to find this place. Search for your city instead.')
     body = json.dumps(dict(considerIp=False, wifiAccessPoints=points)).encode()
@@ -567,10 +594,11 @@ def locate_wifi():
     import urllib.request
     request = urllib.request.Request(GEOLOCATE_URL, data=body, method='POST', headers={
         'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
-    deadline = time.monotonic() + WIFI_SECONDS
+    def ask():
+        with OPENER.open(request, timeout=max(0.5, min(15., deadline - time.monotonic()))) as response:
+            return _read_within(response, 64_000, deadline)
     try:
-        with OPENER.open(request, timeout=15) as response:
-            payload = json.loads(_read_within(response, 64_000, deadline))
+        payload = json.loads(_within(deadline, ask))
     except urllib.error.HTTPError as error:
         if error.code == 404:
             raise ValueError('BeaconDB does not know the Wi-Fi networks here yet. Search for your city instead.') from None
