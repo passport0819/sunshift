@@ -35,6 +35,86 @@ class Functions(unittest.TestCase):
                  f'\nconsole.log(JSON.stringify({json.dumps(list(test_solar.Postal.YES + test_solar.Postal.NO))}.map(postal)))'
         self.assertEqual(self.node(script), [True] * len(test_solar.Postal.YES) + [False] * len(test_solar.Postal.NO))
 
+    def test_the_hold_slider_starts_at_the_screens_colour(self):
+        script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \
+                 'console.log(JSON.stringify([4321, 4350, 1000, 9000, 0, NaN].map(t => holdStart(t, r))))'
+        self.assertEqual(self.node(script), [4300, 4400, 1800, 6500, 4000, 4000])
+
+    def test_the_schedule_names_dawn_and_dusk_when_the_fades_follow_them(self):
+        # Review 04.12. (F-002): "Day starts 04:48" stood beside "sunrise 05:29" alone.
+        script = 'const root = {cfg: {twilight: true}}\n' + function('twilightText') + \
+                 '\nconst out = [twilightText("dawn", "04:48", ""), twilightText("dusk", "22:08", " "), twilightText("dusk", null, " ")]' \
+                 '\nroot.cfg.twilight = false; out.push(twilightText("dawn", "04:48", "")); console.log(JSON.stringify(out))'
+        self.assertEqual(self.node(script), ['from dawn 04:48 · ', ' until dusk 22:08', '', ''])
+        self.assertIn('root.twilightText("dawn", root.info.sun.dawn, "") + "sunrise "', QML)
+        self.assertIn('"sunset " + root.info.sun.sunset + root.twilightText("dusk", root.info.sun.dusk, " ")', QML)
+
+    def test_the_hold_slider_starts_afresh_when_the_panel_opens(self):
+        # Review 04.12. (F-005): a choice made once stayed for good, though the slider starts at the screen's colour.
+        self.assertIn('Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }', QML)
+
+    def test_the_bar_says_hold_without_the_kelvin_twice(self):
+        # Review 04.12. (F-008): "Hold 3500 K · 3500 K · day".
+        script = function('profileLabel') + '\nconsole.log(JSON.stringify(["Hold 3500 K", "Reading", "Late night", ""].map(profileLabel)))'
+        self.assertEqual(self.node(script), ['Hold', 'Reading', 'Late night', ''])
+        self.assertIn('(root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "")', QML)
+        hold = README[README.index('**Hold a colour of your own.**'):]
+        self.assertIn('light bulb', hold[:hold.index('\n- **')])
+
+    def test_the_fade_slider_says_how_long_twilight_lasts_today(self):
+        # FEAT-001: "twilight · 41 min today", or that the minutes count when there is none.
+        script = function('fadeOverride') + '\nconsole.log(JSON.stringify([[{morning: 38, evening: 41}, true], ' \
+                 '[{morning: null, evening: null}, true], [null, true], [{morning: 38, evening: 41}, false]].map(a => fadeOverride(...a))))'
+        self.assertEqual(self.node(script), ['twilight · 41 min today', 'no twilight today · these minutes',
+                                             'no twilight today · these minutes', ''])
+        self.assertIn('override: root.fadeOverride(root.info.twilight, root.solar && !!root.cfg.twilight)', QML)
+
+    def test_a_timed_hold_counts_down_like_a_pause(self):
+        # FEAT-001: the time left runs down between reads, as the pause's does.
+        self.assertIn('root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0', QML)
+        self.assertIn('Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; '
+                      'onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }', QML)
+        self.assertIn('override: root.holding ? (holdBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + '
+                      'String(root.info.profile.until_text) : ""', QML)
+
+    def test_the_hold_slider_shows_the_new_colour_at_once(self):
+        # Reaudit 05.12. (F-004 rest): after letting go of the slider it showed the old colour until the next read.
+        self.assertIn('root.info = Object.assign({}, root.info, { profile: Object.assign({}, root.info.profile, { temperature: k }) })', QML)
+
+    def test_a_new_hold_forgets_the_choice_before_it(self):
+        # Reaudit 05.12. (F-005 rest): after Let go in the same open panel the slider jumped to the choice before.
+        self.assertIn('function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0;', QML)
+
+    def test_long_slider_values_are_cut_short(self):
+        # Reaudit 05.12. (F-013): "3500 K · 25:23:45 · until tomorrow 20:00" could run over the slider's title.
+        block = QML[QML.index('component SliderBlock: Column {'):]
+        value = block[block.index('id: blockValue'):block.index('Item {', block.index('id: blockValue'))]
+        for line in ('anchors.left: blockHeader.right', 'horizontalAlignment: Text.AlignRight', 'elide: Text.ElideRight'):
+            self.assertIn(line, value)
+
+    def test_the_hold_buttons_are_the_pauses(self):
+        # The user's choice, 04.12.: the same lengths as a pause, and until you let go.
+        block = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]
+        for minutes in ('15', '60', '180', '0'):
+            self.assertIn(f'root.hold(["--minutes", "{minutes}"]', block)
+        for until in ('evening', 'tomorrow'):
+            self.assertIn(f'root.hold(["--until", "{until}"]', block)
+        for text in ('"15 min"', '"1 hour"', '"3 hours"', '"Until next sunset"', '"Until tomorrow\'s sunset"',
+                     '"Until you let go"', '"+5 min"', '"+1 hour"', '"Let go"'):
+            self.assertIn(text, block)
+        self.assertIn('root.run(["hold", "extend", "--minutes", "5"]', block)
+        self.assertIn('root.run(["hold", "extend", "--minutes", "60"]', block)
+        self.assertIn('root.run(["hold", "off"]', block)
+        self.assertIn('root.run(["hold", "colour", String(k)]', block)  # a held colour moved: same end
+
+    def test_sun_times_can_fade_through_twilight(self):
+        self.assertIn('root.change({ twilight: true }, "Fades follow the twilight")', QML)
+        self.assertIn('root.change({ twilight: false }, "Fades last the minutes under Fade")', QML)
+
+    def test_the_profile_head_does_not_claim_a_held_colour(self):
+        self.assertIn('readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"', QML)
+        self.assertIn('value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : "OFF"', QML)
+
     def test_tooltip_names_the_brightness_when_dimmed(self):
         script = function('brightnessTip') + '\nconsole.log(JSON.stringify([100, 75, 40, 0].map(brightnessTip)))'
         self.assertEqual(self.node(script), ['', ' · 75 % brightness', ' · 40 % brightness', ''])
@@ -285,7 +365,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 7)
+        self.assertEqual(len(uses), 8)  # 1.9.0: one under the hold slider
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)
@@ -305,7 +385,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertRegex(QML, r'Note \{\s*visible: root\.hints && !root\.stopped\s*brief: "Quit turns')
 
     def test_bar_names_the_profile(self):
-        self.assertIn('root.barProfile !== "" ? root.barProfile + " · " : ""', QML)
+        self.assertIn('root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : ""', QML)
         self.assertIn('root.barProfile = fresh && s.profile', QML)
         self.assertIn('root.run(["profile", "off"]', QML)
 

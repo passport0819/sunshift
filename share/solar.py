@@ -16,7 +16,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'vendor'))  # Astral, imported in build_calendar
 
-VERSION = 'astral-3.2-v3'  # of the saved calendars; v3 fills the day Astral 3.2 misses (Fable R-005)
+VERSION = 'astral-3.2-v4'  # of the saved calendars; v3 fills the day Astral 3.2 misses (Fable R-005), v4 adds dawn and dusk
+TWILIGHT_LIMIT = 4 * 3600  # civil twilight longer than this is a time of another day: none that day
 
 
 def validate_location(value):
@@ -667,7 +668,7 @@ def _event(calculate, observer, date, tz):
 def build_calendar(location, year):
     # Astral and what it loads take a good part of every command's start; only a new calendar needs it.
     from astral import Observer
-    from astral.sun import sunrise, sunset
+    from astral.sun import dawn, dusk, sunrise, sunset
     location = validate_location(location)
     observer = Observer(location['latitude'], location['longitude'])
     # Asked by the sun's own clock, sunrise comes before noon and sunset after it on the same
@@ -680,6 +681,14 @@ def build_calendar(location, year):
                   for name, calculate in [('sunrise', sunrise), ('sunset', sunset)]}
         if None not in events.values() and events['sunrise'] >= events['sunset']:
             events = dict(sunrise=None, sunset=None)
+        # Civil twilight, the sun 6 degrees down; none in white nights, on polar days and nights, and on a day next to
+        # them with only a sunrise or only a sunset (review 04.12., F-001), which falls back to fixed times anyway.
+        events['dawn'] = events['dusk'] = None
+        if None not in (events['sunrise'], events['sunset']):
+            for name, calculate, sun, side in (('dawn', dawn, 'sunrise', 1), ('dusk', dusk, 'sunset', -1)):
+                stamp = _event(calculate, observer, solar_date(date), tz)
+                if stamp is not None and 0 < (events[sun] - stamp) * side < TWILIGHT_LIMIT:
+                    events[name] = stamp
         days[date.isoformat()] = events
     return dict(version=VERSION, year=year, location=location, days=days)
 
@@ -693,7 +702,7 @@ def valid_calendar(value, location, year):
     tz, solar_date = sun_day(location, year)
     for date in dates(year):
         events = days[date.isoformat()]
-        if not isinstance(events, dict) or set(events) != {'sunrise', 'sunset'}:
+        if not isinstance(events, dict) or set(events) != {'sunrise', 'sunset', 'dawn', 'dusk'}:
             return False
         noon = dt.datetime.combine(solar_date(date), dt.time(12), tzinfo=tz).timestamp()
         for name, stamp in events.items():
@@ -701,6 +710,11 @@ def valid_calendar(value, location, year):
                 continue
             if type(stamp) not in (int, float) or not math.isfinite(stamp):
                 return False
+            if name in ('dawn', 'dusk'):
+                sun = events['sunrise' if name == 'dawn' else 'sunset']
+                if type(sun) not in (int, float) or not 0 < (sun - stamp) * (1 if name == 'dawn' else -1) < TWILIGHT_LIMIT:
+                    return False
+                continue
             # Sunrise within the half day before the sun's noon, sunset within the half day after.
             hours = (stamp - noon) / 3600 * (-1 if name == 'sunrise' else 1)
             if not -1 <= hours <= 13:
@@ -756,21 +770,23 @@ def prepare(root, location, year):
         calendar(root, location, selected_year)
 
 
-def check_offsets(root, location, year, rise_offset, set_offset):
-    """Refuse offsets that would swap day and night on some day of the next two years."""
+def check_offsets(root, location, year, rise_offset, set_offset, twilight=False):
+    """Refuse offsets that would swap day and night on some day of the next two years. With twilight the morning
+    starts at dawn where there is one, so that start must stay after the evening before (review 04.12., F-003)."""
     shift = dict(sunrise=rise_offset * 60, sunset=set_offset * 60)
     previous = None
     for selected_year in (year, year + 1):
         for date in dates(selected_year):
             today = day(root, location, date)
-            if None in today.values():
+            if None in (today['sunrise'], today['sunset']):
                 previous = None
                 continue
+            starts = dict(today, sunrise=today['dawn'] if twilight and today['dawn'] is not None else today['sunrise'])
             for name in ('sunrise', 'sunset'):
                 if previous:
-                    gap = today[name] - previous[1]
+                    gap = starts[name] - previous[1]
                     moved = gap + shift[name] - shift[previous[0]]
                     # Short nights and days near the poles are real; only offsets can be wrong.
                     if moved < min(300, gap):
                         raise ValueError('These offsets would reverse sunrise and sunset on some days. Keep at least 5 minutes between them.')
-                previous = (name, today[name])
+                previous = (name, starts[name])

@@ -53,7 +53,7 @@ class Offsets(TempCase):
                 stream = []
                 for date in solar.dates(2026):
                     today = solar.day(self.tmp, location, date)
-                    if None in today.values():
+                    if None in (today['sunrise'], today['sunset']):
                         continue
                     self.assertLess(today['sunrise'], today['sunset'])
                     noon = (today['sunrise'] + today['sunset']) / 2
@@ -104,12 +104,60 @@ class Offsets(TempCase):
             for lon in range(40, 140, 10):
                 with self.subTest(lat=lat, lon=lon):
                     days = solar.build_calendar(place('UTC', lat, lon), 2026)['days']
-                    self.assertEqual([d for d, events in days.items() if None in events.values()], [])
+                    self.assertEqual([d for d, events in days.items() if None in (events['sunrise'], events['sunset'])], [])
 
     def test_polar_days_stay_without_sun_times(self):
         days = solar.calendar(self.tmp, place('Arctic/Longyearbyen', 78.22, 15.65), 2026)['days']
-        self.assertEqual(days['2026-06-21'], dict(sunrise=None, sunset=None))
-        self.assertEqual(days['2026-12-21'], dict(sunrise=None, sunset=None))
+        self.assertEqual(days['2026-06-21'], dict(sunrise=None, sunset=None, dawn=None, dusk=None))
+        self.assertEqual(days['2026-12-21'], dict(sunrise=None, sunset=None, dawn=None, dusk=None))
+
+    def test_twilight_comes_with_the_sun_times(self):
+        # Zurich on midsummer day 2026: civil dawn 04:47, dusk 22:08 by the clock (the sun 6 degrees down).
+        today = solar.day(self.tmp, place('Europe/Zurich', 47.37, 8.54), dt.date(2026, 6, 21))
+        for key, hour, minute in (('dawn', 4, 47), ('dusk', 22, 8)):
+            found = dt.datetime.fromtimestamp(today[key], ZoneInfo('Europe/Zurich'))
+            self.assertLess(abs((found - found.replace(hour=hour, minute=minute, second=0)).total_seconds()), 240)
+        self.assertLess(today['dawn'], today['sunrise'])
+        self.assertLess(today['sunset'], today['dusk'])
+
+    def test_a_day_with_a_sunrise_and_no_sunset_has_no_twilight(self):
+        # Review 04.12. (F-001): next to the polar night Astral finds a sunrise but no sunset on some days; the dusk
+        # beside the missing sunset broke the whole calendar of these places from the shipped place list.
+        for zone, lat, lon, year in (('America/Cambridge_Bay', 67.827, -115.096, 2026), ('America/Iqaluit', 72.699, -77.960, 2026),
+                                     ('America/Nuuk', 72.784, -56.149, 2027), ('Europe/Oslo', 69.314, 16.119, 2027),
+                                     ('Europe/Oslo', 70.051, 24.972, 2027)):
+            with self.subTest(zone=zone, lat=lat, year=year):
+                days = solar.build_calendar(place(zone, lat, lon), year)['days']
+                for date, events in days.items():
+                    if None in (events['sunrise'], events['sunset']):
+                        self.assertEqual((events['dawn'], events['dusk']), (None, None), date)
+
+    def test_white_nights_have_no_twilight_times(self):
+        # In Reykjavik the sun stays above 6 degrees down in midsummer: sun times, but no dawn or dusk.
+        today = solar.day(self.tmp, place('Atlantic/Reykjavik', 64.15, -21.85), dt.date(2026, 6, 21))
+        self.assertEqual((today['dawn'], today['dusk']), (None, None))
+        self.assertNotIn(None, (today['sunrise'], today['sunset']))
+
+    def test_twilight_is_always_on_its_side_of_the_sun(self):
+        for zone, lat, lon in (('Europe/Zurich', 47.37, 8.54), ('Atlantic/Reykjavik', 64.15, -21.85),
+                               ('America/Nome', 64.5, -165.4), ('Pacific/Kiritimati', 1.87, -157.4),
+                               ('Asia/Kolkata', 28.61, 77.21)):
+            with self.subTest(zone=zone):
+                for date, today in solar.calendar(self.tmp, place(zone, lat, lon), 2026)['days'].items():
+                    if today['dawn'] is not None:
+                        self.assertTrue(0 < today['sunrise'] - today['dawn'] < 4 * 3600, date)
+                    if today['dusk'] is not None:
+                        self.assertTrue(0 < today['dusk'] - today['sunset'] < 4 * 3600, date)
+
+    def test_a_calendar_without_twilight_is_made_again(self):
+        location = place('Europe/Zurich')
+        good = solar.calendar(self.tmp, location, 2026)
+        old = json.loads(json.dumps(good)) | dict(version='astral-3.2-v3')
+        for events in old['days'].values():
+            del events['dawn'], events['dusk']
+        solar.cache_path(self.tmp, location, 2026).write_text(json.dumps(old))
+        solar._calendar.cache_clear()
+        self.assertEqual(solar.calendar(self.tmp, location, 2026), good)
 
 
 class OfflineZone(unittest.TestCase):

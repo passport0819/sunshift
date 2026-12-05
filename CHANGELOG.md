@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.0 (2026-12-04)
+
+- **Hold** a colour of your own: pick 1800 to 6500 K on a slider and keep it day and night for 15 minutes, an hour,
+  three hours, until the next sunset, until tomorrow's sunset, or until you let go, the same choices as a pause.
+  +5 min and +1 hour extend it, moving the slider changes the colour and keeps the end, **Let go** ends it. A pause
+  still wins; a profile and a hold take each other's place. From a terminal: `sunshift hold`.
+- With sun times the fades can follow **twilight**: the evening from sunset until civil dusk, the morning from civil
+  dawn until sunrise (`"twilight": true`). Days without civil twilight keep the Fade minutes. The saved sun calendars
+  are made again once, now with dawn and dusk.
+- While a colour is held for a time, the panel counts it down like a pause; with twilight fades the Fade slider says
+  how long today's evening fade lasts, and the schedule names dawn and dusk beside sunrise and sunset.
+- The README starts with a short overview; the full description moved to **In detail**.
+
 ## 1.8.8 (2026-12-04)
 
 - The location search on Enter stays on this computer also when the place list finds nothing: the typed text goes to

@@ -27,7 +27,9 @@ Panel {
 
   property var info: ({})            // what `sunshift panel` said
   readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0
+  readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
   property int remaining: 0          // seconds of pause left, counted down here between reads
+  property int holdRemaining: 0      // seconds a held colour has left, the same way (FEAT-001)
   property string barError: ""
   property bool barPaused: false
   property bool stopped: false       // quit from the panel: off until started again or the next login
@@ -195,6 +197,7 @@ Panel {
   // What the status file does not hold: the "now" mark on the curve, a new day, the sun times.
   Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
+  Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }
   // Asked once when the bar loads the panel, and again every few seconds while something is left to do.
   Timer { interval: 3000; running: !root.setupChecked || root.setup !== ""; repeat: true; triggeredOnStart: true; onTriggered: root.checkSetup() }
   // `omarchy plugin update` does not reload the panel: opening it asks again (Antigravity F-002).
@@ -241,6 +244,7 @@ Panel {
         if (d.ok === false) { root.say(d.error, true); return }
         root.info = d
         root.remaining = Number(d.remaining) || 0
+        root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0
       }
     }
     onRunningChanged: if (!running && root.refreshAgain) { root.refreshAgain = false; root.refresh() }
@@ -274,6 +278,17 @@ Panel {
   }
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], "Paused · the filter fades out") }
+  // The hold slider before a hold: the screen's colour now, on the slider's steps (4000 K before the first read).
+  // With Fade through twilight the morning starts at dawn and the evening fades until dusk: the detail line names them
+  // (review 04.12., F-002), so "Day starts 04:48" does not stand beside a sunrise at 05:29 alone.
+  function twilightText(name: string, time: string, lead: string): string { return root.cfg.twilight && time ? (lead ? lead + "until " : "from ") + name + " " + time + (lead ? "" : " · ") : "" }
+  // With Fade through twilight, the fade slider says how long tonight's fade lasts, or that its minutes count (FEAT-001).
+  function fadeOverride(tw, on: bool): string { return !on ? "" : tw && tw.evening ? "twilight · " + tw.evening + " min today" : "no twilight today · these minutes" }
+  // A held colour's name carries its Kelvin, which the tooltip names anyway (review 04.12., F-008).
+  function profileLabel(p: string): string { return p.replace(/^Hold \d+ K$/, "Hold") }
+  function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
+  // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
+  function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), "Holding " + k + " K") }
   function chooseMode(mode) {
     if (!root.loaded) return
     if (mode === root.cfg.mode) return
@@ -568,7 +583,7 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.barProfile + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit or died.
@@ -925,7 +940,7 @@ Panel {
 
             SectionHead {
               title: "PROFILE"
-              value: root.info.profile ? String(root.info.profile.until_text).toUpperCase() : "OFF"
+              value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : "OFF"
             }
 
             Grid {
@@ -950,6 +965,118 @@ Panel {
                                     : root.run(["profile", modelData.key], modelData.name + " until the morning")
                 }
               }
+            }
+          }
+
+          // ---------- Hold a colour ----------
+          // A colour of your own, day and night, for the lengths a pause has or until you let go (the user's choice,
+          // 04.12.). Before a hold the slider only chooses; while one runs, moving it changes the held colour.
+          PanelSeparator { foreground: root.fg; visible: !root.stopped }
+
+          Column {
+            id: holdBlock
+            visible: !root.stopped
+            width: parent.width
+            spacing: Style.space(10)
+            readonly property var range: root.info.hold || ({ minimum: 1800, maximum: 6500, step: 100 })
+            readonly property bool timed: root.holding && Number(root.info.profile.until) !== -1
+            property int chosen: 0  // the slider's choice before a hold, until the panel closes (F-005); 0: the screen's colour now
+            Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }
+            readonly property int kelvin: root.holding ? Number(root.info.profile.temperature)
+                                                       : (chosen || root.holdStart(root.barTemperature, range))
+
+            SliderBlock {
+              title: "HOLD"
+              unit: "K"
+              minimum: holdBlock.range.minimum
+              maximum: holdBlock.range.maximum
+              step: holdBlock.range.step
+              value: holdBlock.kelvin
+              override: root.holding ? (holdBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + String(root.info.profile.until_text) : ""
+              pick: function(k) {
+                if (root.holding) {
+                  // Shown at once, not only after the next read (reaudit 05.12., F-004).
+                  root.info = Object.assign({}, root.info, { profile: Object.assign({}, root.info.profile, { temperature: k }) })
+                  root.run(["hold", "colour", String(k)], "Holding " + k + " K")
+                }
+                else holdBlock.chosen = k
+              }
+            }
+
+            Row {
+              id: holdRow
+              visible: !root.holding
+              width: parent.width
+              spacing: Style.space(6)
+              readonly property real cellWidth: (width - spacing * 2) / 3
+
+              PanelButton { width: holdRow.cellWidth; text: "15 min"; onClicked: root.hold(["--minutes", "15"]) }
+              PanelButton { width: holdRow.cellWidth; text: "1 hour"; onClicked: root.hold(["--minutes", "60"]) }
+              PanelButton { width: holdRow.cellWidth; text: "3 hours"; onClicked: root.hold(["--minutes", "180"]) }
+            }
+
+            // Like the pause's: after today's evening has begun both mean tomorrow, so only one shows.
+            Row {
+              id: holdEveningRow
+              visible: !root.holding && !!root.info.tomorrow_sunset
+              width: parent.width
+              spacing: Style.space(6)
+              readonly property bool today: !!root.info.next_sunset_today
+              readonly property real cellWidth: today ? (width - spacing) / 2 : width
+
+              PanelButton {
+                visible: holdEveningRow.today
+                width: holdEveningRow.cellWidth
+                text: "Until next sunset"
+                tooltipText: "Hold until the evening starts today" + (root.info.next_sunset ? " (" + root.info.next_sunset + ")" : "")
+                onClicked: root.hold(["--until", "evening"])
+              }
+              PanelButton {
+                width: holdEveningRow.cellWidth
+                text: holdEveningRow.today ? "Until tomorrow's sunset" : "Until next sunset"
+                tooltipText: "Hold until the evening starts tomorrow" + (root.info.tomorrow_sunset ? " (" + root.info.tomorrow_sunset + ")" : "")
+                onClicked: root.hold(["--until", "tomorrow"])
+              }
+            }
+
+            PanelButton {
+              visible: !root.holding
+              width: parent.width
+              text: "Until you let go"
+              tooltipText: "Hold this colour day and night until you press Let go"
+              onClicked: root.hold(["--minutes", "0"])
+            }
+
+            Row {
+              id: holdingRow
+              visible: root.holding
+              width: parent.width
+              spacing: Style.space(6)
+              readonly property real cellWidth: (width - spacing * 2) / 3
+
+              PanelButton {
+                width: holdingRow.cellWidth
+                text: "+5 min"
+                enabled: holdBlock.timed
+                onClicked: root.run(["hold", "extend", "--minutes", "5"], "Hold extended")
+              }
+              PanelButton {
+                width: holdingRow.cellWidth
+                text: "+1 hour"
+                enabled: holdBlock.timed
+                onClicked: root.run(["hold", "extend", "--minutes", "60"], "Hold extended")
+              }
+              PanelButton {
+                width: holdingRow.cellWidth
+                text: "Let go"
+                active: true
+                onClicked: root.run(["hold", "off"], "Back to your schedule")
+              }
+            }
+
+            Note {
+              brief: "One colour of your own, day and night, until the time you pick. Moving the slider while it holds changes the colour, not the end."
+              more: "A pause still shows true colours. A profile takes the hold's place, and a hold the profile's. Brightness stays with its slider."
             }
           }
 
@@ -1139,7 +1266,7 @@ Panel {
                 label: "Day starts"
                 value: root.solar ? (root.sched.morning || "—") : (root.cfg.morning || "—")
                 detail: root.solar
-                  ? (root.info.sun && root.info.sun.sunrise ? "sunrise " + root.info.sun.sunrise + " · " + root.offsetText(root.cfg.sunrise_offset) : "no sunrise today · fixed time used")
+                  ? (root.info.sun && root.info.sun.sunrise ? root.twilightText("dawn", root.info.sun.dawn, "") + "sunrise " + root.info.sun.sunrise + " · " + root.offsetText(root.cfg.sunrise_offset) : "no sunrise today · fixed time used")
                   : ""
                 step: root.solar ? 30 : 15
                 canDown: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360)
@@ -1154,7 +1281,7 @@ Panel {
                 label: "Evening starts"
                 value: root.solar ? (root.sched.evening || "—") : (root.cfg.evening || "—")
                 detail: root.solar
-                  ? (root.info.sun && root.info.sun.sunset ? "sunset " + root.info.sun.sunset + " · " + root.offsetText(root.cfg.sunset_offset) : "no sunset today · fixed time used")
+                  ? (root.info.sun && root.info.sun.sunset ? "sunset " + root.info.sun.sunset + root.twilightText("dusk", root.info.sun.dusk, " ") + " · " + root.offsetText(root.cfg.sunset_offset) : "no sunset today · fixed time used")
                   : ""
                 step: root.solar ? 30 : 15
                 canDown: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) - 30 >= -360)
@@ -1162,6 +1289,31 @@ Panel {
                 onMoved: function(delta) {
                   if (root.solar) root.change({ sunset_offset: Number(root.cfg.sunset_offset) + delta, mode: "solar" }, "Evening offset saved")
                   else root.change({ evening: root.shiftTime(root.cfg.evening, delta) }, "Evening start saved")
+                }
+              }
+
+              // With sun times: fade for the minutes of the slider, or through civil twilight, which is longer in summer
+              // and in the north (the user's choice, 04.12.).
+              Row {
+                id: twilightRow
+                visible: root.solar
+                width: parent.width
+                spacing: Style.space(6)
+                readonly property real cellWidth: (width - spacing) / 2
+
+                PanelButton {
+                  width: twilightRow.cellWidth
+                  text: "Fade for set minutes"
+                  active: root.loaded && !root.cfg.twilight
+                  tooltipText: "The evening fades from sunset for the minutes under Fade, the morning from sunrise"
+                  onClicked: if (root.cfg.twilight) root.change({ twilight: false }, "Fades last the minutes under Fade")
+                }
+                PanelButton {
+                  width: twilightRow.cellWidth
+                  text: "Fade through twilight"
+                  active: !!root.cfg.twilight
+                  tooltipText: "The evening fades from sunset until dusk ends, the morning from dawn until sunrise"
+                  onClicked: if (!root.cfg.twilight) root.change({ twilight: true }, "Fades follow the twilight")
                 }
               }
             }
@@ -1192,6 +1344,7 @@ Panel {
             SliderBlock {
               title: "FADE"
               unit: "min"
+              override: root.fadeOverride(root.info.twilight, root.solar && !!root.cfg.twilight)
               key: "transition"
               minimum: 5
               maximum: 180
@@ -1211,7 +1364,7 @@ Panel {
             }
 
             Note {
-              brief: "Lower Kelvin is warmer light. Fade is how long the change takes."
+              brief: "Lower Kelvin is warmer light. Fade is how long the change takes; with Fade through twilight, dawn and dusk set it, and Fade counts only on days without them."
               more: "Brightness dims below the screen's own minimum, day and night (also Super + brightness keys). Turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
             }
 
@@ -1651,6 +1804,7 @@ Panel {
     property string unit: ""
     property string key: ""
     property string override: ""  // what rules the screen instead of the slider for now
+    property var pick: null  // instead of saving a setting: what the chosen value does
     property real minimum: 0
     property real maximum: 1
     property real step: 1
@@ -1681,7 +1835,12 @@ Panel {
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         font.bold: true
+        // A long value (a countdown, a twilight note) is cut short instead of running over the title (F-013).
+        anchors.left: blockHeader.right
+        anchors.leftMargin: Style.space(8)
         anchors.right: parent.right
+        horizontalAlignment: Text.AlignRight
+        elide: Text.ElideRight
         anchors.rightMargin: Style.space(6)
         anchors.verticalCenter: parent.verticalCenter
       }
@@ -1703,6 +1862,7 @@ Panel {
         integer: true
         value: block.value
         onReleased: function(v) {
+          if (block.pick) { block.pick(Math.round(v / block.step) * block.step); return }
           var changes = {}
           changes[block.key] = Math.round(v / block.step) * block.step
           root.change(changes, block.title.charAt(0) + block.title.slice(1).toLowerCase() + " saved")
