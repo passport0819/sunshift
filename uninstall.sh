@@ -39,11 +39,19 @@ say "Stopping the Sunshift service"
 # Stopped first, disabled only then: a service that is still active after the stop would go on running the old
 # program, so nothing is removed or disabled then (F-005 of the 1.8.1 audit). Without the user's systemd bus nothing
 # can be asked and nothing runs from this session.
+# Only "inactive" or "failed" counts as stopped: without the user's systemd bus there is no answer, and the service
+# may still run in the desktop session (marketplace review of 1.9.0, #16856).
 systemctl --user stop sunshift.service 2>/dev/null || true
-if systemctl --user is-active --quiet sunshift.service 2>/dev/null; then
-  echo "Error: systemd did not stop the Sunshift service, so nothing was removed. Run 'systemctl --user stop sunshift.service', then this uninstall again." >&2
-  exit 1
-fi
+state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
+case $state in
+  inactive|failed) ;;
+  active|activating|deactivating|reloading|refreshing)
+    echo "Error: systemd did not stop the Sunshift service, so nothing was removed. Run 'systemctl --user stop sunshift.service', then this uninstall again." >&2
+    exit 1 ;;
+  *)
+    echo "Error: systemd could not confirm that the Sunshift service stopped, so nothing was removed. Run this uninstall in your desktop session." >&2
+    exit 1 ;;
+esac
 systemctl --user disable sunshift.service 2>/dev/null || true
 rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true

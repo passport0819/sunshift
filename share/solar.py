@@ -85,20 +85,37 @@ def zone_near(lat, lon):
 
 
 SEARCH_SECONDS = 20  # a whole search gives up after this, however many services it asks (F-015)
+WIFI_SECONDS = 20  # the same for the Wi-Fi lookup: the panel's queue waits for it (marketplace review of 1.9.0)
+
+
+def _read_within(response, limit, deadline):
+    """The answer, at most limit bytes, by the deadline: the socket's timeout bounds each read, not the whole, so a
+    server sending a byte now and then kept a lookup going for minutes (marketplace review of 1.9.0, #16856)."""
+    read = getattr(response, 'read1', None) or response.read  # read1: what has arrived, without waiting for limit
+    chunks, size = [], 0
+    while size < limit:
+        if time.monotonic() >= deadline:
+            raise OSError('Search took too long')
+        chunk = read(min(65_536, limit - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b''.join(chunks)
 
 
 def _fetch_json(url, what, deadline=None):
     import http.client  # loaded by urllib.request anyway
     import urllib.request
-    timeout = 10.
-    if deadline is not None:
-        timeout = min(timeout, deadline - time.monotonic())
-        if timeout <= 0.5:
-            raise OSError('Search took too long')
+    if deadline is None:
+        deadline = time.monotonic() + SEARCH_SECONDS
+    timeout = min(10., deadline - time.monotonic())
+    if timeout <= 0.5:
+        raise OSError('Search took too long')
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})  # noqa: S310
     try:
         with OPENER.open(request, timeout=timeout) as response:
-            payload = json.loads(response.read(512_000))
+            payload = json.loads(_read_within(response, 512_000, deadline))
     except http.client.HTTPException as error:
         # A cut-off answer (IncompleteRead, BadStatusLine) is a network failure like any other.
         raise OSError(f'Broken answer ({type(error).__name__})') from None
@@ -394,7 +411,14 @@ def _build_opener():
         def https_open(self, req):
             return self.do_open(HTTPSConnection, req, context=self._context)
 
-    return urllib.request.build_opener(HTTPSHandler)
+    class NoRedirects(urllib.request.HTTPRedirectHandler):
+        """The typed text goes to the service the settings name and nowhere else: a redirect is a failed lookup
+        (marketplace review of 1.9.0, #16856)."""
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise urllib.error.HTTPError(req.full_url, code, f'Redirect refused ({code})', headers, fp)
+
+    import urllib.error
+    return urllib.request.build_opener(HTTPSHandler, NoRedirects)
 
 
 class _LazyOpener:
@@ -543,9 +567,10 @@ def locate_wifi():
     import urllib.request
     request = urllib.request.Request(GEOLOCATE_URL, data=body, method='POST', headers={
         'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
+    deadline = time.monotonic() + WIFI_SECONDS
     try:
         with OPENER.open(request, timeout=15) as response:
-            payload = json.loads(response.read(64_000))
+            payload = json.loads(_read_within(response, 64_000, deadline))
     except urllib.error.HTTPError as error:
         if error.code == 404:
             raise ValueError('BeaconDB does not know the Wi-Fi networks here yet. Search for your city instead.') from None

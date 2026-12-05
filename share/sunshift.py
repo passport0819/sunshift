@@ -1509,6 +1509,7 @@ def main():
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing, from the place list on this computer')
     parser.add_argument('--online', action='store_true', help='locate: also ask the network (Open-Meteo; OpenStreetMap if osm_search is on)')
+    parser.add_argument('--offline', action='store_true', help='locate: only the place list on this computer (the default; said by the panel, so a program older than 1.9.1 refuses instead of going online)')
     parser.add_argument('--forget', action='store_true', help='locate: remove the saved online searches')
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
@@ -1524,6 +1525,8 @@ def main():
     elif args.command == 'set':
         answer(lambda: dict(config=set_config(json.loads(args.value or 'null'))))
     elif args.command == 'locate':
+        if args.offline and args.online:
+            parser.error('Use --online or --offline, not both.')
         if args.forget:
             answer(lambda: solar.forget_searches(STATE) or {})
         elif args.prepare:

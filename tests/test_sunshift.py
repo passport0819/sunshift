@@ -257,6 +257,16 @@ class LocateCommand(TempCase):
         with self.assertRaisesRegex(ValueError, r'^osm_search: Use true or false\.$'):
             sunshift.set_config(dict(osm_search='yes'))
 
+    def test_offline_is_said_out_loud(self):
+        # Marketplace review of 1.9.0 (#16856): a newer panel over an older program reached a search that went online
+        # on a miss. The panel now says --offline, which older programs refuse instead of searching.
+        with mock.patch.object(solar, 'find_locations', return_value=([], False)) as search:
+            self.run_locate('--offline', '--', 'Bern')
+        self.assertEqual(search.call_args.kwargs['online'], False)
+        with mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--offline', '--online', '--', 'Bern']), \
+             contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            sunshift.main()
+
     def test_prepare_builds_the_index_of_the_place_list(self):
         path = self.tmp / 'index-x.sqlite'
         with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
