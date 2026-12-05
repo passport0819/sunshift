@@ -61,7 +61,17 @@ esac
 systemctl --user disable sunshift.service 2>/dev/null || true
 rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
-restore "$HYPR/hyprsunset.conf" hyprsunset.conf
+# Put back only while it still holds Sunshift's note: a file changed since the install is the user's and stays. The
+# backup goes at the end, so the earlier file is put beside it (marketplace review of 1.9.1, #16856).
+conf=$HYPR/hyprsunset.conf
+if [[ ! -e $conf ]] || cmp -s -- "$conf" <(hyprsunset_note); then
+  restore "$conf" hyprsunset.conf
+elif [[ -e $BACKUP/hyprsunset.conf ]] && ! cmp -s -- "$conf" "$BACKUP/hyprsunset.conf"; then
+  beside=$conf.before-sunshift
+  if [[ -e $beside || -L $beside ]]; then beside=$(mktemp -- "$conf.before-sunshift.XXXXXX"); fi
+  cp -p -- "$BACKUP/hyprsunset.conf" "$beside"
+  echo "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in $beside."
+fi
 # Once the service is confirmed stopped, a systemd that stops answering does not stop the removal (Fable R-010).
 systemctl --user daemon-reload || echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."
 if [[ -e $BACKUP/hyprsunset-was-active || ! -e $BACKUP/done ]]; then

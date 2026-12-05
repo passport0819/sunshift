@@ -34,6 +34,13 @@ from_plugin() { jq -e '.id == $id' --arg id "$PLUGIN_ID" "$CLONE/manifest.json" 
 # placed <id>: the bar settings hold this widget
 placed() { jq -e --arg id "$1" '[.. | objects | select(.id? == $id)] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; }
 
+# The note install.sh writes into hyprsunset.conf. uninstall.sh puts the earlier file back only while it still holds
+# exactly this note.
+hyprsunset_note() {
+  printf '%s\n' '# Temperature is managed by Sunshift.' \
+    '# Your previous settings are saved in ~/.local/state/sunshift/install-backup.'
+}
+
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 # Where Omarchy may live, the session's own choice first.

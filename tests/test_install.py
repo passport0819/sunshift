@@ -855,7 +855,76 @@ class Roundtrip(InstallCase):
         self.uninstall()
         self.assertEqual(settings.read_text(), '{"night": 3000}')
 
+    # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
+    # install is theirs (marketplace review of 1.9.1, #16856).
+    def test_hyprsunset_conf_is_put_back_while_it_holds_the_note(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
 
+    def test_hyprsunset_conf_sunshift_made_goes_again(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        self.uninstall()
+        self.assertFalse(conf.exists())
+
+    def test_a_changed_hyprsunset_conf_stays_and_the_old_one_lies_beside_it(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('profile { time = 21:00\n temperature = 4000 }\n')
+        out = self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 21:00\n temperature = 4000 }\n')
+        beside = self.config / 'hypr/hyprsunset.conf.before-sunshift'
+        self.assertEqual(beside.read_text(), 'profile { time = 7:00 }\n')
+        self.assertIn('hyprsunset.conf.before-sunshift', out)
+
+    def test_a_note_with_own_lines_added_counts_as_changed(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        with conf.open('a') as f:
+            f.write('profile { time = 6:00 }\n')
+        self.uninstall()
+        self.assertIn('time = 6:00', conf.read_text())
+        self.assertTrue((self.config / 'hypr/hyprsunset.conf.before-sunshift').exists())
+
+    def test_a_hyprsunset_conf_the_user_made_after_the_install_stays(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        conf.write_text('mine\n')
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'mine\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_a_removed_hyprsunset_conf_gets_the_old_one_back(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.unlink()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+
+    def test_changed_back_to_the_old_one_needs_no_copy_beside_it(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('profile { time = 7:00 }\n')
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_an_earlier_copy_beside_it_is_not_overwritten(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        earlier = self.config / 'hypr/hyprsunset.conf.before-sunshift'
+        earlier.write_text('earlier\n')
+        self.install()
+        conf.write_text('changed\n')
+        self.uninstall()
+        self.assertEqual(earlier.read_text(), 'earlier\n')
+        copies = list(conf.parent.glob('hyprsunset.conf.before-sunshift.*'))
+        self.assertEqual([p.read_text() for p in copies], ['profile { time = 7:00 }\n'])
+        self.assertEqual(conf.read_text(), 'changed\n')
 
     def test_the_index_of_the_place_list_goes_with_the_program(self):
         # IMP-01: the index lies in the cache folder now; it is made from the shipped lists, so it goes even

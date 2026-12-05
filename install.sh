@@ -91,8 +91,7 @@ printf '%s\n' "${unit//%h\/.local\/share\/sunshift\/sunshift.py/"\"$program\""}"
 install -m 0644 "$SRC/systemd/hyprsunset.service.d/sunshift.conf" "$UNITS/hyprsunset.service.d/sunshift.conf"
 # hyprsunset's own schedule would fight Sunshift; the original stays in the backup.
 mkdir -p "$HYPR"
-printf '%s\n' '# Temperature is managed by Sunshift.' \
-  '# Your previous settings are saved in ~/.local/state/sunshift/install-backup.' > "$HYPR/hyprsunset.conf"
+hyprsunset_note > "$HYPR/hyprsunset.conf"
 systemctl --user daemon-reload
 systemctl --user restart hyprsunset.service
 systemctl --user enable sunshift.service

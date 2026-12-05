@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.2 (2026-12-05)
+
+- From the marketplace review of 1.9.1: `uninstall.sh` puts the earlier `~/.config/hypr/hyprsunset.conf` back only
+  while the file still holds Sunshift's note. A file changed since the install stays as it is, and the earlier one is
+  put next to it as `hyprsunset.conf.before-sunshift`, as the install backup is removed.
+
 ## 1.9.1 (2026-12-05)
 
 - A pause until the evening ends at the evening of the day it was meant for. When the evening was moved to a time
