@@ -50,6 +50,7 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
+NOT_NEUTRAL = 'colours not reset; run: systemctl --user restart hyprsunset'  # kept while off (review of 1.9.2, F-009)
 HEARTBEAT = 5  # seconds between status writes when nothing changed; the panel gives up on a status after 12
 MAX_PAUSE_MINUTES = 7 * 24 * 60  # a longer pause is "until you resume" (0): a huge end time breaks the panel's read
 LOCALTIME = Path('/etc/localtime')
@@ -515,7 +516,8 @@ def ipc(*args):
 def snapshot():
     state = read_json(RUNTIME / 'status.json', {})
     if state.get('stopped'):
-        return dict(stopped=True, error=None)
+        error = state.get('error')
+        return dict(stopped=True, error=error if isinstance(error, str) and error else None)
     updated = state.get('updated')
     if not isinstance(updated, (int, float)) or time.time() - updated > 12:
         return state | dict(error=NOT_RUNNING)
@@ -785,7 +787,9 @@ def profile_follows_morning(now, config, before=None):
         return
     try:
         zone = schedule_zone(config)  # the place's day with sun times, the computer's with fixed times
-        day = dt.datetime.fromtimestamp(profile['until'], zone).date()
+        # The old end's day as the old schedule counted it: a place far west would put it on the evening before
+        # (review of 1.9.2, F-010).
+        day = dt.datetime.fromtimestamp(profile['until'], schedule_zone(before) if before else zone).date()
         until = next_morning(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
@@ -1224,7 +1228,7 @@ def until_clock(until, tz=None):
 
 def status_text(s, tz=None):
     if s.get('stopped'):
-        return 'Off · all screens neutral'
+        return 'Off · ' + s['error'] if s.get('error') else 'Off · all screens neutral'
     if s.get('error'):
         return s['error']
     if s.get('paused'):
@@ -1492,6 +1496,9 @@ def quit_sunshift():
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             neutral = False
     if not neutral:
+        # Said also later, when the panel is opened again: the screen may still be warm or dim (review of 1.9.2, F-009).
+        with contextlib.suppress(OSError):
+            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=NOT_NEUTRAL))
         raise ValueError('Sunshift stopped, but the screen colours could not be reset. '
                          'Run: systemctl --user restart hyprsunset')
     return {}

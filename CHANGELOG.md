@@ -5,6 +5,21 @@
 - From the marketplace review of 1.9.1: `uninstall.sh` puts the earlier `~/.config/hypr/hyprsunset.conf` back only
   while the file still holds Sunshift's note. A file changed since the install stays as it is, and the earlier one is
   put next to it as `hyprsunset.conf.before-sunshift`, as the install backup is removed.
+- An update (`install.sh` or the panel's Set up) no longer loses a `hyprsunset.conf` changed since the install: that
+  version is saved in the install backup before the note goes back, so `uninstall.sh` puts back the newest one. Without
+  a backup, `uninstall.sh` removes Sunshift's note instead of leaving it behind.
+- A `hyprsunset.conf` that is a link (dotfiles) is saved and put back as the same link; its target is never written.
+  The command in `~/.local/bin`, the service unit and `hypr/sunshift.lua` also replace a link instead of writing
+  through it.
+- `uninstall.sh` removes Sunshift's state (`~/.local/state/sunshift`: online searches, the Wi-Fi time stamp,
+  calendars, a running pause or hold) also without `--purge`; only the settings in `~/.config/sunshift` stay.
+- Suggestions while typing say `--offline` and wait for Set up after a plugin update, like Enter: a program up to
+  1.8.1 went online there.
+- **Forget searches** can no longer be undone by a cleanup or an online answer still on its way, and an answer that
+  arrives after the uninstall makes no new folder.
+- The panel offers Set up again when an earlier one was cut off halfway (a power cut), not only after an error.
+- When quitting could not reset the colours, the panel keeps saying so instead of "all screens neutral".
+- A quick profile keeps its morning when the new place lies several time zones west.
 
 ## 1.9.1 (2026-12-05)
 

@@ -73,7 +73,7 @@ What the installer does (on both ways):
 | `~/.local/share/sunshift/`, `~/.local/bin/sunshift` | The program |
 | `~/.config/systemd/user/sunshift.service` | The background service, started now and at every login |
 | `~/.config/systemd/user/hyprsunset.service.d/sunshift.conf` | hyprsunset starts neutral; Sunshift sets the temperature |
-| `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift. Changes you make to it while Sunshift is installed are replaced again by the next `install.sh`. `uninstall.sh` brings back the file you had before only while the note is still there; a file you changed stays, and the one from before is put next to it as `hyprsunset.conf.before-sunshift` |
+| `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift. If you change it while Sunshift is installed, the next `install.sh` or Set up saves your version in the backup and puts the note back, so `uninstall.sh` brings back your newest version. `uninstall.sh` replaces the file only while the note is still there; a file you changed since stays, and the saved one is put next to it as `hyprsunset.conf.before-sunshift` (or that name with a suffix, if it is taken) |
 | `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock). After `omarchy plugin add` the panel is `plugins/passport0819.sunshift/` instead, and this folder is not made |
 | Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
 | `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift, `Super` + brightness keys change the Brightness slider (each left alone if you already use it); the brightness-up key also ends the dimming at full brightness, next to Omarchy's own binding; the folder in the next line comes first in the desktop's `PATH` |
@@ -97,8 +97,9 @@ line above.
 
 This stops Sunshift, removes it from the bar, gives the menu entries and the
 night-light command back to Omarchy, frees `Super + Alt + N` and the `Super` + brightness keys, stops listening to
-the brightness-up key, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
-in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too.
+the brightness-up key, brings back the night-light indicator and puts back the saved `hyprsunset.conf` (as described in the table above). Your Sunshift settings stay
+in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too. Sunshift's state in
+`~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) is removed either way.
 
 ## Using it
 

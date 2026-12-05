@@ -855,6 +855,18 @@ class Roundtrip(InstallCase):
         self.uninstall()
         self.assertEqual(settings.read_text(), '{"night": 3000}')
 
+    def test_the_state_goes_without_purge_too(self):
+        # Review of 1.9.2 (F-002): online searches, the Wi-Fi time stamp, calendars and an endless pause stayed in the
+        # state folder, where no service removes searches after 30 days any more.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        (state / 'calendars/x').mkdir(parents=True)
+        (state / 'search-cache.json').write_text('{}')
+        (state / 'pause.json').write_text('{"until": -1}')
+        out = self.uninstall()
+        self.assertFalse(state.exists())
+        self.assertNotIn('--purge', out)
+
     # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
     # install is theirs (marketplace review of 1.9.1, #16856).
     def test_hyprsunset_conf_is_put_back_while_it_holds_the_note(self):
@@ -908,6 +920,105 @@ class Roundtrip(InstallCase):
         conf.symlink_to(self.tmp / 'dotfiles/hyprsunset.conf')
         self.uninstall()
         self.assertTrue(conf.is_symlink())
+
+    def test_an_update_keeps_a_changed_hyprsunset_conf_for_the_uninstall(self):
+        # Fable on 1.9.2: install.sh wrote the note over a changed file on every update, and the backup is made
+        # only once, so the change was lost.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('profile { time = 21:00 }\n')
+        out = self.install()
+        self.assertIn('managed by Sunshift', conf.read_text())
+        self.assertIn('hyprsunset.conf', out)
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 21:00 }\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_an_update_keeps_a_hyprsunset_conf_made_after_the_install(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        conf.write_text('mine\n')
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'mine\n')
+
+    def test_an_update_with_the_note_in_place_keeps_the_old_one(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+
+    def test_the_note_goes_also_without_a_backup(self):
+        # Fable on 1.9.2: without the backup, the note stayed and pointed at a backup that was gone.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        shutil.rmtree(self.home / '.local/state/sunshift/install-backup')
+        self.uninstall()
+        self.assertFalse(conf.exists())
+
+    # Review of 1.9.2 (F-003): a linked hyprsunset.conf (dotfiles) is saved and put back as a link; its target is
+    # never written.
+    def test_a_linked_hyprsunset_conf_comes_back_as_the_same_link(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        dotfile = self.tmp / 'dotfiles/hyprsunset.conf'
+        dotfile.parent.mkdir()
+        dotfile.write_text('mine\n')
+        conf.unlink()
+        conf.symlink_to('../../../dotfiles/hyprsunset.conf')
+        self.assertEqual(conf.read_text(), 'mine\n')
+        self.install()
+        self.assertFalse(conf.is_symlink())
+        self.assertIn('managed by Sunshift', conf.read_text())
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.install()
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.uninstall()
+        self.assertTrue(conf.is_symlink())
+        self.assertEqual(str(conf.readlink()), '../../../dotfiles/hyprsunset.conf')
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_a_link_to_nowhere_is_not_followed(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        target = self.tmp / 'dotfiles/hyprsunset.conf'
+        target.parent.mkdir()
+        conf.unlink()
+        conf.symlink_to(target)
+        self.install()
+        self.assertFalse(target.exists())
+        self.uninstall()
+        self.assertTrue(conf.is_symlink())
+        self.assertFalse(target.exists())
+
+    def test_a_link_put_in_place_after_the_install_survives_an_update(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        dotfile = self.tmp / 'dotfiles/hyprsunset.conf'
+        dotfile.parent.mkdir()
+        dotfile.write_text('mine\n')
+        self.install()
+        conf.unlink()
+        conf.symlink_to(dotfile)
+        self.install()
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.uninstall()
+        self.assertEqual(conf.readlink(), dotfile)
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+
+    def test_sunshifts_own_files_replace_a_link_instead_of_writing_through_it(self):
+        # Fable on 1.9.2: the command, the unit and sunshift.lua were written through a link into its target.
+        elsewhere = self.tmp / 'elsewhere'
+        elsewhere.mkdir()
+        own = [self.home / '.local/bin/sunshift', self.config / 'systemd/user/sunshift.service', self.config / 'hypr/sunshift.lua']
+        for n, path in enumerate(own):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            (elsewhere / str(n)).write_text('theirs\n')
+            path.symlink_to(elsewhere / str(n))
+        self.install()
+        for n, path in enumerate(own):
+            self.assertFalse(path.is_symlink(), path)
+            self.assertEqual((elsewhere / str(n)).read_text(), 'theirs\n')
 
     def test_a_removed_hyprsunset_conf_gets_the_old_one_back(self):
         conf = self.config / 'hypr/hyprsunset.conf'
@@ -1040,6 +1151,23 @@ class PluginRoute(InstallCase):
         self.assertEqual(self.check(), '')
         log.write_text('exit 1\n')
         os.utime(log, (1, 1))
+        self.assertEqual(self.check(), '')
+
+    def test_a_setup_cut_off_halfway_is_offered_again(self):
+        # Review of 1.9.2 (F-007): after a power cut in the middle of Set up the version and the unit were in place and
+        # setup.log had no last line, so the panel offered nothing. Only a finished install.sh counts.
+        self.add_plugin()
+        self.set_up()
+        self.assertEqual(self.check(), '')
+        hyprctl = self.tmp / 'tools/hyprctl'
+        working = hyprctl.read_text()
+        hyprctl.write_text('#!/bin/bash\nkill -9 $PPID\n')  # install.sh stops dead after the service step
+        log = self.set_up()
+        hyprctl.write_text(working)
+        self.assertIn('Starting the Sunshift service', log)
+        (self.home / '.local/state/sunshift/setup.log').write_text(log.rsplit('exit', 1)[0])  # the line never written
+        self.assertEqual(self.check(), 'setup')
+        self.assertIn('exit 0', self.set_up())
         self.assertEqual(self.check(), '')
 
     def test_an_old_failure_is_forgotten_after_a_good_install(self):

@@ -20,6 +20,8 @@ if [[ ! -e $DATA/VERSION || ! -e $UNITS/sunshift.service ]]; then
   need=setup
 elif [[ $(< "$DATA/VERSION") != "$(< "$SRC/share/VERSION")" ]]; then
   need=update
+elif [[ $(cat "$STATE_ROOT/installed" 2>/dev/null) != "$(< "$SRC/share/VERSION")" ]]; then
+  need=setup  # install.sh did not reach its end (review of 1.9.2, F-007)
 elif [[ -e $PLUGIN ]]; then
   need=twice
 fi

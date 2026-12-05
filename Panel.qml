@@ -33,6 +33,7 @@ Panel {
   property string barError: ""
   property bool barPaused: false
   property bool stopped: false       // quit from the panel: off until started again or the next login
+  property string stoppedError: ""   // off, but the colours were not reset (review of 1.9.2, F-009)
   property int barTemperature: 0
   property string barPhase: ""
   property int barBrightness: 100     // what the screen shows now, in percent
@@ -149,6 +150,7 @@ Panel {
     var s = root.parse(text) || {}
     var fresh = s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= 12
     root.stopped = !!s.stopped
+    root.stoppedError = s.stopped && s.error ? String(s.error) : ""
     // An old status is a dead daemon, whatever error it last wrote: then the Start button shows (CodeRabbit).
     root.barError = s.stopped ? "" : !fresh ? "Sunshift is not running." : s.error ? String(s.error) : ""
     root.barPaused = fresh && !!s.paused
@@ -320,11 +322,12 @@ Panel {
   }
 
   function suggest(text) {
-    if (root.unready) return
+    if (root.unready || root.setup === "update") return
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < root.shortest(query) || liveProc.running) return
     root.liveQuery = query
-    liveProc.command = [root.bin, "locate", "--live", "--", query]
+    // Said out loud, as for Enter: a program up to 1.8.1 went online here too, and one older than 1.9.1 refuses it.
+    liveProc.command = [root.bin, "locate", "--live", "--offline", "--", query]
     liveProc.running = true
   }
 
@@ -731,7 +734,7 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: String(root.stopped ? "Off · all screens neutral" : (root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …"))).toUpperCase()
+                text: String(root.stopped ? (root.stoppedError ? "Off · " + root.stoppedError : "Off · all screens neutral") : (root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …"))).toUpperCase()
                 color: !root.stopped && (root.info.error || root.barError) ? Commons.Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption

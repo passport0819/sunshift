@@ -240,7 +240,40 @@ def _offline_zone(country, lat, lon):
     return places._zone('', country, lat, lon)
 
 
+class _CacheLock:
+    """Reading, saving and forgetting the saved searches take turns: a cleanup that read the file before "Forget
+    searches" would write the searches back (review of 1.9.2, F-006)."""
+
+    def __init__(self, root):
+        self.path = Path(root) / 'search-cache.lock'
+
+    def __enter__(self):
+        import fcntl
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = self.path.open('w')
+        fcntl.flock(self.stream, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_):
+        self.stream.close()
+
+
+def _forgotten(root):
+    """When the saved searches were last forgotten (0: never): an answer to a search asked before is not saved."""
+    try:
+        return float((Path(root) / 'search-cache.forgotten').read_text())
+    except (OSError, ValueError):
+        return 0.0
+
+
 def _fresh_cache(root):
+    if not Path(root).is_dir():
+        return Path(root) / 'search-cache.json', {}  # nothing saved, and no folder made just to look
+    with _CacheLock(root):
+        return _fresh_cache_locked(root)
+
+
+def _fresh_cache_locked(root):
     """The saved online searches younger than 30 days. Older and damaged ones leave the file as soon as it is read,
     not only when a new search is saved: someone who later searches only offline keeps nothing longer (review F-008)."""
     path = Path(root) / 'search-cache.json'
@@ -263,19 +296,25 @@ def _fresh_cache(root):
     return path, kept
 
 
-def _cache(root, key, value=None):
+def _cache(root, key, value=None, asked=None):
     """Answers from the network, kept for 30 days, at most 100 searches (Nominatim asks clients to cache).
-    The panel's "Forget searches" removes them (F-023)."""
+    The panel's "Forget searches" removes them (F-023); an answer to a search asked before that is not saved."""
     if root is None:
         return value  # no cache: hand back what was found, and find nothing when asked
-    path, cache = _fresh_cache(root)
-    if value is None:
-        hit = cache.get(key)
-        return hit[1] if hit else None
-    cache[key] = [dt.datetime.now().timestamp(), value]
-    for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
-        del cache[old]
-    _write(path, cache)
+    if not Path(root).is_dir():
+        # Removed meanwhile (uninstall.sh): an answer still on its way brings nothing back (review of 1.9.2, F-008).
+        return value
+    with _CacheLock(root):
+        path, cache = _fresh_cache_locked(root)
+        if value is None:
+            hit = cache.get(key)
+            return hit[1] if hit else None
+        if asked is not None and asked <= _forgotten(root):
+            return value
+        cache[key] = [dt.datetime.now().timestamp(), value]
+        for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
+            del cache[old]
+        _write(path, cache)
     return value
 
 
@@ -304,6 +343,7 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     if cached is not None:
         return _best(_make_room(offline, cached) + _home_first(cached, country)), True
     deadline = time.monotonic() + SEARCH_SECONDS
+    asked = time.time()
     found, failures, local_postal = [], 0, False
     if osm:
         try:
@@ -332,7 +372,7 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     # Only answers from the network are kept, and only complete ones: a result missing one source would be
     # served for 30 days without that source being asked again.
     if found and not failures:
-        _cache(cache_root, key, _best(found))
+        _cache(cache_root, key, _best(found), asked)
     return locations, True
 
 
@@ -353,8 +393,11 @@ def _offline_search(query, country, postal, wait=True):
 
 
 def forget_searches(cache_root):
-    """Remove the saved online searches (the typed texts and their answers)."""
-    (Path(cache_root) / 'search-cache.json').unlink(missing_ok=True)
+    """Remove the saved online searches (the typed texts and their answers). The time is kept, so a search still on
+    its way does not save its answer afterwards (review of 1.9.2, F-006)."""
+    with _CacheLock(cache_root):
+        (Path(cache_root) / 'search-cache.json').unlink(missing_ok=True)
+        _write(Path(cache_root) / 'search-cache.forgotten', time.time())
 
 
 def has_searches(cache_root):

@@ -41,6 +41,16 @@ hyprsunset_note() {
     '# Your previous settings are saved in ~/.local/state/sunshift/install-backup.'
 }
 
+# same_as_saved <file>: it is what the install backup holds for hyprsunset.conf; a link only as the same link
+same_as_saved() {
+  local saved=$BACKUP/hyprsunset.conf
+  if [[ -L $1 || -L $saved ]]; then
+    [[ -L $1 && -L $saved && $(readlink -- "$1") == "$(readlink -- "$saved")" ]]
+  else
+    cmp -s -- "$1" "$saved"
+  fi
+}
+
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 # Where Omarchy may live, the session's own choice first.

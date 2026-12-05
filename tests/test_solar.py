@@ -660,6 +660,46 @@ class SearchFlow(TempCase):
             self.search(offline=[spot('Bern, Switzerland', 46.95, 7.45)], online=True,
                         nominatim=OSError('down'), meteo=OSError('down'))
 
+    def test_forgetting_waits_for_a_cleanup_that_read_the_file_before(self):
+        # Review of 1.9.2 (F-006): a cleanup that had read the file wrote the forgotten searches back.
+        old = time.time() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)
+        (self.tmp / self.CACHE).write_text(json.dumps({'old': [old, [1]], 'recent': [time.time(), [2]]}))
+        write, forgetting = solar._write, threading.Thread(target=solar.forget_searches, args=(self.tmp,))
+
+        def forget_meanwhile(path, value):
+            if path.name != 'search-cache.json' or forgetting.ident:
+                return write(path, value)
+            forgetting.start()
+            forgetting.join(1)  # with the lock it waits here; without, it would remove the file now
+            write(path, value)
+        with mock.patch.object(solar, '_write', forget_meanwhile):
+            solar.has_searches(self.tmp)
+        forgetting.join()
+        self.assertFalse((self.tmp / self.CACHE).exists())
+
+    def test_a_search_asked_before_forgetting_is_not_saved_after_it(self):
+        # Review of 1.9.2 (F-006): an online answer that arrives after "Forget searches" must not bring a search back.
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_open_meteo', side_effect=lambda *a: solar.forget_searches(self.tmp) or self.BERN):
+            found, online = solar.find_locations('Bern', self.tmp, online=True)
+        self.assertTrue(online and found)
+        self.assertFalse(solar.has_searches(self.tmp))
+        # A search asked after it is saved again.
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+            solar.find_locations('Bern', self.tmp, online=True)
+        self.assertTrue(solar.has_searches(self.tmp))
+
+    def test_an_answer_after_the_removal_makes_no_folder(self):
+        # Review of 1.9.2 (F-008): an online search still on its way when uninstall.sh removed the state folder
+        # saved its answer there again.
+        gone = self.tmp / 'removed'
+        self.assertEqual(solar._cache(gone, 'key', [1], time.time()), [1])
+        self.assertFalse(solar.has_searches(gone))
+        self.assertFalse(gone.exists())
+
     def test_old_searches_leave_also_when_nothing_new_is_saved(self):
         # Review 01.12. (F-008): someone who only searches offline kept searches older than 30 days.
         old = time.time() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)

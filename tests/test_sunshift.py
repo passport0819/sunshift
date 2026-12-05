@@ -869,6 +869,18 @@ class Profiles(TempCase):
         self.assertAlmostEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 0))['until'],
                                sunrise + 120 * 60, delta=120)
 
+    def test_a_new_place_far_west_keeps_the_same_morning(self):
+        # Review of 1.9.2 (F-010): the old end's day was read in the new place's zone. In Honolulu the Zurich sunrise
+        # falls on the evening before, whose morning had passed, and the profile ended at once.
+        honolulu = dict(name='Honolulu', latitude=21.31, longitude=-157.86, timezone='Pacific/Honolulu')
+        sunshift.set_config(dict(location=ZURICH, mode='solar'), now=at('Europe/Zurich', 2026, 11, 26, 12, 0))
+        sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        moved = at('Europe/Zurich', 2026, 11, 26, 22, 30)
+        sunshift.set_config(dict(location=honolulu), now=moved)
+        profile = sunshift.active_profile(moved)
+        self.assertIsNotNone(profile)
+        self.assertEqual(dt.datetime.fromtimestamp(profile['until'], ZoneInfo('Pacific/Honolulu')).date(), dt.date(2026, 11, 27))
+
     def test_an_ended_profile_does_not_come_back(self):
         # Over at 07:00; moving the morning to 08:00 at 07:30 must not bring it back.
         sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))
@@ -2413,7 +2425,10 @@ class Robustness(TempCase):
                     mock.patch.object(sunshift, 'ipc', side_effect=ipc if isinstance(ipc, Exception) else None), \
                     self.assertRaisesRegex(ValueError, r'^Sunshift stopped, but the screen colours could not be reset\.'):
                 sunshift.quit_sunshift()
-            self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=None))  # stopped all the same
+            # Stopped all the same, and the status keeps saying the colours were not reset (review of 1.9.2, F-009).
+            self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=sunshift.NOT_NEUTRAL))
+            self.assertEqual(sunshift.status_text(sunshift.snapshot()), 'Off · ' + sunshift.NOT_NEUTRAL)
+        self.assertEqual(sunshift.status_text(dict(stopped=True, error=None)), 'Off · all screens neutral')
 
     def test_restart_colors_reports_a_failed_restart(self):
         failed = subprocess.CompletedProcess([], 1, b'', b'Job failed')

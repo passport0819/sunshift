@@ -2,8 +2,9 @@
 # Install Sunshift for the current user on Omarchy (Quattro shell).
 #
 # Run it again to update: program files are replaced, settings are kept, and
-# changes to your own files are only made once. Undo everything with
-# ./uninstall.sh, which restores the files saved under
+# changes to your own files are only made once, except hyprsunset.conf: a version
+# you changed since is saved before Sunshift's note goes back. Undo everything with
+# ./uninstall.sh, which puts back what is saved under
 # ~/.local/state/sunshift/install-backup.
 
 set -euo pipefail
@@ -33,6 +34,9 @@ for tool in python3 jq omarchy omarchy-shell hyprsunset systemctl hyprctl; do
   command -v "$tool" >/dev/null || fail "$tool is missing. Sunshift needs Omarchy with its Quattro shell."
 done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || fail "run this inside your Omarchy desktop session, not over SSH or a TTY."
+# Written again only at the very end: an install cut off halfway (a power cut during the panel's Set up) is offered
+# again by the panel (review of 1.9.2, F-007).
+rm -f -- "$STATE_ROOT/installed"
 
 # ---------------------------------------------------------------- backups
 # Saved once, before Sunshift touches anything, so uninstall.sh can put it back.
@@ -42,7 +46,12 @@ if [[ ! -e $BACKUP/done ]]; then
   save() {  # save <file> <name>: copy it, or note that it did not exist
     if [[ -e $1 ]]; then cp -p -- "$1" "$BACKUP/$2"; else : > "$BACKUP/$2.absent"; fi
   }
-  save "$HYPR/hyprsunset.conf" hyprsunset.conf
+  # A link (dotfiles) is saved as the link, so its target is never touched (review of 1.9.2, F-003).
+  if [[ -L $HYPR/hyprsunset.conf ]]; then
+    cp -P -- "$HYPR/hyprsunset.conf" "$BACKUP/hyprsunset.conf"
+  else
+    save "$HYPR/hyprsunset.conf" hyprsunset.conf
+  fi
   save "$MENU" omarchy-menu.jsonc
   save "$HYPR/hyprland.lua" hyprland.lua
   systemctl --user is-active --quiet hyprsunset.service && : > "$BACKUP/hyprsunset-was-active"
@@ -73,7 +82,9 @@ install -m 0755 "$SRC/uninstall.sh" "$DATA.new/uninstall.sh"
 install -D -m 0644 -t "$DATA.new/installer" "$SRC/installer/common.sh" "$SRC/installer/menu.py"
 rm -rf -- "$DATA"
 mv -- "$DATA.new" "$DATA"
-# The folder is written into the command and the service, so both find it without XDG_DATA_HOME.
+# The folder is written into the command and the service, so both find it without XDG_DATA_HOME. Sunshift's own files
+# replace a link in their place instead of writing into its target (Fable review of 1.9.2).
+rm -f -- "$BIN/sunshift"
 printf '#!/bin/sh\nexec /usr/bin/python3 %s "$@"\n' "$(jq -rn --arg path "$DATA/sunshift.py" '$path | @sh')" > "$BIN/sunshift"
 chmod 0755 "$BIN/sunshift"
 
@@ -87,11 +98,22 @@ program=${program//\"/\\\"}
 program=${program//%/%%}
 program=${program//\$/\$\$}
 unit=$(< "$SRC/systemd/sunshift.service")
+rm -f -- "$UNITS/sunshift.service"
 printf '%s\n' "${unit//%h\/.local\/share\/sunshift\/sunshift.py/"\"$program\""}" > "$UNITS/sunshift.service"
 install -m 0644 "$SRC/systemd/hyprsunset.service.d/sunshift.conf" "$UNITS/hyprsunset.service.d/sunshift.conf"
 # hyprsunset's own schedule would fight Sunshift; the original stays in the backup.
 mkdir -p "$HYPR"
-hyprsunset_note > "$HYPR/hyprsunset.conf"
+# A file changed since the first install is the user's newest: it becomes the copy uninstall.sh puts back, as the note
+# replaces it here (Fable review of 1.9.2). A link is saved as the link and replaced, never written through (F-003).
+conf=$HYPR/hyprsunset.conf
+if { [[ -L $conf ]] || { [[ -e $conf ]] && ! cmp -s -- "$conf" <(hyprsunset_note); }; } && ! same_as_saved "$conf"; then
+  cp -pP -- "$conf" "$BACKUP/hyprsunset.conf.new"
+  mv -f -- "$BACKUP/hyprsunset.conf.new" "$BACKUP/hyprsunset.conf"
+  rm -f -- "$BACKUP/hyprsunset.conf.absent"
+  echo "Note: $conf was changed since Sunshift was installed. That version is saved, and uninstall.sh puts it back."
+fi
+rm -f -- "$conf"
+hyprsunset_note > "$conf"
 systemctl --user daemon-reload
 systemctl --user restart hyprsunset.service
 systemctl --user enable sunshift.service
@@ -191,6 +213,7 @@ if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 64 and (.key | tes
   brighter='-- Super + brightness keys were already used when Sunshift was installed.'
   darker=''
 fi
+rm -f -- "$HYPR/sunshift.lua"
 cat > "$HYPR/sunshift.lua" <<EOF
 -- Written by Sunshift's install.sh, removed by uninstall.sh.
 $shortcut
@@ -243,6 +266,8 @@ if $updating; then
   omarchy restart shell >/dev/null 2>&1 || echo "Restart the bar yourself: omarchy restart shell"
 fi
 
+mkdir -p "$STATE_ROOT"
+cp -- "$SRC/share/VERSION" "$STATE_ROOT/installed"
 say "Sunshift is installed."
 echo "Click the sun or moon icon in the bar to choose your location and schedule."
 echo "Programs that are already open find Omarchy's night-light command in its new place after you log in again."

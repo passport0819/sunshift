@@ -1,9 +1,9 @@
 #!/bin/bash
 # Remove Sunshift and put back what install.sh changed.
 #
-# Your Sunshift settings (~/.config/sunshift) and its state (~/.local/state/sunshift)
-# are kept, so a later install picks up where you left off. Pass --purge to
-# remove them too.
+# Your Sunshift settings (~/.config/sunshift) are kept, so a later install picks up
+# where you left off. Pass --purge to remove them too. Its state (~/.local/state/sunshift:
+# a running pause, the online searches, calendars) goes either way.
 
 set -euo pipefail
 
@@ -25,11 +25,12 @@ elif (( $# > 0 )); then
 fi
 [[ -e $BACKUP/done ]] || echo "No install backup found in $BACKUP; removing Sunshift's own files only."
 
-# restore <file> <name>: put the saved copy back, or remove the file if there was none
+# restore <file> <name>: put the saved copy back (a link as the link), or remove the file if there was none
 restore() {
-  if [[ -e $BACKUP/$2 ]]; then
+  if [[ -e $BACKUP/$2 || -L $BACKUP/$2 ]]; then
     mkdir -p "$(dirname "$1")"
-    cp -p -- "$BACKUP/$2" "$1"
+    rm -f -- "$1"
+    cp -pP -- "$BACKUP/$2" "$1"
   elif [[ -e $BACKUP/$2.absent ]]; then
     rm -f -- "$1"
   fi
@@ -64,12 +65,18 @@ rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 # Put back only while it still holds Sunshift's note: a file changed since the install is the user's and stays. The
 # backup goes at the end, so the earlier file is put beside it (marketplace review of 1.9.1, #16856).
 conf=$HYPR/hyprsunset.conf
-if [[ ! -e $conf && ! -L $conf ]] || cmp -s -- "$conf" <(hyprsunset_note); then
+# A link in its place is the user's: Sunshift never puts one there.
+if [[ ! -e $conf && ! -L $conf ]] || { [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; then
   restore "$conf" hyprsunset.conf
-elif [[ -e $BACKUP/hyprsunset.conf ]] && ! cmp -s -- "$conf" "$BACKUP/hyprsunset.conf"; then
+  # Without a backup the note is still there, and it is Sunshift's own file.
+  if [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); then rm -f -- "$conf"; fi
+elif [[ -e $BACKUP/hyprsunset.conf || -L $BACKUP/hyprsunset.conf ]] && ! same_as_saved "$conf"; then
   beside=$conf.before-sunshift
-  if [[ -e $beside || -L $beside ]]; then beside=$(mktemp -- "$conf.before-sunshift.XXXXXX"); fi
-  cp -p -- "$BACKUP/hyprsunset.conf" "$beside"
+  if [[ -e $beside || -L $beside ]]; then
+    beside=$(mktemp -- "$conf.before-sunshift.XXXXXX")
+    rm -f -- "$beside"
+  fi
+  cp -pP -- "$BACKUP/hyprsunset.conf" "$beside"
   echo "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in $beside."
 fi
 # Once the service is confirmed stopped, a systemd that stops answering does not stop the removal (Fable R-010).
@@ -143,12 +150,12 @@ if from_plugin; then
   rm -rf -- "$CLONE"
   omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 fi
+# The state goes either way: without the service nothing removes online searches after 30 days, and a pause or hold
+# would come back with a later install (review of 1.9.2, F-002).
+rm -rf -- "$STATE_ROOT"
 if $purge; then
-  rm -rf -- "$CONFIG_HOME/sunshift" "$STATE_ROOT"
+  rm -rf -- "$CONFIG_HOME/sunshift"
   say "Sunshift and its settings are removed."
 else
-  rm -rf -- "$BACKUP"
-  rm -f -- "$STATE_ROOT/setup.log"
-  rmdir -- "$STATE_ROOT" 2>/dev/null || true
-  say "Sunshift is removed. Your settings stay in $CONFIG_HOME/sunshift (remove with --purge)."
+  say "Sunshift is removed. Your settings stay in $CONFIG_HOME/sunshift; delete that folder if you do not want them."
 fi
