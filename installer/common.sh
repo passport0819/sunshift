@@ -34,15 +34,18 @@ from_plugin() { jq -e '.id == $id' --arg id "$PLUGIN_ID" "$CLONE/manifest.json" 
 # clone_untouched: the copy of `omarchy plugin add` is as git made it: nothing edited, no file of the user's own, no
 # commit of their own. Anything else, or no answer from git, counts as the user's (Carbon on 1.9.2, F-001).
 clone_untouched() {
-  local changes ahead
+  local changes known=(--remotes) own
   [[ -e $CLONE/.git ]] || return 1
   changes=$(git -C "$CLONE" status --porcelain 2>/dev/null) || return 1
   [[ -z $changes ]] || return 1
-  # Commits of their own: only where git knows what the clone came from.
-  if git -C "$CLONE" rev-parse --verify --quiet '@{upstream}' >/dev/null 2>&1; then
-    ahead=$(git -C "$CLONE" rev-list --count '@{upstream}..HEAD' 2>/dev/null) || return 1
-    [[ $ahead == 0 ]] || return 1
-  fi
+  # Work put away with `git stash` is theirs as well (Carbon again, F-002).
+  ! git -C "$CLONE" rev-parse --verify --quiet refs/stash >/dev/null 2>&1 || return 1
+  # Commits of their own: any commit here, on whatever branch or on none, that came from no remote. What
+  # `omarchy plugin update` fetched last counts as the remote's: it moves this copy on without moving the branch it
+  # follows. Where git knows of no remote at all, every commit counts as theirs.
+  if git -C "$CLONE" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' >/dev/null 2>&1; then known+=(FETCH_HEAD); fi
+  own=$(git -C "$CLONE" rev-list --count HEAD --branches --not "${known[@]}" 2>/dev/null) || return 1
+  [[ $own == 0 ]]
 }
 
 # placed <id>: the bar settings hold this widget

@@ -923,6 +923,22 @@ class Profiles(TempCase):
         sunshift.set_config(dict(sunrise_offset=0), now=sunrise - 60 * 60)
         self.assertAlmostEqual(sunshift.active_profile(sunrise - 60 * 60)['until'], sunrise, delta=120)
 
+    def test_a_morning_moved_across_midnight_keeps_its_day(self):
+        # Carbon on 1.9.2 (F-003): with sun times an offset of -360 puts a June morning before midnight, on the date
+        # before its day. The same morning is the one of the schedule's day, not the first on the old end's date.
+        sunshift.set_config(dict(location=ZURICH, mode='solar'), now=at('Europe/Zurich', 2026, 6, 19, 12, 0))
+        sunrise = sunshift.next_morning(at('Europe/Zurich', 2026, 6, 20, 1, 0))
+        # Moved behind us: over at once, not until the next day's morning.
+        start = at('Europe/Zurich', 2026, 6, 19, 23, 40)
+        self.assertEqual(sunshift.profile_action('reading', start)['until'], sunrise)
+        sunshift.set_config(dict(sunrise_offset=-360), now=start + 300)
+        self.assertIsNone(sunshift.active_profile(start + 300))
+        # Moved from before midnight to after it: it lasts until that morning, and does not end at once.
+        start = at('Europe/Zurich', 2026, 6, 19, 22, 0)
+        self.assertEqual(sunshift.profile_action('reading', start)['until'], sunrise - 360 * 60)
+        sunshift.set_config(dict(sunrise_offset=0), now=start + 300)
+        self.assertEqual(sunshift.active_profile(start + 300)['until'], sunrise)
+
     def test_a_far_moved_morning_keeps_the_same_day(self):
         # CodeRabbit (27.11.): morning 20:00, chosen at 06:00 for that evening's 20:00; moved to 07:00 at 06:15, it
         # ends at 07:00 the same day, not tomorrow. The same morning is the one on the old end's day.

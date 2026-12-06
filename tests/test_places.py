@@ -164,6 +164,18 @@ class Offline(TempCase):
             with self.subTest(query=query):
                 self.assertEqual(places.search(query, 'DE')[0]['name'], 'Springfield, Missouri, United States')
 
+    def test_a_country_code_after_a_postal_code(self):
+        # Carbon on 1.9.2 (F-004): "8001, ZA" was read as a Dutch code with letters; other countries came back under
+        # that label, and South Africa fell off the end of the list.
+        for query, country in (('8001, CH', 'CH'), ('8001, ZA', 'ZA'), ('8001,za', 'ZA')):
+            with self.subTest(query=query):
+                found = places.search(query, 'DE', postal=True)
+                self.assertEqual([p['country'] for p in found], [country])
+                self.assertTrue(found[0]['name'].startswith('8001, ') and country not in found[0]['name'].split(', ')[1:2],
+                                found[0]['name'])
+        # No country after the comma: the Dutch form as without the comma.
+        self.assertEqual(places.search('1012, JS', 'NL', postal=True)[0]['timezone'], 'Europe/Amsterdam')
+
     def test_up_to_four_times_the_shown_places_go_on_for_sorting(self):
         self.assertEqual(len(places.search('san', 'US')), 24)
 

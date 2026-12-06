@@ -28,7 +28,15 @@
 - A menu file that is a link to a file that does not exist is left alone: `install.sh` made that file in the
   dotfiles, and `uninstall.sh` then removed the link. A menu file linked after the install keeps its link.
 - `uninstall.sh` keeps the plugin folder of `omarchy plugin add` when you changed something in it (an edited file, a
-  file or a commit of your own); it only comes off the bar.
+  file or a commit of your own); it only comes off the bar. A commit counts on any branch or on none, and so does
+  work put away with `git stash`. A folder brought up to date with `omarchy plugin update` is removed like a fresh one.
+- A quick profile keeps its morning also when a sunrise offset moves that morning across midnight: it no longer ends
+  at once or runs a day too long.
+- `install.sh` says so when it cannot read the desktop's shortcuts, and sees a taken shortcut also where Hyprland
+  reports the key together with its modifiers.
+- Place search: a country code after a postal code (`8001, ZA`) gives that country only.
+- A Set up clicked while `./install.sh` runs in a terminal no longer leaves "failed" in the panel after that install
+  ended well.
 - Quattro's indicator list is read as Quattro reads it: the older `indicators` field and entries with settings of
   their own count, and an empty list means the defaults. A night-light indicator that is the only one stays, as
   hiding it brought back all seven. `uninstall.sh` puts the night light back only where Sunshift hid it, not into a

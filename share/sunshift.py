@@ -612,6 +612,19 @@ def evening_day(c, stamp):
     return None
 
 
+def morning_day(c, stamp):
+    """The day of the schedule whose morning starts at stamp: with sun times an early offset can put a June morning
+    before midnight, on the date before its day (Carbon on 1.9.2, F-003)."""
+    date = dt.datetime.fromtimestamp(stamp, schedule_zone(c)).date()
+    for day in (date, date + dt.timedelta(days=1)):
+        try:
+            if dated_schedule(c, day)['sunrise'] == stamp:
+                return day
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            pass
+    return None
+
+
 def planned_evening(c, day, saved, before=None):
     """When an evening a pause or hold was set for starts now: that of the day saved when it began, wherever it now
     falls (CodeRabbit 05.12.). Without a day (saved by 1.9.0 or older) the day is found with the settings it was saved
@@ -787,7 +800,8 @@ def pause_follows_schedule(now, config, before=None):
 def profile_follows_morning(now, config, before=None):
     """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
     schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
-    the old end's day: a morning moved before the profile's start ends it, not a day later."""
+    the old end's day: a morning moved before the profile's start ends it, not a day later. Where the old schedule
+    names the day the old end is the morning of, it is that day's morning."""
     state = read_json(STATE / 'profile.json', {})
     if state.get('key') == 'hold':
         hold_follows_schedule(state, now, config, before)
@@ -799,8 +813,13 @@ def profile_follows_morning(now, config, before=None):
         zone = schedule_zone(config)  # the place's day with sun times, the computer's with fixed times
         # The old end's day as the old schedule counted it: a place far west would put it on the evening before
         # (review of 1.9.2, F-010).
-        day = dt.datetime.fromtimestamp(profile['until'], schedule_zone(before) if before else zone).date()
-        until = next_morning(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
+        day = morning_day(before, profile['until']) if before else None
+        if day is not None:
+            # The morning of the same day of the schedule, also where it falls before midnight (F-003).
+            until = dated_schedule(config, day)['sunrise']
+        else:
+            day = dt.datetime.fromtimestamp(profile['until'], schedule_zone(before) if before else zone).date()
+            until = next_morning(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return
     if until == profile['until']:

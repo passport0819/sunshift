@@ -301,6 +301,16 @@ PART = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 0 AND cc
 
 
 def search_postal(db, query, country=None):
+    # "8001, ZA": a country code after the comma asks for that country only. Without one the comma is a space, so
+    # "1012, JS" stays the Dutch code it is (Carbon on 1.9.2, F-004).
+    head, comma, tail = query.partition(',')
+    if comma:
+        cc = tail.strip().upper()
+        if head.strip() and re.fullmatch('[A-Z]{2}', cc) and cc in _country_names(db):
+            there = [p for p in search_postal(db, head, cc) if p['country'] == cc]
+            if there:
+                return there
+        query = query.replace(',', ' ')
     code = postal_key(query)
     if len(code) < 2:
         return []

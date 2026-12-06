@@ -215,8 +215,21 @@ say "Setting up Super+Alt+N, Super+brightness keys, the menu's night light and O
 lua() { jq -rn --arg text "$1" '$text | @json'; }  # quoted for Lua
 command=$(jq -rn --arg path "$BIN/sunshift" '$path | @sh')
 shortcut="o.bind(\"SUPER + ALT + N\", \"Sunshift: pause / resume\", $(lua "$command toggle"))"
+# The desktop's shortcuts, read once. Without an answer that can be read (Hyprland 0.56.0 gave invalid JSON) the
+# shortcuts are set as if they were free, and the user is told.
+binds=$(hyprctl binds -j 2>/dev/null) || binds=''
+if ! jq -e 'type == "array"' <<<"$binds" >/dev/null 2>&1; then
+  echo "Note: could not read the shortcuts of your desktop, so Sunshift cannot tell whether its own are already used there."
+  binds='[]'
+fi
+# taken <modmask> <key pattern>: another shortcut than Sunshift's own is on these keys. Hyprland 0.57.1 reports the
+# bare key ("N"); a key given with its modifiers ("SUPER + ALT + N") is read by its last part (Carbon on 1.9.2, F-001).
+taken() {
+  jq -e --argjson mask "$1" --arg key "$2" 'any(.[]; .modmask == $mask and ((.key // "") | sub("^.* \\+ "; "") | test($key; "i"))
+    and (.description // "" | startswith("Sunshift") | not))' <<<"$binds" >/dev/null 2>&1
+}
 # 72 is Super + Alt.
-if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 72 and (.key | ascii_upcase) == "N" and (.description // "" | startswith("Sunshift") | not))' >/dev/null 2>&1; then
+if taken 72 '^N$'; then
   echo "Note: Super + Alt + N is already used on your desktop, so Sunshift sets no shortcut."
   shortcut='-- Super + Alt + N was already used when Sunshift was installed.'
 fi
@@ -226,7 +239,7 @@ darker="o.bind(\"SUPER + XF86MonBrightnessDown\", \"Sunshift: darker\", $(lua "$
 # brightness ends the dimming (the screen cannot get brighter, so Sunshift would not notice otherwise).
 listen="o.bind(\"XF86MonBrightnessUp\", \"Sunshift: end the dimming at full brightness\", $(lua "$command brightness key"), { locked = true })"
 # 64 is Super alone.
-if hyprctl binds -j 2>/dev/null | jq -e 'any(.[]; .modmask == 64 and (.key | test("^XF86MonBrightness(Up|Down)$"; "i")) and (.description // "" | startswith("Sunshift") | not))' >/dev/null 2>&1; then
+if taken 64 '^XF86MonBrightness(Up|Down)$'; then
   echo "Note: Super + brightness keys are already used on your desktop, so Sunshift sets no brightness shortcut."
   brighter='-- Super + brightness keys were already used when Sunshift was installed.'
   darker=''

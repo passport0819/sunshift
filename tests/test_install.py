@@ -666,6 +666,25 @@ hl = { env = function(name, value) print(name .. "|" .. value) end }
         # Omarchy's own brightness key stays; Sunshift only listens to it as well.
         self.assertEqual([line[1] for line in self.run_lua() if line[0] != 'PATH'], ['SUPER + ALT + N', 'XF86MonBrightnessUp'])
 
+    def test_taken_shortcuts_are_seen_with_the_modifiers_in_the_key(self):
+        # Carbon on 1.9.2 (F-001): Omarchy's own keybindings menu expects Hyprland to report some binds with the whole
+        # combination as the key. Hyprland 0.57.1 was measured to give the bare key; both are understood.
+        (self.home / 'binds.json').write_text(json.dumps([
+            dict(modmask=72, key='SUPER + ALT + N', description='Notes'),
+            dict(modmask=64, key='SUPER + XF86MonBrightnessDown', description='Mine')]))
+        out = self.install()
+        self.assertIn('Super + Alt + N is already used', out)
+        self.assertIn('Super + brightness keys are already used', out)
+        self.assertEqual([line[1] for line in self.run_lua() if line[0] != 'PATH'], ['XF86MonBrightnessUp'])
+
+    def test_unreadable_shortcuts_are_said(self):
+        # Hyprland 0.56.0 gave invalid JSON for its binds: the shortcuts are set as before, but not silently.
+        (self.home / 'binds.json').write_text('[{"modmask": 72, "key": "N" "description": }]')
+        self.assertIn('could not read the shortcuts', self.install())
+        self.assertEqual(len([line for line in self.run_lua() if line[0] == 'bind']), 4)
+        (self.home / 'binds.json').write_text('[]')
+        self.assertNotIn('could not read the shortcuts', self.install())
+
     def test_own_shortcut_is_not_a_conflict(self):
         (self.home / 'binds.json').write_text(json.dumps([dict(modmask=72, key='N', description='Sunshift: pause / resume'),
                                                           dict(modmask=64, key='XF86MonBrightnessUp', description='Sunshift: brighter'),
@@ -1258,7 +1277,10 @@ class PluginRoute(InstallCase):
         self.clone = self.config / 'omarchy/plugins/passport0819.sunshift'
         shutil.copytree(self.src, self.clone)
         git = ['git', '-C', str(self.clone), '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
-        for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'clone']):
+        # As `git clone` leaves it: an origin, and its branch as the one this copy follows.
+        for args in (['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-qm', 'clone'],
+                     ['remote', 'add', 'origin', str(self.src)], ['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+                     ['branch', '-q', '--set-upstream-to=origin/main']):
             subprocess.run(git + args, check=True, capture_output=True, env=self.environment)
         self.git = git
 
@@ -1346,6 +1368,18 @@ class PluginRoute(InstallCase):
         os.utime(log, (1, 1))
         self.assertEqual(self.check(), '')
 
+    def test_a_set_up_turned_away_during_an_install_leaves_no_failure(self):
+        # Carbon on 1.9.2 (I-001): Set up clicked while ./install.sh ran in a terminal is turned away and logs "exit 1"
+        # after the version file was written, but before that install ended well. The end of an install counts.
+        self.add_plugin()
+        self.set_up()
+        state, now = self.home / '.local/state/sunshift', time.time()
+        (state / 'setup.log').write_text('Another install is running.\nexit 1\n')
+        os.utime(self.data / 'VERSION', (now - 20, now - 20))
+        os.utime(state / 'setup.log', (now - 10, now - 10))
+        os.utime(state / 'installed', (now, now))
+        self.assertEqual(self.check(), '')
+
     def test_a_setup_cut_off_halfway_is_offered_again(self):
         # Review of 1.9.2 (F-007): after a power cut in the middle of Set up the version and the unit were in place and
         # setup.log had no last line, so the panel offered nothing. Only a finished install.sh counts.
@@ -1427,25 +1461,43 @@ class PluginRoute(InstallCase):
     def test_a_clone_with_changes_of_the_users_own_stays(self):
         # Carbon on 1.9.2 (F-001): uninstall.sh deleted the plugin folder whatever was in it; Omarchy's own update
         # and remove look first.
-        for change in ('edited', 'new file', 'commit'):
+        # Carbon again (F-002): a commit on a branch of their own, on no branch, on a branch not checked out, or work
+        # put away with `git stash` was not seen, because only the followed branch was compared.
+        after = dict(commit=[['commit', '-qam', 'mine']],
+                     branch=[['checkout', '-q', '-b', 'mine'], ['commit', '-qam', 'mine']],
+                     detached=[['checkout', '-q', '--detach'], ['commit', '-qam', 'mine']],
+                     elsewhere=[['checkout', '-q', '-b', 'mine'], ['commit', '-qam', 'mine'], ['checkout', '-q', 'main']],
+                     stash=[['stash', '-q']],
+                     unknown=[['update-ref', '-d', 'refs/remotes/origin/main']])
+        for change in ('edited', 'new file', *after):
             with self.subTest(change=change):
                 self.add_plugin()
                 self.set_up()
                 if change == 'new file':
                     (self.clone / 'my notes.txt').write_text('mine\n')
-                else:
+                elif change != 'unknown':
                     (self.clone / 'Panel.qml').write_text((self.clone / 'Panel.qml').read_text() + '// mine\n')
-                if change == 'commit':
-                    subprocess.run(self.git + ['remote', 'add', 'origin', str(self.src)], check=True, capture_output=True, env=self.environment)
-                    subprocess.run(self.git + ['update-ref', 'refs/remotes/origin/main', 'HEAD'], check=True, capture_output=True, env=self.environment)
-                    subprocess.run(self.git + ['branch', '--set-upstream-to=origin/main'], check=True, capture_output=True, env=self.environment)
-                    subprocess.run(self.git + ['commit', '-qam', 'mine'], check=True, capture_output=True, env=self.environment)
+                for args in after.get(change, []):
+                    subprocess.run(self.git + args, check=True, capture_output=True, env=self.environment)
                 out = self.run_in(self.data / 'uninstall.sh')
                 self.assertIn('changes of your own', out)
                 self.assertTrue((self.clone / 'Panel.qml').exists())
                 self.assertNotIn('passport0819.sunshift', self.bar())
                 self.assertFalse(self.data.exists())
                 shutil.rmtree(self.clone)
+
+    def test_a_clone_updated_by_omarchy_goes_too(self):
+        # `omarchy plugin update` fetches origin's HEAD and fast-forwards to it; the branch this copy follows stays
+        # where it was, so the update itself looked like commits of the user's own and the folder stayed (E-1).
+        self.add_plugin()
+        self.set_up()
+        (self.clone / 'CHANGELOG.md').write_text((self.clone / 'CHANGELOG.md').read_text() + '\nnewer\n')
+        subprocess.run(self.git + ['commit', '-qam', 'upstream'], check=True, capture_output=True, env=self.environment)
+        head = subprocess.run(self.git + ['rev-parse', 'HEAD'], check=True, capture_output=True, text=True, env=self.environment).stdout.strip()
+        (self.clone / '.git/FETCH_HEAD').write_text(f"{head}\t\tbranch 'main' of {self.src}\n")  # as git fetch writes it
+        out = self.run_in(self.data / 'uninstall.sh')
+        self.assertNotIn('changes of your own', out)
+        self.assertFalse(self.clone.exists())
 
     def test_the_way_back_is_installed_on_the_install_sh_route_too(self):
         self.as_jq_writes_it()
