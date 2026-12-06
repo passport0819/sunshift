@@ -52,6 +52,9 @@
   103 -> 64 ms): the program is compiled at install and imported by the `sunshift` command, modules only the service
   or the network needs are loaded where they are used, and opening the place list no longer loads the web modules.
   `sunshift --help` names itself `sunshift`.
+- The service does less while nothing changes: it works out the days' mornings and evenings again only when the
+  settings, the date or the time zone changed, not three times a second (here 10 to 20 % less processor time when
+  idle with sun times).
 
 ## 1.9.1 (2026-12-05)
 

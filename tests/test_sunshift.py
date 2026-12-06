@@ -2240,6 +2240,56 @@ class DaemonRound(TempCase):
                     lock.close()
         self.assertEqual(waits, [1, .1])
 
+    def test_the_schedule_is_worked_out_again_only_after_a_change(self):
+        # Neon I-005, Carbon I-003: every second the same seven days of mornings and evenings, three times over (the
+        # goal, the phase and the phase a minute on). Now once, and again when the settings, the date or the time
+        # zone changed; the goal stays what a fresh calculation gives.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(evening='12:30', transition=60))
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.patch(sunshift, 'hyprland_events', lambda: None)
+        self.patch(sunshift, 'restart_colors', lambda: None)
+        self.patch(sunshift, 'ipc', lambda *args: '')
+        zone = ['first']
+        self.patch(sunshift, 'notice_zone_change', lambda known: zone[0])
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        real, calls = sunshift.schedule_events, []
+        self.patch(sunshift, 'schedule_events', lambda c, now: calls.append(now) or real(c, now))
+        clock = [dt.datetime(2026, 6, 1, 12, 0).timestamp()]
+        targets = []
+
+        def later(seconds):
+            clock[0] += seconds
+        steps = iter([lambda: later(1), lambda: later(1),
+                      lambda: sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(evening='11:30', transition=60)),
+                      lambda: later(86400), lambda: zone.__setitem__(0, 'second'), lambda: later(1)])
+        counts = []
+
+        def wait(sock, seconds, watch, check=None):
+            counts.append(len(calls))
+            status = json.loads((sunshift.RUNTIME / 'status.json').read_text())
+            c = sunshift.load_config()
+            targets.append((status['target'], round(sunshift.schedule_temperature(c, clock[0], real(c, clock[0])))))
+            try:
+                next(steps)()
+            except StopIteration:
+                raise self.Stop from None
+            return sock, False
+        self.patch(sunshift, 'wait_for_screens', wait)
+        self.patch(sunshift, 'status_due', lambda *args: True)
+        locks, flock = [], sunshift.fcntl.flock
+        self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
+        try:
+            with mock.patch.object(sunshift.time, 'time', lambda: clock[0]), self.assertRaises(self.Stop):
+                sunshift.daemon()
+        finally:
+            for lock in locks:
+                if str(getattr(lock, 'name', '')).endswith('daemon.lock'):
+                    lock.close()
+        self.assertEqual(counts, [1, 1, 1, 2, 3, 4, 4])
+        self.assertEqual([goal for goal, _ in targets], [fresh for _, fresh in targets])
+        self.assertNotEqual(targets[2][0], targets[3][0])  # the earlier evening shows at once
+
     def test_sleep_time_is_what_the_boot_clock_counts_beyond_the_monotonic_one(self):
         self.assertGreater(sunshift.asleep_so_far(), -.01)  # the two clocks are read one after the other
 

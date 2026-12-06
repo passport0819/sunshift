@@ -267,20 +267,21 @@ def schedule_temperature(c, now, events=None):
     return c['day'] + (c['night'] - c['day']) * schedule_night(c, now, events)
 
 
-def phase(c, now):
+def phase(c, now, events=None):
     """Where the schedule stands: day, sunset (getting warmer), night or sunrise."""
-    share = schedule_night(c, now)
+    events = events or schedule_events(c, now)
+    share = schedule_night(c, now, events)
     if share <= .0005:
         return 'day'
     if share >= .9995:
         return 'night'
-    return 'sunset' if schedule_night(c, now + 60) > share else 'sunrise'
+    return 'sunset' if schedule_night(c, now + 60, events) > share else 'sunrise'
 
 
-def target_temperature(c, is_paused, now, profile=None):
+def target_temperature(c, is_paused, now, profile=None, events=None):
     if is_paused:
         return 6500
-    return profile['temperature'] if profile else schedule_temperature(c, now)
+    return profile['temperature'] if profile else schedule_temperature(c, now, events)
 
 
 def target_gamma(c, is_paused, now, profile=None):
@@ -1047,6 +1048,7 @@ def daemon():
         (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
     locator, locate_due = None, 0.
     events, events_due, restart_due, tidy_due = None, 0., 0., 0.
+    days, days_for = None, None
     watch = Watch()
     zone, written, written_at, failing, matters = notice_zone_change(None), None, 0., False, True
     try:
@@ -1121,7 +1123,14 @@ def daemon():
                 if transition_state(is_paused, profile) != was_paused:
                     quick_transition = True  # a pause or profile began or ended
                 was_paused = transition_state(is_paused, profile)
-                goal = target_temperature(c, is_paused, now, profile)
+                # The same seven days of mornings and evenings every second, three times over, were two thirds of an
+                # idle round: worked out again only when the settings, the date or the time zone changed (Neon I-005,
+                # Carbon I-003).
+                key = (json.dumps(c, sort_keys=True), dt.datetime.fromtimestamp(now, schedule_zone(c)).date(), zone)
+                if key != days_for:
+                    days = schedule_events(c, now)
+                    days_for = key
+                goal = target_temperature(c, is_paused, now, profile, days)
                 gamma_goal = target_gamma(c, is_paused, now, profile)
                 # Opened in the evening after a day closed: the quick fade, not 150 K a second for half a minute
                 # (IMP-07).
@@ -1163,7 +1172,7 @@ def daemon():
                     quick_transition = False
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
-                              until=pause.get('until', 0), brightness=percent, phase=phase(c, now), error=None)
+                              until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None)
                 failing = False
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
