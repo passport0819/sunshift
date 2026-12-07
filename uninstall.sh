@@ -164,9 +164,13 @@ fi
 # would come back with a later install (review of 1.9.2, F-002).
 # Online searches save their answers under search-cache.lock: held here, a save in progress ends first, and a search
 # waiting for the lock then finds the folder gone and saves nothing (Codex on 1.9.2, F-002).
-if [[ -e $STATE_ROOT/search-cache.lock ]] && command -v flock >/dev/null 2>&1; then
-  exec {search_lock}<"$STATE_ROOT/search-cache.lock"
-  flock -w 30 "$search_lock" || true
+# The same for OpenStreetMap's turn (nominatim.lock): a search waiting for it then sends nothing.
+if command -v flock >/dev/null 2>&1; then
+  for lock in search-cache.lock nominatim.lock; do
+    [[ -e $STATE_ROOT/$lock ]] || continue
+    exec {held}<"$STATE_ROOT/$lock"
+    flock -w 30 "$held" || true
+  done
 fi
 rm -rf -- "$STATE_ROOT"
 if $purge; then

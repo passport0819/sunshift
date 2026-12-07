@@ -779,6 +779,17 @@ class SearchFlow(TempCase):
         asked.assert_not_called()
         self.assertFalse(folder.exists())
 
+    def test_a_removal_while_waiting_for_openstreetmap_sends_nothing(self):
+        # Codex, fifth look at 1.9.2 (F-002): waiting its turn at OpenStreetMap while uninstall.sh removed the folder,
+        # the search still sent the typed text.
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        (folder / 'nominatim.lock').write_text(str(time.time()))  # a request just went out: this one waits
+        with mock.patch.object(solar.time, 'sleep', side_effect=lambda s: shutil.rmtree(folder)), \
+             self.assertRaises(OSError):
+            solar._polite_wait(folder)
+        self.assertFalse(folder.exists())
+
     def test_a_removal_while_saving_makes_no_folder(self):
         # Codex, third look at 1.9.2 (F-002): removed after the last check, the save made the folder anew.
         folder = self.tmp / 'state'

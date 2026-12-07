@@ -198,6 +198,11 @@ def _polite_wait(root, deadline=None):
     wait = last + 1.1 - time.time()
     if 0 < wait <= 1.1:
         time.sleep(wait)
+    if root is not None and os.fstat(stream.fileno()).st_nlink == 0:
+        # The lock file is gone: uninstall.sh removed the folder while this waited its turn, and nothing is sent
+        # (Codex on 1.9.2, F-002).
+        stream.close()
+        raise OSError('Sunshift was removed meanwhile')
     return stream
 
 
