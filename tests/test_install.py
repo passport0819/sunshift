@@ -1469,12 +1469,15 @@ class PluginRoute(InstallCase):
                      elsewhere=[['checkout', '-q', '-b', 'mine'], ['commit', '-qam', 'mine'], ['checkout', '-q', 'main']],
                      stash=[['stash', '-q']],
                      unknown=[['update-ref', '-d', 'refs/remotes/origin/main']])
-        for change in ('edited', 'new file', *after):
+        for change in ('edited', 'new file', 'ignored file', *after):
             with self.subTest(change=change):
                 self.add_plugin()
                 self.set_up()
                 if change == 'new file':
                     (self.clone / 'my notes.txt').write_text('mine\n')
+                elif change == 'ignored file':
+                    # Codex on 1.9.2 (F-001): a file git ignores, such as a config.json of their own, went with the folder.
+                    (self.clone / 'config.json').write_text('{}\n')
                 elif change != 'unknown':
                     (self.clone / 'Panel.qml').write_text((self.clone / 'Panel.qml').read_text() + '// mine\n')
                 for args in after.get(change, []):
@@ -1495,6 +1498,8 @@ class PluginRoute(InstallCase):
         subprocess.run(self.git + ['commit', '-qam', 'upstream'], check=True, capture_output=True, env=self.environment)
         head = subprocess.run(self.git + ['rev-parse', 'HEAD'], check=True, capture_output=True, text=True, env=self.environment).stdout.strip()
         (self.clone / '.git/FETCH_HEAD').write_text(f"{head}\t\tbranch 'main' of {self.src}\n")  # as git fetch writes it
+        (self.clone / 'share/__pycache__').mkdir(parents=True, exist_ok=True)  # Python's own leftovers are not the user's
+        (self.clone / 'share/__pycache__/solar.cpython-314.pyc').write_bytes(b'')
         out = self.run_in(self.data / 'uninstall.sh')
         self.assertNotIn('changes of your own', out)
         self.assertFalse(self.clone.exists())

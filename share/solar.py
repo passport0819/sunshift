@@ -349,6 +349,10 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
+    if online and cache_root is not None:
+        # Before anything else, also before the place list, which may wait for its index: a folder that is gone
+        # afterwards was removed (uninstall.sh), and nothing is saved then (Codex on 1.9.2, F-002).
+        Path(cache_root).mkdir(parents=True, exist_ok=True)
     country = system_country()
     postal = is_postal(query)
     offline = _offline_search(query, country, postal)
@@ -357,9 +361,6 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
     # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
     key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
-    if cache_root is not None:
-        # Before anything is asked: a folder that is gone afterwards was removed, and nothing is saved then.
-        Path(cache_root).mkdir(parents=True, exist_ok=True)
     cached = _cache(cache_root, key)
     if cached is not None:
         return _best(_make_room(offline, cached) + _home_first(cached, country)), True

@@ -222,6 +222,21 @@ class Locking(TempCase):
         sunshift.relocate()
         self.assertEqual((sunshift.load_config()['auto_locate'], sunshift.load_config()['location']), (False, ZURICH))
 
+    def test_a_place_chosen_while_wifi_is_switched_on_stays(self):
+        # Codex on 1.9.2 (F-003): switching Wi-Fi location on looks the place up before the lock; a city chosen
+        # meanwhile was overwritten by that older lookup, which also switched Wi-Fi location back on.
+        sunshift.STATE.mkdir(parents=True)
+        bern = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
+
+        def lookup(build=False):
+            sunshift.set_config(dict(location=bern))  # the other terminal
+            return ZURICH
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        saved = sunshift.load_config()
+        self.assertEqual((saved['auto_locate'], saved['location']['name']), (False, 'Bern'))
+
     def test_network_lookup_does_not_hold_the_lock(self):
         sunshift.STATE.mkdir(parents=True)
 
@@ -463,6 +478,14 @@ class Schedule(TempCase):
         night = dt.datetime(2026, 3, 29, 1, 0).timestamp()
         self.assertEqual(sunshift.next_morning(night, c), dt.datetime(2026, 3, 29, 3, 0).timestamp())
         self.assertEqual(sunshift.next_morning(night - 86400, c), dt.datetime(2026, 3, 28, 2, 45).timestamp())
+
+    def test_a_day_wholly_inside_the_spring_gap_still_brings_the_evening(self):
+        # Codex on 1.9.2 (F-004): morning and evening both in the skipped hour start together at 03:00; the morning
+        # won the tie and the day colour stayed until the next morning.
+        self.at_clock_change()
+        c = config(morning='02:15', evening='02:45', transition=10)
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, 20).timestamp()), 1)
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 12, 0).timestamp()), 1)
 
     def test_night_share(self):
         c = config(morning='07:00', evening='20:00', transition=60)

@@ -35,6 +35,14 @@
 - `install.sh` says so when it cannot read the desktop's shortcuts, and sees a taken shortcut also where Hyprland
   reports the key together with its modifiers.
 - Place search: a country code after a postal code (`8001, ZA`) gives that country only.
+- `uninstall.sh` also keeps the plugin folder when it holds a file git ignores, such as a `config.json` of your own;
+  only Python's compiled leftovers do not count.
+- An online place search that waited for the place list while `uninstall.sh` ran no longer brings the removed state
+  folder back.
+- Switching Wi-Fi location on no longer overwrites a place chosen in another window during the lookup; the newer
+  choice stays and the switch says so.
+- Morning and evening both inside the hour skipped in spring: the evening colour now comes at 03:00 instead of the
+  day colour staying until the next morning.
 - A Set up clicked while `./install.sh` runs in a terminal no longer leaves "failed" in the panel after that install
   ended well.
 - Quattro's indicator list is read as Quattro reads it: the older `indicators` field and entries with settings of

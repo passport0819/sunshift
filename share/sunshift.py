@@ -255,7 +255,9 @@ def schedule_night(c, now, events=None):
     events too, so a ramp between 02:00 and 03:00 runs once on the night the clocks change (F-006). events:
     schedule_events() of a moment less than a day away, worked out once for many moments (the panel's curve)."""
     events = events or schedule_events(c, now)
-    previous = max((event for event in events if event[0] <= now), key=lambda event: event[0])
+    # On a tie the later event wins: a morning and an evening both in the hour skipped in spring start together at
+    # 03:00, and the evening must not be lost to the morning (Codex on 1.9.2, F-004).
+    previous = max(reversed([event for event in events if event[0] <= now]), key=lambda event: event[0])
     following = min((event for event in events if event[0] > now), key=lambda event: event[0])
     span = min(previous[2] or c['transition'] * 60, following[0] - previous[0])
     progress = min(1., (now - previous[0]) / max(1., span))
@@ -1444,10 +1446,15 @@ def set_config(changes, now=None):
         changes = changes | dict(auto_locate=False)
     # The saved file is checked only together with the change, so a change that fixes a broken value
     # (a hand edit, a newer version's file) gets through instead of failing on that same value.
-    if changes.get('auto_locate') is True and read_config().get('auto_locate') is not True:
+    looked_up = None
+    if changes.get('auto_locate') is True and (looked_up := read_config()).get('auto_locate') is not True:
         changes = changes | dict(location=wifi_location(), mode='solar')
     with config_lock():
         saved = read_config()
+        place = ('location', 'auto_locate', 'mode')
+        if looked_up is not None and any(saved.get(key) != looked_up.get(key) for key in place):
+            # The place changed during the Wi-Fi lookup (another terminal): the newer choice stays (Codex on 1.9.2, F-003).
+            raise ValueError('The location was changed meanwhile, so Wi-Fi location stays off. Try again.')
         c = solar_settings(saved | changes)
         try:
             before = load_config()  # the schedule an older pause or hold was saved under
