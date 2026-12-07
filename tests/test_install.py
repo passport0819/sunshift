@@ -1079,6 +1079,21 @@ class Roundtrip(InstallCase):
         self.assertFalse(state.exists())
         self.assertNotIn('--purge', out)
 
+    def test_the_state_goes_only_with_the_search_lock_held(self):
+        # Codex, third look at 1.9.2 (F-002): an online search saving its answer in the same moment brought the state
+        # folder back. uninstall.sh takes the searches' lock first, so a save in progress ends before the removal.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        (state / 'search-cache.lock').write_text('')
+        real = shutil.which('flock')  # the setup lock of install.sh and uninstall.sh still runs through the real one
+        (self.tmp / 'tools/flock').write_text(f'#!/bin/bash\nif [[ ${{!#}} =~ ^[0-9]+$ ]]; then\n'
+                                              f'  [[ -d "{state}" ]] && echo held >> "{self.tmp}/flock.log"; exit 0\n'
+                                              f'fi\nexec {real} "$@"\n')
+        (self.tmp / 'tools/flock').chmod(0o755)
+        self.uninstall()
+        self.assertFalse(state.exists())
+        self.assertEqual((self.tmp / 'flock.log').read_text(), 'held\n')
+
     # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
     # install is theirs (marketplace review of 1.9.1, #16856).
     def test_hyprsunset_conf_is_put_back_while_it_holds_the_note(self):

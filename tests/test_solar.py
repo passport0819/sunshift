@@ -743,6 +743,36 @@ class SearchFlow(TempCase):
                 asked.assert_not_called()
                 self.assertFalse(solar.has_searches(folder))
 
+    def test_a_removal_during_the_first_request_asks_no_more(self):
+        # Codex, third look at 1.9.2 (F-002): removed while OpenStreetMap was asked, the search still asked Open-Meteo.
+        folder = self.tmp / 'state'
+
+        def nominatim(*a, **k):
+            shutil.rmtree(folder, ignore_errors=True)
+            return []
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_nominatim', side_effect=nominatim), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+             self.assertRaises(ValueError):
+            solar.find_locations('Bern', folder, online=True, osm=True)
+        asked.assert_not_called()
+        self.assertFalse(folder.exists())
+
+    def test_a_removal_while_saving_makes_no_folder(self):
+        # Codex, third look at 1.9.2 (F-002): removed after the last check, the save made the folder anew.
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        fresh = solar._fresh_cache_locked
+
+        def removed_meanwhile(root):
+            found = fresh(root)
+            shutil.rmtree(folder)
+            return found
+        with mock.patch.object(solar, '_fresh_cache_locked', side_effect=removed_meanwhile):
+            self.assertEqual(solar._cache(folder, 'key', [1], time.time()), [1])
+        self.assertFalse(folder.exists())
+
     def test_a_removal_just_before_saving_makes_no_folder(self):
         # Codex again on 1.9.2 (F-002): removed between the check and the lock, the lock made the folder anew.
         gone = self.tmp / 'removed'

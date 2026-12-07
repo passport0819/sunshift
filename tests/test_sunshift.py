@@ -250,6 +250,23 @@ class Locking(TempCase):
             sunshift.set_config(dict(auto_locate=True))
         self.assertFalse(sunshift.load_config()['auto_locate'])
 
+    def test_wifi_switched_off_just_before_the_lookup_stays_off(self):
+        # Codex, third look at 1.9.2 (F-003): off saved between reading the settings and noting which file they were.
+        sunshift.STATE.mkdir(parents=True)
+        read, calls = sunshift.read_config, []
+
+        def first_read_then_off():
+            found = read()
+            if not calls:
+                calls.append(1)
+                sunshift.set_config(dict(auto_locate=False))  # the other terminal
+            return found
+        self.patch(sunshift, 'read_config', first_read_then_off)
+        self.patch(solar, 'locate_wifi', lambda build=False: ZURICH)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.load_config()['auto_locate'])
+
     def test_network_lookup_does_not_hold_the_lock(self):
         sunshift.STATE.mkdir(parents=True)
 

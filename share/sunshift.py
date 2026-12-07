@@ -1449,9 +1449,9 @@ def set_config(changes, now=None):
         changes = changes | dict(auto_locate=False)
     # The saved file is checked only together with the change, so a change that fixes a broken value
     # (a hand edit, a newer version's file) gets through instead of failing on that same value.
-    looked_up, stamp = False, None
+    looked_up, stamp = False, config_stamp()  # before reading: a save in between counts as a change (Codex on 1.9.2)
     if changes.get('auto_locate') is True and read_config().get('auto_locate') is not True:
-        looked_up, stamp = True, config_stamp()  # None: no settings saved yet
+        looked_up = True
         changes = changes | dict(location=wifi_location(), mode='solar')
     with config_lock():
         saved = read_config()

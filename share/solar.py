@@ -337,8 +337,9 @@ def _cache(root, key, value=None, asked=None, folder=None):
     except FileNotFoundError:
         return value
     with lock:
-        if folder is not None and _folder(root) != folder:
-            return value  # removed and installed again meanwhile: the old search stays out of the new folder
+        # uninstall.sh removes the folder only with this lock held: gone now, it was removed while this waited.
+        if not Path(root).is_dir() or (folder is not None and _folder(root) != folder):
+            return value  # removed, or removed and installed again meanwhile: the old search stays out
         path, cache = _fresh_cache_locked(root)
         if value is None:
             hit = cache.get(key)
@@ -348,7 +349,10 @@ def _cache(root, key, value=None, asked=None, folder=None):
         cache[key] = [dt.datetime.now().timestamp(), value]
         for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
             del cache[old]
-        _write(path, cache)
+        try:
+            _write(path, cache, make=False)
+        except FileNotFoundError:
+            pass  # removed meanwhile (Codex on 1.9.2, F-002)
     return value
 
 
@@ -377,8 +381,10 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     offline = _offline_search(query, country, postal)
     if not online:
         return _best(offline), False
-    if folder is not None and _folder(cache_root) != folder:
-        raise ValueError('Sunshift was removed meanwhile, so nothing was searched online.')
+    def removed():  # before every request: removed meanwhile, nothing more is asked (Codex on 1.9.2, F-002)
+        if folder is not None and _folder(cache_root) != folder:
+            raise ValueError('Sunshift was removed meanwhile, so nothing was searched online.')
+    removed()
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
     # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
     key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
@@ -391,11 +397,14 @@ def find_locations(query, cache_root=None, online=False, osm=False):
         try:
             nominatim = _nominatim(query, country, cache_root, deadline) if postal and country else []
             local_postal = bool(nominatim)
+            if not nominatim and folder is not None and _folder(cache_root) != folder:
+                raise OSError('removed meanwhile')  # counted below, then removed() ends the search
             if not nominatim:
                 nominatim = _nominatim(query, None, cache_root, deadline)
             found += nominatim
         except (OSError, ValueError):
             failures += 1
+        removed()  # outside the try: this one ends the search
     # A postal code found in this computer's country is the answer; Open-Meteo would only add
     # the same digits abroad, because several countries use five-digit codes.
     if not local_postal:
@@ -762,9 +771,10 @@ def location_key(location):
     return json.dumps(validate_location(location), sort_keys=True)
 
 
-def _write(path, value):
+def _write(path, value, make=True):
     import tempfile
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if make:  # False: a folder removed meanwhile stays removed (mkstemp fails)
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, filename = tempfile.mkstemp(dir=path.parent, prefix='.calendar-')
     try:
         with os.fdopen(fd, 'w') as stream:
