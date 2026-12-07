@@ -39,7 +39,7 @@
   also inside `__pycache__`; only Python's compiled leftovers do not count.
 - An online place search outlived by `uninstall.sh` (it waited for the place list) no longer brings the removed state
   folder back, asks the network nothing more, and saves nothing into the folder of a later install; `uninstall.sh`
-  waits for a search that is saving its answer or asking OpenStreetMap.
+  waits for an online search still in progress (up to 30 seconds).
 - Switching Wi-Fi location on no longer overwrites settings saved in another window during the lookup (a place chosen,
   Wi-Fi location switched off); the newer settings stay and the switch says so.
 - Morning and evening both inside the hour skipped in spring: the night colour now stays, instead of the day colour

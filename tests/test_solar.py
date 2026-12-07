@@ -790,6 +790,43 @@ class SearchFlow(TempCase):
             solar._polite_wait(folder)
         self.assertFalse(folder.exists())
 
+    def test_the_online_part_holds_the_search_lock(self):
+        # Codex, sixth look at 1.9.2 (F-002): uninstall.sh could remove the folder between a search's last check and
+        # its request. Now each search holds online-search.lock (shared) while it asks and saves; uninstall.sh waits
+        # for it with an exclusive lock.
+        import fcntl
+        folder, seen = self.tmp / 'state', []
+
+        def open_meteo(*a, **k):
+            with open(folder / 'online-search.lock') as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append('free')
+                except BlockingIOError:
+                    seen.append('held')
+            return self.BERN
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_open_meteo', side_effect=open_meteo):
+            solar.find_locations('Bern', folder, online=True)
+        self.assertEqual(seen, ['held'])
+
+    def test_a_search_that_waited_for_the_removal_asks_nothing(self):
+        # The other side: the search found uninstall.sh holding the lock, waited, and the folder was gone after.
+        folder, wait = self.tmp / 'state', solar._wait_for_removal
+
+        def removed_while_waiting(stream):
+            shutil.rmtree(folder, ignore_errors=True)
+            wait(stream)
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_wait_for_removal', side_effect=removed_while_waiting), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+             self.assertRaises(ValueError):
+            solar.find_locations('Bern', folder, online=True)
+        asked.assert_not_called()
+        self.assertFalse(folder.exists())
+
     def test_a_removal_while_saving_makes_no_folder(self):
         # Codex, third look at 1.9.2 (F-002): removed after the last check, the save made the folder anew.
         folder = self.tmp / 'state'

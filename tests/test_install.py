@@ -1093,7 +1093,8 @@ class Roundtrip(InstallCase):
         (state / 'nominatim.lock').write_text('')  # Codex, fifth look: OpenStreetMap's turn too
         self.uninstall()
         self.assertFalse(state.exists())
-        self.assertEqual((self.tmp / 'flock.log').read_text(), 'held\nheld\n')
+        # Codex, sixth look: and first the lock every online search holds while it runs, made here if need be.
+        self.assertEqual((self.tmp / 'flock.log').read_text(), 'held\nheld\nheld\n')
 
     # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
     # install is theirs (marketplace review of 1.9.1, #16856).

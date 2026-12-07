@@ -1,4 +1,5 @@
 """Location sources (time zone, city search, Wi-Fi) and offline yearly solar calendars."""
+import contextlib
 import datetime as dt
 from functools import lru_cache
 import json
@@ -361,6 +362,36 @@ def _cache(root, key, value=None, asked=None, folder=None):
     return value
 
 
+REMOVED_SEARCH = 'Sunshift was removed meanwhile, so nothing was searched online.'
+
+
+def _wait_for_removal(stream):
+    """Wait while uninstall.sh holds the searches' lock (exclusive) to remove the state folder."""
+    import fcntl
+    fcntl.flock(stream, fcntl.LOCK_SH)
+
+
+@contextlib.contextmanager
+def _held_search(root, folder):
+    """The online part of a search runs with online-search.lock held, shared, so searches do not wait for each
+    other. uninstall.sh takes it exclusively before it removes the state folder: a search in progress ends first, and
+    one that waited finds its lock file gone and asks and saves nothing (Codex on 1.9.2, F-002)."""
+    if folder is None:
+        yield
+        return
+    try:
+        stream = open(Path(root) / 'online-search.lock', 'a')  # noqa: SIM115 - held for the whole online part
+    except FileNotFoundError:
+        raise ValueError(REMOVED_SEARCH) from None
+    try:
+        _wait_for_removal(stream)
+        if os.fstat(stream.fileno()).st_nlink == 0 or _folder(root) != folder:
+            raise ValueError(REMOVED_SEARCH)
+        yield
+    finally:
+        stream.close()
+
+
 def search_locations(query, cache_root=None, online=False, osm=False):
     return find_locations(query, cache_root, online, osm)[0]
 
@@ -388,49 +419,50 @@ def find_locations(query, cache_root=None, online=False, osm=False):
         return _best(offline), False
     def removed():  # before every request: removed meanwhile, nothing more is asked (Codex on 1.9.2, F-002)
         if folder is not None and _folder(cache_root) != folder:
-            raise ValueError('Sunshift was removed meanwhile, so nothing was searched online.')
+            raise ValueError(REMOVED_SEARCH)
     removed()
-    # The country is part of the question: a postal code is looked up there first (Neon F-008).
-    # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
-    key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
-    cached = _cache(cache_root, key, folder=folder)
-    if cached is not None:
-        return _best(_make_room(offline, cached) + _home_first(cached, country)), True
-    removed()  # it may have waited for the searches' lock while uninstall.sh removed the folder (Codex on 1.9.2)
-    deadline = time.monotonic() + SEARCH_SECONDS
-    found, failures, local_postal = [], 0, False
-    if osm:
-        try:
-            nominatim = _nominatim(query, country, cache_root, deadline) if postal and country else []
-            local_postal = bool(nominatim)
-            if not nominatim and folder is not None and _folder(cache_root) != folder:
-                raise OSError('removed meanwhile')  # counted below, then removed() ends the search
-            if not nominatim:
-                nominatim = _nominatim(query, None, cache_root, deadline)
-            found += nominatim
-        except (OSError, ValueError):
-            failures += 1
-        removed()  # outside the try: this one ends the search
-    # A postal code found in this computer's country is the answer; Open-Meteo would only add
-    # the same digits abroad, because several countries use five-digit codes.
-    if not local_postal:
-        try:
-            found += _open_meteo(query, deadline)
-        except (OSError, ValueError):
-            failures += 1
-    found = _home_first(found, country)
-    locations = _best(_make_room(offline, found) + found)
-    # Every service down, or one down and the other without a match: "no results" would say the place does not exist.
-    # After "Search online" the list's places alone would look like the network's answer (review F-001).
-    if failures and not (found if online else locations):
-        if time.monotonic() >= deadline - 0.5:
-            raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
-        raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
-    # Only answers from the network are kept, and only complete ones: a result missing one source would be
-    # served for 30 days without that source being asked again.
-    if found and not failures:
-        _cache(cache_root, key, _best(found), asked, folder)
-    return locations, True
+    with _held_search(cache_root, folder):
+        # The country is part of the question: a postal code is looked up there first (Neon F-008).
+        # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
+        key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
+        cached = _cache(cache_root, key, folder=folder)
+        if cached is not None:
+            return _best(_make_room(offline, cached) + _home_first(cached, country)), True
+        removed()  # it may have waited for the searches' lock while uninstall.sh removed the folder (Codex on 1.9.2)
+        deadline = time.monotonic() + SEARCH_SECONDS
+        found, failures, local_postal = [], 0, False
+        if osm:
+            try:
+                nominatim = _nominatim(query, country, cache_root, deadline) if postal and country else []
+                local_postal = bool(nominatim)
+                if not nominatim and folder is not None and _folder(cache_root) != folder:
+                    raise OSError('removed meanwhile')  # counted below, then removed() ends the search
+                if not nominatim:
+                    nominatim = _nominatim(query, None, cache_root, deadline)
+                found += nominatim
+            except (OSError, ValueError):
+                failures += 1
+            removed()  # outside the try: this one ends the search
+        # A postal code found in this computer's country is the answer; Open-Meteo would only add
+        # the same digits abroad, because several countries use five-digit codes.
+        if not local_postal:
+            try:
+                found += _open_meteo(query, deadline)
+            except (OSError, ValueError):
+                failures += 1
+        found = _home_first(found, country)
+        locations = _best(_make_room(offline, found) + found)
+        # Every service down, or one down and the other without a match: "no results" would say the place does not exist.
+        # After "Search online" the list's places alone would look like the network's answer (review F-001).
+        if failures and not (found if online else locations):
+            if time.monotonic() >= deadline - 0.5:
+                raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
+            raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
+        # Only answers from the network are kept, and only complete ones: a result missing one source would be
+        # served for 30 days without that source being asked again.
+        if found and not failures:
+            _cache(cache_root, key, _best(found), asked, folder)
+        return locations, True
 
 
 def _make_room(offline, online):
