@@ -257,7 +257,10 @@ def schedule_night(c, now, events=None):
     events = events or schedule_events(c, now)
     # On a tie the later event wins: a morning and an evening both in the hour skipped in spring start together at
     # 03:00, and the evening must not be lost to the morning (Codex on 1.9.2, F-004).
-    previous = max(reversed([event for event in events if event[0] <= now]), key=lambda event: event[0])
+    before = [event for event in events if event[0] <= now]
+    previous = max(reversed(before), key=lambda event: event[0])
+    if len(before) > 1 and previous[1] == 'sunset' and before[before.index(previous) - 1][0] == previous[0]:
+        return 1.  # a day that lasted no time at all (both in the skipped hour, or offsets): no fade from its colour
     following = min((event for event in events if event[0] > now), key=lambda event: event[0])
     span = min(previous[2] or c['transition'] * 60, following[0] - previous[0])
     progress = min(1., (now - previous[0]) / max(1., span))
@@ -1446,15 +1449,16 @@ def set_config(changes, now=None):
         changes = changes | dict(auto_locate=False)
     # The saved file is checked only together with the change, so a change that fixes a broken value
     # (a hand edit, a newer version's file) gets through instead of failing on that same value.
-    looked_up = None
-    if changes.get('auto_locate') is True and (looked_up := read_config()).get('auto_locate') is not True:
+    looked_up, stamp = False, None
+    if changes.get('auto_locate') is True and read_config().get('auto_locate') is not True:
+        looked_up, stamp = True, config_stamp()  # None: no settings saved yet
         changes = changes | dict(location=wifi_location(), mode='solar')
     with config_lock():
         saved = read_config()
-        place = ('location', 'auto_locate', 'mode')
-        if looked_up is not None and any(saved.get(key) != looked_up.get(key) for key in place):
-            # The place changed during the Wi-Fi lookup (another terminal): the newer choice stays (Codex on 1.9.2, F-003).
-            raise ValueError('The location was changed meanwhile, so Wi-Fi location stays off. Try again.')
+        if looked_up and config_stamp() != stamp:
+            # Settings saved during the Wi-Fi lookup (another window or terminal): a place chosen or Wi-Fi location
+            # switched off then is newer and stays; Wi-Fi location is never switched on against it (Codex on 1.9.2, F-003).
+            raise ValueError('Settings changed meanwhile, so Wi-Fi location stays off. Try again.')
         c = solar_settings(saved | changes)
         try:
             before = load_config()  # the schedule an older pause or hold was saved under

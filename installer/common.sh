@@ -37,9 +37,9 @@ clone_untouched() {
   local changes known=(--remotes) own
   [[ -e $CLONE/.git ]] || return 1
   # Files git ignores count too, such as a config.json of their own; only Python's compiled leftovers do not (Codex on
-  # 1.9.2, F-001).
-  changes=$(git -C "$CLONE" status --porcelain --ignored 2>/dev/null) || return 1
-  changes=$(grep -v -E '^!! (.*/)?(__pycache__/|[^/]*\.pyc)$' <<<"$changes") || true
+  # 1.9.2, F-001). Every file on its own line, so nothing of theirs hides in an ignored folder such as __pycache__.
+  changes=$(git -C "$CLONE" status --porcelain --ignored --untracked-files=all 2>/dev/null) || return 1
+  changes=$(grep -v -E '^!! (.*/)?__pycache__/[^/]*\.pyc$' <<<"$changes") || true
   [[ -z $changes ]] || return 1
   # Work put away with `git stash` is theirs as well (Carbon again, F-002).
   ! git -C "$CLONE" rev-parse --verify --quiet refs/stash >/dev/null 2>&1 || return 1

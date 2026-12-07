@@ -255,12 +255,14 @@ class _CacheLock:
     """Reading, saving and forgetting the saved searches take turns: a cleanup that read the file before "Forget
     searches" would write the searches back (review of 1.9.2, F-006)."""
 
-    def __init__(self, root):
+    def __init__(self, root, make=True):
         self.path = Path(root) / 'search-cache.lock'
+        self.make = make  # False: a folder removed meanwhile stays removed (open() fails)
 
     def __enter__(self):
         import fcntl
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.make:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.stream = self.path.open('w')
         fcntl.flock(self.stream, fcntl.LOCK_EX)
         return self
@@ -313,7 +315,16 @@ def _fresh_cache_locked(root):
     return path, kept
 
 
-def _cache(root, key, value=None, asked=None):
+def _folder(root):
+    """Which folder this is: a folder removed and made anew by a later install is another one."""
+    try:
+        found = Path(root).stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
+def _cache(root, key, value=None, asked=None, folder=None):
     """Answers from the network, kept for 30 days, at most 100 searches (Nominatim asks clients to cache).
     The panel's "Forget searches" removes them (F-023); an answer to a search asked before that is not saved."""
     if root is None:
@@ -321,7 +332,13 @@ def _cache(root, key, value=None, asked=None):
     if not Path(root).is_dir():
         # Removed meanwhile (uninstall.sh): an answer still on its way brings nothing back (review of 1.9.2, F-008).
         return value
-    with _CacheLock(root):
+    try:
+        lock = _CacheLock(root, make=False).__enter__()  # removed since the check: not made again (Codex on 1.9.2)
+    except FileNotFoundError:
+        return value
+    with lock:
+        if folder is not None and _folder(root) != folder:
+            return value  # removed and installed again meanwhile: the old search stays out of the new folder
         path, cache = _fresh_cache_locked(root)
         if value is None:
             hit = cache.get(key)
@@ -349,19 +366,23 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
+    folder = None
     if online and cache_root is not None:
         # Before anything else, also before the place list, which may wait for its index: a folder that is gone
-        # afterwards was removed (uninstall.sh), and nothing is saved then (Codex on 1.9.2, F-002).
+        # afterwards, or is another one, was removed (uninstall.sh), and nothing is asked or saved then (Codex on 1.9.2, F-002).
         Path(cache_root).mkdir(parents=True, exist_ok=True)
+        folder = _folder(cache_root)
     country = system_country()
     postal = is_postal(query)
     offline = _offline_search(query, country, postal)
     if not online:
         return _best(offline), False
+    if folder is not None and _folder(cache_root) != folder:
+        raise ValueError('Sunshift was removed meanwhile, so nothing was searched online.')
     # The country is part of the question: a postal code is looked up there first (Neon F-008).
     # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
     key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
-    cached = _cache(cache_root, key)
+    cached = _cache(cache_root, key, folder=folder)
     if cached is not None:
         return _best(_make_room(offline, cached) + _home_first(cached, country)), True
     deadline = time.monotonic() + SEARCH_SECONDS
@@ -393,7 +414,7 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     # Only answers from the network are kept, and only complete ones: a result missing one source would be
     # served for 30 days without that source being asked again.
     if found and not failures:
-        _cache(cache_root, key, _best(found), asked)
+        _cache(cache_root, key, _best(found), asked, folder)
     return locations, True
 
 

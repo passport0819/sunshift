@@ -237,6 +237,19 @@ class Locking(TempCase):
         saved = sunshift.load_config()
         self.assertEqual((saved['auto_locate'], saved['location']['name']), (False, 'Bern'))
 
+    def test_wifi_switched_off_during_its_first_lookup_stays_off(self):
+        # Codex again on 1.9.2 (F-003): off saved again in another terminal changed no value, and the older switch-on
+        # still went through.
+        sunshift.STATE.mkdir(parents=True)
+
+        def lookup(build=False):
+            sunshift.set_config(dict(auto_locate=False))  # the other terminal
+            return ZURICH
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.load_config()['auto_locate'])
+
     def test_network_lookup_does_not_hold_the_lock(self):
         sunshift.STATE.mkdir(parents=True)
 
@@ -485,6 +498,9 @@ class Schedule(TempCase):
         self.at_clock_change()
         c = config(morning='02:15', evening='02:45', transition=10)
         self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, 20).timestamp()), 1)
+        # Codex again: no fade from the day colour either, as that day never came.
+        for minute in (0, 5):
+            self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, minute).timestamp()), 1)
         self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 12, 0).timestamp()), 1)
 
     def test_night_share(self):

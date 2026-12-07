@@ -1469,7 +1469,7 @@ class PluginRoute(InstallCase):
                      elsewhere=[['checkout', '-q', '-b', 'mine'], ['commit', '-qam', 'mine'], ['checkout', '-q', 'main']],
                      stash=[['stash', '-q']],
                      unknown=[['update-ref', '-d', 'refs/remotes/origin/main']])
-        for change in ('edited', 'new file', 'ignored file', *after):
+        for change in ('edited', 'new file', 'ignored file', 'file among the leftovers', *after):
             with self.subTest(change=change):
                 self.add_plugin()
                 self.set_up()
@@ -1478,6 +1478,10 @@ class PluginRoute(InstallCase):
                 elif change == 'ignored file':
                     # Codex on 1.9.2 (F-001): a file git ignores, such as a config.json of their own, went with the folder.
                     (self.clone / 'config.json').write_text('{}\n')
+                elif change == 'file among the leftovers':
+                    # Codex again: git names an ignored folder only as a whole, so a file of their own in __pycache__ hid.
+                    (self.clone / 'share/__pycache__').mkdir(parents=True, exist_ok=True)
+                    (self.clone / 'share/__pycache__/notes.txt').write_text('mine\n')
                 elif change != 'unknown':
                     (self.clone / 'Panel.qml').write_text((self.clone / 'Panel.qml').read_text() + '// mine\n')
                 for args in after.get(change, []):

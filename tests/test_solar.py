@@ -719,7 +719,35 @@ class SearchFlow(TempCase):
         with mock.patch.object(solar, 'system_country', return_value='CH'), \
              mock.patch.object(places, 'search', side_effect=offline), \
              mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
-            solar.find_locations('Bern', gone, online=True)
+            with self.assertRaises(ValueError):
+                solar.find_locations('Bern', gone, online=True)
+        self.assertFalse(gone.exists())
+
+    def test_a_search_outlived_by_its_folder_asks_and_saves_nothing(self):
+        # Codex again on 1.9.2 (F-002): removed meanwhile, the search still asked the network; installed again
+        # meanwhile, the old answer went into the new folder.
+        for again in (False, True):
+            with self.subTest(installed_again=again):
+                folder = self.tmp / f'state-{again}'
+
+                def offline(*a, folder=folder, again=again, **k):
+                    shutil.rmtree(folder, ignore_errors=True)
+                    if again:
+                        folder.mkdir()
+                    return []
+                with mock.patch.object(solar, 'system_country', return_value='CH'), \
+                     mock.patch.object(places, 'search', side_effect=offline), \
+                     mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+                     self.assertRaises(ValueError):
+                    solar.find_locations('Bern', folder, online=True)
+                asked.assert_not_called()
+                self.assertFalse(solar.has_searches(folder))
+
+    def test_a_removal_just_before_saving_makes_no_folder(self):
+        # Codex again on 1.9.2 (F-002): removed between the check and the lock, the lock made the folder anew.
+        gone = self.tmp / 'removed'
+        with mock.patch.object(solar.Path, 'is_dir', return_value=True):
+            self.assertEqual(solar._cache(gone, 'key', [1], time.time()), [1])
         self.assertFalse(gone.exists())
 
     def test_an_answer_after_the_removal_makes_no_folder(self):
