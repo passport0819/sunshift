@@ -759,6 +759,26 @@ class SearchFlow(TempCase):
         asked.assert_not_called()
         self.assertFalse(folder.exists())
 
+    def test_a_removal_while_the_saved_searches_are_read_asks_nothing(self):
+        # Codex, fourth look at 1.9.2 (F-002): waiting for the searches' lock while uninstall.sh removed the folder
+        # under it, the search found nothing saved and sent the typed text to Open-Meteo all the same.
+        folder = self.tmp / 'state'
+        cache = solar._cache
+
+        def read_while_removed(root, key, value=None, *a, **k):
+            if value is None:
+                shutil.rmtree(folder, ignore_errors=True)
+                return None
+            return cache(root, key, value, *a, **k)
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_cache', side_effect=read_while_removed), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+             self.assertRaises(ValueError):
+            solar.find_locations('Bern', folder, online=True)
+        asked.assert_not_called()
+        self.assertFalse(folder.exists())
+
     def test_a_removal_while_saving_makes_no_folder(self):
         # Codex, third look at 1.9.2 (F-002): removed after the last check, the save made the folder anew.
         folder = self.tmp / 'state'

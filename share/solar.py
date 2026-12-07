@@ -391,6 +391,7 @@ def find_locations(query, cache_root=None, online=False, osm=False):
     cached = _cache(cache_root, key, folder=folder)
     if cached is not None:
         return _best(_make_room(offline, cached) + _home_first(cached, country)), True
+    removed()  # it may have waited for the searches' lock while uninstall.sh removed the folder (Codex on 1.9.2)
     deadline = time.monotonic() + SEARCH_SECONDS
     found, failures, local_postal = [], 0, False
     if osm:
