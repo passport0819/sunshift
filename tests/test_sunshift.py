@@ -1834,6 +1834,16 @@ exit 0''',
         self.assertEqual(set(self.calls()[-2:]), {'hyprsunset identity', 'hyprsunset gamma 100'})
         self.assertTrue(self.status()['stopped'])
 
+    def test_a_stop_that_could_not_reset_the_screens_says_so(self):
+        # Review of 1.9.2: stopped by systemd while hyprsunset did not answer, the daemon still said "all screens
+        # neutral"; `sunshift quit` already said the truth (F-009).
+        process = self.start(**self.night(), brightness=70)
+        self.until(lambda: self.status().get('target') == 4000 and 'hyprsunset gamma 70' in self.calls())
+        (self.tmp / 'bin/hyprctl').write_text('#!/bin/bash\nexit 1\n')
+        self.stop(process)
+        self.assertEqual(self.status()['error'], sunshift.NOT_NEUTRAL)
+        self.assertTrue(self.status()['stopped'])
+
     def test_dimming_left_by_a_crash_is_undone(self):
         for reply in ('60', '60.000000', '0', '0.000000'):
             with self.subTest(reply=reply):
@@ -2397,7 +2407,7 @@ class Robustness(TempCase):
     def test_the_last_status_cannot_fail_the_shutdown(self):
         # Neon on 1.9.2 (F-009): the status written when the daemon ends was the one write without a guard.
         end = inspect.getsource(sunshift.daemon).split('    finally:')[-1]
-        self.assertIn("with contextlib.suppress(OSError):\n            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))", end)
+        self.assertIn("with contextlib.suppress(OSError):\n            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
 
     def cli(self, *args):
         env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))

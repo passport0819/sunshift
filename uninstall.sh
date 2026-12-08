@@ -85,25 +85,45 @@ if command -v flock >/dev/null 2>&1 && [[ -d $STATE_ROOT ]]; then
     flock -w 30 "$held" || stop_here "an online place search is still running" "Run this uninstall again once it has ended."
   done
 fi
+# The night-light key or the bar's menu can start the service again while the wait above lasts: it is stopped once
+# more, and one that runs on stops the uninstall before anything is removed (review of 1.9.2).
+systemctl --user stop sunshift.service 2>/dev/null || true
+case $(systemctl --user is-active sunshift.service 2>/dev/null) in
+  inactive|failed) ;;
+  *) stop_here "the Sunshift service was started again and did not stop" "Run 'systemctl --user stop sunshift.service', then this uninstall again." ;;
+esac
 systemctl --user disable sunshift.service 2>/dev/null || true
 rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 # Put back only while it still holds Sunshift's note: a file changed since the install is the user's and stays. The
 # backup goes at the end, so the earlier file is put beside it (marketplace review of 1.9.1, #16856).
 conf=$HYPR/hyprsunset.conf
+# put_beside <saved>: a copy of a saved hyprsunset.conf next to it, under a name not yet taken; prints that name
+put_beside() {
+  local beside=$conf.before-sunshift
+  if [[ -e $beside || -L $beside ]]; then
+    beside=$(mktemp -- "$conf.before-sunshift.XXXXXX")
+    rm -f -- "$beside"
+  fi
+  cp -pP -- "$1" "$beside"
+  printf '%s\n' "$beside"
+}
+# An update saved the user's newest file (install.sh): that one is put back, and the file from before Sunshift lies
+# beside it, so neither is lost (review of 1.9.2).
+if [[ -e $BACKUP/hyprsunset.conf.latest || -L $BACKUP/hyprsunset.conf.latest ]]; then
+  if [[ -e $BACKUP/hyprsunset.conf || -L $BACKUP/hyprsunset.conf ]] && ! same_as_saved "$BACKUP/hyprsunset.conf.latest"; then
+    echo "Note: the $conf you had before Sunshift is in $(put_beside "$BACKUP/hyprsunset.conf"); your newer one is put back."
+  fi
+  rm -f -- "$BACKUP/hyprsunset.conf" "$BACKUP/hyprsunset.conf.absent"
+  mv -f -- "$BACKUP/hyprsunset.conf.latest" "$BACKUP/hyprsunset.conf"
+fi
 # A link in its place is the user's: Sunshift never puts one there.
 if [[ ! -e $conf && ! -L $conf ]] || { [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; then
   restore "$conf" hyprsunset.conf
   # Without a backup the note is still there, and it is Sunshift's own file.
   if [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); then rm -f -- "$conf"; fi
 elif [[ -e $BACKUP/hyprsunset.conf || -L $BACKUP/hyprsunset.conf ]] && ! same_as_saved "$conf"; then
-  beside=$conf.before-sunshift
-  if [[ -e $beside || -L $beside ]]; then
-    beside=$(mktemp -- "$conf.before-sunshift.XXXXXX")
-    rm -f -- "$beside"
-  fi
-  cp -pP -- "$BACKUP/hyprsunset.conf" "$beside"
-  echo "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in $beside."
+  echo "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in $(put_beside "$BACKUP/hyprsunset.conf")."
 fi
 # Once the service is confirmed stopped, a systemd that stops answering does not stop the removal (Fable R-010).
 systemctl --user daemon-reload || echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."

@@ -6,8 +6,13 @@
   while the file still holds Sunshift's note. A file changed since the install stays as it is, and the earlier one is
   put next to it as `hyprsunset.conf.before-sunshift`, as the install backup is removed.
 - An update (`install.sh` or the panel's Set up) no longer loses a `hyprsunset.conf` changed since the install: that
-  version is saved in the install backup before the note goes back, so `uninstall.sh` puts back the newest one. Without
-  a backup, `uninstall.sh` removes Sunshift's note instead of leaving it behind.
+  version is saved in the install backup before the note goes back, so `uninstall.sh` puts back the newest one. The
+  file from before Sunshift is never replaced by it: `uninstall.sh` puts that one next to it as
+  `hyprsunset.conf.before-sunshift`. Without a backup, `uninstall.sh` removes Sunshift's note instead of leaving it
+  behind.
+- An update of an install up to 1.9.1 whose `hyprsunset.conf` is a link no longer loses the settings from before:
+  those versions saved the link's content and wrote the note through the link, and the update took that for a change
+  of yours. The update says that the linked file still holds the note.
 - A `hyprsunset.conf` that is a link (dotfiles) is saved and put back as the same link; its target is never written.
   The command in `~/.local/bin`, the service unit and `hypr/sunshift.lua` also replace a link instead of writing
   through it.
@@ -68,6 +73,15 @@
   An evening at 00:00 sharp counts the same way: tonight's midnight ends today.
 - Colours that could not be reset when quitting are said in red and in full, with the command that mends it, and the
   bar icon says so too.
+- The panel keeps a change that is still waiting to be saved when it reads the settings again in between: switched
+  off, OpenStreetMap stays off for a search right after, also while another command runs.
+- `uninstall.sh` stops the service once more after waiting for an online search: the night-light key or the bar's
+  menu could have started it again, and it went on running without its unit. One that does not stop stops the
+  uninstall before anything is removed.
+- The service says "colours not reset" also when it is stopped by systemd while hyprsunset does not answer, not only
+  after `sunshift quit`.
+- A damaged saved online answer is asked again instead of breaking that search. Lock files are not emptied and not
+  opened through a link put in their place.
 - Smaller things: the daemon's last status write cannot fail its shutdown, `sunshift` without `omarchy-shell` gives a
   message instead of a traceback, an empty `XDG_RUNTIME_DIR` counts as unset for Hyprland's socket too,
   `uninstall.sh` asks once for a panel whose folder is gone, and one reading of the panel takes its date from one

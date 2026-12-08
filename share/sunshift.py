@@ -1226,13 +1226,15 @@ def daemon():
             events.close()
         if locator:
             stop_process(locator)
+        # A reset that failed is said, as `sunshift quit` says it: the screen may stay warm (review of 1.9.2).
+        reset = True
         for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 else []):
             try:
                 ipc(*command)
             except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                pass
+                reset = False
         with contextlib.suppress(OSError):
-            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
+            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))
 
 
 def notice_zone_change(known):

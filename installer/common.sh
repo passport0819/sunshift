@@ -61,9 +61,11 @@ hyprsunset_note() {
     '# Your previous settings are saved in ~/.local/state/sunshift/install-backup.'
 }
 
-# same_as_saved <file>: it is what the install backup holds for hyprsunset.conf; a link only as the same link
+# same_as_saved <file> [saved]: it is what the install backup holds for hyprsunset.conf (or the given saved copy); a
+# link only as the same link
 same_as_saved() {
-  local saved=$BACKUP/hyprsunset.conf
+  local saved=${2:-$BACKUP/hyprsunset.conf}
+  [[ -e $saved || -L $saved ]] || return 1
   if [[ -L $1 || -L $saved ]]; then
     [[ -L $1 && -L $saved && $(readlink -- "$1") == "$(readlink -- "$saved")" ]]
   else

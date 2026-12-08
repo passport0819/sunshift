@@ -1096,6 +1096,32 @@ class Roundtrip(InstallCase):
         # Codex, sixth look: and first the lock every online search holds while it runs, made here if need be.
         self.assertEqual((self.tmp / 'flock.log').read_text(), 'held\nheld\nheld\n')
 
+    def test_a_service_started_again_during_the_wait_is_stopped(self):
+        # Review of 1.9.2: while uninstall.sh waited for a search, the night-light key or the bar's menu could start
+        # the service again; it went on running with its unit removed.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        real = shutil.which('flock')
+        (self.tmp / 'tools/flock').write_text(f'#!/bin/bash\nif [[ ${{!#}} =~ ^[0-9]+$ ]]; then\n'
+                                              f'  : > "{self.home}/service-active"; exit 0\n'  # started meanwhile
+                                              f'fi\nexec {real} "$@"\n')
+        (self.tmp / 'tools/flock').chmod(0o755)
+        self.uninstall()
+        self.assertFalse((self.home / 'service-active').exists())
+        self.assertFalse(state.exists())
+
+    def test_a_service_that_runs_on_after_the_wait_stops_the_uninstall(self):
+        self.install()
+        real = shutil.which('flock')
+        (self.tmp / 'tools/flock').write_text(f'#!/bin/bash\nif [[ ${{!#}} =~ ^[0-9]+$ ]]; then\n'
+                                              f'  : > "{self.home}/stop-fails"; exit 0\n'
+                                              f'fi\nexec {real} "$@"\n')
+        (self.tmp / 'tools/flock').chmod(0o755)
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('so nothing was removed', done.stderr)
+        self.assertTrue(self.data.exists())
+
     def test_a_search_still_running_after_the_wait_stops_the_uninstall(self):
         # Codex, tenth look at 1.9.2 (F-002): a search stopped right after its last check still held the lock when
         # uninstall.sh gave up waiting; removed under it, it could send its typed text afterwards. Ending the process
@@ -1226,7 +1252,41 @@ class Roundtrip(InstallCase):
         self.assertIn('hyprsunset.conf', out)
         self.uninstall()
         self.assertEqual(conf.read_text(), 'profile { time = 21:00 }\n')
-        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+        # The file from before Sunshift is not given up for it (review of 1.9.2 against the marketplace's checks: an
+        # update must not replace an earlier snapshot): it lies beside it.
+        self.assertEqual((conf.parent / 'hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(sorted(p.name for p in conf.parent.glob('hyprsunset.conf.*')), ['hyprsunset.conf.before-sunshift'])
+
+    def test_a_second_change_between_updates_keeps_the_file_from_before_sunshift(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('first\n')
+        self.install()
+        conf.write_text('second\n')
+        self.install()
+        self.install()  # the note in place: nothing new to save
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'second\n')
+        self.assertEqual((conf.parent / 'hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+
+    def test_an_update_of_an_install_that_wrote_through_a_link_loses_nothing(self):
+        # Review of 1.9.2: up to 1.9.1 install.sh saved a linked hyprsunset.conf as a copy of its content and wrote the
+        # note through the link. The update then took the link for a change of the user's and saved it over the only
+        # copy of the settings from before.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        dotfile = self.tmp / 'dotfiles/hyprsunset.conf'
+        dotfile.parent.mkdir()
+        self.install()
+        backup = self.home / '.local/state/sunshift/install-backup/hyprsunset.conf'
+        backup.write_text('mine\n')  # what 1.9.1 saved: the content
+        dotfile.write_text(conf.read_text())  # and the note, written through the link
+        conf.unlink()
+        conf.symlink_to('../../../dotfiles/hyprsunset.conf')
+        out = self.install()
+        self.assertIn('link', out)
+        self.uninstall()
+        self.assertFalse(conf.is_symlink())
+        self.assertEqual(conf.read_text(), 'mine\n')
 
     def test_an_update_keeps_a_hyprsunset_conf_made_after_the_install(self):
         conf = self.config / 'hypr/hyprsunset.conf'

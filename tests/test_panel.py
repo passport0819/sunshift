@@ -59,6 +59,21 @@ class Functions(unittest.TestCase):
         self.assertIn('Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, '
                       'root.stopped)', QML)
 
+    def test_a_read_in_between_keeps_the_changes_still_to_be_saved(self):
+        # Review of 1.9.2: OpenStreetMap turned off while another command ran; a read in between brought back the
+        # saved "on", and "Search online" asked OpenStreetMap after all.
+        script = function('withPending') + '\nconst read = {osm_search: true, night: 3000}\nconsole.log(JSON.stringify([' \
+            'withPending(read, null, [{changes: {osm_search: false}}]), ' \
+            'withPending(read, {osm_search: false}, []), ' \
+            'withPending(read, {night: 2800}, [{changes: null}, {changes: {night: 2500}}]), ' \
+            'withPending(read, null, []), read]))'
+        self.assertEqual(self.node(script), [{'osm_search': False, 'night': 3000}, {'osm_search': False, 'night': 3000},
+                                             {'osm_search': True, 'night': 2500}, {'osm_search': True, 'night': 3000},
+                                             {'osm_search': True, 'night': 3000}])
+        for line in ('if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)',
+                     'root.run(["set", JSON.stringify(changes)], okText, locates, changes)', 'actionProc.changes = job.changes'):
+            self.assertIn(line, QML)
+
     def test_the_hold_slider_starts_at_the_screens_colour(self):
         script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \
                  'console.log(JSON.stringify([4321, 4350, 1000, 9000, 0, NaN].map(t => holdStart(t, r))))'

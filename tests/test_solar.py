@@ -237,6 +237,32 @@ class SearchCache(TempCase):
                 self.assertEqual(solar._cache(self.tmp, 'key'), [1])
                 self.assertEqual(set(json.loads(path.read_text())), {'key'})
 
+    def test_a_damaged_answer_does_not_break_the_search(self):
+        # Review of 1.9.2: an answer of strings instead of places broke every online search for that text for 30 days.
+        self.patch(solar, 'system_country', lambda: None)
+        (self.tmp / 'search-cache.json').write_text(json.dumps({'5:0::zzqx': [dt.datetime.now().timestamp(), ['x']]}))
+        asked = []
+        self.patch(solar, '_open_meteo', lambda name, deadline=None: asked.append(name) or [])
+        solar.find_locations('zzqx', self.tmp, online=True, osm=False)
+        self.assertEqual(asked, ['zzqx'])  # asked again instead of the damaged answer
+
+    def test_lock_files_are_not_emptied_or_followed(self):
+        # Review of 1.9.2: search-cache.lock was opened with 'w', and both locks followed a link put in their place.
+        other = self.tmp / 'other'
+        other.write_text('keep\n')
+        (self.tmp / 'search-cache.lock').symlink_to(other)
+        with self.assertRaises(OSError), solar._CacheLock(self.tmp):
+            pass
+        (self.tmp / 'nominatim.lock').symlink_to(other)
+        with self.assertRaises(OSError):
+            solar._polite_wait(self.tmp)
+        self.assertEqual(other.read_text(), 'keep\n')
+        (self.tmp / 'search-cache.lock').unlink()
+        (self.tmp / 'search-cache.lock').write_text('x')
+        with solar._CacheLock(self.tmp):
+            pass
+        self.assertEqual((self.tmp / 'search-cache.lock').read_text(), 'x')
+
     def test_damaged_hit_is_a_miss(self):
         (self.tmp / 'search-cache.json').write_text(json.dumps({'key': ['yesterday', [1]]}))
         self.assertIsNone(solar._cache(self.tmp, 'key'))

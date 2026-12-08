@@ -122,13 +122,19 @@ printf '%s\n' "${unit//%h\/.local\/share\/sunshift\/sunshift.py/"\"$program\""}"
 install -m 0644 "$SRC/systemd/hyprsunset.service.d/sunshift.conf" "$UNITS/hyprsunset.service.d/sunshift.conf"
 # hyprsunset's own schedule would fight Sunshift; the original stays in the backup.
 mkdir -p "$HYPR"
-# A file changed since the first install is the user's newest: it becomes the copy uninstall.sh puts back, as the note
-# replaces it here (Fable review of 1.9.2). A link is saved as the link and replaced, never written through (F-003).
+# A file changed since the first install is the user's newest: it is saved as hyprsunset.conf.latest, the copy
+# uninstall.sh puts back, as the note replaces it here (Fable review of 1.9.2). The file from before Sunshift stays in
+# the backup and is never replaced by a later one: uninstall.sh puts it beside (review of 1.9.2). A link is saved as the
+# link and replaced, never written through (F-003).
 conf=$HYPR/hyprsunset.conf
-if { [[ -L $conf ]] || { [[ -e $conf ]] && ! cmp -s -- "$conf" <(hyprsunset_note); }; } && ! same_as_saved "$conf"; then
-  cp -pP -- "$conf" "$BACKUP/hyprsunset.conf.new"
-  mv -f -- "$BACKUP/hyprsunset.conf.new" "$BACKUP/hyprsunset.conf"
-  rm -f -- "$BACKUP/hyprsunset.conf.absent"
+latest=$BACKUP/hyprsunset.conf.latest
+if [[ -L $conf && -f $BACKUP/hyprsunset.conf && ! -L $BACKUP/hyprsunset.conf ]] && cmp -s -- "$conf" <(hyprsunset_note); then
+  # Up to 1.9.1 a linked file was saved as its content and the note written through the link: the link holds
+  # Sunshift's note, not a change of the user's, and the backup holds the settings from before.
+  echo "Note: $conf is a link to a file that an earlier Sunshift wrote its note into. Sunshift's own file takes the link's place; your settings from before are saved, and uninstall.sh puts them back. The linked file still holds the note: put your settings back there yourself if you keep it."
+elif { [[ -L $conf ]] || { [[ -e $conf ]] && ! cmp -s -- "$conf" <(hyprsunset_note); }; } && ! same_as_saved "$conf" && ! same_as_saved "$conf" "$latest"; then
+  cp -pP -- "$conf" "$latest.new"
+  mv -f -- "$latest.new" "$latest"
   echo "Note: $conf was changed since Sunshift was installed. That version is saved, and uninstall.sh puts it back."
 fi
 rm -f -- "$conf"

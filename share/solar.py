@@ -208,6 +208,13 @@ def _open_meteo(name, deadline=None):
     return places
 
 
+def _lock_file(path, mode):
+    """A lock file of Sunshift's own, opened without emptying it and never through a link put in its place: that
+    could empty or write into another file (review of 1.9.2). A link fails like a missing file (OSError)."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    return os.fdopen(fd, mode)
+
+
 def _polite_wait(root, deadline=None):
     """OpenStreetMap's Nominatim allows one request per second per app: every Sunshift process waits its
     turn behind the same lock file, and the time of the last request stays in it (F-004)."""
@@ -218,7 +225,7 @@ def _polite_wait(root, deadline=None):
         path.parent.mkdir(parents=True, exist_ok=True)
     # A search's own folder is made when the search starts: gone since then, uninstall.sh removed it, and the lock
     # must not bring it back (open() fails, the search counts OpenStreetMap as down; Neon on 1.9.2, F-002).
-    stream = open(path, 'a+')  # noqa: SIM115 - held until the request was sent, closed by _nominatim
+    stream = _lock_file(path, 'a+')  # held until the request was sent, closed by _nominatim
     while True:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -306,7 +313,7 @@ class _CacheLock:
         import fcntl
         if self.make:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.stream = self.path.open('w')
+        self.stream = _lock_file(self.path, 'a')
         fcntl.flock(self.stream, fcntl.LOCK_EX)
         return self
 
@@ -470,7 +477,8 @@ def find_locations(query, cache_root=None, online=False, osm=False):
         # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
         key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
         cached = _cache(cache_root, key, folder=folder)
-        if cached is not None:
+        # A damaged answer (a hand edit, a broken disk) is asked again instead of breaking this search (review of 1.9.2).
+        if cached is not None and all(isinstance(place, dict) for place in cached):
             return _best(_make_room(offline, cached) + _home_first(cached, country)), True
         removed()  # it may have waited for the searches' lock while uninstall.sh removed the folder (Codex on 1.9.2)
         deadline = time.monotonic() + SEARCH_SECONDS

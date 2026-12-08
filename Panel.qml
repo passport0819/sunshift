@@ -244,6 +244,7 @@ Panel {
         var d = root.parse(text)
         if (!d) return
         if (d.ok === false) { root.say(d.error, true); return }
+        if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)
         root.info = d
         root.remaining = Number(d.remaining) || 0
         root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0
@@ -254,10 +255,10 @@ Panel {
 
   // ------------------------------------------------------------ changing
   // One sunshift command at a time; the panel reads everything again after each.
-  function run(args, okText, locates) {
+  function run(args, okText, locates, changes) {
     // Before the setup there is no sunshift command: say so instead of a failure (Antigravity F-006).
     if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
-    root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates }])
+    root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates, changes: changes || null }])
     root.next()
   }
 
@@ -267,6 +268,7 @@ Panel {
     root.queue = root.queue.slice(1)
     actionProc.okText = job.okText
     actionProc.locates = job.locates
+    actionProc.changes = job.changes
     actionProc.parts = ({})
     actionProc.command = [root.bin].concat(job.args)
     actionProc.running = true
@@ -276,8 +278,11 @@ Panel {
   function change(changes, okText, locates) {
     if (!root.loaded) return  // cfg is still empty: a click would save made-up values
     root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, changes) })
-    root.run(["set", JSON.stringify(changes)], okText, locates)
+    root.run(["set", JSON.stringify(changes)], okText, locates, changes)
   }
+  // Changes still waiting in the queue, or being saved, stay on top of what a read in between brings (review of
+  // 1.9.2): it would show the old values, and a search would go to OpenStreetMap after the switch was turned off.
+  function withPending(config, running, queue) { var c = Object.assign({}, config); [running].concat(queue.map(function (j) { return j.changes })).forEach(function (ch) { if (ch) Object.assign(c, ch) }); return c }
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], "Paused · the filter fades out") }
   // The hold slider before a hold: the screen's colour now, on the slider's steps (4000 K before the first read).
@@ -418,6 +423,7 @@ Panel {
     id: actionProc
     property string okText: ""  // shown on success, unless the command's answer brings its own "note"
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
+    property var changes: null  // the settings this command saves, until its answer is in
     // The command's output, error text and exit code come in any order: the message waits for all three, so a
     // failure is never covered by the success text, and the next command waits for the message.
     property var parts: ({ done: true })
