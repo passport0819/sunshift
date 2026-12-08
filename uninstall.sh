@@ -31,7 +31,8 @@ restore() {
   if [[ -e $BACKUP/$2 || -L $BACKUP/$2 ]]; then
     mkdir -p "$(dirname "$1")"
     rm -f -- "$1"
-    cp -pP -- "$BACKUP/$2" "$1"
+    # A copy that fails stops here, before the state folder with the backup goes (marketplace review of 1.9.2).
+    cp -pP -- "$BACKUP/$2" "$1" || { echo "Error: $1 could not be put back; the saved copy stays in $BACKUP/$2." >&2; exit 1; }
   elif [[ -e $BACKUP/$2.absent ]]; then
     rm -f -- "$1"
   fi
@@ -96,43 +97,59 @@ case $(systemctl --user is-active sunshift.service 2>/dev/null) in
   inactive|failed) ;;
   *) stop_here "the Sunshift service was started again and did not stop" "Run 'systemctl --user stop sunshift.service', then this uninstall again." ;;
 esac
-systemctl --user disable sunshift.service 2>/dev/null || true
-rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
-rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 # Put back only while it still holds Sunshift's note: a file changed since the install is the user's and stays. The
 # backup goes at the end, so the earlier file is put beside it (marketplace review of 1.9.1, #16856).
 conf=$HYPR/hyprsunset.conf
-# put_beside <saved>: a copy of a saved hyprsunset.conf next to it, under a name not yet taken; prints that name
+# An update saved the user's newest file (install.sh): that one is put back, and the file from before Sunshift lies
+# beside it, so neither is lost (review of 1.9.2).
+latest=$BACKUP/hyprsunset.conf.latest
+saved=$BACKUP/hyprsunset.conf
+has_latest=false
+if [[ -e $latest || -L $latest ]]; then has_latest=true; saved=$latest; fi
+# A link in its place is the user's: Sunshift never puts one there.
+holds_note() { [[ ! -e $conf && ! -L $conf ]] || { [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; }
+# The copies beside it are made first, while nothing is removed yet, and each one is checked: one that cannot be made
+# stops the uninstall, the copies made so far go, and every saved file stays (marketplace review of 1.9.2, #16856).
+made=()
+notes=()
+# put_beside <saved> <note before the copy's name> <note after it>: a copy of a saved hyprsunset.conf next to it, under a name
+# not yet taken
 put_beside() {
   local beside=$conf.before-sunshift
   if [[ -e $beside || -L $beside ]]; then
-    beside=$(mktemp -- "$conf.before-sunshift.XXXXXX")
-    rm -f -- "$beside"
+    beside=$(mktemp -- "$conf.before-sunshift.XXXXXX") && rm -f -- "$beside" || beside=
   fi
-  cp -pP -- "$1" "$beside"
-  printf '%s\n' "$beside"
+  if [[ -z $beside ]] || ! cp -pP -- "$1" "$beside" 2>/dev/null; then
+    [[ -z $beside ]] || rm -f -- "$beside"
+    (( ${#made[@]} == 0 )) || rm -f -- "${made[@]}"
+    stop_here "a copy of $1 could not be put beside $conf" "Every saved file stays in $BACKUP. Make $HYPR writable, then run this uninstall again."
+  fi
+  made+=("$beside")
+  notes+=("$2$beside$3")
 }
-# An update saved the user's newest file (install.sh): that one is put back, and the file from before Sunshift lies
-# beside it, so neither is lost (review of 1.9.2).
-if [[ -e $BACKUP/hyprsunset.conf.latest || -L $BACKUP/hyprsunset.conf.latest ]]; then
-  if [[ -e $BACKUP/hyprsunset.conf || -L $BACKUP/hyprsunset.conf ]] && ! same_as_saved "$BACKUP/hyprsunset.conf.latest"; then
-    echo "Note: the $conf you had before Sunshift is in $(put_beside "$BACKUP/hyprsunset.conf"); your newer one is put back."
-  fi
-  rm -f -- "$BACKUP/hyprsunset.conf" "$BACKUP/hyprsunset.conf.absent"
-  mv -f -- "$BACKUP/hyprsunset.conf.latest" "$BACKUP/hyprsunset.conf"
+if $has_latest && [[ -e $BACKUP/hyprsunset.conf || -L $BACKUP/hyprsunset.conf ]] && ! same_as_saved "$latest"; then
+  put_beside "$BACKUP/hyprsunset.conf" "Note: the $conf you had before Sunshift is in " "; your newer one is put back."
 fi
 # Versions saved by earlier updates and replaced by a newer one lie beside it too, after the one from before Sunshift (Fable on 1.9.2).
 for earlier in "$BACKUP"/hyprsunset.conf.earlier.*; do
   [[ -e $earlier || -L $earlier ]] || continue
-  echo "Note: a $conf saved by an earlier update is in $(put_beside "$earlier")."
+  put_beside "$earlier" "Note: a $conf saved by an earlier update is in " "."
 done
-# A link in its place is the user's: Sunshift never puts one there.
-if [[ ! -e $conf && ! -L $conf ]] || { [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; then
+if ! holds_note && [[ -e $saved || -L $saved ]] && ! same_as_saved "$conf" "$saved"; then
+  put_beside "$saved" "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in " "."
+fi
+(( ${#notes[@]} == 0 )) || printf '%s\n' "${notes[@]}"
+systemctl --user disable sunshift.service 2>/dev/null || true
+rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
+rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
+if $has_latest; then
+  rm -f -- "$BACKUP/hyprsunset.conf" "$BACKUP/hyprsunset.conf.absent"
+  mv -f -- "$latest" "$BACKUP/hyprsunset.conf"
+fi
+if holds_note; then
   restore "$conf" hyprsunset.conf
   # Without a backup the note is still there, and it is Sunshift's own file.
   if [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); then rm -f -- "$conf"; fi
-elif [[ -e $BACKUP/hyprsunset.conf || -L $BACKUP/hyprsunset.conf ]] && ! same_as_saved "$conf"; then
-  echo "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in $(put_beside "$BACKUP/hyprsunset.conf")."
 fi
 # Once the service is confirmed stopped, a systemd that stops answering does not stop the removal (Fable R-010).
 systemctl --user daemon-reload || echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."
@@ -192,7 +209,8 @@ if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU"; then
       rm -f -- "$MENU"
     elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
                                                     cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
-      cp -p -- "$BACKUP/omarchy-menu.jsonc" "$(readlink -f -- "$MENU")"
+      cp -p -- "$BACKUP/omarchy-menu.jsonc" "$(readlink -f -- "$MENU")" ||
+        { echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2; exit 1; }
     fi
   else
     echo "Note: could not take Sunshift's rows out of $MENU. Remove the block between '// sunshift:begin' and '// sunshift:end' yourself."
