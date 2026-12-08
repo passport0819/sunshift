@@ -1257,6 +1257,43 @@ class Roundtrip(InstallCase):
         self.assertEqual((conf.parent / 'hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
         self.assertEqual(sorted(p.name for p in conf.parent.glob('hyprsunset.conf.*')), ['hyprsunset.conf.before-sunshift'])
 
+    def test_every_version_saved_by_an_update_comes_back(self):
+        # Fable on 1.9.2: a second change saved by a second update replaced the first one saved, which the first
+        # update had promised to put back.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('first\n')
+        self.install()
+        conf.write_text('second\n')
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'second\n')
+        beside = sorted(p.read_text() for p in conf.parent.glob('hyprsunset.conf.before-sunshift*'))
+        self.assertEqual(beside, ['first\n', 'profile { time = 7:00 }\n'])
+
+    def test_an_update_cut_off_leaves_nothing_after_the_uninstall(self):
+        # Fable on 1.9.2: the staged program and panel of an update cut off stayed after uninstall.sh.
+        self.install()
+        staged = [self.data.with_name('sunshift.new'), self.config / 'omarchy/.sunshift.panel.new']
+        for folder in staged:
+            folder.mkdir()
+            (folder / 'x').write_text('x')
+        self.uninstall()
+        for folder in staged:
+            self.assertFalse(folder.exists(), folder)
+
+    def test_a_lock_file_that_is_a_link_stops_the_uninstall(self):
+        # Fable on 1.9.2: uninstall.sh opened the searches' lock files through a link put in their place.
+        other = self.tmp / 'other'
+        other.write_text('keep\n')
+        self.install()
+        (self.home / '.local/state/sunshift/search-cache.lock').symlink_to(other)
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('is a link', done.stderr)
+        self.assertEqual(other.read_text(), 'keep\n')
+        self.assertTrue(self.data.exists())
+
     def test_a_second_change_between_updates_keeps_the_file_from_before_sunshift(self):
         conf = self.config / 'hypr/hyprsunset.conf'
         self.install()
@@ -1610,6 +1647,9 @@ class PluginRoute(InstallCase):
                      detached=[['checkout', '-q', '--detach'], ['commit', '-qam', 'mine']],
                      elsewhere=[['checkout', '-q', '-b', 'mine'], ['commit', '-qam', 'mine'], ['checkout', '-q', 'main']],
                      stash=[['stash', '-q']],
+                     # Fable on 1.9.2: an edit git was told to overlook, so `omarchy plugin update` keeps running.
+                     overlooked=[['update-index', '--skip-worktree', 'Panel.qml']],
+                     assumed=[['update-index', '--assume-unchanged', 'Panel.qml']],
                      unknown=[['update-ref', '-d', 'refs/remotes/origin/main']])
         for change in ('edited', 'new file', 'ignored file', 'file among the leftovers', *after):
             with self.subTest(change=change):

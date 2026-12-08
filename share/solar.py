@@ -424,9 +424,11 @@ def _held_search(root, folder):
         yield
         return
     try:
-        stream = open(Path(root) / 'online-search.lock', 'a')  # noqa: SIM115 - held for the whole online part
+        stream = _lock_file(Path(root) / 'online-search.lock', 'a')  # held for the whole online part
     except FileNotFoundError:
         raise ValueError(REMOVED_SEARCH) from None
+    except OSError:  # a link put in its place (Fable on 1.9.2): nothing is asked
+        raise ValueError('The online searches\' lock file cannot be opened.') from None
     def on():  # what every request checks before it sends the typed text (see _Gate)
         try:
             return os.fstat(stream.fileno()).st_nlink > 0 and _folder(root) == folder

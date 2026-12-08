@@ -256,6 +256,11 @@ class SearchCache(TempCase):
         (self.tmp / 'nominatim.lock').symlink_to(other)
         with self.assertRaises(OSError):
             solar._polite_wait(self.tmp)
+        # Fable on 1.9.2: online-search.lock too.
+        (self.tmp / 'online-search.lock').symlink_to(self.tmp / 'nowhere')
+        with self.assertRaises(ValueError), solar._held_search(self.tmp, solar._folder(self.tmp)):
+            pass
+        self.assertFalse((self.tmp / 'nowhere').exists())
         self.assertEqual(other.read_text(), 'keep\n')
         (self.tmp / 'search-cache.lock').unlink()
         (self.tmp / 'search-cache.lock').write_text('x')

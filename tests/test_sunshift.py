@@ -183,6 +183,34 @@ class Settings(TempCase):
 
 
 class Locking(TempCase):
+    def test_lock_files_are_not_emptied_or_followed(self):
+        # Fable on 1.9.2: config.lock, pause.lock, daemon.lock and the place list's .index.lock were opened with 'w'
+        # and through a link put in their place; only the search locks had been mended.
+        import places
+        sunshift.STATE.mkdir(parents=True)
+        other = self.tmp / 'other'
+        other.write_text('keep\n')
+        for name in ('config.lock', 'pause.lock', 'daemon.lock'):
+            with self.subTest(name=name):
+                (sunshift.STATE / name).symlink_to(other)
+                with self.assertRaises(OSError):
+                    sunshift.open_lock(sunshift.STATE / name)
+        self.assertEqual(other.read_text(), 'keep\n')
+        for name in ('config.lock', 'pause.lock', 'daemon.lock'):
+            (sunshift.STATE / name).unlink()
+        (sunshift.STATE / 'config.lock').write_text('x')
+        with sunshift.config_lock():
+            pass
+        self.assertEqual((sunshift.STATE / 'config.lock').read_text(), 'x')
+        self.assertIn("open_lock(STATE / 'pause.lock')", inspect.getsource(sunshift))
+        self.assertIn("open_lock(STATE / 'daemon.lock')", inspect.getsource(sunshift.daemon))
+        self.assertIn("_open_lock(path.with_name('.index.lock'))", inspect.getsource(places))
+        index_lock = self.tmp / '.index.lock'
+        index_lock.symlink_to(other)
+        with self.assertRaises(OSError):
+            places._open_lock(index_lock)
+        self.assertEqual(other.read_text(), 'keep\n')
+
     def assert_unlocked(self):
         with (sunshift.STATE / 'config.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if someone holds it
@@ -2259,9 +2287,8 @@ class DaemonRound(TempCase):
             with self.assertRaises(self.Stop):
                 sunshift.daemon()
         finally:
-            for lock in locks:
-                if str(getattr(lock, 'name', '')).endswith('daemon.lock'):
-                    lock.close()
+            for lock in locks:  # the others are closed already (the lock files carry no name since open_lock)
+                lock.close()
         return checks[0]
 
     def screen(self, level):
@@ -2317,9 +2344,8 @@ class DaemonRound(TempCase):
             with self.assertRaises(self.Stop):
                 sunshift.daemon()
         finally:
-            for lock in locks:
-                if str(getattr(lock, 'name', '')).endswith('daemon.lock'):
-                    lock.close()
+            for lock in locks:  # the others are closed already (the lock files carry no name since open_lock)
+                lock.close()
         self.assertEqual(waits, [1, .1])
 
     def test_the_schedule_is_worked_out_again_only_after_a_change(self):
@@ -2365,9 +2391,8 @@ class DaemonRound(TempCase):
             with mock.patch.object(sunshift.time, 'time', lambda: clock[0]), self.assertRaises(self.Stop):
                 sunshift.daemon()
         finally:
-            for lock in locks:
-                if str(getattr(lock, 'name', '')).endswith('daemon.lock'):
-                    lock.close()
+            for lock in locks:  # the others are closed already (the lock files carry no name since open_lock)
+                lock.close()
         self.assertEqual(counts, [1, 1, 1, 2, 3, 4, 4])
         self.assertEqual([goal for goal, _ in targets], [fresh for _, fresh in targets])
         self.assertNotEqual(targets[2][0], targets[3][0])  # the earlier evening shows at once

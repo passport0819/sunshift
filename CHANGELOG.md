@@ -7,8 +7,8 @@
   put next to it as `hyprsunset.conf.before-sunshift`, as the install backup is removed.
 - An update (`install.sh` or the panel's Set up) no longer loses a `hyprsunset.conf` changed since the install: that
   version is saved in the install backup before the note goes back, so `uninstall.sh` puts back the newest one. The
-  file from before Sunshift is never replaced by it: `uninstall.sh` puts that one next to it as
-  `hyprsunset.conf.before-sunshift`. Without a backup, `uninstall.sh` removes Sunshift's note instead of leaving it
+  file from before Sunshift is never replaced by it, nor is a version saved by an earlier update: `uninstall.sh` puts
+  those next to it as `hyprsunset.conf.before-sunshift` (or under a free name beside it). Without a backup, `uninstall.sh` removes Sunshift's note instead of leaving it
   behind.
 - An update of an install up to 1.9.1 whose `hyprsunset.conf` is a link no longer loses the settings from before:
   those versions saved the link's content and wrote the note through the link, and the update took that for a change
@@ -80,8 +80,12 @@
   uninstall before anything is removed.
 - The service says "colours not reset" also when it is stopped by systemd while hyprsunset does not answer, not only
   after `sunshift quit`.
-- A damaged saved online answer is asked again instead of breaking that search. Lock files are not emptied and not
-  opened through a link put in their place.
+- A damaged saved online answer is asked again instead of breaking that search. None of Sunshift's lock files (settings,
+  pause, service, place list, online searches) is emptied or opened through a link put in its place; `uninstall.sh`
+  stops before any change when one is a link, and the panel's Set up log replaces a link instead of writing through it.
+- `uninstall.sh` also removes the program and panel an update cut off had staged (`~/.local/share/sunshift.new`,
+  `~/.config/omarchy/.sunshift.panel.new`), and keeps the plugin folder of `omarchy plugin add` also when an edit of
+  yours is hidden from `git status` (`--skip-worktree`, `--assume-unchanged`).
 - Smaller things: the daemon's last status write cannot fail its shutdown, `sunshift` without `omarchy-shell` gives a
   message instead of a traceback, an empty `XDG_RUNTIME_DIR` counts as unset for Hyprland's socket too,
   `uninstall.sh` asks once for a panel whose folder is gone, and one reading of the panel takes its date from one

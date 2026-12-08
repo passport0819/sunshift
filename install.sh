@@ -133,6 +133,8 @@ if [[ -L $conf && -f $BACKUP/hyprsunset.conf && ! -L $BACKUP/hyprsunset.conf ]] 
   # Sunshift's note, not a change of the user's, and the backup holds the settings from before.
   echo "Note: $conf is a link to a file that an earlier Sunshift wrote its note into. Sunshift's own file takes the link's place; your settings from before are saved, and uninstall.sh puts them back. The linked file still holds the note: put your settings back there yourself if you keep it."
 elif { [[ -L $conf ]] || { [[ -e $conf ]] && ! cmp -s -- "$conf" <(hyprsunset_note); }; } && ! same_as_saved "$conf" && ! same_as_saved "$conf" "$latest"; then
+  # One saved by an earlier update is kept, not replaced: uninstall.sh puts it beside (Fable on 1.9.2).
+  if [[ -e $latest || -L $latest ]]; then mv -f -- "$latest" "$(mktemp -- "$BACKUP/hyprsunset.conf.earlier.XXXXXX")"; fi
   cp -pP -- "$conf" "$latest.new"
   mv -f -- "$latest.new" "$latest"
   echo "Note: $conf was changed since Sunshift was installed. That version is saved, and uninstall.sh puts it back."

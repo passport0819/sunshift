@@ -78,6 +78,10 @@ stop_here() {
   exit 1
 }
 if command -v flock >/dev/null 2>&1 && [[ -d $STATE_ROOT ]]; then
+  # Sunshift never puts a link there; opened, it could write into another file (Fable on 1.9.2).
+  for lock in online-search.lock search-cache.lock nominatim.lock; do
+    [[ ! -L $STATE_ROOT/$lock ]] || stop_here "$STATE_ROOT/$lock is a link, not Sunshift's own lock file" "Remove that link, then run this uninstall again."
+  done
   { : >>"$STATE_ROOT/online-search.lock"; } 2>/dev/null || stop_here "the online searches' lock file in $STATE_ROOT cannot be made"
   for lock in online-search.lock search-cache.lock nominatim.lock; do
     [[ -e $STATE_ROOT/$lock ]] || continue
@@ -117,6 +121,11 @@ if [[ -e $BACKUP/hyprsunset.conf.latest || -L $BACKUP/hyprsunset.conf.latest ]];
   rm -f -- "$BACKUP/hyprsunset.conf" "$BACKUP/hyprsunset.conf.absent"
   mv -f -- "$BACKUP/hyprsunset.conf.latest" "$BACKUP/hyprsunset.conf"
 fi
+# Versions saved by earlier updates and replaced by a newer one lie beside it too, after the one from before Sunshift (Fable on 1.9.2).
+for earlier in "$BACKUP"/hyprsunset.conf.earlier.*; do
+  [[ -e $earlier || -L $earlier ]] || continue
+  echo "Note: a $conf saved by an earlier update is in $(put_beside "$earlier")."
+done
 # A link in its place is the user's: Sunshift never puts one there.
 if [[ ! -e $conf && ! -L $conf ]] || { [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; then
   restore "$conf" hyprsunset.conf
@@ -192,7 +201,8 @@ fi
 hyprctl reload >/dev/null 2>&1 || true
 
 say "Removing the program"
-rm -rf -- "$DATA" "$CACHE"
+# With them the program and panel an update cut off had staged (Fable on 1.9.2).
+rm -rf -- "$DATA" "$DATA.new" "$CACHE" "$CONFIG_HOME/omarchy/.sunshift.panel.new"
 if [[ $RUNTIME == /* ]]; then rm -rf -- "$RUNTIME"; fi
 rm -f -- "$BIN/sunshift"
 # The copy of `omarchy plugin add`, as `omarchy plugin remove passport0819.sunshift` would take it away. Last, because this

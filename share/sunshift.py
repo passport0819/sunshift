@@ -125,11 +125,17 @@ def read_config():
     return value
 
 
+def open_lock(path):
+    """A lock file of Sunshift's own, opened without emptying it and never through a link put in its place, which
+    could empty another file (Fable on 1.9.2). A link fails with OSError."""
+    return os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), 'a')
+
+
 @contextmanager
 def config_lock():
     """Held while settings are read, changed and saved, so no change overwrites another."""
     STATE.mkdir(parents=True, exist_ok=True)
-    with (STATE / 'config.lock').open('w') as lock:
+    with open_lock(STATE / 'config.lock') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -787,7 +793,7 @@ def pause_follows_schedule(now, config, before=None):
     """Under the settings lock, after the schedule changed: a pause until an evening keeps the new time of that evening,
     so it does not end at the old one; one that has ended stays over (review 05.12., F-001)."""
     STATE.mkdir(parents=True, exist_ok=True)
-    with (STATE / 'pause.lock').open('w') as lock:
+    with open_lock(STATE / 'pause.lock') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read_json(STATE / 'pause.json', {})
         saved = state.get('until')
@@ -878,7 +884,7 @@ def pause_action(action, duration=60):
         raise ValueError('Minutes cannot be negative. Use 0 minutes for until you resume.')
     STATE.mkdir(parents=True, exist_ok=True)
     # Serialize panel and shortcut changes so rapid extensions are not lost.
-    with (STATE / 'pause.lock').open('w') as lock:
+    with open_lock(STATE / 'pause.lock') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = read_pause()
         now = time.time()
@@ -1047,7 +1053,7 @@ def forget_old_searches():
 def daemon():
     import subprocess
     STATE.mkdir(parents=True, exist_ok=True)
-    lock = (STATE / 'daemon.lock').open('w')
+    lock = open_lock(STATE / 'daemon.lock')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

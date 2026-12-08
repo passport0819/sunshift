@@ -24,6 +24,11 @@ LIMIT = 6
 _NON_WORD = re.compile(r'[\W_]+')
 
 
+
+def _open_lock(path):
+    """A lock file opened without emptying it and never through a link put in its place (Fable on 1.9.2)."""
+    return os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), 'a')
+
 def norm(text):
     """Lower case, no accents, punctuation as spaces: 'St. Pölten' and 'st polten' are the same key.
     Plain ASCII has no accents to take off and folds like lower(): building the index takes this short way
@@ -147,7 +152,7 @@ def connect(wait=True, retry=True):
     path = index_path()
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path.with_name('.index.lock'), 'w') as lock:
+        with _open_lock(path.with_name('.index.lock')) as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
             except BlockingIOError:

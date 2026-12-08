@@ -41,6 +41,10 @@ clone_untouched() {
   changes=$(git -C "$CLONE" status --porcelain --ignored --untracked-files=all 2>/dev/null) || return 1
   changes=$(grep -v -E '^!! (.*/)?__pycache__/[^/]*\.pyc$' <<<"$changes") || true
   [[ -z $changes ]] || return 1
+  # Files git was told to overlook (skip-worktree, assume-unchanged) may hold edits that `git status` does not show
+  # (Fable on 1.9.2): every file must be an ordinary one.
+  changes=$(git -C "$CLONE" ls-files -v 2>/dev/null) || return 1
+  ! grep -q -v '^H ' <<<"$changes" || return 1
   # Work put away with `git stash` is theirs as well (Carbon again, F-002).
   ! git -C "$CLONE" rev-parse --verify --quiet refs/stash >/dev/null 2>&1 || return 1
   # Commits of their own: any commit here, on whatever branch or on none, that came from no remote. What
