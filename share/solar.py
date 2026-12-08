@@ -1,19 +1,28 @@
 """Location sources (time zone, city search, Wi-Fi) and offline yearly solar calendars."""
+import contextlib
 import datetime as dt
 from functools import lru_cache
 import json
 import math
 import os
 import re
-import shutil
-import socket
-import subprocess
-import threading
 from pathlib import Path
+import shutil
 import sys
-import tempfile
+import threading
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+# Imported where they are used: Python starts anew for every key press and every look of the panel, and these are
+# needed only by the service, a search online, a pause or a write (Neon review I-002). Callers and tests still
+# reach them as module attributes.
+_LATER = frozenset({'select', 'socket', 'subprocess', 'tempfile'})
+
+
+def __getattr__(name):
+    if name in _LATER:
+        return __import__(name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'vendor'))  # Astral, imported in build_calendar
 
@@ -89,12 +98,48 @@ SEARCH_SECONDS = 20  # a whole search gives up after this, however many services
 WIFI_SECONDS = 20  # the same for the Wi-Fi lookup: the panel's queue waits for it (marketplace review of 1.9.0)
 
 
+_SEARCH = threading.local()  # the search this thread runs: still on? Checked before a request sends anything
+_REQUEST = threading.local()  # the gate of the request this worker thread sends
+
+
+class _Gate:
+    """What a request left behind may still send: nothing once its search gave up or ended, or Sunshift was removed.
+    The typed text goes out only after the name lookup and connecting, so a request that hung there past the deadline
+    could still send it, maybe after uninstall.sh removed Sunshift (Codex on 1.9.2, F-002). Checked and sent under one
+    lock: a request either went out before its search gave up, or not at all; then its connection is cut."""
+
+    def __init__(self, deadline, on):
+        self.lock, self.closed, self.socks, self.deadline, self.on = threading.Lock(), False, [], deadline, on
+
+    def check(self):
+        """Called with self.lock held."""
+        if not self.closed and (time.monotonic() >= self.deadline or (self.on is not None and not self.on())):
+            self.closed = True
+        if self.closed:
+            self._cut()
+            raise OSError('The search ended before this request was sent')
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._cut()
+
+    def _cut(self):
+        import socket
+        for sock in self.socks:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+        self.socks.clear()
+
+
 def _within(deadline, work):
     """work() by the deadline, whatever it waits for: name lookup, connecting to each address, reading, nmcli. Left
-    behind past the deadline, it ends on its own at its next read (review 05.12., F-002, F-005)."""
-    box = {}
+    behind past the deadline, it sends nothing more, and its connection is cut (review 05.12., F-002, F-005; Codex on
+    1.9.2, F-002)."""
+    box, gate = {}, _Gate(deadline, getattr(_SEARCH, 'on', None))
 
     def run():
+        _REQUEST.gate = gate
         try:
             box['value'] = work()
         except BaseException as error:  # noqa: BLE001  handed to the caller below
@@ -103,6 +148,7 @@ def _within(deadline, work):
     worker.start()
     worker.join(max(0., deadline - time.monotonic()))
     if worker.is_alive():
+        gate.close()
         raise OSError('Search took too long')
     if 'error' in box:
         raise box['error']
@@ -162,14 +208,24 @@ def _open_meteo(name, deadline=None):
     return places
 
 
+def _lock_file(path, mode):
+    """A lock file of Sunshift's own, opened without emptying it and never through a link put in its place: that
+    could empty or write into another file (review of 1.9.2). A link fails like a missing file (OSError)."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    return os.fdopen(fd, mode)
+
+
 def _polite_wait(root, deadline=None):
     """OpenStreetMap's Nominatim allows one request per second per app: every Sunshift process waits its
     turn behind the same lock file, and the time of the last request stays in it (F-004)."""
     import fcntl
     state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
     path = Path(root or state) / 'nominatim.lock'  # in the user's own folder, never a shared one
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = open(path, 'a+')  # noqa: SIM115 - held until the request was sent, closed by _nominatim
+    if root is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    # A search's own folder is made when the search starts: gone since then, uninstall.sh removed it, and the lock
+    # must not bring it back (open() fails, the search counts OpenStreetMap as down; Neon on 1.9.2, F-002).
+    stream = _lock_file(path, 'a+')  # held until the request was sent, closed by _nominatim
     while True:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -187,6 +243,11 @@ def _polite_wait(root, deadline=None):
     wait = last + 1.1 - time.time()
     if 0 < wait <= 1.1:
         time.sleep(wait)
+    if root is not None and os.fstat(stream.fileno()).st_nlink == 0:
+        # The lock file is gone: uninstall.sh removed the folder while this waited its turn, and nothing is sent
+        # (Codex on 1.9.2, F-002).
+        stream.close()
+        raise OSError('Sunshift was removed meanwhile')
     return stream
 
 
@@ -240,7 +301,48 @@ def _offline_zone(country, lat, lon):
     return places._zone('', country, lat, lon)
 
 
+class _CacheLock:
+    """Reading, saving and forgetting the saved searches take turns: a cleanup that read the file before "Forget
+    searches" would write the searches back (review of 1.9.2, F-006)."""
+
+    def __init__(self, root, make=True):
+        self.path = Path(root) / 'search-cache.lock'
+        self.make = make  # False: a folder removed meanwhile stays removed (open() fails)
+
+    def __enter__(self):
+        import fcntl
+        if self.make:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = _lock_file(self.path, 'a')
+        fcntl.flock(self.stream, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_):
+        self.stream.close()
+
+
+def _forgotten(root):
+    """When the saved searches were last forgotten (0: never): an answer to a search asked before is not saved."""
+    try:
+        return float((Path(root) / 'search-cache.forgotten').read_text())
+    except (OSError, ValueError):
+        return 0.0
+
+
 def _fresh_cache(root):
+    if not Path(root).is_dir():
+        return Path(root) / 'search-cache.json', {}  # nothing saved, and no folder made just to look
+    try:
+        lock = _CacheLock(root).__enter__()
+    except OSError:
+        return _fresh_cache_locked(root)  # a read-only folder: nothing is written there, so nothing to take turns with
+    try:
+        return _fresh_cache_locked(root)
+    finally:
+        lock.__exit__()
+
+
+def _fresh_cache_locked(root):
     """The saved online searches younger than 30 days. Older and damaged ones leave the file as soon as it is read,
     not only when a new search is saved: someone who later searches only offline keeps nothing longer (review F-008)."""
     path = Path(root) / 'search-cache.json'
@@ -263,20 +365,84 @@ def _fresh_cache(root):
     return path, kept
 
 
-def _cache(root, key, value=None):
+def _folder(root):
+    """Which folder this is: a folder removed and made anew by a later install is another one."""
+    try:
+        found = Path(root).stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
+def _cache(root, key, value=None, asked=None, folder=None):
     """Answers from the network, kept for 30 days, at most 100 searches (Nominatim asks clients to cache).
-    The panel's "Forget searches" removes them (F-023)."""
+    The panel's "Forget searches" removes them (F-023); an answer to a search asked before that is not saved."""
     if root is None:
         return value  # no cache: hand back what was found, and find nothing when asked
-    path, cache = _fresh_cache(root)
-    if value is None:
-        hit = cache.get(key)
-        return hit[1] if hit else None
-    cache[key] = [dt.datetime.now().timestamp(), value]
-    for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
-        del cache[old]
-    _write(path, cache)
+    if not Path(root).is_dir():
+        # Removed meanwhile (uninstall.sh): an answer still on its way brings nothing back (review of 1.9.2, F-008).
+        return value
+    try:
+        lock = _CacheLock(root, make=False).__enter__()  # removed since the check: not made again (Codex on 1.9.2)
+    except FileNotFoundError:
+        return value
+    with lock:
+        # uninstall.sh removes the folder only with this lock held: gone now, it was removed while this waited.
+        if not Path(root).is_dir() or (folder is not None and _folder(root) != folder):
+            return value  # removed, or removed and installed again meanwhile: the old search stays out
+        path, cache = _fresh_cache_locked(root)
+        if value is None:
+            hit = cache.get(key)
+            return hit[1] if hit else None
+        if asked is not None and asked <= _forgotten(root):
+            return value
+        cache[key] = [dt.datetime.now().timestamp(), value]
+        for old in sorted(cache, key=lambda k: cache[k][0])[:-100]:
+            del cache[old]
+        try:
+            _write(path, cache, make=False)
+        except FileNotFoundError:
+            pass  # removed meanwhile (Codex on 1.9.2, F-002)
     return value
+
+
+REMOVED_SEARCH = 'Sunshift was removed meanwhile, so nothing was searched online.'
+
+
+def _wait_for_removal(stream):
+    """Wait while uninstall.sh holds the searches' lock (exclusive) to remove the state folder."""
+    import fcntl
+    fcntl.flock(stream, fcntl.LOCK_SH)
+
+
+@contextlib.contextmanager
+def _held_search(root, folder):
+    """The online part of a search runs with online-search.lock held, shared, so searches do not wait for each
+    other. uninstall.sh takes it exclusively before it removes the state folder: a search in progress ends first, and
+    one that waited finds its lock file gone and asks and saves nothing (Codex on 1.9.2, F-002)."""
+    if folder is None:
+        yield
+        return
+    try:
+        stream = _lock_file(Path(root) / 'online-search.lock', 'a')  # held for the whole online part
+    except FileNotFoundError:
+        raise ValueError(REMOVED_SEARCH) from None
+    except OSError:  # a link put in its place (Fable on 1.9.2): nothing is asked
+        raise ValueError('The online searches\' lock file cannot be opened.') from None
+    def on():  # what every request checks before it sends the typed text (see _Gate)
+        try:
+            return os.fstat(stream.fileno()).st_nlink > 0 and _folder(root) == folder
+        except (OSError, ValueError):  # closed: the search's online part is over
+            return False
+    try:
+        _wait_for_removal(stream)
+        if not on():
+            raise ValueError(REMOVED_SEARCH)
+        _SEARCH.on = on
+        yield
+    finally:
+        _SEARCH.on = None
+        stream.close()
 
 
 def search_locations(query, cache_root=None, online=False, osm=False):
@@ -284,56 +450,92 @@ def search_locations(query, cache_root=None, online=False, osm=False):
 
 
 def find_locations(query, cache_root=None, online=False, osm=False):
+    """See _find_locations. The state folder is held open while the search runs (pin): a removed folder's inode
+    number is then not handed to a new one, which ext4 does at once, so a folder made anew by a later install is
+    told apart from it (CI on 1.9.2)."""
+    pin = []
+    try:
+        return _find_locations(query, cache_root, online, osm, pin)
+    finally:
+        for fd in pin:
+            os.close(fd)
+
+
+def _find_locations(query, cache_root, online, osm, pin):
     """Places for the typed text, and whether the answer holds the network's (asked now or its saved answer): the
     panel then offers no second "Search online" (review F-002). The place list shipped with Sunshift, on this computer.
     The network only when asked (online=True, the panel's "Search online"), never because the list found nothing
     (marketplace review of 1.8.7): Open-Meteo, and OpenStreetMap's Nominatim only if switched on (osm=True). Only the
     typed text is sent."""
+    asked = time.time()  # before any work: "Forget searches" meanwhile also counts (CodeRabbit on 1.9.2)
     query = ' '.join(query.split())
     if not 2 <= len(query) <= 160:
         raise ValueError('Enter a city, district or postal code (at least 2 characters).')
+    folder = None
+    if online and cache_root is not None:
+        # Before anything else, also before the place list, which may wait for its index: a folder that is gone
+        # afterwards, or is another one, was removed (uninstall.sh), and nothing is asked or saved then (Codex on 1.9.2, F-002).
+        Path(cache_root).mkdir(parents=True, exist_ok=True)
+        try:
+            pin.append(os.open(cache_root, os.O_RDONLY | os.O_DIRECTORY))
+        except FileNotFoundError:
+            raise ValueError(REMOVED_SEARCH) from None  # removed right after it was made
+        except OSError:  # no permission, a file in its place (CodeRabbit on 1.9.2): nothing is asked
+            raise ValueError('The folder for the online searches cannot be opened.') from None
+        found = os.fstat(pin[0])
+        folder = found.st_dev, found.st_ino
     country = system_country()
     postal = is_postal(query)
     offline = _offline_search(query, country, postal)
     if not online:
         return _best(offline), False
-    # The country is part of the question: a postal code is looked up there first (Neon F-008).
-    # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
-    key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
-    cached = _cache(cache_root, key)
-    if cached is not None:
-        return _best(_make_room(offline, cached) + _home_first(cached, country)), True
-    deadline = time.monotonic() + SEARCH_SECONDS
-    found, failures, local_postal = [], 0, False
-    if osm:
-        try:
-            nominatim = _nominatim(query, country, cache_root, deadline) if postal and country else []
-            local_postal = bool(nominatim)
-            if not nominatim:
-                nominatim = _nominatim(query, None, cache_root, deadline)
-            found += nominatim
-        except (OSError, ValueError):
-            failures += 1
-    # A postal code found in this computer's country is the answer; Open-Meteo would only add
-    # the same digits abroad, because several countries use five-digit codes.
-    if not local_postal:
-        try:
-            found += _open_meteo(query, deadline)
-        except (OSError, ValueError):
-            failures += 1
-    found = _home_first(found, country)
-    locations = _best(_make_room(offline, found) + found)
-    # Every service down, or one down and the other without a match: "no results" would say the place does not exist.
-    # After "Search online" the list's places alone would look like the network's answer (review F-001).
-    if failures and not (found if online else locations):
-        if time.monotonic() >= deadline - 0.5:
-            raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
-        raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
-    # Only answers from the network are kept, and only complete ones: a result missing one source would be
-    # served for 30 days without that source being asked again.
-    if found and not failures:
-        _cache(cache_root, key, _best(found))
-    return locations, True
+    def removed():  # before every request: removed meanwhile, nothing more is asked (Codex on 1.9.2, F-002)
+        if folder is not None and _folder(cache_root) != folder:
+            raise ValueError(REMOVED_SEARCH)
+    removed()
+    with _held_search(cache_root, folder):
+        # The country is part of the question: a postal code is looked up there first (Neon F-008).
+        # 5: 1.8.2 asks Nominatim only when switched on, so its answers are kept apart.
+        key = f'5:{int(bool(osm))}:{country or ""}:{query.lower()}'
+        cached = _cache(cache_root, key, folder=folder)
+        # A damaged answer (a hand edit, a broken disk) is asked again instead of breaking this search (review of 1.9.2).
+        if cached is not None and all(isinstance(place, dict) for place in cached):
+            return _best(_make_room(offline, cached) + _home_first(cached, country)), True
+        removed()  # it may have waited for the searches' lock while uninstall.sh removed the folder (Codex on 1.9.2)
+        deadline = time.monotonic() + SEARCH_SECONDS
+        found, failures, local_postal = [], 0, False
+        if osm:
+            try:
+                nominatim = _nominatim(query, country, cache_root, deadline) if postal and country else []
+                local_postal = bool(nominatim)
+                if not nominatim and folder is not None and _folder(cache_root) != folder:
+                    raise OSError('removed meanwhile')  # counted below, then removed() ends the search
+                if not nominatim:
+                    nominatim = _nominatim(query, None, cache_root, deadline)
+                found += nominatim
+            except (OSError, ValueError):
+                failures += 1
+            removed()  # outside the try: this one ends the search
+        # A postal code found in this computer's country is the answer; Open-Meteo would only add
+        # the same digits abroad, because several countries use five-digit codes.
+        if not local_postal:
+            try:
+                found += _open_meteo(query, deadline)
+            except (OSError, ValueError):
+                failures += 1
+        found = _home_first(found, country)
+        locations = _best(_make_room(offline, found) + found)
+        # Every service down, or one down and the other without a match: "no results" would say the place does not exist.
+        # After "Search online" the list's places alone would look like the network's answer (review F-001).
+        if failures and not (found if online else locations):
+            if time.monotonic() >= deadline - 0.5:
+                raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
+            raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
+        # Only answers from the network are kept, and only complete ones: a result missing one source would be
+        # served for 30 days without that source being asked again.
+        if found and not failures:
+            _cache(cache_root, key, _best(found), asked, folder)
+        return locations, True
 
 
 def _make_room(offline, online):
@@ -353,8 +555,11 @@ def _offline_search(query, country, postal, wait=True):
 
 
 def forget_searches(cache_root):
-    """Remove the saved online searches (the typed texts and their answers)."""
-    (Path(cache_root) / 'search-cache.json').unlink(missing_ok=True)
+    """Remove the saved online searches (the typed texts and their answers). The time is kept, so a search still on
+    its way does not save its answer afterwards (review of 1.9.2, F-006)."""
+    with _CacheLock(cache_root):
+        (Path(cache_root) / 'search-cache.json').unlink(missing_ok=True)
+        _write(Path(cache_root) / 'search-cache.forgotten', time.time())
 
 
 def has_searches(cache_root):
@@ -400,16 +605,20 @@ def _best(found):
     return locations
 
 
-def _connect_ipv4_first(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, **_):
+_DEFAULT_TIMEOUT = object()  # socket's own default, without loading socket when this module is imported
+
+
+def _connect_ipv4_first(address, timeout=_DEFAULT_TIMEOUT, source_address=None, **_):
     """Like socket.create_connection, but IPv4 first: on networks with broken IPv6 every
     request would otherwise wait for the IPv6 attempt to time out."""
+    import socket
     host, port = address
     infos = sorted(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM), key=lambda info: info[0] != socket.AF_INET)
     error = OSError(f'Cannot resolve {host}')
     for family, kind, proto, _, addr in infos:
         sock = socket.socket(family, kind, proto)
         try:
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            if timeout is not _DEFAULT_TIMEOUT and timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
                 sock.settimeout(timeout)
             if source_address:
                 sock.bind(source_address)
@@ -429,6 +638,28 @@ def _build_opener():
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._create_connection = _connect_ipv4_first  # http.client sets this per instance
+
+        def connect(self):
+            gate = getattr(_REQUEST, 'gate', None)
+            if gate is not None:
+                with gate.lock:
+                    gate.check()
+            super().connect()  # name lookup, connecting, TLS: sends the service's name, never the typed text
+            if gate is not None:
+                with gate.lock:
+                    gate.socks.append(self.sock)
+                    gate.check()
+
+        def send(self, data):
+            """The request itself, with the typed text: only while its search is still on (see _Gate)."""
+            gate = getattr(_REQUEST, 'gate', None)
+            if gate is None:
+                return super().send(data)
+            if self.sock is None:
+                self.connect()
+            with gate.lock:
+                gate.check()
+                return super().send(data)
 
     class HTTPSHandler(urllib.request.HTTPSHandler):
         def https_open(self, req):
@@ -560,6 +791,7 @@ def _nmcli_fields(line):
 
 def nearby_wifi():
     """Access points NetworkManager already sees: hardware address and signal in dBm, no names."""
+    import subprocess
     try:
         listing = subprocess.run(['nmcli', '-t', '-e', 'yes', '-f', 'SSID,BSSID,SIGNAL', 'device', 'wifi', 'list'],
                                  capture_output=True, text=True, timeout=15, check=True).stdout
@@ -578,9 +810,11 @@ def nearby_wifi():
     return [dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items()]
 
 
-def locate_wifi():
+def locate_wifi(build=False):
     """Ask BeaconDB where the nearby access points are. Sends their hardware addresses
-    and signal strengths, never network names; the answer is rounded to about 1 km."""
+    and signal strengths, never network names; the answer is rounded to about 1 km. The place list names the town
+    and its time zone; its index is built first only when asked (build: the daemon's lookup in the background), never
+    while the panel's queue waits, which the 20 seconds are for (Neon on 1.9.2, F-005)."""
     deadline = time.monotonic() + WIFI_SECONDS  # from the start: listing the networks may take a while (F-005)
     try:
         points = _within(deadline, nearby_wifi)
@@ -609,8 +843,9 @@ def locate_wifi():
         lat, lng = float(payload['location']['lat']), float(payload['location']['lng'])
     except (KeyError, TypeError, ValueError):
         raise ValueError('Wi-Fi location returned an invalid answer. Your saved location is unchanged.') from None
-    return validate_location(dict(name=_wifi_name(lat, lng), latitude=round(lat, 2),
-                                  longitude=round(lng, 2), timezone=place_zone(lat, lng, build=True)))
+    near = _place_near(lat, lng, build)  # asked once, for the name and the zone
+    return validate_location(dict(name=_wifi_name(lat, lng, near), latitude=round(lat, 2),
+                                  longitude=round(lng, 2), timezone=place_zone(lat, lng, near=near)))
 
 
 def _place_near(lat, lng, build=False):
@@ -635,10 +870,14 @@ def _place_near(lat, lng, build=False):
     return (near[0], _km(lat, lng, near[1], near[2]), near[4]) if near else None
 
 
-def place_zone(lat, lng, build=False):
+_ASK = object()  # "look the town up": None is an answer, no town found
+
+
+def place_zone(lat, lng, build=False, near=_ASK):
     """The time zone of the nearest town of the place list, also when it is not this computer's (a traveller's
     clock still at home: the user's choice, 02.12., IMP-05); far from any town, or without the list, zone_near()."""
-    near = _place_near(lat, lng, build)
+    if near is _ASK:
+        near = _place_near(lat, lng, build)
     if near and near[1] <= 100:
         import places
         zone = places._zone(near[2], '', lat, lng)
@@ -647,10 +886,11 @@ def place_zone(lat, lng, build=False):
     return zone_near(lat, lng)
 
 
-def _wifi_name(lat, lng, near=None):
+def _wifi_name(lat, lng, near=_ASK):
     """'Near Munich · Wi-Fi' after the nearest town of the place list (IMP-05), else the time zone's main city when it
     is close, else plain coordinates."""
-    near = near or _place_near(lat, lng, build=True)
+    if near is _ASK:
+        near = _place_near(lat, lng)
     if near and near[1] <= 25:
         return f'Near {near[0]} · Wi-Fi'
     city = timezone_suggestion()
@@ -664,8 +904,10 @@ def location_key(location):
     return json.dumps(validate_location(location), sort_keys=True)
 
 
-def _write(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _write(path, value, make=True):
+    import tempfile
+    if make:  # False: a folder removed meanwhile stays removed (mkstemp fails)
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, filename = tempfile.mkstemp(dir=path.parent, prefix='.calendar-')
     try:
         with os.fdopen(fd, 'w') as stream:

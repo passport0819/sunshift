@@ -1,4 +1,5 @@
 """install.sh and uninstall.sh in a made-up home directory, with fake desktop tools."""
+import fcntl
 import hashlib
 import json
 import os
@@ -41,7 +42,7 @@ esac''',
     'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
     'hyprsunset': '',
     'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
-    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n# The state is printed unless --quiet, as systemctl does.\nsay() { [[ $* == *--quiet* ]] || echo "$state"; }\n# Without the user\'s bus systemd can say nothing at all.\n[[ -e $HOME/no-bus ]] && { echo "Failed to connect to bus" >&2; exit 1; }\n[[ $* == *is-active*sunshift-setup* ]] && { [[ -e $HOME/setup-running ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n# A service that systemd refuses to stop stays active.\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n# The state is printed unless --quiet, as systemctl does.\nsay() { [[ $* == *--quiet* ]] || echo "$state"; }\n# Without the user\'s bus systemd can say nothing at all.\n[[ -e $HOME/no-bus ]] && { echo "Failed to connect to bus" >&2; exit 1; }\n[[ $* == *is-active*sunshift-setup* ]] && { [[ -e $HOME/setup-running ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n# A service that systemd refuses to stop stays active.\n[[ $* == *stop*sunshift.service* ]] && rm -f "$HOME/service-active"\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails || -e $HOME/service-active ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
     'mv': 'echo "$*" >> "$HOME/mv.log"; exec /usr/bin/mv "$@"',
     'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
     # Runs the command at once, in the foreground, with the options left out.
@@ -162,7 +163,7 @@ class InstallCase(unittest.TestCase):
         return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
 
     def files(self):
-        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails', 'no-bus', 'setup-running')
+        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails', 'no-bus', 'setup-running', 'service-active')
         return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
 
@@ -185,6 +186,36 @@ class Program(InstallCase):
         data = self.tmp / 'odd \\ "name" $HOME'
         self.install(XDG_DATA_HOME=str(data))
         self.check_service(data / 'sunshift')
+
+    def test_the_command_starts_from_compiled_files(self):
+        # Every press of a key and every look of the panel starts Python anew: compiled once at install, the program
+        # is not compiled again each time (Neon review I-002). The main file is imported for that, not run as a script.
+        self.install()
+        cache = {p.name.split('.')[0] for p in (self.data / '__pycache__').glob('*.pyc')}
+        self.assertLessEqual({'sunshift', 'solar', 'places'}, cache)
+        command = (self.home / '.local/bin/sunshift').read_text()
+        self.assertIn('import sunshift', command)
+
+    def test_the_command_with_quotes_in_the_folder(self):
+        data = self.tmp / "it's \\ \"odd\" $HOME"
+        self.install(XDG_DATA_HOME=str(data))
+        done = subprocess.run([str(self.home / '.local/bin/sunshift'), '--version'], env=self.environment,
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        self.assertTrue(done.stdout.startswith('Sunshift '))
+
+    def test_the_command_takes_no_module_from_the_current_folder(self):
+        # Run as a script, Python looks first in the script's folder; started from -c, in the current one.
+        self.install()
+        here = self.tmp / 'here'
+        here.mkdir()
+        (here / 'solar.py').write_text('raise SystemExit("the wrong solar")\n')
+        done = subprocess.run([str(self.home / '.local/bin/sunshift'), '--version'], env=self.environment, cwd=here,
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        wrong = subprocess.run([str(self.home / '.local/bin/sunshift'), 'nonsense'], env=self.environment,
+                               capture_output=True, text=True)
+        self.assertIn('usage: sunshift ', wrong.stderr)
 
     def check_service(self, data):
         self.assertTrue((data / 'sunshift.py').is_file())
@@ -287,6 +318,32 @@ class Menu(InstallCase):
         self.assertTrue(self.menu.is_symlink())
         self.assertIn('trigger.toggle.nightlight-on', self.menu_items())
         self.assertEqual(list(self.tmp.glob('**/*.sunshift-new')), [])
+
+    def test_a_menu_link_to_nowhere_is_left_alone(self):
+        # Neon on 1.9.2 (F-004): a dotfiles link whose target does not exist yet. install.sh made the target, and
+        # uninstall.sh removed the user's link and left "{}" in the dotfiles.
+        target = self.tmp / 'dotfiles/omarchy-menu.jsonc'
+        target.parent.mkdir()
+        self.menu.symlink_to(target)
+        out = self.install()
+        self.assertIn('leaves the menu alone', out)
+        self.assertTrue(self.menu.is_symlink())
+        self.assertFalse(target.exists())
+        self.uninstall()
+        self.assertTrue(self.menu.is_symlink())
+        self.assertEqual(os.readlink(self.menu), str(target))
+        self.assertEqual(list(target.parent.iterdir()), [])
+
+    def test_a_menu_file_linked_after_the_install_keeps_its_link(self):
+        self.menu.unlink(missing_ok=True)
+        self.install()
+        target = self.tmp / 'dotfiles/omarchy-menu.jsonc'
+        target.parent.mkdir()
+        shutil.move(self.menu, target)
+        self.menu.symlink_to(target)
+        self.uninstall()
+        self.assertTrue(self.menu.is_symlink())
+        self.assertNotIn('sunshift', target.read_text())
 
     def load_menu_module(self):
         import importlib.util
@@ -455,6 +512,83 @@ class Bar(InstallCase):
         self.uninstall()
         self.assertEqual(self.indicators(), ['Dnd', 'NightLight', 'Reminder'])
 
+    def set_indicators(self, **entry):
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0].update(entry)
+        self.shell.write_text(json.dumps(layout))
+
+    def entry(self):
+        return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators')
+
+    def test_night_light_as_the_only_indicator_stays(self):
+        # Carbon on 1.9.2 (F-005): Quattro reads an empty list as "the defaults", so hiding the only indicator
+        # brought back all seven, night light included.
+        self.set_indicators(items=['NightLight'])
+        self.assertIn('only one', self.install())
+        self.assertEqual(self.indicators(), ['NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), ['NightLight'])
+
+    def test_an_empty_list_means_the_defaults_as_in_quattro(self):
+        self.set_indicators(items=[])
+        self.install()
+        self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
+    def test_the_older_indicators_field_counts(self):
+        # Quattro still reads "indicators" when there are no "items"; Sunshift wrote the defaults over that list.
+        self.set_indicators(indicators=['Dnd', 'NightLight'])
+        self.install()
+        self.assertEqual(self.indicators(), ['Dnd'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), ['Dnd', 'NightLight'])
+
+    def test_indicators_with_settings_of_their_own_count(self):
+        # An entry may be {"id": "NightLight", ...}: it was not seen, so it stayed, and came back as a plain name.
+        mine = [dict(id='NightLight', tint=True), 'Dnd']
+        self.set_indicators(items=mine)
+        self.install()
+        self.assertEqual(self.indicators(), ['Dnd'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), mine)
+
+    def bar_without_indicators(self):
+        self.shell.write_text(json.dumps(dict(bar=dict(center=[dict(id='omarchy.clock')]))))
+
+    def add_indicators(self, **entry):
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'].insert(0, dict(id='omarchy.indicators', **entry))
+        self.shell.write_text(json.dumps(layout))
+
+    def test_indicators_added_later_without_night_light_stay_without(self):
+        # Neon on 1.9.2 (F-007): no indicators in the bar at the install, so Sunshift hid nothing; uninstall.sh put
+        # NightLight into the list the user made later.
+        self.bar_without_indicators()
+        self.install()
+        self.add_indicators(items=['Dnd', 'StayAwake'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), ['Dnd', 'StayAwake'])
+
+    def test_night_light_hidden_by_an_update_comes_back(self):
+        self.bar_without_indicators()
+        self.install()
+        self.add_indicators()
+        self.install()
+        self.assertEqual(self.indicators(), [d for d in DEFAULTS if d != 'NightLight'])
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
+    def test_a_backup_of_an_earlier_version_still_brings_night_light_back(self):
+        # Installed before 1.9.2: no note of what was hidden. NightLight comes back as before.
+        self.install()
+        backup = self.home / '.local/state/sunshift/install-backup'
+        for name in ('nightlight-hidden', 'indicators.absent'):
+            (backup / name).unlink(missing_ok=True)
+        self.install()
+        self.uninstall()
+        self.assertEqual(self.indicators(), DEFAULTS)
+
     def test_omarchy_path_is_found_without_the_variable(self):
         script = f'. "{self.src}/installer/common.sh"; OMARCHY_DIRS=("{self.tmp}/nowhere" "{self.omarchy}"); indicator_defaults'
         environment = {k: v for k, v in self.environment.items() if k != 'OMARCHY_PATH'}
@@ -532,6 +666,25 @@ hl = { env = function(name, value) print(name .. "|" .. value) end }
         # Omarchy's own brightness key stays; Sunshift only listens to it as well.
         self.assertEqual([line[1] for line in self.run_lua() if line[0] != 'PATH'], ['SUPER + ALT + N', 'XF86MonBrightnessUp'])
 
+    def test_taken_shortcuts_are_seen_with_the_modifiers_in_the_key(self):
+        # Carbon on 1.9.2 (F-001): Omarchy's own keybindings menu expects Hyprland to report some binds with the whole
+        # combination as the key. Hyprland 0.57.1 was measured to give the bare key; both are understood.
+        (self.home / 'binds.json').write_text(json.dumps([
+            dict(modmask=72, key='SUPER + ALT + N', description='Notes'),
+            dict(modmask=64, key='SUPER + XF86MonBrightnessDown', description='Mine')]))
+        out = self.install()
+        self.assertIn('Super + Alt + N is already used', out)
+        self.assertIn('Super + brightness keys are already used', out)
+        self.assertEqual([line[1] for line in self.run_lua() if line[0] != 'PATH'], ['XF86MonBrightnessUp'])
+
+    def test_unreadable_shortcuts_are_said(self):
+        # Hyprland 0.56.0 gave invalid JSON for its binds: the shortcuts are set as before, but not silently.
+        (self.home / 'binds.json').write_text('[{"modmask": 72, "key": "N" "description": }]')
+        self.assertIn('could not read the shortcuts', self.install())
+        self.assertEqual(len([line for line in self.run_lua() if line[0] == 'bind']), 4)
+        (self.home / 'binds.json').write_text('[]')
+        self.assertNotIn('could not read the shortcuts', self.install())
+
     def test_own_shortcut_is_not_a_conflict(self):
         (self.home / 'binds.json').write_text(json.dumps([dict(modmask=72, key='N', description='Sunshift: pause / resume'),
                                                           dict(modmask=64, key='XF86MonBrightnessUp', description='Sunshift: brighter'),
@@ -593,7 +746,66 @@ class Arguments(InstallCase):
         self.assertFalse((self.home / '.local').exists())
 
 
+class OneAtATime(InstallCase):
+    """Neon on 1.9.2 (F-003): install.sh, the panel's Set up and uninstall.sh could run at the same time."""
+
+    def hold_the_lock(self):
+        run = self.tmp / 'run'
+        run.mkdir(exist_ok=True)
+        held = open(run / 'sunshift-setup.lock', 'a')  # noqa: SIM115 - held until the test ends
+        self.addCleanup(held.close)
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return held
+
+    def test_install_waits_for_nothing_and_changes_nothing(self):
+        self.hold_the_lock()
+        before = self.files()
+        done = self.run_failing('install.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('right now', done.stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_uninstall_during_an_install_removes_nothing(self):
+        self.install()
+        held = self.hold_the_lock()
+        before = self.files()
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('right now', done.stderr)
+        self.assertEqual(self.files(), before)
+        self.assertNotIn('stop sunshift.service', (self.home / 'systemctl.log').read_text())
+        held.close()
+        self.uninstall()
+        self.assertFalse(self.data.exists())
+
+    def test_the_lock_is_free_again_afterwards(self):
+        self.install()
+        self.install()
+        self.hold_the_lock()
+
+    def test_help_and_a_typing_mistake_need_no_lock(self):
+        self.hold_the_lock()
+        self.assertEqual(self.run_failing('install.sh', '--help').returncode, 0)
+        self.assertEqual(self.run_failing('uninstall.sh', '--purge', 'x').returncode, 2)
+
+    def test_the_exit_code_of_the_script_is_kept(self):
+        self.install()
+        (self.home / 'stop-fails').touch()
+        self.assertEqual(self.run_failing('uninstall.sh').returncode, 1)
+        self.assertEqual(self.run_failing('install.sh', 'x').returncode, 2)
+
+
 class Uninstall(InstallCase):
+    def test_a_panel_in_the_bar_whose_folder_is_gone_is_asked_for_once(self):
+        # Neon on 1.9.2 (F-009): Omarchy refuses to disable a plugin it does not know, and that was asked for a minute.
+        self.install()
+        shutil.rmtree(self.config / 'omarchy/plugins/sunshift.panel')
+        tool = self.tmp / 'tools/omarchy'
+        tool.write_text(tool.read_text().replace('"plugin disable")', '"plugin disable") exit 1 ;;\n  "never")'))
+        (self.home / 'omarchy.log').write_text('')
+        self.uninstall(SUNSHIFT_BAR_PATIENCE='3')
+        self.assertEqual((self.home / 'omarchy.log').read_text().splitlines().count('plugin disable sunshift.panel'), 1)
+
     def test_a_service_that_will_not_stop_is_reported_and_nothing_is_removed(self):
         # F-005 of the 1.8.1 audit: "removed" must not be printed while the old process keeps running.
         self.install()
@@ -855,7 +1067,376 @@ class Roundtrip(InstallCase):
         self.uninstall()
         self.assertEqual(settings.read_text(), '{"night": 3000}')
 
+    def test_the_state_goes_without_purge_too(self):
+        # Review of 1.9.2 (F-002): online searches, the Wi-Fi time stamp, calendars and an endless pause stayed in the
+        # state folder, where no service removes searches after 30 days any more.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        (state / 'calendars/x').mkdir(parents=True)
+        (state / 'search-cache.json').write_text('{}')
+        (state / 'pause.json').write_text('{"until": -1}')
+        out = self.uninstall()
+        self.assertFalse(state.exists())
+        self.assertNotIn('--purge', out)
 
+    def test_the_state_goes_only_with_the_search_lock_held(self):
+        # Codex, third look at 1.9.2 (F-002): an online search saving its answer in the same moment brought the state
+        # folder back. uninstall.sh takes the searches' lock first, so a save in progress ends before the removal.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        (state / 'search-cache.lock').write_text('')
+        real = shutil.which('flock')  # the setup lock of install.sh and uninstall.sh still runs through the real one
+        (self.tmp / 'tools/flock').write_text(f'#!/bin/bash\nif [[ ${{!#}} =~ ^[0-9]+$ ]]; then\n'
+                                              f'  [[ -d "{state}" ]] && echo held >> "{self.tmp}/flock.log"; exit 0\n'
+                                              f'fi\nexec {real} "$@"\n')
+        (self.tmp / 'tools/flock').chmod(0o755)
+        (state / 'nominatim.lock').write_text('')  # Codex, fifth look: OpenStreetMap's turn too
+        self.uninstall()
+        self.assertFalse(state.exists())
+        # Codex, sixth look: and first the lock every online search holds while it runs, made here if need be.
+        self.assertEqual((self.tmp / 'flock.log').read_text(), 'held\nheld\nheld\n')
+
+    def test_a_service_started_again_during_the_wait_is_stopped(self):
+        # Review of 1.9.2: while uninstall.sh waited for a search, the night-light key or the bar's menu could start
+        # the service again; it went on running with its unit removed.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        real = shutil.which('flock')
+        (self.tmp / 'tools/flock').write_text(f'#!/bin/bash\nif [[ ${{!#}} =~ ^[0-9]+$ ]]; then\n'
+                                              f'  : > "{self.home}/service-active"; exit 0\n'  # started meanwhile
+                                              f'fi\nexec {real} "$@"\n')
+        (self.tmp / 'tools/flock').chmod(0o755)
+        self.uninstall()
+        self.assertFalse((self.home / 'service-active').exists())
+        self.assertFalse(state.exists())
+
+    def test_a_service_that_runs_on_after_the_wait_stops_the_uninstall(self):
+        self.install()
+        real = shutil.which('flock')
+        (self.tmp / 'tools/flock').write_text(f'#!/bin/bash\nif [[ ${{!#}} =~ ^[0-9]+$ ]]; then\n'
+                                              f'  : > "{self.home}/stop-fails"; exit 0\n'
+                                              f'fi\nexec {real} "$@"\n')
+        (self.tmp / 'tools/flock').chmod(0o755)
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('so nothing was removed', done.stderr)
+        self.assertTrue(self.data.exists())
+
+    def test_a_search_still_running_after_the_wait_stops_the_uninstall(self):
+        # Codex, tenth look at 1.9.2 (F-002): a search stopped right after its last check still held the lock when
+        # uninstall.sh gave up waiting; removed under it, it could send its typed text afterwards. Ending the process
+        # could hit another program with the file open (F-007), and keeping only the state left a removed uninstall.sh
+        # to run again and an old backup (F-008, F-009). Now the uninstall stops before it removes anything.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        before = sorted(p for p in self.home.rglob('*') if 'systemctl.log' not in p.name)
+        lock = state / 'online-search.lock'
+        lock.write_text('')
+        real = shutil.which('flock')
+        (self.tmp / 'tools/flock').write_text(f'#!/bin/bash\nif [[ ${{!#}} =~ ^[0-9]+$ ]]; then exit 1; fi\n'
+                                              f'exec {real} "$@"\n')  # every wait for a search lock runs out
+        (self.tmp / 'tools/flock').chmod(0o755)
+        with open(lock) as held:
+            other = subprocess.Popen(['sleep', '60'], stdin=held)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('an online place search is still running, so nothing was removed', done.stderr)
+        self.assertEqual(sorted(p for p in self.home.rglob('*') if 'systemctl.log' not in p.name), sorted(before + [lock]))
+        self.assertIsNone(other.poll())  # no process is ended
+
+    def test_an_install_after_an_older_uninstall_saves_afresh(self):
+        # Codex, thirteenth look at 1.9.2 (F-009): an uninstall up to 1.9.1 left the install backup in the state folder.
+        # A later install skipped its own backup, and the next uninstall put back the bar's settings of the first.
+        backup = self.home / '.local/state/sunshift/install-backup'
+        self.install()
+        (backup / 'indicator-items.json').write_text('["old"]\n')
+        shutil.rmtree(self.data)  # what such an uninstall left: the backup, no program, hyprsunset.conf put back
+        (self.config / 'hypr/hyprsunset.conf').write_text('profile { time = 7:00 }\n')
+        self.install()
+        self.assertNotEqual((backup / 'indicator-items.json').read_text(), '["old"]\n')
+        self.assertEqual((backup.parent / 'install-backup.old/indicator-items.json').read_text(), '["old"]\n')
+
+    def test_an_update_cut_off_while_swapping_the_program_keeps_the_backup(self):
+        # Codex, fourteenth look at 1.9.2 (F-011): cut off between removing the program and moving the new one in, an
+        # update left no program; the next install took the backup for one left by an old uninstall and saved
+        # Sunshift's own hyprsunset.conf as the user's.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        self.data.rename(self.data.with_name('sunshift.new'))  # the moment of the cut
+        self.install()
+        self.assertFalse((self.home / '.local/state/sunshift/install-backup.old').exists())
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+
+    def test_a_search_lock_that_cannot_be_opened_stops_the_uninstall(self):
+        # Codex, thirteenth look at 1.9.2 (F-010): the lock file could not be made (a full disk) and the uninstall
+        # ended at once, with the service it had just stopped left off. Now it stops the same way as after the wait:
+        # nothing removed, and the service runs again if it ran.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        (self.home / 'service-active').write_text('')
+        (state / 'online-search.lock').unlink(missing_ok=True)
+        state.chmod(0o500)  # nothing can be made there
+        self.addCleanup(state.chmod, 0o700)
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('nothing was removed', done.stderr)
+        self.assertTrue(self.data.exists())
+        log = (self.home / 'systemctl.log').read_text()
+        self.assertIn('start sunshift.service', log.split('stop sunshift.service', 1)[1])
+
+    # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
+    # install is theirs (marketplace review of 1.9.1, #16856).
+    def test_hyprsunset_conf_is_put_back_while_it_holds_the_note(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_hyprsunset_conf_sunshift_made_goes_again(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        self.uninstall()
+        self.assertFalse(conf.exists())
+
+    def test_a_changed_hyprsunset_conf_stays_and_the_old_one_lies_beside_it(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('profile { time = 21:00\n temperature = 4000 }\n')
+        out = self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 21:00\n temperature = 4000 }\n')
+        beside = self.config / 'hypr/hyprsunset.conf.before-sunshift'
+        self.assertEqual(beside.read_text(), 'profile { time = 7:00 }\n')
+        self.assertIn('hyprsunset.conf.before-sunshift', out)
+
+    def test_a_note_with_own_lines_added_counts_as_changed(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        with conf.open('a') as f:
+            f.write('profile { time = 6:00 }\n')
+        self.uninstall()
+        self.assertIn('time = 6:00', conf.read_text())
+        self.assertTrue((self.config / 'hypr/hyprsunset.conf.before-sunshift').exists())
+
+    def test_a_hyprsunset_conf_the_user_made_after_the_install_stays(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        conf.write_text('mine\n')
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'mine\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_a_link_to_nowhere_the_user_put_there_stays(self):
+        # CodeRabbit on 1.9.2: a link whose target is missing is not an absent file.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        conf.unlink()
+        conf.symlink_to(self.tmp / 'dotfiles/hyprsunset.conf')
+        self.uninstall()
+        self.assertTrue(conf.is_symlink())
+
+    def test_an_update_keeps_a_changed_hyprsunset_conf_for_the_uninstall(self):
+        # Fable on 1.9.2: install.sh wrote the note over a changed file on every update, and the backup is made
+        # only once, so the change was lost.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('profile { time = 21:00 }\n')
+        out = self.install()
+        self.assertIn('managed by Sunshift', conf.read_text())
+        self.assertIn('hyprsunset.conf', out)
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 21:00 }\n')
+        # The file from before Sunshift is not given up for it (review of 1.9.2 against the marketplace's checks: an
+        # update must not replace an earlier snapshot): it lies beside it.
+        self.assertEqual((conf.parent / 'hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(sorted(p.name for p in conf.parent.glob('hyprsunset.conf.*')), ['hyprsunset.conf.before-sunshift'])
+
+    def test_every_version_saved_by_an_update_comes_back(self):
+        # Fable on 1.9.2: a second change saved by a second update replaced the first one saved, which the first
+        # update had promised to put back.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('first\n')
+        self.install()
+        conf.write_text('second\n')
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'second\n')
+        beside = sorted(p.read_text() for p in conf.parent.glob('hyprsunset.conf.before-sunshift*'))
+        self.assertEqual(beside, ['first\n', 'profile { time = 7:00 }\n'])
+
+    def test_an_update_cut_off_leaves_nothing_after_the_uninstall(self):
+        # Fable on 1.9.2: the staged program and panel of an update cut off stayed after uninstall.sh.
+        self.install()
+        staged = [self.data.with_name('sunshift.new'), self.config / 'omarchy/.sunshift.panel.new']
+        for folder in staged:
+            folder.mkdir()
+            (folder / 'x').write_text('x')
+        self.uninstall()
+        for folder in staged:
+            self.assertFalse(folder.exists(), folder)
+
+    def test_a_lock_file_that_is_a_link_stops_the_uninstall(self):
+        # Fable on 1.9.2: uninstall.sh opened the searches' lock files through a link put in their place.
+        other = self.tmp / 'other'
+        other.write_text('keep\n')
+        self.install()
+        (self.home / '.local/state/sunshift/search-cache.lock').symlink_to(other)
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('is a link', done.stderr)
+        self.assertEqual(other.read_text(), 'keep\n')
+        self.assertTrue(self.data.exists())
+
+    def test_a_second_change_between_updates_keeps_the_file_from_before_sunshift(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('first\n')
+        self.install()
+        conf.write_text('second\n')
+        self.install()
+        self.install()  # the note in place: nothing new to save
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'second\n')
+        self.assertEqual((conf.parent / 'hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+
+    def test_an_update_of_an_install_that_wrote_through_a_link_loses_nothing(self):
+        # Review of 1.9.2: up to 1.9.1 install.sh saved a linked hyprsunset.conf as a copy of its content and wrote the
+        # note through the link. The update then took the link for a change of the user's and saved it over the only
+        # copy of the settings from before.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        dotfile = self.tmp / 'dotfiles/hyprsunset.conf'
+        dotfile.parent.mkdir()
+        self.install()
+        backup = self.home / '.local/state/sunshift/install-backup/hyprsunset.conf'
+        backup.write_text('mine\n')  # what 1.9.1 saved: the content
+        dotfile.write_text(conf.read_text())  # and the note, written through the link
+        conf.unlink()
+        conf.symlink_to('../../../dotfiles/hyprsunset.conf')
+        out = self.install()
+        self.assertIn('link', out)
+        self.uninstall()
+        self.assertFalse(conf.is_symlink())
+        self.assertEqual(conf.read_text(), 'mine\n')
+
+    def test_an_update_keeps_a_hyprsunset_conf_made_after_the_install(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        conf.unlink()
+        self.install()
+        conf.write_text('mine\n')
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'mine\n')
+
+    def test_an_update_with_the_note_in_place_keeps_the_old_one(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        self.install()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+
+    def test_the_note_goes_also_without_a_backup(self):
+        # Fable on 1.9.2: without the backup, the note stayed and pointed at a backup that was gone.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        shutil.rmtree(self.home / '.local/state/sunshift/install-backup')
+        self.uninstall()
+        self.assertFalse(conf.exists())
+
+    # Review of 1.9.2 (F-003): a linked hyprsunset.conf (dotfiles) is saved and put back as a link; its target is
+    # never written.
+    def test_a_linked_hyprsunset_conf_comes_back_as_the_same_link(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        dotfile = self.tmp / 'dotfiles/hyprsunset.conf'
+        dotfile.parent.mkdir()
+        dotfile.write_text('mine\n')
+        conf.unlink()
+        conf.symlink_to('../../../dotfiles/hyprsunset.conf')
+        self.assertEqual(conf.read_text(), 'mine\n')
+        self.install()
+        self.assertFalse(conf.is_symlink())
+        self.assertIn('managed by Sunshift', conf.read_text())
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.install()
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.uninstall()
+        self.assertTrue(conf.is_symlink())
+        self.assertEqual(str(conf.readlink()), '../../../dotfiles/hyprsunset.conf')
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_a_link_to_nowhere_is_not_followed(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        target = self.tmp / 'dotfiles/hyprsunset.conf'
+        target.parent.mkdir()
+        conf.unlink()
+        conf.symlink_to(target)
+        self.install()
+        self.assertFalse(target.exists())
+        self.uninstall()
+        self.assertTrue(conf.is_symlink())
+        self.assertFalse(target.exists())
+
+    def test_a_link_put_in_place_after_the_install_survives_an_update(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        dotfile = self.tmp / 'dotfiles/hyprsunset.conf'
+        dotfile.parent.mkdir()
+        dotfile.write_text('mine\n')
+        self.install()
+        conf.unlink()
+        conf.symlink_to(dotfile)
+        self.install()
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+        self.uninstall()
+        self.assertEqual(conf.readlink(), dotfile)
+        self.assertEqual(dotfile.read_text(), 'mine\n')
+
+    def test_sunshifts_own_files_replace_a_link_instead_of_writing_through_it(self):
+        # Fable on 1.9.2: the command, the unit and sunshift.lua were written through a link into its target.
+        elsewhere = self.tmp / 'elsewhere'
+        elsewhere.mkdir()
+        own = [self.home / '.local/bin/sunshift', self.config / 'systemd/user/sunshift.service', self.config / 'hypr/sunshift.lua']
+        for n, path in enumerate(own):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            (elsewhere / str(n)).write_text('theirs\n')
+            path.symlink_to(elsewhere / str(n))
+        self.install()
+        for n, path in enumerate(own):
+            self.assertFalse(path.is_symlink(), path)
+            self.assertEqual((elsewhere / str(n)).read_text(), 'theirs\n')
+
+    def test_a_removed_hyprsunset_conf_gets_the_old_one_back(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.unlink()
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+
+    def test_changed_back_to_the_old_one_needs_no_copy_beside_it(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('profile { time = 7:00 }\n')
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+
+    def test_an_earlier_copy_beside_it_is_not_overwritten(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        earlier = self.config / 'hypr/hyprsunset.conf.before-sunshift'
+        earlier.write_text('earlier\n')
+        self.install()
+        conf.write_text('changed\n')
+        self.uninstall()
+        self.assertEqual(earlier.read_text(), 'earlier\n')
+        copies = list(conf.parent.glob('hyprsunset.conf.before-sunshift.*'))
+        self.assertEqual([p.read_text() for p in copies], ['profile { time = 7:00 }\n'])
+        self.assertEqual(conf.read_text(), 'changed\n')
 
     def test_the_index_of_the_place_list_goes_with_the_program(self):
         # IMP-01: the index lies in the cache folder now; it is made from the shipped lists, so it goes even
@@ -875,7 +1456,10 @@ class PluginRoute(InstallCase):
         self.clone = self.config / 'omarchy/plugins/passport0819.sunshift'
         shutil.copytree(self.src, self.clone)
         git = ['git', '-C', str(self.clone), '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
-        for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'clone']):
+        # As `git clone` leaves it: an origin, and its branch as the one this copy follows.
+        for args in (['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-qm', 'clone'],
+                     ['remote', 'add', 'origin', str(self.src)], ['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+                     ['branch', '-q', '--set-upstream-to=origin/main']):
             subprocess.run(git + args, check=True, capture_output=True, env=self.environment)
         self.git = git
 
@@ -963,6 +1547,35 @@ class PluginRoute(InstallCase):
         os.utime(log, (1, 1))
         self.assertEqual(self.check(), '')
 
+    def test_a_set_up_turned_away_during_an_install_leaves_no_failure(self):
+        # Carbon on 1.9.2 (I-001): Set up clicked while ./install.sh ran in a terminal is turned away and logs "exit 1"
+        # after the version file was written, but before that install ended well. The end of an install counts.
+        self.add_plugin()
+        self.set_up()
+        state, now = self.home / '.local/state/sunshift', time.time()
+        (state / 'setup.log').write_text('Another install is running.\nexit 1\n')
+        os.utime(self.data / 'VERSION', (now - 20, now - 20))
+        os.utime(state / 'setup.log', (now - 10, now - 10))
+        os.utime(state / 'installed', (now, now))
+        self.assertEqual(self.check(), '')
+
+    def test_a_setup_cut_off_halfway_is_offered_again(self):
+        # Review of 1.9.2 (F-007): after a power cut in the middle of Set up the version and the unit were in place and
+        # setup.log had no last line, so the panel offered nothing. Only a finished install.sh counts.
+        self.add_plugin()
+        self.set_up()
+        self.assertEqual(self.check(), '')
+        hyprctl = self.tmp / 'tools/hyprctl'
+        working = hyprctl.read_text()
+        hyprctl.write_text('#!/bin/bash\nkill -9 $PPID\n')  # install.sh stops dead after the service step
+        log = self.set_up()
+        hyprctl.write_text(working)
+        self.assertIn('Starting the Sunshift service', log)
+        (self.home / '.local/state/sunshift/setup.log').write_text(log.rsplit('exit', 1)[0])  # the line never written
+        self.assertEqual(self.check(), 'setup')
+        self.assertIn('exit 0', self.set_up())
+        self.assertEqual(self.check(), '')
+
     def test_an_old_failure_is_forgotten_after_a_good_install(self):
         # Antigravity F-004: setup.log still ends in "exit 1" after install.sh succeeded in a terminal.
         self.add_plugin()
@@ -1023,6 +1636,59 @@ class PluginRoute(InstallCase):
         self.run_in(self.clone / 'uninstall.sh', '--purge')
         self.assertFalse(self.clone.exists())
         self.assertEqual(self.files(), before)
+
+    def test_a_clone_with_changes_of_the_users_own_stays(self):
+        # Carbon on 1.9.2 (F-001): uninstall.sh deleted the plugin folder whatever was in it; Omarchy's own update
+        # and remove look first.
+        # Carbon again (F-002): a commit on a branch of their own, on no branch, on a branch not checked out, or work
+        # put away with `git stash` was not seen, because only the followed branch was compared.
+        after = dict(commit=[['commit', '-qam', 'mine']],
+                     branch=[['checkout', '-q', '-b', 'mine'], ['commit', '-qam', 'mine']],
+                     detached=[['checkout', '-q', '--detach'], ['commit', '-qam', 'mine']],
+                     elsewhere=[['checkout', '-q', '-b', 'mine'], ['commit', '-qam', 'mine'], ['checkout', '-q', 'main']],
+                     stash=[['stash', '-q']],
+                     # Fable on 1.9.2: an edit git was told to overlook, so `omarchy plugin update` keeps running.
+                     overlooked=[['update-index', '--skip-worktree', 'Panel.qml']],
+                     assumed=[['update-index', '--assume-unchanged', 'Panel.qml']],
+                     unknown=[['update-ref', '-d', 'refs/remotes/origin/main']])
+        for change in ('edited', 'new file', 'ignored file', 'file among the leftovers', *after):
+            with self.subTest(change=change):
+                self.add_plugin()
+                self.set_up()
+                if change == 'new file':
+                    (self.clone / 'my notes.txt').write_text('mine\n')
+                elif change == 'ignored file':
+                    # Codex on 1.9.2 (F-001): a file git ignores, such as a config.json of their own, went with the folder.
+                    (self.clone / 'config.json').write_text('{}\n')
+                elif change == 'file among the leftovers':
+                    # Codex again: git names an ignored folder only as a whole, so a file of their own in __pycache__ hid.
+                    (self.clone / 'share/__pycache__').mkdir(parents=True, exist_ok=True)
+                    (self.clone / 'share/__pycache__/notes.txt').write_text('mine\n')
+                elif change != 'unknown':
+                    (self.clone / 'Panel.qml').write_text((self.clone / 'Panel.qml').read_text() + '// mine\n')
+                for args in after.get(change, []):
+                    subprocess.run(self.git + args, check=True, capture_output=True, env=self.environment)
+                out = self.run_in(self.data / 'uninstall.sh')
+                self.assertIn('changes of your own', out)
+                self.assertTrue((self.clone / 'Panel.qml').exists())
+                self.assertNotIn('passport0819.sunshift', self.bar())
+                self.assertFalse(self.data.exists())
+                shutil.rmtree(self.clone)
+
+    def test_a_clone_updated_by_omarchy_goes_too(self):
+        # `omarchy plugin update` fetches origin's HEAD and fast-forwards to it; the branch this copy follows stays
+        # where it was, so the update itself looked like commits of the user's own and the folder stayed (E-1).
+        self.add_plugin()
+        self.set_up()
+        (self.clone / 'CHANGELOG.md').write_text((self.clone / 'CHANGELOG.md').read_text() + '\nnewer\n')
+        subprocess.run(self.git + ['commit', '-qam', 'upstream'], check=True, capture_output=True, env=self.environment)
+        head = subprocess.run(self.git + ['rev-parse', 'HEAD'], check=True, capture_output=True, text=True, env=self.environment).stdout.strip()
+        (self.clone / '.git/FETCH_HEAD').write_text(f"{head}\t\tbranch 'main' of {self.src}\n")  # as git fetch writes it
+        (self.clone / 'share/__pycache__').mkdir(parents=True, exist_ok=True)  # Python's own leftovers are not the user's
+        (self.clone / 'share/__pycache__/solar.cpython-314.pyc').write_bytes(b'')
+        out = self.run_in(self.data / 'uninstall.sh')
+        self.assertNotIn('changes of your own', out)
+        self.assertFalse(self.clone.exists())
 
     def test_the_way_back_is_installed_on_the_install_sh_route_too(self):
         self.as_jq_writes_it()

@@ -32,7 +32,7 @@ Each of these is explained under [In detail](#in-detail).
 Tested with Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0 and Python 3.14. hyprsunset older than 0.4.0 works too,
 but the first fade after a start begins from neutral instead of the colour the screen had.
 `omarchy plugin add` and `omarchy plugin update` follow the `main` branch; for a fixed version, clone a release tag
-(`git clone --branch v1.9.1 …`) and run `install.sh`.
+(`git clone --branch v1.9.2 …`) and run `install.sh`.
 
 ## Install
 
@@ -73,7 +73,7 @@ What the installer does (on both ways):
 | `~/.local/share/sunshift/`, `~/.local/bin/sunshift` | The program |
 | `~/.config/systemd/user/sunshift.service` | The background service, started now and at every login |
 | `~/.config/systemd/user/hyprsunset.service.d/sunshift.conf` | hyprsunset starts neutral; Sunshift sets the temperature |
-| `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift. Changes you make to it while Sunshift is installed are replaced again by the next `install.sh` and by `uninstall.sh`, which brings back the file you had before |
+| `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift. If you change it while Sunshift is installed, the next `install.sh` or Set up saves your version in the backup and puts the note back, so `uninstall.sh` brings back your newest version. `uninstall.sh` replaces the file only while the note is still there; a file you changed since stays, and the saved one is put next to it as `hyprsunset.conf.before-sunshift` (or that name with a suffix, if it is taken) |
 | `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock). After `omarchy plugin add` the panel is `plugins/passport0819.sunshift/` instead, and this folder is not made |
 | Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
 | `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift, `Super` + brightness keys change the Brightness slider (each left alone if you already use it); the brightness-up key also ends the dimming at full brightness, next to Omarchy's own binding; the folder in the next line comes first in the desktop's `PATH` |
@@ -81,7 +81,7 @@ What the installer does (on both ways):
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entries pause and resume Sunshift |
 
 Before the first install, a copy of `hyprsunset.conf`, the menu file, `hyprland.lua` and the bar's indicator list is saved in
-`~/.local/state/sunshift/install-backup/`. `uninstall.sh` puts back the hyprsunset settings and the night-light indicator at its old place in the list, and takes
+`~/.local/state/sunshift/install-backup/`. `uninstall.sh` puts back the hyprsunset settings (unless you changed `hyprsunset.conf` since, see above) and the night-light indicator at its old place in the list, and takes
 Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then deletes the copy.
 
 ## Uninstall
@@ -91,14 +91,16 @@ Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then d
 ```
 
 (or `./uninstall.sh` in the cloned folder), in your desktop session: it removes nothing while the panel's Set up is
-running or when systemd cannot confirm that Sunshift stopped. It also takes away the plugin folder of `omarchy plugin add`.
+running or when systemd cannot confirm that Sunshift stopped. It also takes away the plugin folder of `omarchy plugin add`, unless you changed something in it: then the folder stays, off the bar.
 `omarchy plugin remove passport0819.sunshift` alone removes only the icon and panel; the service keeps running until you run the
 line above.
 
 This stops Sunshift, removes it from the bar, gives the menu entries and the
 night-light command back to Omarchy, frees `Super + Alt + N` and the `Super` + brightness keys, stops listening to
-the brightness-up key, brings back the night-light indicator and restores the saved files. Your Sunshift settings stay
-in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too.
+the brightness-up key, brings back the night-light indicator and puts back the saved `hyprsunset.conf` (as described in the table above). Your Sunshift settings stay
+in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too. Sunshift's state in
+`~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) is removed either way. While an online search is still
+running after 30 seconds, `uninstall.sh` removes nothing and says so; run it again once the search has ended.
 
 ## Using it
 
@@ -146,6 +148,7 @@ sunshift set '{"hints": false}'                           # as "Hide hints": no 
                                                           # search for a place or Wi-Fi location is on
 sunshift locate 'Springfield, Illinois'                   # search the place list on this computer only
 sunshift locate --online Bern                             # also ask the network, as "Search online" does
+sunshift locate --online --no-osm Bern                    # the same, but never OpenStreetMap, whatever its switch says
 sunshift set '{"osm_search": true}'                       # online searches also ask OpenStreetMap
 sunshift locate --forget                                  # remove the saved online searches
 ```
@@ -179,8 +182,8 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
   the profile ends it. Changing the brightness during Candlelight or Late night (the Brightness slider, `Super` +
   the brightness keys, the laptop's own screen turned up past half, or the brightness key at full) ends only the
   profile's dimming: the colour stays until the morning, and your Brightness slider rules again. So during such a
-  profile the first `Super` + brightness up goes straight to your slider's value when that is brighter (for example
-  from Candlelight's 60 % to 100 %), not 5 % up. Otherwise `Super` + the brightness keys step 5 % from what the screen
+  profile the first `Super` + brightness up starts from your slider's value when that is brighter and goes 5 % above
+  it (for example from Candlelight's 60 % with the slider at 90 % to 95 %, at most 100 %). Otherwise `Super` + the brightness keys step 5 % from what the screen
   shows, so brighter is always brighter and darker always darker. The bar icon shows a light bulb and the tooltip names
   the profile while one is in use. Moving the morning time while a profile runs moves its end, too.
 - **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1800 to 6500 K; it starts

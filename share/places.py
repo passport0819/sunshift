@@ -21,11 +21,24 @@ SCHEMA = 8  # raise when the index layout changes
 LIMIT = 6
 
 
+_NON_WORD = re.compile(r'[\W_]+')
+
+
+
+def _open_lock(path):
+    """A lock file opened without emptying it and never through a link put in its place (Fable on 1.9.2)."""
+    return os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), 'a')
+
 def norm(text):
-    """Lower case, no accents, punctuation as spaces: 'St. Pölten' and 'st polten' are the same key."""
-    text = unicodedata.normalize('NFKD', str(text).casefold())
+    """Lower case, no accents, punctuation as spaces: 'St. Pölten' and 'st polten' are the same key.
+    Plain ASCII has no accents to take off and folds like lower(): building the index takes this short way
+    for three of five names."""
+    text = str(text)
+    if text.isascii():
+        return ' '.join(_NON_WORD.sub(' ', text.lower()).split())
+    text = unicodedata.normalize('NFKD', text.casefold())
     text = ''.join(c for c in text if not unicodedata.combining(c))
-    return ' '.join(re.sub(r'[\W_]+', ' ', text).split())
+    return ' '.join(_NON_WORD.sub(' ', text).split())
 
 
 def postal_key(text):
@@ -139,7 +152,7 @@ def connect(wait=True, retry=True):
     path = index_path()
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path.with_name('.index.lock'), 'w') as lock:
+        with _open_lock(path.with_name('.index.lock')) as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
             except BlockingIOError:
@@ -159,9 +172,11 @@ def connect(wait=True, retry=True):
                         except OSError:
                             pass
                 build(path)
-    # As a URI, so the folder's name may hold '#', '?' or '%'.
+    # As a URI, so the folder's name may hold '#', '?' or '%'. Written here, not with Path.as_uri(): that loads
+    # urllib.request with ssl and email, 17 ms on every suggestion while typing.
+    uri = 'file://' + re.sub(r'[%?#]', lambda m: f'%{ord(m[0]):02X}', str(path.resolve())) + '?mode=ro'
     try:
-        return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+        return sqlite3.connect(uri, uri=True)
     except sqlite3.OperationalError:
         if path.exists() or not retry:
             raise
@@ -291,6 +306,16 @@ PART = ('SELECT cc, lat, lon FROM postcodes WHERE code = ? AND merged = 0 AND cc
 
 
 def search_postal(db, query, country=None):
+    # "8001, ZA": a country code after the comma asks for that country only. Without one the comma is a space, so
+    # "1012, JS" stays the Dutch code it is (Carbon on 1.9.2, F-004).
+    head, comma, tail = query.partition(',')
+    if comma:
+        cc = tail.strip().upper()
+        if head.strip() and re.fullmatch('[A-Z]{2}', cc) and cc in _country_names(db):
+            there = [p for p in search_postal(db, head, cc) if p['country'] == cc]
+            if there:
+                return there
+        query = query.replace(',', ' ')
     code = postal_key(query)
     if len(code) < 2:
         return []

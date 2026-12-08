@@ -1,5 +1,109 @@
 # Changelog
 
+## 1.9.2 (2026-12-06)
+
+- From the marketplace review of 1.9.1: `uninstall.sh` puts the earlier `~/.config/hypr/hyprsunset.conf` back only
+  while the file still holds Sunshift's note. A file changed since the install stays as it is, and the earlier one is
+  put next to it as `hyprsunset.conf.before-sunshift`, as the install backup is removed.
+- An update (`install.sh` or the panel's Set up) no longer loses a `hyprsunset.conf` changed since the install: that
+  version is saved in the install backup before the note goes back, so `uninstall.sh` puts back the newest one. The
+  file from before Sunshift is never replaced by it, nor is a version saved by an earlier update: `uninstall.sh` puts
+  those next to it as `hyprsunset.conf.before-sunshift` (or under a free name beside it). Without a backup, `uninstall.sh` removes Sunshift's note instead of leaving it
+  behind.
+- An update of an install up to 1.9.1 whose `hyprsunset.conf` is a link no longer loses the settings from before:
+  those versions saved the link's content and wrote the note through the link, and the update took that for a change
+  of yours. The update says that the linked file still holds the note.
+- A `hyprsunset.conf` that is a link (dotfiles) is saved and put back as the same link; its target is never written.
+  The command in `~/.local/bin`, the service unit and `hypr/sunshift.lua` also replace a link instead of writing
+  through it.
+- `uninstall.sh` removes Sunshift's state (`~/.local/state/sunshift`: online searches, the Wi-Fi time stamp,
+  calendars, a running pause or hold) also without `--purge`; only the settings in `~/.config/sunshift` stay.
+- Suggestions while typing say `--offline` and wait for Set up after a plugin update, like Enter: a program up to
+  1.8.1 went online there.
+- **Forget searches** can no longer be undone by a cleanup or an online answer still on its way, and an answer that
+  arrives after the uninstall makes no new folder.
+- The panel offers Set up again when an earlier one was cut off halfway (a power cut), not only after an error.
+- When quitting could not reset the colours, the panel keeps saying so instead of "all screens neutral".
+- A quick profile keeps its morning when the new place lies several time zones west.
+- A search right after OpenStreetMap was switched off no longer reaches it: the panel says what its switch shows
+  (`sunshift locate --online --no-osm`) instead of the search reading a setting that was still being saved.
+- An online search or a Wi-Fi lookup that ends after `uninstall.sh` brings nothing back: not the state folder with
+  the lock file and the saved searches, and not the settings with the place just found.
+- `install.sh`, the panel's Set up and `uninstall.sh` run one at a time; a second one says so and changes nothing.
+- A menu file that is a link to a file that does not exist is left alone: `install.sh` made that file in the
+  dotfiles, and `uninstall.sh` then removed the link. A menu file linked after the install keeps its link.
+- `uninstall.sh` keeps the plugin folder of `omarchy plugin add` when you changed something in it (an edited file, a
+  file or a commit of your own); it only comes off the bar. A commit counts on any branch or on none, and so does
+  work put away with `git stash`. A folder brought up to date with `omarchy plugin update` is removed like a fresh one.
+- A quick profile keeps its morning also when a sunrise offset moves that morning across midnight: it no longer ends
+  at once or runs a day too long.
+- `install.sh` says so when it cannot read the desktop's shortcuts, and sees a taken shortcut also where Hyprland
+  reports the key together with its modifiers.
+- Place search: a country code after a postal code (`8001, ZA`) gives that country only.
+- `uninstall.sh` also keeps the plugin folder when it holds a file git ignores, such as a `config.json` of your own,
+  also inside `__pycache__`; only Python's compiled leftovers do not count.
+- An online place search outlived by `uninstall.sh` (it waited for the place list) no longer brings the removed state
+  folder back, asks the network nothing more, and saves nothing into the folder of a later install; `uninstall.sh`
+  waits for an online search still in progress (up to 30 seconds). A request that hangs in the name lookup or while
+  connecting sends nothing once its search gave up or Sunshift was removed, and its connection is cut. A search
+  still running after those 30 seconds (hanging or stopped) stops `uninstall.sh` before it removes anything, and it
+  says so: run it again once the search has ended. The same when the searches' lock file cannot be made; the
+  service it stopped then runs again.
+- An install after an uninstall of 1.9.1 or earlier, which left the install backup behind, saves the files afresh
+  (the old backup is kept as `install-backup.old`), so the next uninstall puts back the newer settings. An update cut
+  off while it swapped the program keeps its backup.
+- The panel's colour curve has a text for screen readers: the day and night colours with their times, the colour
+  planned now and, during a pause or a profile, the colour the screen shows. The day's times are where the day colour
+  itself holds, also when the evening colour is close to it.
+- README: during Candlelight or Late night the first `Super` + brightness up goes 5 % above the slider's value.
+- Switching Wi-Fi location on no longer overwrites settings saved in another window during the lookup (a place chosen,
+  Wi-Fi location switched off); the newer settings stay and the switch says so.
+- Morning and evening both inside the hour skipped in spring: the night colour now stays, instead of the day colour
+  staying until the next morning.
+- A Set up clicked while `./install.sh` runs in a terminal no longer leaves "failed" in the panel after that install
+  ended well.
+- Quattro's indicator list is read as Quattro reads it: the older `indicators` field and entries with settings of
+  their own count, and an empty list means the defaults. A night-light indicator that is the only one stays, as
+  hiding it brought back all seven. `uninstall.sh` puts the night light back only where Sunshift hid it, not into a
+  list made later.
+- Switching Wi-Fi location on keeps to its 20 seconds: the place list's index is no longer built while the panel
+  waits, but beside it. Until it is ready, the place is named after the time zone's city or by its coordinates.
+- Fixed times with an evening after midnight (a day from 08:00 to 01:00): "until tomorrow's evening" is offered and
+  ends a day later than "until the evening", also for `sunshift tomorrow` and `sunshift hold … --until tomorrow`.
+  An evening at 00:00 sharp counts the same way: tonight's midnight ends today.
+- Colours that could not be reset when quitting are said in red and in full, with the command that mends it, and the
+  bar icon says so too.
+- The panel keeps a change that is still waiting to be saved when it reads the settings again in between: switched
+  off, OpenStreetMap stays off for a search right after, also while another command runs.
+- `uninstall.sh` stops the service once more after waiting for an online search: the night-light key or the bar's
+  menu could have started it again, and it went on running without its unit. One that does not stop stops the
+  uninstall before anything is removed.
+- The service says "colours not reset" also when it is stopped by systemd while hyprsunset does not answer, not only
+  after `sunshift quit`.
+- An online search tells a state folder made anew by a later install from its own also on file systems that reuse a
+  removed folder's number at once (ext4): it keeps its folder open while it runs.
+- A damaged saved online answer is asked again instead of breaking that search. None of Sunshift's lock files (settings,
+  pause, service, place list, online searches) is emptied or opened through a link put in its place; `uninstall.sh`
+  stops before any change when one is a link, and the panel's Set up log replaces a link instead of writing through it.
+- `uninstall.sh` also removes the program and panel an update cut off had staged (`~/.local/share/sunshift.new`,
+  `~/.config/omarchy/.sunshift.panel.new`), and keeps the plugin folder of `omarchy plugin add` also when an edit of
+  yours is hidden from `git status` (`--skip-worktree`, `--assume-unchanged`).
+- Smaller things: the daemon's last status write cannot fail its shutdown, `sunshift` without `omarchy-shell` gives a
+  message instead of a traceback, an empty `XDG_RUNTIME_DIR` counts as unset for Hyprland's socket too,
+  `uninstall.sh` asks once for a panel whose folder is gone, and one reading of the panel takes its date from one
+  moment.
+- The first search prepares the place list about a fifth faster: names in plain ASCII skip the accent folding
+  (the index it builds is the same, row for row).
+- Tests: the index tests run on a small made-up list in the shipped format instead of building the real one
+  eleven times, and they no longer touch the cache folder of the user who runs them.
+- The panel, the keys and suggestions while typing start faster (here `sunshift status` 80 -> 56 ms, suggestions
+  103 -> 64 ms): the program is compiled at install and imported by the `sunshift` command, modules only the service
+  or the network needs are loaded where they are used, and opening the place list no longer loads the web modules.
+  `sunshift --help` names itself `sunshift`.
+- The service does less while nothing changes: it works out the days' mornings and evenings again only when the
+  settings, the date or the time zone changed, not three times a second (here 10 to 20 % less processor time when
+  idle with sun times).
+
 ## 1.9.1 (2026-12-05)
 
 - A pause until the evening ends at the evening of the day it was meant for. When the evening was moved to a time

@@ -2,10 +2,13 @@
 import fcntl
 import gzip
 import json
+import itertools
 import os
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -161,6 +164,18 @@ class Offline(TempCase):
             with self.subTest(query=query):
                 self.assertEqual(places.search(query, 'DE')[0]['name'], 'Springfield, Missouri, United States')
 
+    def test_a_country_code_after_a_postal_code(self):
+        # Carbon on 1.9.2 (F-004): "8001, ZA" was read as a Dutch code with letters; other countries came back under
+        # that label, and South Africa fell off the end of the list.
+        for query, country in (('8001, CH', 'CH'), ('8001, ZA', 'ZA'), ('8001,za', 'ZA')):
+            with self.subTest(query=query):
+                found = places.search(query, 'DE', postal=True)
+                self.assertEqual([p['country'] for p in found], [country])
+                self.assertTrue(found[0]['name'].startswith('8001, ') and country not in found[0]['name'].split(', ')[1:2],
+                                found[0]['name'])
+        # No country after the comma: the Dutch form as without the comma.
+        self.assertEqual(places.search('1012, JS', 'NL', postal=True)[0]['timezone'], 'Europe/Amsterdam')
+
     def test_up_to_four_times_the_shown_places_go_on_for_sorting(self):
         self.assertEqual(len(places.search('san', 'US')), 24)
 
@@ -225,6 +240,55 @@ class Offline(TempCase):
 
 
 class Index(TempCase):
+    """How the index is built, found, locked and cleaned up. These tests build it again and again, so they use a
+    small made-up list in the shipped format; Offline builds the real one once and checks what it holds."""
+    PLACES = [('Bern', 'Berne|Berna', '46.948', '7.447', 'CH', 'Bern', 'Europe/Zurich', '121631'),
+              ('Zürich', 'Zurich|Zuerich', '47.367', '8.550', 'CH', 'Zurich', 'Europe/Zurich', '341730'),
+              ('Bern', '', '35.108', '-77.044', 'US', 'North Carolina', 'America/New_York', '29524')]
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.mkdtemp(prefix='sunshift-places-small-')
+        cls.addClassCleanup(shutil.rmtree, folder)
+        cls.data = Path(folder)
+        rows = {'places.tsv.gz': cls.PLACES,
+                'postcodes.tsv.gz': [('CH', '3000', '46.95', '7.44', ''), ('CH', '80', '47.37', '8.54', '*')],
+                'areas.tsv.gz': [('CH', '', 'Schweiz|Suisse'), ('CH', 'Zurich', 'Zürich')]}
+        for name, lines in rows.items():
+            with gzip.open(cls.data / name, 'wt', encoding='utf-8') as stream:
+                stream.writelines('\t'.join(row) + '\n' for row in lines)
+        (cls.data / 'countries.tsv').write_text('CH\tSwitzerland\nUS\tUnited States\n', encoding='utf-8')
+
+    def setUp(self):
+        super().setUp()
+        self.patch(places, 'DATA', self.data)
+        # Never the index the run shares with the other classes, nor the user's cache: both hold the real list.
+        self.env(SUNSHIFT_PLACES_INDEX=str(self.tmp / 'own' / 'index.sqlite'), XDG_CACHE_HOME=str(self.tmp / 'cache'))
+
+    def test_the_small_list_is_built_like_the_real_one(self):
+        db = places.connect()
+        try:
+            self.assertEqual(db.execute('SELECT count(*) FROM places').fetchone()[0], len(self.PLACES))
+            self.assertEqual(places.search_names(db, 'zurich')[0]['name'], 'Zürich, Zurich, Switzerland')
+            self.assertEqual(places.search_names(db, 'bern, schweiz')[0]['name'], 'Bern, Switzerland')
+            self.assertEqual(db.execute('SELECT n, count FROM lengths').fetchall(), [(4, 1)])
+        finally:
+            db.close()
+        self.assertEqual(places.search('3000', 'CH', postal=True)[0]['timezone'], 'Europe/Zurich')
+
+    def test_opening_the_index_loads_no_network_code(self):
+        # Path.as_uri() loads urllib.request with ssl and email (17 ms), on every suggestion while typing.
+        path = self.tmp / 'empty.sqlite'
+        sqlite3.connect(path).execute('CREATE TABLE t(a)').connection.close()
+        code = ('import sys\n'
+                f'sys.path.insert(0, {str(ROOT / "share")!r})\n'
+                'import places\n'
+                'places.connect().close()\n'
+                'print(" ".join(m for m in ("urllib.request", "http.client", "ssl") if m in sys.modules))\n')
+        done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                              env={**os.environ, 'SUNSHIFT_PLACES_INDEX': str(path)})
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, '', ''))
+
     def test_built_once_and_rebuilt_for_new_data(self):
         path = self.tmp / 'index-a.sqlite'
         with mock.patch.object(places, 'index_path', return_value=path):
@@ -420,6 +484,34 @@ class Nearest(unittest.TestCase):
             self.assertEqual([r[1] for r in db.execute('PRAGMA table_info(countries)')], ['cc', 'name'])
         finally:
             db.close()
+
+
+class Norm(unittest.TestCase):
+    @staticmethod
+    def slow(text):
+        """The full way of norm(), which the shortcut for plain ASCII must match."""
+        import re
+        import unicodedata
+        text = unicodedata.normalize('NFKD', str(text).casefold())
+        text = ''.join(c for c in text if not unicodedata.combining(c))
+        return ' '.join(re.sub(r'[\W_]+', ' ', text).split())
+
+    def test_plain_ascii_skips_the_unicode_work(self):
+        # Three of five names in the lists are plain ASCII; building the index calls norm() half a million times.
+        with mock.patch.object(places.unicodedata, 'normalize', side_effect=AssertionError('not for ASCII')):
+            self.assertEqual(places.norm('St. Paul_Park  (MN)'), 'st paul park mn')
+
+    def test_the_shortcut_gives_the_same_keys(self):
+        samples = [chr(i) for i in range(128)] + [
+            'St. Pölten', 'A_B', '  x  ', 'ǅ', 'ﬁ', 'İstanbul', 'Straße', 'L’Andorre', 'São Paulo', '東京',
+            "Parròquia d'Andorra la Vella", 'Ñuñoa', 'x\u0301y', 42, 'AD100', 'Saint-Étienne-du-Rouvray']
+        for text in samples:
+            self.assertEqual(places.norm(text), self.slow(text), repr(text))
+        with gzip.open(places.DATA / 'places.tsv.gz', 'rt', encoding='utf-8') as stream:
+            for line in itertools.islice(stream, 3000):
+                name, others = line.split('\t')[:2]
+                for text in [name, *others.split('|')]:
+                    self.assertEqual(places.norm(text), self.slow(text), repr(text))
 
 
 class ShippedData(unittest.TestCase):

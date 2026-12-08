@@ -2,12 +2,15 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -235,6 +238,37 @@ class SearchCache(TempCase):
                 solar._cache(self.tmp, 'key', [1])
                 self.assertEqual(solar._cache(self.tmp, 'key'), [1])
                 self.assertEqual(set(json.loads(path.read_text())), {'key'})
+
+    def test_a_damaged_answer_does_not_break_the_search(self):
+        # Review of 1.9.2: an answer of strings instead of places broke every online search for that text for 30 days.
+        self.patch(solar, 'system_country', lambda: None)
+        (self.tmp / 'search-cache.json').write_text(json.dumps({'5:0::zzqx': [dt.datetime.now().timestamp(), ['x']]}))
+        asked = []
+        self.patch(solar, '_open_meteo', lambda name, deadline=None: asked.append(name) or [])
+        solar.find_locations('zzqx', self.tmp, online=True, osm=False)
+        self.assertEqual(asked, ['zzqx'])  # asked again instead of the damaged answer
+
+    def test_lock_files_are_not_emptied_or_followed(self):
+        # Review of 1.9.2: search-cache.lock was opened with 'w', and both locks followed a link put in their place.
+        other = self.tmp / 'other'
+        other.write_text('keep\n')
+        (self.tmp / 'search-cache.lock').symlink_to(other)
+        with self.assertRaises(OSError), solar._CacheLock(self.tmp):
+            pass
+        (self.tmp / 'nominatim.lock').symlink_to(other)
+        with self.assertRaises(OSError):
+            solar._polite_wait(self.tmp)
+        # Fable on 1.9.2: online-search.lock too.
+        (self.tmp / 'online-search.lock').symlink_to(self.tmp / 'nowhere')
+        with self.assertRaises(ValueError), solar._held_search(self.tmp, solar._folder(self.tmp)):
+            pass
+        self.assertFalse((self.tmp / 'nowhere').exists())
+        self.assertEqual(other.read_text(), 'keep\n')
+        (self.tmp / 'search-cache.lock').unlink()
+        (self.tmp / 'search-cache.lock').write_text('x')
+        with solar._CacheLock(self.tmp):
+            pass
+        self.assertEqual((self.tmp / 'search-cache.lock').read_text(), 'x')
 
     def test_damaged_hit_is_a_miss(self):
         (self.tmp / 'search-cache.json').write_text(json.dumps({'key': ['yesterday', [1]]}))
@@ -660,6 +694,313 @@ class SearchFlow(TempCase):
             self.search(offline=[spot('Bern, Switzerland', 46.95, 7.45)], online=True,
                         nominatim=OSError('down'), meteo=OSError('down'))
 
+    def test_forgetting_waits_for_a_cleanup_that_read_the_file_before(self):
+        # Review of 1.9.2 (F-006): a cleanup that had read the file wrote the forgotten searches back.
+        old = time.time() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)
+        (self.tmp / self.CACHE).write_text(json.dumps({'old': [old, [1]], 'recent': [time.time(), [2]]}))
+        write, forgetting = solar._write, threading.Thread(target=solar.forget_searches, args=(self.tmp,))
+
+        def forget_meanwhile(path, value):
+            if path.name != 'search-cache.json' or forgetting.ident:
+                return write(path, value)
+            forgetting.start()
+            forgetting.join(1)  # with the lock it waits here; without, it would remove the file now
+            write(path, value)
+        with mock.patch.object(solar, '_write', forget_meanwhile):
+            solar.has_searches(self.tmp)
+        forgetting.join()
+        self.assertFalse((self.tmp / self.CACHE).exists())
+
+    def test_a_search_asked_before_forgetting_is_not_saved_after_it(self):
+        # Review of 1.9.2 (F-006): an online answer that arrives after "Forget searches" must not bring a search back.
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_open_meteo', side_effect=lambda *a: solar.forget_searches(self.tmp) or self.BERN):
+            found, online = solar.find_locations('Bern', self.tmp, online=True)
+        self.assertTrue(online and found)
+        self.assertFalse(solar.has_searches(self.tmp))
+        # A search asked after it is saved again.
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+            solar.find_locations('Bern', self.tmp, online=True)
+        self.assertTrue(solar.has_searches(self.tmp))
+
+    def test_saved_searches_can_be_read_in_a_read_only_folder(self):
+        # CodeRabbit on 1.9.2: the lock could not be made there, and even looking failed.
+        (self.tmp / self.CACHE).write_text(json.dumps({'recent': [time.time(), [2]]}))
+        self.tmp.chmod(0o555)
+        self.addCleanup(self.tmp.chmod, 0o755)
+        self.assertTrue(solar.has_searches(self.tmp))
+
+    def test_forgetting_during_the_offline_part_counts_too(self):
+        # CodeRabbit on 1.9.2: the search counted as asked only after the place list, so forgetting meanwhile was missed.
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', side_effect=lambda *a, **k: solar.forget_searches(self.tmp) or []), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+            solar.find_locations('Bern', self.tmp, online=True)
+        self.assertFalse(solar.has_searches(self.tmp))
+
+    def test_a_removal_while_the_place_list_is_read_makes_no_folder(self):
+        # Codex on 1.9.2 (F-002): the folder was made only after the place list answered; a search that waited there
+        # for the index while uninstall.sh ran brought the removed folder back with its answer.
+        gone = self.tmp / 'state'
+
+        def offline(*a, **k):
+            shutil.rmtree(gone, ignore_errors=True)
+            return []
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', side_effect=offline), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
+            with self.assertRaises(ValueError):
+                solar.find_locations('Bern', gone, online=True)
+        self.assertFalse(gone.exists())
+
+    def test_a_search_outlived_by_its_folder_asks_and_saves_nothing(self):
+        # Codex again on 1.9.2 (F-002): removed meanwhile, the search still asked the network; installed again
+        # meanwhile, the old answer went into the new folder.
+        for again in (False, True):
+            with self.subTest(installed_again=again):
+                folder = self.tmp / f'state-{again}'
+
+                def offline(*a, folder=folder, again=again, **k):
+                    shutil.rmtree(folder, ignore_errors=True)
+                    if again:
+                        folder.mkdir()
+                    return []
+                with mock.patch.object(solar, 'system_country', return_value='CH'), \
+                     mock.patch.object(places, 'search', side_effect=offline), \
+                     mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+                     self.assertRaises(ValueError):
+                    solar.find_locations('Bern', folder, online=True)
+                asked.assert_not_called()
+                self.assertFalse(solar.has_searches(folder))
+
+    def test_the_folder_stays_open_while_searching(self):
+        # CI on 1.9.2: ext4 hands a removed folder's inode number to the next new folder at once, so a folder made
+        # anew by a later install looked like the old one. Held open, the old inode cannot be handed on.
+        folder = self.tmp / 'state'
+        held = []
+
+        def offline(*a, **k):
+            fds = Path('/proc/self/fd')
+            held.append(any(os.path.realpath(fd) == str(folder.resolve()) for fd in fds.iterdir()
+                            if os.path.exists(fd)))
+            return []
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', side_effect=offline), \
+             mock.patch.object(solar, '_open_meteo', return_value=[]):
+            with contextlib.suppress(ValueError):
+                solar.find_locations('Bern', folder, online=True)
+        self.assertEqual(held, [True])
+        fds = [os.path.realpath(fd) for fd in Path('/proc/self/fd').iterdir() if os.path.exists(fd)]
+        self.assertNotIn(str(folder.resolve()), fds)  # closed afterwards
+
+    def test_a_folder_that_cannot_be_opened_is_not_called_removed(self):
+        # CodeRabbit on the fix above: only a missing folder means removed; no permission says so instead.
+        folder = self.tmp / 'state'
+        real = os.open
+
+        def denied(path, *a, **k):
+            if str(path) == str(folder):
+                raise PermissionError(13, 'Permission denied')
+            return real(path, *a, **k)
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar.os, 'open', side_effect=denied), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked:
+            with self.assertRaises(ValueError) as said:
+                solar.find_locations('Bern', folder, online=True)
+        asked.assert_not_called()
+        self.assertNotEqual(str(said.exception), solar.REMOVED_SEARCH)
+
+    def test_a_removal_during_the_first_request_asks_no_more(self):
+        # Codex, third look at 1.9.2 (F-002): removed while OpenStreetMap was asked, the search still asked Open-Meteo.
+        folder = self.tmp / 'state'
+
+        def nominatim(*a, **k):
+            shutil.rmtree(folder, ignore_errors=True)
+            return []
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_nominatim', side_effect=nominatim), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+             self.assertRaises(ValueError):
+            solar.find_locations('Bern', folder, online=True, osm=True)
+        asked.assert_not_called()
+        self.assertFalse(folder.exists())
+
+    def test_a_removal_while_the_saved_searches_are_read_asks_nothing(self):
+        # Codex, fourth look at 1.9.2 (F-002): waiting for the searches' lock while uninstall.sh removed the folder
+        # under it, the search found nothing saved and sent the typed text to Open-Meteo all the same.
+        folder = self.tmp / 'state'
+        cache = solar._cache
+
+        def read_while_removed(root, key, value=None, *a, **k):
+            if value is None:
+                shutil.rmtree(folder, ignore_errors=True)
+                return None
+            return cache(root, key, value, *a, **k)
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_cache', side_effect=read_while_removed), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+             self.assertRaises(ValueError):
+            solar.find_locations('Bern', folder, online=True)
+        asked.assert_not_called()
+        self.assertFalse(folder.exists())
+
+    def test_a_removal_while_waiting_for_openstreetmap_sends_nothing(self):
+        # Codex, fifth look at 1.9.2 (F-002): waiting its turn at OpenStreetMap while uninstall.sh removed the folder,
+        # the search still sent the typed text.
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        (folder / 'nominatim.lock').write_text(str(time.time()))  # a request just went out: this one waits
+        with mock.patch.object(solar.time, 'sleep', side_effect=lambda s: shutil.rmtree(folder)), \
+             self.assertRaises(OSError):
+            solar._polite_wait(folder)
+        self.assertFalse(folder.exists())
+
+    def test_the_online_part_holds_the_search_lock(self):
+        # Codex, sixth look at 1.9.2 (F-002): uninstall.sh could remove the folder between a search's last check and
+        # its request. Now each search holds online-search.lock (shared) while it asks and saves; uninstall.sh waits
+        # for it with an exclusive lock.
+        import fcntl
+        folder, seen = self.tmp / 'state', []
+
+        def open_meteo(*a, **k):
+            with open(folder / 'online-search.lock') as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append('free')
+                except BlockingIOError:
+                    seen.append('held')
+            return self.BERN
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_open_meteo', side_effect=open_meteo):
+            solar.find_locations('Bern', folder, online=True)
+        self.assertEqual(seen, ['held'])
+
+    class HeldConnection:
+        """A connection whose name lookup or connecting hangs until let go; records what would have been sent."""
+        def __init__(self, before=None):
+            self.go, self.done, self.seen, self.before = threading.Event(), threading.Event(), [], before
+            self.inside = threading.Event()
+
+        def connect(self, connection):
+            self.inside.set()
+            self.go.wait(10)
+            if self.before:
+                self.before()
+            outer = self
+
+            class Sock:
+                def sendall(self, data):
+                    outer.seen.append('sent')
+                    outer.done.set()
+
+                def makefile(self, mode):
+                    return io.BytesIO(b'')  # no answer: a broken one
+
+                def shutdown(self, how):
+                    outer.seen.append('cut')
+                    outer.done.set()
+
+                def close(self):
+                    outer.seen.append('closed')
+                    outer.done.set()
+            connection.sock = Sock()
+
+        @contextlib.contextmanager
+        def used(self):
+            import http.client
+            with mock.patch.object(http.client.HTTPSConnection, 'connect', lambda connection: self.connect(connection)):
+                yield
+                self.go.set()
+                self.done.wait(10)  # the request left behind ends before the real connect is back
+
+    def ask(self, deadline):
+        return solar._fetch_json('https://example.test/?q=Bern', 'Test', deadline)
+
+    def test_a_request_left_behind_past_the_deadline_sends_nothing(self):
+        # Codex, ninth look at 1.9.2 (F-002): the search gave up while its request still waited for the name lookup
+        # and freed the lock; the request then still went out, maybe after uninstall.sh removed Sunshift. Now nothing
+        # is sent once the search gave up.
+        held = self.HeldConnection()
+        with held.used():
+            # The search gives up while its request hangs in the name lookup.
+            with mock.patch.object(solar.threading.Thread, 'join', lambda worker, timeout: held.inside.wait(10)), \
+                 self.assertRaises(OSError):
+                self.ask(time.monotonic() + 5)
+        self.assertTrue(held.done.is_set())
+        self.assertNotIn('sent', held.seen)
+
+    def test_a_request_after_the_removal_sends_nothing(self):
+        # The same while the search still waits, its deadline not reached: uninstall.sh removed the folder (after its
+        # 30 seconds, say) while the name lookup hung. The request then sends nothing.
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        held = self.HeldConnection(before=lambda: shutil.rmtree(folder))
+        held.go.set()
+        with held.used(), solar._held_search(folder, solar._folder(folder)), self.assertRaises(OSError):
+            self.ask(time.monotonic() + 15)
+        self.assertNotIn('sent', held.seen)
+
+    def test_a_request_within_a_search_still_goes_out(self):
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        held = self.HeldConnection()
+        held.go.set()
+        with held.used(), solar._held_search(folder, solar._folder(folder)), self.assertRaises(OSError):
+            self.ask(time.monotonic() + 15)
+        self.assertIn('sent', held.seen)
+
+    def test_a_search_that_waited_for_the_removal_asks_nothing(self):
+        # The other side: the search found uninstall.sh holding the lock, waited, and the folder was gone after.
+        folder, wait = self.tmp / 'state', solar._wait_for_removal
+
+        def removed_while_waiting(stream):
+            shutil.rmtree(folder, ignore_errors=True)
+            wait(stream)
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_wait_for_removal', side_effect=removed_while_waiting), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked, \
+             self.assertRaises(ValueError):
+            solar.find_locations('Bern', folder, online=True)
+        asked.assert_not_called()
+        self.assertFalse(folder.exists())
+
+    def test_a_removal_while_saving_makes_no_folder(self):
+        # Codex, third look at 1.9.2 (F-002): removed after the last check, the save made the folder anew.
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        fresh = solar._fresh_cache_locked
+
+        def removed_meanwhile(root):
+            found = fresh(root)
+            shutil.rmtree(folder)
+            return found
+        with mock.patch.object(solar, '_fresh_cache_locked', side_effect=removed_meanwhile):
+            self.assertEqual(solar._cache(folder, 'key', [1], time.time()), [1])
+        self.assertFalse(folder.exists())
+
+    def test_a_removal_just_before_saving_makes_no_folder(self):
+        # Codex again on 1.9.2 (F-002): removed between the check and the lock, the lock made the folder anew.
+        gone = self.tmp / 'removed'
+        with mock.patch.object(solar.Path, 'is_dir', return_value=True):
+            self.assertEqual(solar._cache(gone, 'key', [1], time.time()), [1])
+        self.assertFalse(gone.exists())
+
+    def test_an_answer_after_the_removal_makes_no_folder(self):
+        # Review of 1.9.2 (F-008): an online search still on its way when uninstall.sh removed the state folder
+        # saved its answer there again.
+        gone = self.tmp / 'removed'
+        self.assertEqual(solar._cache(gone, 'key', [1], time.time()), [1])
+        self.assertFalse(solar.has_searches(gone))
+        self.assertFalse(gone.exists())
+
     def test_old_searches_leave_also_when_nothing_new_is_saved(self):
         # Review 01.12. (F-008): someone who only searches offline kept searches older than 30 days.
         old = time.time() - (solar.SEARCH_CACHE_DAYS * 86400 + 60)
@@ -759,6 +1100,38 @@ class SearchFlow(TempCase):
                 solar._polite_wait(self.tmp, deadline=solar.time.monotonic() - 1)
         finally:
             held.close()
+
+    def test_a_removed_folder_is_not_made_again_for_the_lock(self):
+        # Neon on 1.9.2 (F-002): uninstall.sh during an OpenStreetMap search; the lock file made the state folder
+        # again, and the answer was then saved into it.
+        gone = self.tmp / 'removed'
+        with self.assertRaises(OSError):
+            solar._polite_wait(gone)
+        self.assertFalse(gone.exists())
+
+    def test_a_search_that_ends_after_the_uninstall_leaves_nothing(self):
+        state = self.tmp / 'state'
+
+        def answer(request, timeout):
+            shutil.rmtree(state)  # uninstall.sh, while the first answer is on its way
+            return reply([dict(lat='46.95', lon='7.45', display_name='Bern', name='Bern', address=dict(country_code='ch'))]
+                         if 'nominatim' in request.full_url else dict(results=[]))
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar.OPENER, 'open', side_effect=answer):
+            with contextlib.suppress(ValueError):
+                solar.find_locations('3011', state, online=True, osm=True)
+        self.assertFalse(state.exists())
+
+    def test_a_first_online_search_makes_its_folder(self):
+        state = self.tmp / 'fresh/state'
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_nominatim', return_value=[]) as asked, \
+             mock.patch.object(solar, '_open_meteo', return_value=[]):
+            solar.find_locations('Bern', state, online=True, osm=True)
+        self.assertTrue(state.is_dir())
+        self.assertEqual(asked.call_args.args[2], state)
 
     def test_without_a_folder_the_lock_is_in_the_users_state(self):
         with mock.patch.dict('os.environ', {'XDG_STATE_HOME': str(self.tmp / 'st')}):
@@ -960,9 +1333,23 @@ class PlaceZone(unittest.TestCase):
                 mock.patch.object(solar, 'zone_near', return_value='Atlantic/Azores'):
             self.assertEqual(solar.place_zone(40.0, -20.0), 'Atlantic/Azores')
 
+    def test_wifi_asks_the_place_list_once_and_builds_no_index_in_the_panels_queue(self):
+        # Neon on 1.9.2 (F-005): the name and the zone each asked, with build=True and after the 20 s limit: a first
+        # index build (15 s and more) kept the panel's queue waiting.
+        data = json.dumps(dict(location=dict(lat=51.51, lng=-0.13))).encode()
+        answer = mock.MagicMock()
+        answer.__enter__.side_effect = lambda: io.BytesIO(data)
+        for build in (False, True):
+            with mock.patch.object(solar, 'nearby_wifi', return_value=[dict(macAddress='aa', signalStrength=-50)] * 2), \
+                 mock.patch.object(solar.OPENER, 'open', return_value=answer), \
+                 mock.patch.object(solar, 'system_timezone', return_value='Europe/Berlin'), \
+                 mock.patch.object(solar, '_place_near', wraps=solar._place_near) as near:
+                location = solar.locate_wifi(build=True) if build else solar.locate_wifi()
+            self.assertEqual([c.args[2:] or (c.kwargs.get('build', False),) for c in near.call_args_list], [(build,)])
+            self.assertEqual((location['name'], location['timezone']), ('Near London · Wi-Fi', 'Europe/London'))
+
     def test_wifi_and_weather_use_it(self):
         import inspect
-        self.assertIn('timezone=place_zone(lat, lng, build=True)', inspect.getsource(solar.locate_wifi))
         self.assertIn("place_zone(location['latitude'], location['longitude'])", inspect.getsource(solar.weather_suggestion))
 
 

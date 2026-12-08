@@ -20,14 +20,18 @@ if [[ ! -e $DATA/VERSION || ! -e $UNITS/sunshift.service ]]; then
   need=setup
 elif [[ $(< "$DATA/VERSION") != "$(< "$SRC/share/VERSION")" ]]; then
   need=update
+elif [[ $(cat "$STATE_ROOT/installed" 2>/dev/null) != "$(< "$SRC/share/VERSION")" ]]; then
+  need=setup  # install.sh did not reach its end (review of 1.9.2, F-007)
 elif [[ -e $PLUGIN ]]; then
   need=twice
 fi
 # A failure counts until a newer version arrives or install.sh succeeds another way (Antigravity F-004). It counts also
 # when every file is in place, e.g. after the service refused to start (F-001 of the 1.8.1 audit).
+# Succeeding is install.sh reaching its end, not its first files: a Set up turned away while an install ran in a
+# terminal logs its error in between (Carbon on 1.9.2, I-001).
 log=$STATE_ROOT/setup.log
 if [[ $(tail -n 1 "$log" 2>/dev/null) =~ ^exit\ [1-9] && $log -nt $SRC/share/VERSION &&
-      ( ! -e $DATA/VERSION || $log -nt $DATA/VERSION ) ]]; then
+      ( ! -e $STATE_ROOT/installed || $log -nt $STATE_ROOT/installed ) ]]; then
   need=failed
 fi
 echo "$need"

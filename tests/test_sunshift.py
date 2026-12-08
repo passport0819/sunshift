@@ -183,6 +183,34 @@ class Settings(TempCase):
 
 
 class Locking(TempCase):
+    def test_lock_files_are_not_emptied_or_followed(self):
+        # Fable on 1.9.2: config.lock, pause.lock, daemon.lock and the place list's .index.lock were opened with 'w'
+        # and through a link put in their place; only the search locks had been mended.
+        import places
+        sunshift.STATE.mkdir(parents=True)
+        other = self.tmp / 'other'
+        other.write_text('keep\n')
+        for name in ('config.lock', 'pause.lock', 'daemon.lock'):
+            with self.subTest(name=name):
+                (sunshift.STATE / name).symlink_to(other)
+                with self.assertRaises(OSError):
+                    sunshift.open_lock(sunshift.STATE / name)
+        self.assertEqual(other.read_text(), 'keep\n')
+        for name in ('config.lock', 'pause.lock', 'daemon.lock'):
+            (sunshift.STATE / name).unlink()
+        (sunshift.STATE / 'config.lock').write_text('x')
+        with sunshift.config_lock():
+            pass
+        self.assertEqual((sunshift.STATE / 'config.lock').read_text(), 'x')
+        self.assertIn("open_lock(STATE / 'pause.lock')", inspect.getsource(sunshift))
+        self.assertIn("open_lock(STATE / 'daemon.lock')", inspect.getsource(sunshift.daemon))
+        self.assertIn("_open_lock(path.with_name('.index.lock'))", inspect.getsource(places))
+        index_lock = self.tmp / '.index.lock'
+        index_lock.symlink_to(other)
+        with self.assertRaises(OSError):
+            places._open_lock(index_lock)
+        self.assertEqual(other.read_text(), 'keep\n')
+
     def assert_unlocked(self):
         with (sunshift.STATE / 'config.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if someone holds it
@@ -199,7 +227,7 @@ class Locking(TempCase):
             return real(c)
         elsewhere = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
         self.patch(sunshift, 'solar_settings', settings)
-        self.patch(solar, 'locate_wifi', lambda: elsewhere)
+        self.patch(solar, 'locate_wifi', lambda build=False: elsewhere)
         background = threading.Thread(target=sunshift.relocate, name='relocate')
         background.start()
         self.assertTrue(slow.wait(10))
@@ -215,22 +243,101 @@ class Locking(TempCase):
     def test_wifi_switched_off_meanwhile_stays_off(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
 
-        def lookup():
+        def lookup(build=False):
             sunshift.set_config(dict(auto_locate=False))
             return ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
         self.patch(solar, 'locate_wifi', lookup)
         sunshift.relocate()
         self.assertEqual((sunshift.load_config()['auto_locate'], sunshift.load_config()['location']), (False, ZURICH))
 
+    def test_a_place_chosen_while_wifi_is_switched_on_stays(self):
+        # Codex on 1.9.2 (F-003): switching Wi-Fi location on looks the place up before the lock; a city chosen
+        # meanwhile was overwritten by that older lookup, which also switched Wi-Fi location back on.
+        sunshift.STATE.mkdir(parents=True)
+        bern = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
+
+        def lookup(build=False):
+            sunshift.set_config(dict(location=bern))  # the other terminal
+            return ZURICH
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        saved = sunshift.load_config()
+        self.assertEqual((saved['auto_locate'], saved['location']['name']), (False, 'Bern'))
+
+    def test_wifi_switched_off_during_its_first_lookup_stays_off(self):
+        # Codex again on 1.9.2 (F-003): off saved again in another terminal changed no value, and the older switch-on
+        # still went through.
+        sunshift.STATE.mkdir(parents=True)
+
+        def lookup(build=False):
+            sunshift.set_config(dict(auto_locate=False))  # the other terminal
+            return ZURICH
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.load_config()['auto_locate'])
+
+    def test_wifi_switched_off_just_before_the_lookup_stays_off(self):
+        # Codex, third look at 1.9.2 (F-003): off saved between reading the settings and noting which file they were.
+        sunshift.STATE.mkdir(parents=True)
+        read, calls = sunshift.read_config, []
+
+        def first_read_then_off():
+            found = read()
+            if not calls:
+                calls.append(1)
+                sunshift.set_config(dict(auto_locate=False))  # the other terminal
+            return found
+        self.patch(sunshift, 'read_config', first_read_then_off)
+        self.patch(solar, 'locate_wifi', lambda build=False: ZURICH)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.load_config()['auto_locate'])
+
     def test_network_lookup_does_not_hold_the_lock(self):
         sunshift.STATE.mkdir(parents=True)
 
-        def lookup():
+        def lookup(build=False):
             self.assert_unlocked()
             return ZURICH
         self.patch(solar, 'locate_wifi', lookup)
         self.assertTrue(sunshift.set_config(dict(auto_locate=True))['auto_locate'])
         sunshift.relocate()
+
+    def test_only_the_background_lookup_builds_the_place_index(self):
+        # Neon on 1.9.2 (F-005): the panel's queue waits for the switch, so that lookup must not build the index
+        # (15 s and more on top of the 20 s limit); the daemon's own lookup in the background may.
+        asked = []
+        self.patch(solar, 'locate_wifi', lambda build=False: asked.append(build) or ZURICH)
+        sunshift.set_config(dict(auto_locate=True))
+        sunshift.relocate()
+        self.assertEqual(asked, [False, True])
+
+    def test_a_lookup_that_ends_after_the_uninstall_brings_nothing_back(self):
+        # Neon on 1.9.2 (F-002): uninstall.sh --purge during a Wi-Fi lookup; its answer made the settings and the
+        # state folder again, with the place just found.
+        def lookup(build=False):
+            shutil.rmtree(sunshift.STATE, ignore_errors=True)
+            shutil.rmtree(sunshift.CONFIG, ignore_errors=True)
+            return ZURICH
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaisesRegex(ValueError, 'removed'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.STATE.exists() or sunshift.CONFIG.exists())
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        with self.assertRaises(SystemExit):
+            sunshift.relocate()
+        self.assertFalse(sunshift.STATE.exists() or sunshift.CONFIG.exists())
+
+    def test_a_failed_lookup_after_the_uninstall_brings_nothing_back(self):
+        def lookup(build=False):
+            shutil.rmtree(sunshift.STATE, ignore_errors=True)
+            raise ValueError('Wi-Fi location is unavailable right now.')
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.STATE.exists())
 
     def test_lock_is_released_after_an_error(self):
         with self.assertRaises(ValueError):
@@ -256,6 +363,16 @@ class LocateCommand(TempCase):
                          [dict(online=False, osm=False), dict(online=True, osm=True)])
         with self.assertRaisesRegex(ValueError, r'^osm_search: Use true or false\.$'):
             sunshift.set_config(dict(osm_search='yes'))
+
+    def test_the_panel_can_say_that_openstreetmap_is_off(self):
+        # Neon on 1.9.2 (F-001): the panel shows the switch as off at once, but saves it in a command of its own; a
+        # search started right after still read "on" from the settings file and asked OpenStreetMap.
+        sunshift.set_config(dict(osm_search=True))
+        with mock.patch.object(solar, 'find_locations', return_value=([], True)) as search:
+            self.run_locate('--online', '--no-osm', '--', 'Bern')
+            self.run_locate('--online', '--', 'Bern')
+        self.assertEqual([c.kwargs for c in search.call_args_list],
+                         [dict(online=True, osm=False), dict(online=True, osm=True)])
 
     def test_offline_is_said_out_loud(self):
         # Marketplace review of 1.9.0 (#16856): a newer panel over an older program reached a search that went online
@@ -420,6 +537,17 @@ class Schedule(TempCase):
         self.assertEqual(sunshift.next_morning(night, c), dt.datetime(2026, 3, 29, 3, 0).timestamp())
         self.assertEqual(sunshift.next_morning(night - 86400, c), dt.datetime(2026, 3, 28, 2, 45).timestamp())
 
+    def test_a_day_wholly_inside_the_spring_gap_still_brings_the_evening(self):
+        # Codex on 1.9.2 (F-004): morning and evening both in the skipped hour start together at 03:00; the morning
+        # won the tie and the day colour stayed until the next morning.
+        self.at_clock_change()
+        c = config(morning='02:15', evening='02:45', transition=10)
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, 20).timestamp()), 1)
+        # Codex again: no fade from the day colour either, as that day never came.
+        for minute in (0, 5):
+            self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 3, minute).timestamp()), 1)
+        self.assertEqual(sunshift.schedule_night(c, dt.datetime(2026, 3, 29, 12, 0).timestamp()), 1)
+
     def test_night_share(self):
         c = config(morning='07:00', evening='20:00', transition=60)
         for hour, minute, share in ((12, 0, 0), (20, 30, .5), (21, 0, 1), (3, 0, 1), (7, 30, .5), (8, 0, 0)):
@@ -468,10 +596,28 @@ class Schedule(TempCase):
         self.assertEqual(first.date(), dt.date(2026, 6, 22))
         self.assertEqual(second.date(), dt.date(2026, 6, 23))
 
-    def test_tomorrow_with_evening_at_midnight(self):
-        c = config(evening='00:00', morning='08:00')
-        now = dt.datetime(2026, 6, 21, 12, 0).timestamp()
-        self.assertEqual(dt.datetime.fromtimestamp(sunshift.tomorrow_evening(now, c)), dt.datetime(2026, 6, 22, 0, 0))
+    def test_tomorrow_with_an_evening_after_midnight(self):
+        # Neon on 1.9.2 (F-006): with fixed times and an evening after midnight (a day from 08:00 to 01:00) "tomorrow's
+        # evening" was the next one for 23 hours of the day: no button for it, and `sunshift tomorrow` ended a day early.
+        # The evening that ends today's day is today's, also at 00:00 sharp.
+        for evening in ('01:00', '00:00'):
+            c = config(evening=evening, morning='08:00')
+            hour = int(evening[:2])
+            for now, first, second in ((dt.datetime(2026, 6, 22, 12, 0), 23, 24), (dt.datetime(2026, 6, 22, 22, 0), 23, 24),
+                                       (dt.datetime(2026, 6, 23, 0, 30), 23 if hour else 24, 24 if hour else 25),
+                                       (dt.datetime(2026, 6, 23, 2, 0), 24, 25)):
+                with self.subTest(evening=evening, now=now):
+                    stamp = now.timestamp()
+                    self.assertEqual(dt.datetime.fromtimestamp(sunshift.next_evening(stamp, c)), dt.datetime(2026, 6, first, hour, 0))
+                    self.assertEqual(dt.datetime.fromtimestamp(sunshift.tomorrow_evening(stamp, c)), dt.datetime(2026, 6, second, hour, 0))
+
+    def test_tomorrow_with_fixed_times_in_one_day(self):
+        c = config(evening='20:00', morning='07:00')
+        for now, first in ((dt.datetime(2026, 6, 22, 12, 0), 22), (dt.datetime(2026, 6, 22, 21, 0), 23), (dt.datetime(2026, 6, 22, 0, 30), 22)):
+            with self.subTest(now=now):
+                stamp = now.timestamp()
+                self.assertEqual(dt.datetime.fromtimestamp(sunshift.next_evening(stamp, c)), dt.datetime(2026, 6, first, 20, 0))
+                self.assertEqual(dt.datetime.fromtimestamp(sunshift.tomorrow_evening(stamp, c)), dt.datetime(2026, 6, 23, 20, 0))
 
     def test_tomorrow_is_the_next_day(self):
         c = config(mode='solar', location=ZURICH)
@@ -555,6 +701,20 @@ class ZoneHint(TempCase):
                 self.assertTrue(sunshift.until_clock(end, ZoneInfo(zone)).endswith(
                     dt.datetime.fromtimestamp(end, ZoneInfo(zone)).strftime('%H:%M')))
         self.assertIn("'Paused · until ' + until_clock(until, tz)", inspect.getsource(sunshift.status_text))
+
+    def test_one_reading_of_the_panel_is_one_moment(self):
+        # Carbon on 1.9.2 (F-008): the panel's data took the time once and the date again from the clock, so a
+        # reading across midnight mixed two days.
+        zone = ZoneInfo('Europe/Zurich')
+        asked = at('Europe/Zurich', 2026, 6, 21, 23, 59)
+        end = at('Europe/Zurich', 2026, 6, 22, 18, 0)
+        later = dt.datetime(2026, 6, 22, 0, 0, 1, tzinfo=zone)
+        with mock.patch.object(sunshift.dt, 'datetime', wraps=dt.datetime) as clock:
+            clock.now.return_value = later
+            self.assertEqual(sunshift.until_clock(end, zone, asked), 'tomorrow 18:00')
+        source = inspect.getsource(sunshift.panel_data)
+        self.assertNotIn('datetime.now(', source)
+        self.assertEqual(source.count('until_clock('), source.count(', tz, now)'))
 
     def test_the_panel_shows_the_hint(self):
         qml = (ROOT / 'Panel.qml').read_text()
@@ -847,6 +1007,22 @@ class Profiles(TempCase):
         sunshift.set_config(dict(sunrise_offset=0), now=sunrise - 60 * 60)
         self.assertAlmostEqual(sunshift.active_profile(sunrise - 60 * 60)['until'], sunrise, delta=120)
 
+    def test_a_morning_moved_across_midnight_keeps_its_day(self):
+        # Carbon on 1.9.2 (F-003): with sun times an offset of -360 puts a June morning before midnight, on the date
+        # before its day. The same morning is the one of the schedule's day, not the first on the old end's date.
+        sunshift.set_config(dict(location=ZURICH, mode='solar'), now=at('Europe/Zurich', 2026, 6, 19, 12, 0))
+        sunrise = sunshift.next_morning(at('Europe/Zurich', 2026, 6, 20, 1, 0))
+        # Moved behind us: over at once, not until the next day's morning.
+        start = at('Europe/Zurich', 2026, 6, 19, 23, 40)
+        self.assertEqual(sunshift.profile_action('reading', start)['until'], sunrise)
+        sunshift.set_config(dict(sunrise_offset=-360), now=start + 300)
+        self.assertIsNone(sunshift.active_profile(start + 300))
+        # Moved from before midnight to after it: it lasts until that morning, and does not end at once.
+        start = at('Europe/Zurich', 2026, 6, 19, 22, 0)
+        self.assertEqual(sunshift.profile_action('reading', start)['until'], sunrise - 360 * 60)
+        sunshift.set_config(dict(sunrise_offset=0), now=start + 300)
+        self.assertEqual(sunshift.active_profile(start + 300)['until'], sunrise)
+
     def test_a_far_moved_morning_keeps_the_same_day(self):
         # CodeRabbit (27.11.): morning 20:00, chosen at 06:00 for that evening's 20:00; moved to 07:00 at 06:15, it
         # ends at 07:00 the same day, not tomorrow. The same morning is the one on the old end's day.
@@ -868,6 +1044,18 @@ class Profiles(TempCase):
         sunshift.set_config(dict(sunrise_offset=120), now=at('Europe/Zurich', 2026, 11, 27, 6, 0))
         self.assertAlmostEqual(sunshift.active_profile(at('Europe/Zurich', 2026, 11, 27, 6, 0))['until'],
                                sunrise + 120 * 60, delta=120)
+
+    def test_a_new_place_far_west_keeps_the_same_morning(self):
+        # Review of 1.9.2 (F-010): the old end's day was read in the new place's zone. In Honolulu the Zurich sunrise
+        # falls on the evening before, whose morning had passed, and the profile ended at once.
+        honolulu = dict(name='Honolulu', latitude=21.31, longitude=-157.86, timezone='Pacific/Honolulu')
+        sunshift.set_config(dict(location=ZURICH, mode='solar'), now=at('Europe/Zurich', 2026, 11, 26, 12, 0))
+        sunshift.profile_action('reading', at('Europe/Zurich', 2026, 11, 26, 22, 0))
+        moved = at('Europe/Zurich', 2026, 11, 26, 22, 30)
+        sunshift.set_config(dict(location=honolulu), now=moved)
+        profile = sunshift.active_profile(moved)
+        self.assertIsNotNone(profile)
+        self.assertEqual(dt.datetime.fromtimestamp(profile['until'], ZoneInfo('Pacific/Honolulu')).date(), dt.date(2026, 11, 27))
 
     def test_an_ended_profile_does_not_come_back(self):
         # Over at 07:00; moving the morning to 08:00 at 07:30 must not bring it back.
@@ -1674,6 +1862,16 @@ exit 0''',
         self.assertEqual(set(self.calls()[-2:]), {'hyprsunset identity', 'hyprsunset gamma 100'})
         self.assertTrue(self.status()['stopped'])
 
+    def test_a_stop_that_could_not_reset_the_screens_says_so(self):
+        # Review of 1.9.2: stopped by systemd while hyprsunset did not answer, the daemon still said "all screens
+        # neutral"; `sunshift quit` already said the truth (F-009).
+        process = self.start(**self.night(), brightness=70)
+        self.until(lambda: self.status().get('target') == 4000 and 'hyprsunset gamma 70' in self.calls())
+        (self.tmp / 'bin/hyprctl').write_text('#!/bin/bash\nexit 1\n')
+        self.stop(process)
+        self.assertEqual(self.status()['error'], sunshift.NOT_NEUTRAL)
+        self.assertTrue(self.status()['stopped'])
+
     def test_dimming_left_by_a_crash_is_undone(self):
         for reply in ('60', '60.000000', '0', '0.000000'):
             with self.subTest(reply=reply):
@@ -2047,6 +2245,13 @@ class OpenPanel(TempCase):
         self.assertEqual(self.open({'passport0819.sunshift': 'unknown', 'sunshift.panel': 'ok'}),
                          (0, ['shell summon passport0819.sunshift ', 'shell summon sunshift.panel ']))
 
+    def test_without_omarchy_shell_there_is_a_message_not_a_traceback(self):
+        # Neon on 1.9.2 (F-009).
+        self.env(PATH=str(self.tmp / 'nothing'))
+        with self.assertRaises(SystemExit) as done:
+            sunshift.open_panel()
+        self.assertRegex(str(done.exception.code), r'^sunshift: .*omarchy-shell')
+
     def test_an_older_shell_uses_the_panels_own_target(self):
         code, calls = self.open({})
         self.assertEqual(calls[-1], 'sunshift open')
@@ -2082,9 +2287,8 @@ class DaemonRound(TempCase):
             with self.assertRaises(self.Stop):
                 sunshift.daemon()
         finally:
-            for lock in locks:
-                if str(getattr(lock, 'name', '')).endswith('daemon.lock'):
-                    lock.close()
+            for lock in locks:  # the others are closed already (the lock files carry no name since open_lock)
+                lock.close()
         return checks[0]
 
     def screen(self, level):
@@ -2140,10 +2344,58 @@ class DaemonRound(TempCase):
             with self.assertRaises(self.Stop):
                 sunshift.daemon()
         finally:
-            for lock in locks:
-                if str(getattr(lock, 'name', '')).endswith('daemon.lock'):
-                    lock.close()
+            for lock in locks:  # the others are closed already (the lock files carry no name since open_lock)
+                lock.close()
         self.assertEqual(waits, [1, .1])
+
+    def test_the_schedule_is_worked_out_again_only_after_a_change(self):
+        # Neon I-005, Carbon I-003: every second the same seven days of mornings and evenings, three times over (the
+        # goal, the phase and the phase a minute on). Now once, and again when the settings, the date or the time
+        # zone changed; the goal stays what a fresh calculation gives.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(evening='12:30', transition=60))
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.patch(sunshift, 'hyprland_events', lambda: None)
+        self.patch(sunshift, 'restart_colors', lambda: None)
+        self.patch(sunshift, 'ipc', lambda *args: '')
+        zone = ['first']
+        self.patch(sunshift, 'notice_zone_change', lambda known: zone[0])
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        real, calls = sunshift.schedule_events, []
+        self.patch(sunshift, 'schedule_events', lambda c, now: calls.append(now) or real(c, now))
+        clock = [dt.datetime(2026, 6, 1, 12, 0).timestamp()]
+        targets = []
+
+        def later(seconds):
+            clock[0] += seconds
+        steps = iter([lambda: later(1), lambda: later(1),
+                      lambda: sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(evening='11:30', transition=60)),
+                      lambda: later(86400), lambda: zone.__setitem__(0, 'second'), lambda: later(1)])
+        counts = []
+
+        def wait(sock, seconds, watch, check=None):
+            counts.append(len(calls))
+            status = json.loads((sunshift.RUNTIME / 'status.json').read_text())
+            c = sunshift.load_config()
+            targets.append((status['target'], round(sunshift.schedule_temperature(c, clock[0], real(c, clock[0])))))
+            try:
+                next(steps)()
+            except StopIteration:
+                raise self.Stop from None
+            return sock, False
+        self.patch(sunshift, 'wait_for_screens', wait)
+        self.patch(sunshift, 'status_due', lambda *args: True)
+        locks, flock = [], sunshift.fcntl.flock
+        self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
+        try:
+            with mock.patch.object(sunshift.time, 'time', lambda: clock[0]), self.assertRaises(self.Stop):
+                sunshift.daemon()
+        finally:
+            for lock in locks:  # the others are closed already (the lock files carry no name since open_lock)
+                lock.close()
+        self.assertEqual(counts, [1, 1, 1, 2, 3, 4, 4])
+        self.assertEqual([goal for goal, _ in targets], [fresh for _, fresh in targets])
+        self.assertNotEqual(targets[2][0], targets[3][0])  # the earlier evening shows at once
 
     def test_sleep_time_is_what_the_boot_clock_counts_beyond_the_monotonic_one(self):
         self.assertGreater(sunshift.asleep_so_far(), -.01)  # the two clocks are read one after the other
@@ -2169,6 +2421,18 @@ class DaemonRound(TempCase):
 
 class Robustness(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
+
+    def test_an_empty_runtime_variable_is_no_folder_of_its_own(self):
+        # Neon on 1.9.2 (F-009): XDG_RUNTIME_DIR="" made Hyprland's socket a path below the folder Sunshift runs in.
+        self.env(XDG_RUNTIME_DIR='', HYPRLAND_INSTANCE_SIGNATURE='x')
+        with mock.patch.object(sunshift.socket, 'socket') as made:
+            sunshift.hyprland_events()
+        made.return_value.connect.assert_called_once_with(f'/run/user/{os.getuid()}/hypr/x/.socket2.sock')
+
+    def test_the_last_status_cannot_fail_the_shutdown(self):
+        # Neon on 1.9.2 (F-009): the status written when the daemon ends was the one write without a guard.
+        end = inspect.getsource(sunshift.daemon).split('    finally:')[-1]
+        self.assertIn("with contextlib.suppress(OSError):\n            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
 
     def cli(self, *args):
         env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))
@@ -2309,7 +2573,7 @@ class Robustness(TempCase):
         path.chmod(0)
         self.addCleanup(path.chmod, 0o600)
         self.patch(sunshift, 'wifi_location', lambda: ZURICH)
-        self.patch(solar, 'locate_wifi', lambda: ZURICH)
+        self.patch(solar, 'locate_wifi', lambda build=False: ZURICH)
         with mock.patch.object(sunshift, 'front_info', lambda: ('mpv', 0)):
             for call in (sunshift.load_config, lambda: sunshift.set_config(dict(brightness=80)),
                          lambda: sunshift.set_config(dict(auto_locate=True)), lambda: sunshift.step_brightness('down'),
@@ -2413,7 +2677,10 @@ class Robustness(TempCase):
                     mock.patch.object(sunshift, 'ipc', side_effect=ipc if isinstance(ipc, Exception) else None), \
                     self.assertRaisesRegex(ValueError, r'^Sunshift stopped, but the screen colours could not be reset\.'):
                 sunshift.quit_sunshift()
-            self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=None))  # stopped all the same
+            # Stopped all the same, and the status keeps saying the colours were not reset (review of 1.9.2, F-009).
+            self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=sunshift.NOT_NEUTRAL))
+            self.assertEqual(sunshift.status_text(sunshift.snapshot()), 'Off · ' + sunshift.NOT_NEUTRAL)
+        self.assertEqual(sunshift.status_text(dict(stopped=True, error=None)), 'Off · all screens neutral')
 
     def test_restart_colors_reports_a_failed_restart(self):
         failed = subprocess.CompletedProcess([], 1, b'', b'Job failed')
@@ -2510,6 +2777,38 @@ class Version(unittest.TestCase):
         shown = subprocess.run([sys.executable, '-B', str(ROOT / 'share/sunshift.py'), '--version'],
                                capture_output=True, text=True, check=True)
         self.assertEqual(shown.stdout.strip(), f'Sunshift {version}')
+
+
+class Startup(TempCase):
+    """What a press of a key or a look of the panel loads: Python starts anew each time, so modules only the
+    service, the network or a pause need are loaded where they are used (Neon review I-002, Carbon I-005)."""
+    # Not shutil and threading: argparse and Python's own start load them anyway.
+    HEAVY = ('subprocess', 'socket', 'select', 'tempfile', 'urllib.request', 'http.client')
+
+    def loaded(self, *args):
+        code = ('import sys\n'
+                f'sys.path.insert(0, {str(ROOT / "share")!r})\n'
+                f'sys.argv = ["sunshift", *{list(args)!r}]\n'
+                'import sunshift\n'
+                'try:\n    sunshift.main()\n'
+                'finally:\n'
+                f'    sys.stderr.write("LOADED " + " ".join(m for m in {self.HEAVY!r} if m in sys.modules) + "\\n")\n')
+        done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=os.environ)
+        line = [x for x in done.stderr.splitlines() if x.startswith('LOADED')]
+        self.assertTrue(line, done.stderr)
+        return line[-1].split()[1:]
+
+    def test_the_panel_and_the_status_load_only_what_they_use(self):
+        for args in (['status'], ['panel'], ['locate', '--live', 'Bern'], ['--version']):
+            self.assertEqual(self.loaded(*args), [], args)
+
+    def test_modules_loaded_later_are_still_reachable_by_name(self):
+        # Tests and callers reach them as sunshift.subprocess, solar.socket and so on.
+        for module in (sunshift, solar):
+            for name in ('subprocess', 'socket', 'tempfile', 'select'):
+                self.assertIs(getattr(module, name), __import__(name))
+        with self.assertRaises(AttributeError):
+            sunshift.no_such_thing  # noqa: B018
 
 
 # Package Q2: sun times at polar day and night transitions (Carbon F-015), checked across whole years.

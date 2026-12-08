@@ -33,6 +33,7 @@ Panel {
   property string barError: ""
   property bool barPaused: false
   property bool stopped: false       // quit from the panel: off until started again or the next login
+  property string stoppedError: ""   // off, but the colours were not reset (review of 1.9.2, F-009)
   property int barTemperature: 0
   property string barPhase: ""
   property int barBrightness: 100     // what the screen shows now, in percent
@@ -149,6 +150,7 @@ Panel {
     var s = root.parse(text) || {}
     var fresh = s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= 12
     root.stopped = !!s.stopped
+    root.stoppedError = s.stopped && s.error ? String(s.error) : ""
     // An old status is a dead daemon, whatever error it last wrote: then the Start button shows (CodeRabbit).
     root.barError = s.stopped ? "" : !fresh ? "Sunshift is not running." : s.error ? String(s.error) : ""
     root.barPaused = fresh && !!s.paused
@@ -242,6 +244,7 @@ Panel {
         var d = root.parse(text)
         if (!d) return
         if (d.ok === false) { root.say(d.error, true); return }
+        if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)
         root.info = d
         root.remaining = Number(d.remaining) || 0
         root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0
@@ -252,10 +255,10 @@ Panel {
 
   // ------------------------------------------------------------ changing
   // One sunshift command at a time; the panel reads everything again after each.
-  function run(args, okText, locates) {
+  function run(args, okText, locates, changes) {
     // Before the setup there is no sunshift command: say so instead of a failure (Antigravity F-006).
     if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
-    root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates }])
+    root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates, changes: changes || null }])
     root.next()
   }
 
@@ -265,6 +268,7 @@ Panel {
     root.queue = root.queue.slice(1)
     actionProc.okText = job.okText
     actionProc.locates = job.locates
+    actionProc.changes = job.changes
     actionProc.parts = ({})
     actionProc.command = [root.bin].concat(job.args)
     actionProc.running = true
@@ -274,8 +278,11 @@ Panel {
   function change(changes, okText, locates) {
     if (!root.loaded) return  // cfg is still empty: a click would save made-up values
     root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, changes) })
-    root.run(["set", JSON.stringify(changes)], okText, locates)
+    root.run(["set", JSON.stringify(changes)], okText, locates, changes)
   }
+  // Changes still waiting in the queue, or being saved, stay on top of what a read in between brings (review of
+  // 1.9.2): it would show the old values, and a search would go to OpenStreetMap after the switch was turned off.
+  function withPending(config, running, queue) { var c = Object.assign({}, config); [running].concat(queue.map(function (j) { return j.changes })).forEach(function (ch) { if (ch) Object.assign(c, ch) }); return c }
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], "Paused · the filter fades out") }
   // The hold slider before a hold: the screen's colour now, on the slider's steps (4000 K before the first read).
@@ -286,6 +293,9 @@ Panel {
   function fadeOverride(tw, on: bool): string { return !on ? "" : tw && tw.evening ? "twilight · " + tw.evening + " min today" : "no twilight today · these minutes" }
   // A held colour's name carries its Kelvin, which the tooltip names anyway (review 04.12., F-008).
   function profileLabel(p: string): string { return p.replace(/^Hold \d+ K$/, "Hold") }
+  // The curve for screen readers: the day, the night, the colour planned now and, in a pause or a profile, the screen's (Codex on 1.9.2, F-005).
+  // The day's times are where the curve holds the day colour itself, not where it comes close (Codex on 1.9.2, F-006).
+  function curveText(pts, now, shown, stopped) { if (!pts || pts.length < 2) return "Today's colour curve is not read yet."; var n = pts.length, step = 1440 / (n - 1), hi = Math.max.apply(null, pts), lo = Math.min.apply(null, pts), from = -1, to = -1; for (var j = 0; j < n - 1; j++) { if (pts[j] < hi) continue; if (pts[j === 0 ? n - 2 : j - 1] < hi) from = j; if (pts[j + 1] < hi) to = j } function at(j) { var t = Math.round(j * step) % 1440; return root.pad(Math.floor(t / 60)) + ":" + root.pad(t % 60) } var m = Math.max(0, Math.min(1440, Number(now) || 0)), i = Math.min(n - 1, Math.floor(m / step)), k = Math.round(i + 1 < n ? pts[i] + (pts[i + 1] - pts[i]) * (m / step - i) : pts[i]); return "Day colour " + hi + " K" + (from >= 0 && to >= 0 ? " from " + at(from) + " to " + at(to) + ", night " + lo + " K" : hi > lo + 50 ? ", night " + lo + " K" : " all day") + ". Planned now " + k + " K" + (!stopped && shown > 0 && Math.abs(shown - k) > 50 ? ", the screen shows " + shown + " K" : "") + "." }
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
   function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), "Holding " + k + " K") }
@@ -320,11 +330,12 @@ Panel {
   }
 
   function suggest(text) {
-    if (root.unready) return
+    if (root.unready || root.setup === "update") return
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < root.shortest(query) || liveProc.running) return
     root.liveQuery = query
-    liveProc.command = [root.bin, "locate", "--live", "--", query]
+    // Said out loud, as for Enter: a program up to 1.8.1 went online here too, and one older than 1.9.1 refuses it.
+    liveProc.command = [root.bin, "locate", "--live", "--offline", "--", query]
     liveProc.running = true
   }
 
@@ -351,6 +362,10 @@ Panel {
 
   function accept(text: string) { if (root.picked >= 0 && root.picked < root.results.length) root.choose(root.results[root.picked]); else root.search(text) }
 
+  // What the panel shows counts for the search: the OpenStreetMap switch is saved by a command in the queue, and a
+  // search started meanwhile would still read "on" from the settings file (Neon on 1.9.2, F-001).
+  function searchFlags(online: bool, osm: bool) { return online ? (osm ? ["--online"] : ["--online", "--no-osm"]) : ["--offline"] }
+
   function search(text, online) {
     if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     if (root.setup === "update") { root.say("Update Sunshift first (Set up, at the top).", true); return }
@@ -364,7 +379,7 @@ Panel {
     root.say(prepareProc.running ? root.preparing : online ? "Searching online …" : "Searching …", false)
     searchProc.query = root.clean(text)
     // Said out loud: a program older than the panel (until Set up updates it) refuses --offline instead of going online.
-    searchProc.command = [root.bin, "locate", online ? "--online" : "--offline", "--", String(text || "")]
+    searchProc.command = [root.bin, "locate"].concat(root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])
     searchProc.seq = ++root.searchSeq
     searchProc.running = true
     searchLimit.restart()
@@ -378,6 +393,8 @@ Panel {
     if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return
     root.locating = on
     if (on) root.say("Finding this place via Wi-Fi …", false)
+    // The lookup names the town from the place list but never builds its index (the queue waits for it): beside it.
+    if (on && !prepareProc.running) prepareProc.running = true
     root.change({ auto_locate: on }, on ? "Wi-Fi location on · sun times follow this place" : "Wi-Fi location off · saved location kept", on)
   }
 
@@ -406,6 +423,7 @@ Panel {
     id: actionProc
     property string okText: ""  // shown on success, unless the command's answer brings its own "note"
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
+    property var changes: null  // the settings this command saves, until its answer is in
     // The command's output, error text and exit code come in any order: the message waits for all three, so a
     // failure is never covered by the success text, and the next command waits for the message.
     property var parts: ({ done: true })
@@ -584,8 +602,8 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
-    active: root.barError !== ""
-    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    active: root.barError !== "" || root.stoppedError !== ""
+    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off" + (root.stoppedError ? " · " + root.stoppedError : "") + "\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // `toggle` also starts Sunshift again after it was quit or died.
@@ -731,13 +749,15 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: String(root.stopped ? "Off · all screens neutral" : (root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …"))).toUpperCase()
-                color: !root.stopped && (root.info.error || root.barError) ? Commons.Color.urgent : root.dim
+                text: String(root.stopped ? (root.stoppedError ? "Off · " + root.stoppedError : "Off · all screens neutral") : (root.info.error || root.barError || (root.loaded ? root.info.status : "Reading …"))).toUpperCase()
+                color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 font.letterSpacing: 1.2
-                elide: Text.ElideRight
+                // Colours that were not reset: in full, with the command that mends it (Neon on 1.9.2, F-008).
+                wrapMode: root.stopped && root.stoppedError ? Text.WordWrap : Text.NoWrap
+                elide: root.stopped && root.stoppedError ? Text.ElideNone : Text.ElideRight
                 width: parent.width
               }
             }
@@ -760,6 +780,9 @@ Panel {
             id: curve
             width: parent.width
             height: Style.space(76)
+            Accessible.role: Accessible.Graphic
+            Accessible.name: "Today's colour curve"
+            Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped)
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
 
