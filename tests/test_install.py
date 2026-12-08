@@ -1096,10 +1096,11 @@ class Roundtrip(InstallCase):
         # Codex, sixth look: and first the lock every online search holds while it runs, made here if need be.
         self.assertEqual((self.tmp / 'flock.log').read_text(), 'held\nheld\nheld\n')
 
-    def test_a_search_still_holding_its_lock_after_the_wait_is_ended(self):
+    def test_a_search_still_holding_its_lock_after_the_wait_keeps_the_state(self):
         # Codex, tenth look at 1.9.2 (F-002): a search stopped right after its last check still held the lock when
-        # uninstall.sh gave up waiting, and could send its typed text after the removal. Now uninstall.sh ends a
-        # process still holding one of Sunshift's search locks after the wait, before it removes the state.
+        # uninstall.sh gave up waiting; removed under it, it could send its typed text afterwards. Ending the process
+        # instead could hit another program with the file open (eleventh look, F-007). Now the state stays, with a
+        # note, and no process is ended.
         state = self.home / '.local/state/sunshift'
         self.install()
         lock = state / 'online-search.lock'
@@ -1109,11 +1110,12 @@ class Roundtrip(InstallCase):
                                               f'exec {real} "$@"\n')  # every wait for a search lock runs out
         (self.tmp / 'tools/flock').chmod(0o755)
         with open(lock) as held:
-            search = subprocess.Popen(['sleep', '60'], stdin=held)
-        self.addCleanup(search.kill)
-        self.uninstall()
-        self.assertEqual(search.wait(10), -9)
-        self.assertFalse(state.exists())
+            other = subprocess.Popen(['sleep', '60'], stdin=held)
+        self.addCleanup(other.kill)
+        out = self.uninstall()
+        self.assertTrue(lock.exists())
+        self.assertIn('an online place search is still running', out)
+        self.assertIsNone(other.poll())  # still running
 
     # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
     # install is theirs (marketplace review of 1.9.1, #16856).

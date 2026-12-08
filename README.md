@@ -99,7 +99,8 @@ This stops Sunshift, removes it from the bar, gives the menu entries and the
 night-light command back to Omarchy, frees `Super + Alt + N` and the `Super` + brightness keys, stops listening to
 the brightness-up key, brings back the night-light indicator and puts back the saved `hyprsunset.conf` (as described in the table above). Your Sunshift settings stay
 in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too. Sunshift's state in
-`~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) is removed either way.
+`~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) is removed either way; only while an online search is
+still running after 30 seconds does it stay, and `uninstall.sh` says so.
 
 ## Using it
 

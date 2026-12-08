@@ -160,32 +160,32 @@ if from_plugin; then
     echo "Note: $CLONE holds changes of your own, so it stays (it is off the bar). Remove it with: omarchy plugin remove $PLUGIN_ID"
   fi
 fi
-# The state goes either way: without the service nothing removes online searches after 30 days, and a pause or hold
+# The state goes also without --purge: without the service nothing removes online searches after 30 days, and a pause or hold
 # would come back with a later install (review of 1.9.2, F-002).
 # Online searches save their answers under search-cache.lock: held here, a save in progress ends first, and a search
 # waiting for the lock then finds the folder gone and saves nothing (Codex on 1.9.2, F-002).
 # The same for OpenStreetMap's turn (nominatim.lock): a search waiting for it then sends nothing.
 # First the lock every online search holds while it runs (online-search.lock, made here if need be): taken
 # exclusively, a search in progress ends first, and one that waited finds its lock file gone (Codex on 1.9.2, F-002).
+# A lock still held after 30 seconds: a search hanging or stopped. Its state stays then, with a note, instead of being
+# removed under it: removed, the search could still send its typed text afterwards. No process is ended, as another
+# one with the file open could be anything (Codex on 1.9.2, F-002, F-007).
+state_kept=false
 if command -v flock >/dev/null 2>&1; then
   if [[ -d $STATE_ROOT ]]; then : >>"$STATE_ROOT/online-search.lock"; fi
   for lock in online-search.lock search-cache.lock nominatim.lock; do
     [[ -e $STATE_ROOT/$lock ]] || continue
     exec {held}<"$STATE_ROOT/$lock"
     flock -w 30 "$held" && continue
-    # Still held after 30 seconds: a search hanging or stopped. It ends here, as Sunshift goes, so it cannot send its
-    # typed text after the removal (Codex on 1.9.2, F-002). Only processes with this very lock file open.
-    while IFS= read -r fd; do
-      [[ $(readlink -- "$fd" 2>/dev/null) == "$STATE_ROOT/$lock" ]] || continue
-      pid=${fd#/proc/}
-      pid=${pid%%/*}
-      [[ $pid == "$$" || $pid == "$BASHPID" ]] && continue
-      kill -KILL "$pid" 2>/dev/null || true
-    done < <(find /proc/[0-9]*/fd -maxdepth 1 -lname "*/$lock" 2>/dev/null)
-    flock -w 5 "$held" || true
+    state_kept=true
+    break
   done
 fi
-rm -rf -- "$STATE_ROOT"
+if $state_kept; then
+  echo "Note: an online place search is still running, so $STATE_ROOT stays (saved searches, a pause or hold). Run uninstall.sh again once it ended, or delete that folder."
+else
+  rm -rf -- "$STATE_ROOT"
+fi
 if $purge; then
   rm -rf -- "$CONFIG_HOME/sunshift"
   say "Sunshift and its settings are removed."
