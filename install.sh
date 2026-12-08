@@ -40,9 +40,12 @@ one_at_a_time "${BASH_SOURCE[0]}" "$@"
 rm -f -- "$STATE_ROOT/installed"
 
 # ---------------------------------------------------------------- backups
-# An uninstall up to 1.9.1 left the backup behind, with the program gone: it holds the files of an install undone
-# since, so it is put aside and the files are saved afresh (Codex on 1.9.2, F-009). Nothing else removes the program.
-if [[ -e $BACKUP/done && ! -e $DATA ]]; then
+# An uninstall up to 1.9.1 left the backup behind, with the program gone and hyprsunset.conf put back: it holds the
+# files of an install undone since, so it is put aside and the files are saved afresh (Codex on 1.9.2, F-009). An update
+# cut off while it swapped the program leaves the new one in $DATA.new, and Sunshift's note in hyprsunset.conf: its
+# backup is still the right one (F-011).
+conf=$HYPR/hyprsunset.conf
+if [[ -e $BACKUP/done && ! -e $DATA && ! -e $DATA.new ]] && ! { [[ -f $conf && ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; then
   rm -rf -- "$BACKUP.old"
   mv -- "$BACKUP" "$BACKUP.old"
 fi

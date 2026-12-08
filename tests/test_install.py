@@ -1126,10 +1126,23 @@ class Roundtrip(InstallCase):
         backup = self.home / '.local/state/sunshift/install-backup'
         self.install()
         (backup / 'indicator-items.json').write_text('["old"]\n')
-        shutil.rmtree(self.data)  # what such an uninstall left: the backup, no program
+        shutil.rmtree(self.data)  # what such an uninstall left: the backup, no program, hyprsunset.conf put back
+        (self.config / 'hypr/hyprsunset.conf').write_text('profile { time = 7:00 }\n')
         self.install()
         self.assertNotEqual((backup / 'indicator-items.json').read_text(), '["old"]\n')
         self.assertEqual((backup.parent / 'install-backup.old/indicator-items.json').read_text(), '["old"]\n')
+
+    def test_an_update_cut_off_while_swapping_the_program_keeps_the_backup(self):
+        # Codex, fourteenth look at 1.9.2 (F-011): cut off between removing the program and moving the new one in, an
+        # update left no program; the next install took the backup for one left by an old uninstall and saved
+        # Sunshift's own hyprsunset.conf as the user's.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        self.data.rename(self.data.with_name('sunshift.new'))  # the moment of the cut
+        self.install()
+        self.assertFalse((self.home / '.local/state/sunshift/install-backup.old').exists())
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
 
     def test_a_search_lock_that_cannot_be_opened_stops_the_uninstall(self):
         # Codex, thirteenth look at 1.9.2 (F-010): the lock file could not be made (a full disk) and the uninstall
