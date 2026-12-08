@@ -1418,6 +1418,47 @@ class Roundtrip(InstallCase):
         self.uninstall()
         self.assertEqual(conf.read_text(), 'profile { time = 7:00 }\n')
 
+    def uninstall_with_hypr_read_only(self):
+        hypr = self.config / 'hypr'
+        hypr.chmod(0o555)
+        try:
+            return self.run_failing('uninstall.sh')
+        finally:
+            hypr.chmod(0o755)
+
+    def test_a_copy_that_cannot_be_made_beside_it_stops_before_anything_is_removed(self):
+        # Marketplace review of 1.9.2 (#16856): the copy ran inside the note's $(...), so a failed one still printed
+        # its note, and the saved file went with the state folder.
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('changed\n')
+        done = self.uninstall_with_hypr_read_only()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertNotIn('lies beside', done.stdout)
+        self.assertIn('nothing was removed', done.stderr)
+        self.assertEqual((self.home / '.local/state/sunshift/install-backup/hyprsunset.conf').read_text(), 'profile { time = 7:00 }\n')
+        self.assertTrue(self.data.exists())
+        self.assertEqual(conf.read_text(), 'changed\n')
+        self.assertEqual(list(conf.parent.glob('hyprsunset.conf.*')), [])
+        # Mended, the same command works.
+        self.uninstall()
+        self.assertEqual((conf.parent / 'hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+
+    def test_the_file_from_before_sunshift_is_kept_when_its_copy_fails_after_an_update(self):
+        conf = self.config / 'hypr/hyprsunset.conf'
+        self.install()
+        conf.write_text('first\n')
+        self.install()
+        done = self.uninstall_with_hypr_read_only()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        backup = self.home / '.local/state/sunshift/install-backup'
+        self.assertEqual((backup / 'hyprsunset.conf').read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual((backup / 'hyprsunset.conf.latest').read_text(), 'first\n')
+        self.assertTrue(self.data.exists())
+        self.uninstall()
+        self.assertEqual(conf.read_text(), 'first\n')
+        self.assertEqual((conf.parent / 'hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+
     def test_changed_back_to_the_old_one_needs_no_copy_beside_it(self):
         conf = self.config / 'hypr/hyprsunset.conf'
         self.install()

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- From the marketplace review of 1.9.2: `uninstall.sh` makes every copy of a saved `hyprsunset.conf` it puts beside
+  the file first, while nothing is removed yet, and checks each one. One that cannot be made (a folder that is not
+  writable) stops the uninstall: the copies made so far go, every saved file stays in the install backup, and the
+  service runs again if it ran. Before, the copy ran inside the note, so a failed one still printed it, and the saved
+  file went with the state folder. Putting a saved file back (`hyprsunset.conf`, the menu file) that fails now says
+  where the saved copy stays.
+
 ## 1.9.2 (2026-12-06)
 
 - From the marketplace review of 1.9.1: `uninstall.sh` puts the earlier `~/.config/hypr/hyprsunset.conf` back only
