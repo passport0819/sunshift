@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.3 (2026-12-08)
 
 - From the marketplace review of 1.9.2: `uninstall.sh` makes every copy of a saved `hyprsunset.conf` it puts beside
   the file first, while nothing is removed yet, and checks each one. One that cannot be made (a folder that is not

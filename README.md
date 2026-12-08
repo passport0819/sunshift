@@ -32,7 +32,7 @@ Each of these is explained under [In detail](#in-detail).
 Tested with Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0 and Python 3.14. hyprsunset older than 0.4.0 works too,
 but the first fade after a start begins from neutral instead of the colour the screen had.
 `omarchy plugin add` and `omarchy plugin update` follow the `main` branch; for a fixed version, clone a release tag
-(`git clone --branch v1.9.2 …`) and run `install.sh`.
+(`git clone --branch v1.9.3 …`) and run `install.sh`.
 
 ## Install
 
