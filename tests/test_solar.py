@@ -796,6 +796,24 @@ class SearchFlow(TempCase):
         fds = [os.path.realpath(fd) for fd in Path('/proc/self/fd').iterdir() if os.path.exists(fd)]
         self.assertNotIn(str(folder.resolve()), fds)  # closed afterwards
 
+    def test_a_folder_that_cannot_be_opened_is_not_called_removed(self):
+        # CodeRabbit on the fix above: only a missing folder means removed; no permission says so instead.
+        folder = self.tmp / 'state'
+        real = os.open
+
+        def denied(path, *a, **k):
+            if str(path) == str(folder):
+                raise PermissionError(13, 'Permission denied')
+            return real(path, *a, **k)
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar.os, 'open', side_effect=denied), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as asked:
+            with self.assertRaises(ValueError) as said:
+                solar.find_locations('Bern', folder, online=True)
+        asked.assert_not_called()
+        self.assertNotEqual(str(said.exception), solar.REMOVED_SEARCH)
+
     def test_a_removal_during_the_first_request_asks_no_more(self):
         # Codex, third look at 1.9.2 (F-002): removed while OpenStreetMap was asked, the search still asked Open-Meteo.
         folder = self.tmp / 'state'

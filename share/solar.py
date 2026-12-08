@@ -478,8 +478,10 @@ def _find_locations(query, cache_root, online, osm, pin):
         Path(cache_root).mkdir(parents=True, exist_ok=True)
         try:
             pin.append(os.open(cache_root, os.O_RDONLY | os.O_DIRECTORY))
-        except OSError:
+        except FileNotFoundError:
             raise ValueError(REMOVED_SEARCH) from None  # removed right after it was made
+        except OSError:  # no permission, a file in its place (CodeRabbit on 1.9.2): nothing is asked
+            raise ValueError('The folder for the online searches cannot be opened.') from None
         found = os.fstat(pin[0])
         folder = found.st_dev, found.st_ino
     country = system_country()
