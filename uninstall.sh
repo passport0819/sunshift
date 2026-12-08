@@ -172,7 +172,17 @@ if command -v flock >/dev/null 2>&1; then
   for lock in online-search.lock search-cache.lock nominatim.lock; do
     [[ -e $STATE_ROOT/$lock ]] || continue
     exec {held}<"$STATE_ROOT/$lock"
-    flock -w 30 "$held" || true
+    flock -w 30 "$held" && continue
+    # Still held after 30 seconds: a search hanging or stopped. It ends here, as Sunshift goes, so it cannot send its
+    # typed text after the removal (Codex on 1.9.2, F-002). Only processes with this very lock file open.
+    while IFS= read -r fd; do
+      [[ $(readlink -- "$fd" 2>/dev/null) == "$STATE_ROOT/$lock" ]] || continue
+      pid=${fd#/proc/}
+      pid=${pid%%/*}
+      [[ $pid == "$$" || $pid == "$BASHPID" ]] && continue
+      kill -KILL "$pid" 2>/dev/null || true
+    done < <(find /proc/[0-9]*/fd -maxdepth 1 -lname "*/$lock" 2>/dev/null)
+    flock -w 5 "$held" || true
   done
 fi
 rm -rf -- "$STATE_ROOT"
