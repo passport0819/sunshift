@@ -49,6 +49,8 @@ esac
 # program, so nothing is removed or disabled then (F-005 of the 1.8.1 audit). Only "inactive" or "failed" counts as
 # stopped: without the user's systemd bus (su, ssh) there is no answer, and the service may still run in the desktop
 # session (marketplace review of 1.9.0, #16856).
+was_running=false
+[[ $(systemctl --user is-active sunshift.service 2>/dev/null) == active ]] && was_running=true
 systemctl --user stop sunshift.service 2>/dev/null || true
 state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
 case $state in
@@ -60,6 +62,24 @@ case $state in
     echo "Error: systemd could not confirm that the Sunshift service stopped, so nothing was removed. Run this uninstall in your desktop session." >&2
     exit 1 ;;
 esac
+# Online searches next, after the service stopped (it reads the saved searches too) and before anything is removed:
+# every online search holds online-search.lock (shared) while it runs, saves under search-cache.lock and waits its turn at OpenStreetMap under nominatim.lock. Taken here exclusively
+# and held to the end, a search in progress ends first, and one that waited finds its lock file gone and asks and saves
+# nothing (Codex on 1.9.2, F-002). A search still running after 30 seconds (hanging or stopped) stops the uninstall
+# before anything is removed, so the same command works again later; removed under it, the search could still send
+# its typed text, and no process is ended, as another one with the file open could be anything (F-007, F-008, F-009).
+if command -v flock >/dev/null 2>&1 && [[ -d $STATE_ROOT ]]; then
+  : >>"$STATE_ROOT/online-search.lock"
+  for lock in online-search.lock search-cache.lock nominatim.lock; do
+    [[ -e $STATE_ROOT/$lock ]] || continue
+    exec {held}<"$STATE_ROOT/$lock"
+    if ! flock -w 30 "$held"; then
+      if $was_running; then systemctl --user start sunshift.service 2>/dev/null || true; fi
+      echo "Error: an online place search is still running, so nothing was removed. Run this uninstall again once the search has ended." >&2
+      exit 1
+    fi
+  done
+fi
 systemctl --user disable sunshift.service 2>/dev/null || true
 rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
@@ -160,32 +180,9 @@ if from_plugin; then
     echo "Note: $CLONE holds changes of your own, so it stays (it is off the bar). Remove it with: omarchy plugin remove $PLUGIN_ID"
   fi
 fi
-# The state goes also without --purge: without the service nothing removes online searches after 30 days, and a pause or hold
-# would come back with a later install (review of 1.9.2, F-002).
-# Online searches save their answers under search-cache.lock: held here, a save in progress ends first, and a search
-# waiting for the lock then finds the folder gone and saves nothing (Codex on 1.9.2, F-002).
-# The same for OpenStreetMap's turn (nominatim.lock): a search waiting for it then sends nothing.
-# First the lock every online search holds while it runs (online-search.lock, made here if need be): taken
-# exclusively, a search in progress ends first, and one that waited finds its lock file gone (Codex on 1.9.2, F-002).
-# A lock still held after 30 seconds: a search hanging or stopped. Its state stays then, with a note, instead of being
-# removed under it: removed, the search could still send its typed text afterwards. No process is ended, as another
-# one with the file open could be anything (Codex on 1.9.2, F-002, F-007).
-state_kept=false
-if command -v flock >/dev/null 2>&1; then
-  if [[ -d $STATE_ROOT ]]; then : >>"$STATE_ROOT/online-search.lock"; fi
-  for lock in online-search.lock search-cache.lock nominatim.lock; do
-    [[ -e $STATE_ROOT/$lock ]] || continue
-    exec {held}<"$STATE_ROOT/$lock"
-    flock -w 30 "$held" && continue
-    state_kept=true
-    break
-  done
-fi
-if $state_kept; then
-  echo "Note: an online place search is still running, so $STATE_ROOT stays (saved searches, a pause or hold). Run uninstall.sh again once it ended, or delete that folder."
-else
-  rm -rf -- "$STATE_ROOT"
-fi
+# The state goes also without --purge: without the service nothing removes online searches after 30 days, and a pause
+# or hold would come back with a later install (review of 1.9.2, F-002). The searches' locks are held since the start.
+rm -rf -- "$STATE_ROOT"
 if $purge; then
   rm -rf -- "$CONFIG_HOME/sunshift"
   say "Sunshift and its settings are removed."

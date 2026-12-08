@@ -1096,13 +1096,14 @@ class Roundtrip(InstallCase):
         # Codex, sixth look: and first the lock every online search holds while it runs, made here if need be.
         self.assertEqual((self.tmp / 'flock.log').read_text(), 'held\nheld\nheld\n')
 
-    def test_a_search_still_holding_its_lock_after_the_wait_keeps_the_state(self):
+    def test_a_search_still_running_after_the_wait_stops_the_uninstall(self):
         # Codex, tenth look at 1.9.2 (F-002): a search stopped right after its last check still held the lock when
         # uninstall.sh gave up waiting; removed under it, it could send its typed text afterwards. Ending the process
-        # instead could hit another program with the file open (eleventh look, F-007). Now the state stays, with a
-        # note, and no process is ended.
+        # could hit another program with the file open (F-007), and keeping only the state left a removed uninstall.sh
+        # to run again and an old backup (F-008, F-009). Now the uninstall stops before it removes anything.
         state = self.home / '.local/state/sunshift'
         self.install()
+        before = sorted(p for p in self.home.rglob('*') if 'systemctl.log' not in p.name)
         lock = state / 'online-search.lock'
         lock.write_text('')
         real = shutil.which('flock')
@@ -1111,11 +1112,13 @@ class Roundtrip(InstallCase):
         (self.tmp / 'tools/flock').chmod(0o755)
         with open(lock) as held:
             other = subprocess.Popen(['sleep', '60'], stdin=held)
+        self.addCleanup(other.wait)
         self.addCleanup(other.kill)
-        out = self.uninstall()
-        self.assertTrue(lock.exists())
-        self.assertIn('an online place search is still running', out)
-        self.assertIsNone(other.poll())  # still running
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('an online place search is still running, so nothing was removed', done.stderr)
+        self.assertEqual(sorted(p for p in self.home.rglob('*') if 'systemctl.log' not in p.name), sorted(before + [lock]))
+        self.assertIsNone(other.poll())  # no process is ended
 
     # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
     # install is theirs (marketplace review of 1.9.1, #16856).

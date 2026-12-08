@@ -41,8 +41,8 @@
   folder back, asks the network nothing more, and saves nothing into the folder of a later install; `uninstall.sh`
   waits for an online search still in progress (up to 30 seconds). A request that hangs in the name lookup or while
   connecting sends nothing once its search gave up or Sunshift was removed, and its connection is cut. A search
-  still holding its lock after those 30 seconds (hanging or stopped) keeps the state folder, and `uninstall.sh` says
-  so: run it again once the search ended.
+  still running after those 30 seconds (hanging or stopped) stops `uninstall.sh` before it removes anything, and it
+  says so: run it again once the search has ended.
 - The panel's colour curve has a text for screen readers: the day and night colours with their times, the colour
   planned now and, during a pause or a profile, the colour the screen shows. The day's times are where the day colour
   itself holds, also when the evening colour is close to it.
