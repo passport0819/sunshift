@@ -39,7 +39,11 @@
   also inside `__pycache__`; only Python's compiled leftovers do not count.
 - An online place search outlived by `uninstall.sh` (it waited for the place list) no longer brings the removed state
   folder back, asks the network nothing more, and saves nothing into the folder of a later install; `uninstall.sh`
-  waits for an online search still in progress (up to 30 seconds).
+  waits for an online search still in progress (up to 30 seconds). A request that hangs in the name lookup or while
+  connecting sends nothing once its search gave up or Sunshift was removed, and its connection is cut.
+- The panel's colour curve has a text for screen readers: the day and night colours with their times, the colour
+  planned now and, during a pause or a profile, the colour the screen shows.
+- README: during Candlelight or Late night the first `Super` + brightness up goes 5 % above the slider's value.
 - Switching Wi-Fi location on no longer overwrites settings saved in another window during the lookup (a place chosen,
   Wi-Fi location switched off); the newer settings stay and the switch says so.
 - Morning and evening both inside the hour skipped in spring: the night colour now stays, instead of the day colour

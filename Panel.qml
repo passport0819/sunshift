@@ -288,6 +288,8 @@ Panel {
   function fadeOverride(tw, on: bool): string { return !on ? "" : tw && tw.evening ? "twilight · " + tw.evening + " min today" : "no twilight today · these minutes" }
   // A held colour's name carries its Kelvin, which the tooltip names anyway (review 04.12., F-008).
   function profileLabel(p: string): string { return p.replace(/^Hold \d+ K$/, "Hold") }
+  // The curve for screen readers: the day, the night, the colour planned now and, in a pause or a profile, the screen's (Codex on 1.9.2, F-005).
+  function curveText(pts, now, shown, stopped) { if (!pts || pts.length < 2) return "Today's colour curve is not read yet."; var n = pts.length, step = 1440 / (n - 1), hi = Math.max.apply(null, pts), lo = Math.min.apply(null, pts), from = -1, to = -1; for (var j = 0; j < n - 1; j++) { if (pts[j] < hi - 50) continue; if (pts[j === 0 ? n - 2 : j - 1] < hi - 50) from = j; if (pts[j + 1] < hi - 50) to = j + 1 } function at(j) { var t = Math.round(j * step) % 1440; return root.pad(Math.floor(t / 60)) + ":" + root.pad(t % 60) } var m = Math.max(0, Math.min(1440, Number(now) || 0)), i = Math.min(n - 1, Math.floor(m / step)), k = Math.round(i + 1 < n ? pts[i] + (pts[i + 1] - pts[i]) * (m / step - i) : pts[i]); return "Day colour " + hi + " K" + (from >= 0 && to >= 0 ? " from " + at(from) + " to " + at(to) + ", night " + lo + " K" : hi > lo + 50 ? ", night " + lo + " K" : " all day") + ". Planned now " + k + " K" + (!stopped && shown > 0 && Math.abs(shown - k) > 50 ? ", the screen shows " + shown + " K" : "") + "." }
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
   function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), "Holding " + k + " K") }
@@ -771,6 +773,9 @@ Panel {
             id: curve
             width: parent.width
             height: Style.space(76)
+            Accessible.role: Accessible.Graphic
+            Accessible.name: "Today's colour curve"
+            Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped)
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
 

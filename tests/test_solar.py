@@ -811,6 +811,80 @@ class SearchFlow(TempCase):
             solar.find_locations('Bern', folder, online=True)
         self.assertEqual(seen, ['held'])
 
+    class HeldConnection:
+        """A connection whose name lookup or connecting hangs until let go; records what would have been sent."""
+        def __init__(self, before=None):
+            self.go, self.done, self.seen, self.before = threading.Event(), threading.Event(), [], before
+            self.inside = threading.Event()
+
+        def connect(self, connection):
+            self.inside.set()
+            self.go.wait(10)
+            if self.before:
+                self.before()
+            outer = self
+
+            class Sock:
+                def sendall(self, data):
+                    outer.seen.append('sent')
+                    outer.done.set()
+
+                def makefile(self, mode):
+                    return io.BytesIO(b'')  # no answer: a broken one
+
+                def shutdown(self, how):
+                    outer.seen.append('cut')
+                    outer.done.set()
+
+                def close(self):
+                    outer.seen.append('closed')
+                    outer.done.set()
+            connection.sock = Sock()
+
+        @contextlib.contextmanager
+        def used(self):
+            import http.client
+            with mock.patch.object(http.client.HTTPSConnection, 'connect', lambda connection: self.connect(connection)):
+                yield
+                self.go.set()
+                self.done.wait(10)  # the request left behind ends before the real connect is back
+
+    def ask(self, deadline):
+        return solar._fetch_json('https://example.test/?q=Bern', 'Test', deadline)
+
+    def test_a_request_left_behind_past_the_deadline_sends_nothing(self):
+        # Codex, ninth look at 1.9.2 (F-002): the search gave up while its request still waited for the name lookup
+        # and freed the lock; the request then still went out, maybe after uninstall.sh removed Sunshift. Now nothing
+        # is sent once the search gave up.
+        held = self.HeldConnection()
+        with held.used():
+            # The search gives up while its request hangs in the name lookup.
+            with mock.patch.object(solar.threading.Thread, 'join', lambda worker, timeout: held.inside.wait(10)), \
+                 self.assertRaises(OSError):
+                self.ask(time.monotonic() + 5)
+        self.assertTrue(held.done.is_set())
+        self.assertNotIn('sent', held.seen)
+
+    def test_a_request_after_the_removal_sends_nothing(self):
+        # The same while the search still waits, its deadline not reached: uninstall.sh removed the folder (after its
+        # 30 seconds, say) while the name lookup hung. The request then sends nothing.
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        held = self.HeldConnection(before=lambda: shutil.rmtree(folder))
+        held.go.set()
+        with held.used(), solar._held_search(folder, solar._folder(folder)), self.assertRaises(OSError):
+            self.ask(time.monotonic() + 15)
+        self.assertNotIn('sent', held.seen)
+
+    def test_a_request_within_a_search_still_goes_out(self):
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        held = self.HeldConnection()
+        held.go.set()
+        with held.used(), solar._held_search(folder, solar._folder(folder)), self.assertRaises(OSError):
+            self.ask(time.monotonic() + 15)
+        self.assertIn('sent', held.seen)
+
     def test_a_search_that_waited_for_the_removal_asks_nothing(self):
         # The other side: the search found uninstall.sh holding the lock, waited, and the folder was gone after.
         folder, wait = self.tmp / 'state', solar._wait_for_removal

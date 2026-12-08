@@ -181,8 +181,8 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
   the profile ends it. Changing the brightness during Candlelight or Late night (the Brightness slider, `Super` +
   the brightness keys, the laptop's own screen turned up past half, or the brightness key at full) ends only the
   profile's dimming: the colour stays until the morning, and your Brightness slider rules again. So during such a
-  profile the first `Super` + brightness up goes straight to your slider's value when that is brighter (for example
-  from Candlelight's 60 % to 100 %), not 5 % up. Otherwise `Super` + the brightness keys step 5 % from what the screen
+  profile the first `Super` + brightness up starts from your slider's value when that is brighter and goes 5 % above
+  it (for example from Candlelight's 60 % with the slider at 90 % to 95 %, at most 100 %). Otherwise `Super` + the brightness keys step 5 % from what the screen
   shows, so brighter is always brighter and darker always darker. The bar icon shows a light bulb and the tooltip names
   the profile while one is in use. Moving the morning time while a profile runs moves its end, too.
 - **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1800 to 6500 K; it starts

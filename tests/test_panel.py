@@ -35,6 +35,24 @@ class Functions(unittest.TestCase):
                  f'\nconsole.log(JSON.stringify({json.dumps(list(test_solar.Postal.YES + test_solar.Postal.NO))}.map(postal)))'
         self.assertEqual(self.node(script), [True] * len(test_solar.Postal.YES) + [False] * len(test_solar.Postal.NO))
 
+    def test_the_curve_has_a_text_for_screen_readers(self):
+        # Codex on 1.9.2 (F-005): the curve was only drawn; a screen reader heard neither the plan nor a pause's colour.
+        day = [4000] * 84 + [5250] + [6500] * 155 + [5250] + [4000] * 48  # every 5 minutes: day 07:05 to 20:00
+        late = [6500] * 13 + [5250] + [4000] * 82 + [5250] + [6500] * 192  # a day from 08:00 to 01:00
+        script = 'const root = {pad: n => (n < 10 ? "0" : "") + n}\n' + function('curveText') + \
+                 f'\nconsole.log(JSON.stringify([curveText({day}, 720, 6500, false), curveText({day}, 720, 3400, false), ' \
+                 f'curveText({day}, 720, 3400, true), curveText({late}, 60, 6500, false), curveText([], 0, 0, false), ' \
+                 'curveText(Array(289).fill(6500), 0, 6500, false)]))'
+        self.assertEqual(self.node(script), [
+            'Day colour 6500 K from 07:05 to 20:00, night 4000 K. Planned now 6500 K.',
+            'Day colour 6500 K from 07:05 to 20:00, night 4000 K. Planned now 6500 K, the screen shows 3400 K.',
+            'Day colour 6500 K from 07:05 to 20:00, night 4000 K. Planned now 6500 K.',
+            'Day colour 6500 K from 08:05 to 01:05, night 4000 K. Planned now 6500 K.',
+            "Today's colour curve is not read yet.",
+            'Day colour 6500 K all day. Planned now 6500 K.'])
+        self.assertIn('Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, '
+                      'root.stopped)', QML)
+
     def test_the_hold_slider_starts_at_the_screens_colour(self):
         script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \
                  'console.log(JSON.stringify([4321, 4350, 1000, 9000, 0, NaN].map(t => holdStart(t, r))))'

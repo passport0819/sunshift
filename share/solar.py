@@ -98,12 +98,48 @@ SEARCH_SECONDS = 20  # a whole search gives up after this, however many services
 WIFI_SECONDS = 20  # the same for the Wi-Fi lookup: the panel's queue waits for it (marketplace review of 1.9.0)
 
 
+_SEARCH = threading.local()  # the search this thread runs: still on? Checked before a request sends anything
+_REQUEST = threading.local()  # the gate of the request this worker thread sends
+
+
+class _Gate:
+    """What a request left behind may still send: nothing once its search gave up or ended, or Sunshift was removed.
+    The typed text goes out only after the name lookup and connecting, so a request that hung there past the deadline
+    could still send it, maybe after uninstall.sh removed Sunshift (Codex on 1.9.2, F-002). Checked and sent under one
+    lock: a request either went out before its search gave up, or not at all; then its connection is cut."""
+
+    def __init__(self, deadline, on):
+        self.lock, self.closed, self.socks, self.deadline, self.on = threading.Lock(), False, [], deadline, on
+
+    def check(self):
+        """Called with self.lock held."""
+        if not self.closed and (time.monotonic() >= self.deadline or (self.on is not None and not self.on())):
+            self.closed = True
+        if self.closed:
+            self._cut()
+            raise OSError('The search ended before this request was sent')
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._cut()
+
+    def _cut(self):
+        import socket
+        for sock in self.socks:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+        self.socks.clear()
+
+
 def _within(deadline, work):
     """work() by the deadline, whatever it waits for: name lookup, connecting to each address, reading, nmcli. Left
-    behind past the deadline, it ends on its own at its next read (review 05.12., F-002, F-005)."""
-    box = {}
+    behind past the deadline, it sends nothing more, and its connection is cut (review 05.12., F-002, F-005; Codex on
+    1.9.2, F-002)."""
+    box, gate = {}, _Gate(deadline, getattr(_SEARCH, 'on', None))
 
     def run():
+        _REQUEST.gate = gate
         try:
             box['value'] = work()
         except BaseException as error:  # noqa: BLE001  handed to the caller below
@@ -112,6 +148,7 @@ def _within(deadline, work):
     worker.start()
     worker.join(max(0., deadline - time.monotonic()))
     if worker.is_alive():
+        gate.close()
         raise OSError('Search took too long')
     if 'error' in box:
         raise box['error']
@@ -383,12 +420,19 @@ def _held_search(root, folder):
         stream = open(Path(root) / 'online-search.lock', 'a')  # noqa: SIM115 - held for the whole online part
     except FileNotFoundError:
         raise ValueError(REMOVED_SEARCH) from None
+    def on():  # what every request checks before it sends the typed text (see _Gate)
+        try:
+            return os.fstat(stream.fileno()).st_nlink > 0 and _folder(root) == folder
+        except (OSError, ValueError):  # closed: the search's online part is over
+            return False
     try:
         _wait_for_removal(stream)
-        if os.fstat(stream.fileno()).st_nlink == 0 or _folder(root) != folder:
+        if not on():
             raise ValueError(REMOVED_SEARCH)
+        _SEARCH.on = on
         yield
     finally:
+        _SEARCH.on = None
         stream.close()
 
 
@@ -565,6 +609,28 @@ def _build_opener():
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._create_connection = _connect_ipv4_first  # http.client sets this per instance
+
+        def connect(self):
+            gate = getattr(_REQUEST, 'gate', None)
+            if gate is not None:
+                with gate.lock:
+                    gate.check()
+            super().connect()  # name lookup, connecting, TLS: sends the service's name, never the typed text
+            if gate is not None:
+                with gate.lock:
+                    gate.socks.append(self.sock)
+                    gate.check()
+
+        def send(self, data):
+            """The request itself, with the typed text: only while its search is still on (see _Gate)."""
+            gate = getattr(_REQUEST, 'gate', None)
+            if gate is None:
+                return super().send(data)
+            if self.sock is None:
+                self.connect()
+            with gate.lock:
+                gate.check()
+                return super().send(data)
 
     class HTTPSHandler(urllib.request.HTTPSHandler):
         def https_open(self, req):
