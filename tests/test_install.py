@@ -42,7 +42,7 @@ esac''',
     'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
     'hyprsunset': '',
     'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
-    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n# The state is printed unless --quiet, as systemctl does.\nsay() { [[ $* == *--quiet* ]] || echo "$state"; }\n# Without the user\'s bus systemd can say nothing at all.\n[[ -e $HOME/no-bus ]] && { echo "Failed to connect to bus" >&2; exit 1; }\n[[ $* == *is-active*sunshift-setup* ]] && { [[ -e $HOME/setup-running ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n# A service that systemd refuses to stop stays active.\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n# The state is printed unless --quiet, as systemctl does.\nsay() { [[ $* == *--quiet* ]] || echo "$state"; }\n# Without the user\'s bus systemd can say nothing at all.\n[[ -e $HOME/no-bus ]] && { echo "Failed to connect to bus" >&2; exit 1; }\n[[ $* == *is-active*sunshift-setup* ]] && { [[ -e $HOME/setup-running ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n# A service that systemd refuses to stop stays active.\n[[ $* == *stop*sunshift.service* ]] && rm -f "$HOME/service-active"\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails || -e $HOME/service-active ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
     'mv': 'echo "$*" >> "$HOME/mv.log"; exec /usr/bin/mv "$@"',
     'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
     # Runs the command at once, in the foreground, with the options left out.
@@ -163,7 +163,7 @@ class InstallCase(unittest.TestCase):
         return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
 
     def files(self):
-        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails', 'no-bus', 'setup-running')
+        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails', 'no-bus', 'setup-running', 'service-active')
         return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.home.rglob('*') if p.is_file() and p.name not in skip}
 
@@ -1119,6 +1119,34 @@ class Roundtrip(InstallCase):
         self.assertIn('an online place search is still running, so nothing was removed', done.stderr)
         self.assertEqual(sorted(p for p in self.home.rglob('*') if 'systemctl.log' not in p.name), sorted(before + [lock]))
         self.assertIsNone(other.poll())  # no process is ended
+
+    def test_an_install_after_an_older_uninstall_saves_afresh(self):
+        # Codex, thirteenth look at 1.9.2 (F-009): an uninstall up to 1.9.1 left the install backup in the state folder.
+        # A later install skipped its own backup, and the next uninstall put back the bar's settings of the first.
+        backup = self.home / '.local/state/sunshift/install-backup'
+        self.install()
+        (backup / 'indicator-items.json').write_text('["old"]\n')
+        shutil.rmtree(self.data)  # what such an uninstall left: the backup, no program
+        self.install()
+        self.assertNotEqual((backup / 'indicator-items.json').read_text(), '["old"]\n')
+        self.assertEqual((backup.parent / 'install-backup.old/indicator-items.json').read_text(), '["old"]\n')
+
+    def test_a_search_lock_that_cannot_be_opened_stops_the_uninstall(self):
+        # Codex, thirteenth look at 1.9.2 (F-010): the lock file could not be made (a full disk) and the uninstall
+        # ended at once, with the service it had just stopped left off. Now it stops the same way as after the wait:
+        # nothing removed, and the service runs again if it ran.
+        state = self.home / '.local/state/sunshift'
+        self.install()
+        (self.home / 'service-active').write_text('')
+        (state / 'online-search.lock').unlink(missing_ok=True)
+        state.chmod(0o500)  # nothing can be made there
+        self.addCleanup(state.chmod, 0o700)
+        done = self.run_failing('uninstall.sh')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('nothing was removed', done.stderr)
+        self.assertTrue(self.data.exists())
+        log = (self.home / 'systemctl.log').read_text()
+        self.assertIn('start sunshift.service', log.split('stop sunshift.service', 1)[1])
 
     # hyprsunset.conf is put back only while it still holds Sunshift's note: a file the user changed after the
     # install is theirs (marketplace review of 1.9.1, #16856).

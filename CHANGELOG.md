@@ -42,7 +42,10 @@
   waits for an online search still in progress (up to 30 seconds). A request that hangs in the name lookup or while
   connecting sends nothing once its search gave up or Sunshift was removed, and its connection is cut. A search
   still running after those 30 seconds (hanging or stopped) stops `uninstall.sh` before it removes anything, and it
-  says so: run it again once the search has ended.
+  says so: run it again once the search has ended. The same when the searches' lock file cannot be made; the
+  service it stopped then runs again.
+- An install after an uninstall of 1.9.1 or earlier, which left the install backup behind, saves the files afresh
+  (the old backup is kept as `install-backup.old`), so the next uninstall puts back the newer settings.
 - The panel's colour curve has a text for screen readers: the day and night colours with their times, the colour
   planned now and, during a pause or a profile, the colour the screen shows. The day's times are where the day colour
   itself holds, also when the evening colour is close to it.

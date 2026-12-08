@@ -68,16 +68,21 @@ esac
 # nothing (Codex on 1.9.2, F-002). A search still running after 30 seconds (hanging or stopped) stops the uninstall
 # before anything is removed, so the same command works again later; removed under it, the search could still send
 # its typed text, and no process is ended, as another one with the file open could be anything (F-007, F-008, F-009).
+# stop_here <why> [what to do]: nothing removed; the service runs again if it ran (Codex on 1.9.2, F-010)
+stop_here() {
+  if $was_running && ! systemctl --user start sunshift.service 2>/dev/null; then
+    echo "Error: $1, so nothing was removed, but the Sunshift service did not start again. Start it with 'systemctl --user start sunshift.service'." >&2
+    exit 1
+  fi
+  echo "Error: $1, so nothing was removed. ${2:-Run this uninstall again once that is mended.}" >&2
+  exit 1
+}
 if command -v flock >/dev/null 2>&1 && [[ -d $STATE_ROOT ]]; then
-  : >>"$STATE_ROOT/online-search.lock"
+  { : >>"$STATE_ROOT/online-search.lock"; } 2>/dev/null || stop_here "the online searches' lock file in $STATE_ROOT cannot be made"
   for lock in online-search.lock search-cache.lock nominatim.lock; do
     [[ -e $STATE_ROOT/$lock ]] || continue
-    exec {held}<"$STATE_ROOT/$lock"
-    if ! flock -w 30 "$held"; then
-      if $was_running; then systemctl --user start sunshift.service 2>/dev/null || true; fi
-      echo "Error: an online place search is still running, so nothing was removed. Run this uninstall again once the search has ended." >&2
-      exit 1
-    fi
+    { exec {held}<"$STATE_ROOT/$lock"; } 2>/dev/null || stop_here "$STATE_ROOT/$lock cannot be opened"
+    flock -w 30 "$held" || stop_here "an online place search is still running" "Run this uninstall again once it has ended."
   done
 fi
 systemctl --user disable sunshift.service 2>/dev/null || true

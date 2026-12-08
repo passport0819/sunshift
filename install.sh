@@ -40,6 +40,12 @@ one_at_a_time "${BASH_SOURCE[0]}" "$@"
 rm -f -- "$STATE_ROOT/installed"
 
 # ---------------------------------------------------------------- backups
+# An uninstall up to 1.9.1 left the backup behind, with the program gone: it holds the files of an install undone
+# since, so it is put aside and the files are saved afresh (Codex on 1.9.2, F-009). Nothing else removes the program.
+if [[ -e $BACKUP/done && ! -e $DATA ]]; then
+  rm -rf -- "$BACKUP.old"
+  mv -- "$BACKUP" "$BACKUP.old"
+fi
 # Saved once, before Sunshift touches anything, so uninstall.sh can put it back.
 if [[ ! -e $BACKUP/done ]]; then
   say "Saving the files Sunshift changes"
