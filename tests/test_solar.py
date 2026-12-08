@@ -2,6 +2,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -773,6 +775,26 @@ class SearchFlow(TempCase):
                     solar.find_locations('Bern', folder, online=True)
                 asked.assert_not_called()
                 self.assertFalse(solar.has_searches(folder))
+
+    def test_the_folder_stays_open_while_searching(self):
+        # CI on 1.9.2: ext4 hands a removed folder's inode number to the next new folder at once, so a folder made
+        # anew by a later install looked like the old one. Held open, the old inode cannot be handed on.
+        folder = self.tmp / 'state'
+        held = []
+
+        def offline(*a, **k):
+            fds = Path('/proc/self/fd')
+            held.append(any(os.path.realpath(fd) == str(folder.resolve()) for fd in fds.iterdir()
+                            if os.path.exists(fd)))
+            return []
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', side_effect=offline), \
+             mock.patch.object(solar, '_open_meteo', return_value=[]):
+            with contextlib.suppress(ValueError):
+                solar.find_locations('Bern', folder, online=True)
+        self.assertEqual(held, [True])
+        fds = [os.path.realpath(fd) for fd in Path('/proc/self/fd').iterdir() if os.path.exists(fd)]
+        self.assertNotIn(str(folder.resolve()), fds)  # closed afterwards
 
     def test_a_removal_during_the_first_request_asks_no_more(self):
         # Codex, third look at 1.9.2 (F-002): removed while OpenStreetMap was asked, the search still asked Open-Meteo.

@@ -80,6 +80,8 @@
   uninstall before anything is removed.
 - The service says "colours not reset" also when it is stopped by systemd while hyprsunset does not answer, not only
   after `sunshift quit`.
+- An online search tells a state folder made anew by a later install from its own also on file systems that reuse a
+  removed folder's number at once (ext4): it keeps its folder open while it runs.
 - A damaged saved online answer is asked again instead of breaking that search. None of Sunshift's lock files (settings,
   pause, service, place list, online searches) is emptied or opened through a link put in its place; `uninstall.sh`
   stops before any change when one is a link, and the panel's Set up log replaces a link instead of writing through it.

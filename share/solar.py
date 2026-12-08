@@ -450,6 +450,18 @@ def search_locations(query, cache_root=None, online=False, osm=False):
 
 
 def find_locations(query, cache_root=None, online=False, osm=False):
+    """See _find_locations. The state folder is held open while the search runs (pin): a removed folder's inode
+    number is then not handed to a new one, which ext4 does at once, so a folder made anew by a later install is
+    told apart from it (CI on 1.9.2)."""
+    pin = []
+    try:
+        return _find_locations(query, cache_root, online, osm, pin)
+    finally:
+        for fd in pin:
+            os.close(fd)
+
+
+def _find_locations(query, cache_root, online, osm, pin):
     """Places for the typed text, and whether the answer holds the network's (asked now or its saved answer): the
     panel then offers no second "Search online" (review F-002). The place list shipped with Sunshift, on this computer.
     The network only when asked (online=True, the panel's "Search online"), never because the list found nothing
@@ -464,7 +476,12 @@ def find_locations(query, cache_root=None, online=False, osm=False):
         # Before anything else, also before the place list, which may wait for its index: a folder that is gone
         # afterwards, or is another one, was removed (uninstall.sh), and nothing is asked or saved then (Codex on 1.9.2, F-002).
         Path(cache_root).mkdir(parents=True, exist_ok=True)
-        folder = _folder(cache_root)
+        try:
+            pin.append(os.open(cache_root, os.O_RDONLY | os.O_DIRECTORY))
+        except OSError:
+            raise ValueError(REMOVED_SEARCH) from None  # removed right after it was made
+        found = os.fstat(pin[0])
+        folder = found.st_dev, found.st_ino
     country = system_country()
     postal = is_postal(query)
     offline = _offline_search(query, country, postal)
