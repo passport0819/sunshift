@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://github.com/passport0819/sunshift.git
+--enable` installs all of it, and `omarchy plugin remove passport0819.sunshift` removes all of it.
+
+- The bar runs Sunshift's program from the plugin's folder (`Service.qml`), for as long as the plugin is on, and
+  starts it again should it end by accident. There is no systemd service, no `sunshift` command in `~/.local/bin`
+  and no program in `~/.local/share/sunshift` any more. `install.sh`, `uninstall.sh` and the panel's Set up button
+  are gone.
+- Omarchy hands its own night light over to the plugin (`clonedFrom` in the manifest): `Super + Alt + N` and the
+  menu's night-light entries pause and resume Sunshift, and `omarchy-shell nightlight status`, `toggle`, `enable` and
+  `disable` are answered by Sunshift. Omarchy's night-light command, its menu file, `hyprland.lua` and the bar's
+  indicator list are no longer changed. When the key is pressed, the screen may show Omarchy's own colour for a
+  moment before Sunshift's.
+- `~/.config/hypr/hyprsunset.conf` is left alone and hyprsunset runs as Omarchy starts it. Sunshift starts it when
+  it does not run, and sets its colour again within seconds of a time at which that file sets one of its own.
+- The commands go through the bar: `omarchy-shell passport0819.sunshift pause 30`, `toggle`, `hold 3500 60`,
+  `profile reading` and the others (see the README). `result` gives the last command's answer.
+- `Super` + brightness keys are optional: a button in the panel's settings adds and removes them (one file and one
+  line in Hyprland's settings, harmless without Sunshift).
+- Quit turns Sunshift off until you start it or log in again, also across a restart of the bar.
+- Updating from 1.9.x: the panel shows **Finish the update**, which removes what `install.sh` had set up (as
+  `uninstall.sh` did) and keeps your settings, a running pause and your saved searches. Until then the old service
+  stays in charge and Sunshift 2 does not start beside it.
+- The manifest names the license, the repository and the category (Appearance).
+
 ## 1.9.3 (2026-12-08)
 
 - From the marketplace review of 1.9.2: `uninstall.sh` makes every copy of a saved `hyprsunset.conf` it puts beside

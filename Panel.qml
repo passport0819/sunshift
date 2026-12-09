@@ -5,22 +5,32 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Registry.js" as Registry
 
 // Sunshift in the bar: the night-light icon, and under it a panel in the look of
 // Omarchy's own display and battery panels with everything
 // Sunshift needs: today's curve, pause timer, schedule, colors and location.
 //
-// Data and changes go through the sunshift command: `panel` (one JSON object with
+// Data and changes go through Sunshift's program in this plugin's folder (share/): `panel` (one JSON object with
 // status, schedule and today's curve), `set '<json>'` (the validated save),
-// `locate <text>` (`--live` while typing), the pause commands, and `quit` / `start`. The bar icon only reads
-// Sunshift's status file, so a closed panel starts no process.
+// `locate <text>` (`--live` while typing), the pause commands and `quit`. The background process belongs to
+// Sunshift's service in the bar (Service.qml), which also starts it again and finishes an update from 1.9.x. The bar
+// icon only reads Sunshift's status file, so a closed panel starts no process.
 Panel {
   id: root
   moduleName: "sunshift.panel"
   ipcTarget: "sunshift"
   manageIpc: false
 
-  readonly property string bin: Quickshell.env("HOME") + "/.local/bin/sunshift"
+  // Sunshift's program, started from this plugin's own folder (-P: the current folder is not searched for modules).
+  readonly property var cmd: ["/usr/bin/python3", "-P", root.here + "share/run.py"]
+  // Sunshift's service in the bar. Omarchy looks it up for widgets on its own bar; under another bar the two meet
+  // in Registry.js.
+  // Asked again for a while after the bar loaded the panel: the service may be loaded a moment later.
+  readonly property var svc: root.findService(root.svcAsked)
+  property int svcAsked: 0
+  function findService(asked: int) { return (root.bar && root.bar.shell && typeof root.bar.shell.serviceFor === "function" ? root.bar.shell.serviceFor("passport0819.sunshift") : null) || Registry.service }
+  Timer { interval: 1000; running: !root.svc; repeat: true; onTriggered: { root.svcAsked++; if (root.svcAsked >= 4) root.svcWaited = true } }
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sunshift"
   // Where the service keeps its status: the session's runtime folder, as Sunshift itself decides (IMP-04).
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir
@@ -63,15 +73,15 @@ Panel {
   property var pointer: null         // where the pointer was last seen over a result, on the screen
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
-  // Added with `omarchy plugin add`, this folder is the whole repository, and its check says whether ./install.sh
-  // still has to run: running, failed, setup, update, twice or "" (installer/panel-check.sh). A panel that
-  // ./install.sh put in place has no such check, so it stays "".
   readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
-  property string setup: ""
-  property bool setupChecked: false
-  property bool setupStarting: false  // between the click and setup.sh's end no check starts
-  property int setupSeq: 0  // counts clicks: a check started before the last click is stale (Antigravity F-003)
-  readonly property bool unready: root.setup === "setup" || root.setup === "running" || root.setup === "failed"
+  // What is left to do after an update, as the service says it (ServiceLogic.updateState): "legacy" (Sunshift 1.9.x
+  // is still installed), "takeover" (Omarchy's own night light still answers the night-light key), "finishing",
+  // "failed", or "" when all is done. "restart": this panel is newer than the running bar, which has no Sunshift
+  // service yet.
+  readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")
+  property bool svcWaited: false  // the service is loaded beside the panel: "restart" is said only once it had its time
+  // The service of Sunshift 1.9 is still in charge of the screen, until "Finish the update".
+  readonly property bool oldService: !!root.svc && String(root.svc.check || "") === "service"
 
   readonly property color fg: root.bar ? root.bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(fg, 1.4)
@@ -87,7 +97,10 @@ Panel {
   property int searchSeq: 0
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
-  readonly property bool canStart: (root.stopped || root.barError === "Sunshift is not running.") && !root.unready
+  readonly property bool canStart: (root.stopped || root.barError === "Sunshift is not running.") && !!root.svc && !root.oldService
+  // Start after Quit, or after the background process died: the service starts it, and the status file says the rest.
+  function start() { if (!root.svc) return; root.svc.start(); root.say("Sunshift is on again", false); startedTimer.restart() }
+  Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { statusFile.reload(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
   // The status file is read every 2 s, the panel's data only every 30 s: the fresher one counts (IMP-03).
   readonly property int temperature: barTemperature > 0 ? barTemperature : info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : 0
 
@@ -169,7 +182,7 @@ Panel {
 
   function refresh() {
     if (infoProc.running) { root.refreshAgain = true; return }
-    infoProc.command = [root.bin, "panel"]
+    infoProc.command = root.cmd.concat(["panel"])
     infoProc.running = true
   }
 
@@ -200,10 +213,10 @@ Panel {
   Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
   Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }
-  // Asked once when the bar loads the panel, and again every few seconds while something is left to do.
-  Timer { interval: 3000; running: !root.setupChecked || root.setup !== ""; repeat: true; triggeredOnStart: true; onTriggered: root.checkSetup() }
-  // `omarchy plugin update` does not reload the panel: opening it asks again (Antigravity F-002).
-  function checkSetup() { if (!setupCheck.running && !root.setupStarting) { setupCheck.seq = root.setupSeq; setupCheck.running = true } }
+  // Whether Sunshift 1.9.x is still installed is asked by the service when the bar starts; opening the panel asks
+  // again, and so does every few seconds of an open panel while something is left to do.
+  Timer { interval: 4000; running: root.opened && root.setup !== "" && root.setup !== "finishing"; repeat: true; onTriggered: root.checkSetup() }
+  function checkSetup() { if (root.svc) root.svc.recheck() }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
   // Suggestions come from the place list on this computer, once typing pauses for a moment.
   Timer { id: liveTimer; interval: 150; onTriggered: root.suggest(locationField.text) }
@@ -214,27 +227,7 @@ Panel {
   readonly property string preparing: "Preparing the place list on this computer, once per version …"
   function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.say("Location search took too long. Check your connection and try again. Your saved location is unchanged.", true) }
 
-  Process {
-    id: setupCheck
-    property int seq: 0
-    // A check that was stale when it ended makes way for a fresh one.
-    onRunningChanged: if (!running && setupCheck.seq !== root.setupSeq) root.checkSetup()
-    command: ["bash", root.here + "installer/panel-check.sh"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: { if (root.setupStarting || setupCheck.seq !== root.setupSeq) return; root.setup = text.trim(); root.setupChecked = true }
-    }
-  }
-
-  Process {
-    id: setupProc
-    command: ["bash", root.here + "installer/setup.sh"]
-    onExited: function(exitCode) { if (exitCode !== 0) root.say("Setup could not start (systemd-run failed).", true) }
-    // Also when it could not be started at all.
-    onRunningChanged: if (!running) { root.setupStarting = false; root.checkSetup() }
-  }
-
-  function setupText(state: string): string { return state === "setup" ? "Sunshift is not set up yet. Set up starts its background service and puts it in the place of Omarchy's night light: the menu entry, the night-light command and the bar indicator. Undo it with uninstall.sh in ~/.local/share/sunshift." : state === "update" ? "The panel was updated. Set up brings the background service to the same version; your settings stay." : state === "twice" ? "Sunshift is in the bar twice. Set up keeps this copy and removes the one from an earlier install.sh." : state === "failed" ? "Setup did not finish. What went wrong is in ~/.local/state/sunshift/setup.log." : state === "running" ? "Setting up … the bar may restart." : "" }
+  function setupText(state: string): string { return state === "legacy" ? "Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay." : state === "takeover" ? "Omarchy's own night light still answers the night-light key. Finish the update lets Sunshift take its place." : state === "failed" ? "The update did not finish: " + String(root.svc ? root.svc.updateError : "") : state === "finishing" ? "Finishing the update …" : state === "restart" ? "Sunshift was updated. Restart the bar to load it: omarchy restart shell" : "" }
 
   Process {
     id: infoProc
@@ -256,8 +249,6 @@ Panel {
   // ------------------------------------------------------------ changing
   // One sunshift command at a time; the panel reads everything again after each.
   function run(args, okText, locates, changes) {
-    // Before the setup there is no sunshift command: say so instead of a failure (Antigravity F-006).
-    if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
     root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates, changes: changes || null }])
     root.next()
   }
@@ -270,7 +261,7 @@ Panel {
     actionProc.locates = job.locates
     actionProc.changes = job.changes
     actionProc.parts = ({})
-    actionProc.command = [root.bin].concat(job.args)
+    actionProc.command = root.cmd.concat(job.args)
     actionProc.running = true
   }
 
@@ -330,12 +321,10 @@ Panel {
   }
 
   function suggest(text) {
-    if (root.unready || root.setup === "update") return
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < root.shortest(query) || liveProc.running) return
     root.liveQuery = query
-    // Said out loud, as for Enter: a program up to 1.8.1 went online here too, and one older than 1.9.1 refuses it.
-    liveProc.command = [root.bin, "locate", "--live", "--offline", "--", query]
+    liveProc.command = root.cmd.concat(["locate", "--live", "--offline", "--", query])
     liveProc.running = true
   }
 
@@ -367,8 +356,6 @@ Panel {
   function searchFlags(online: bool, osm: bool) { return online ? (osm ? ["--online"] : ["--online", "--no-osm"]) : ["--offline"] }
 
   function search(text, online) {
-    if (root.unready) { root.say("Set up Sunshift first (the button at the top).", true); return }
-    if (root.setup === "update") { root.say("Update Sunshift first (Set up, at the top).", true); return }
     if (searchProc.running) return
     liveTimer.stop()
     root.live = false
@@ -378,8 +365,7 @@ Panel {
     root.results = []
     root.say(prepareProc.running ? root.preparing : online ? "Searching online …" : "Searching …", false)
     searchProc.query = root.clean(text)
-    // Said out loud: a program older than the panel (until Set up updates it) refuses --offline instead of going online.
-    searchProc.command = [root.bin, "locate"].concat(root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])
+    searchProc.command = root.cmd.concat(["locate"], root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])
     searchProc.seq = ++root.searchSeq
     searchProc.running = true
     searchLimit.restart()
@@ -389,8 +375,8 @@ Panel {
   function forgetSearches() { if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false }; root.run(["locate", "--forget"], "Saved online searches removed") }
 
   function setAutoLocate(on) {
-    // Before the first load, or while the setup is not done (run() refuses then), a click would stay "locating" (CodeRabbit).
-    if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return
+    // Before the first load a click would stay "locating" (CodeRabbit).
+    if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return
     root.locating = on
     if (on) root.say("Finding this place via Wi-Fi …", false)
     // The lookup names the town from the place list but never builds its index (the queue waits for it): beside it.
@@ -492,7 +478,7 @@ Panel {
 
   // Once the index is there: suggestions go on, a search that waited for it gets its whole time limit for the network
   // (review F-006), and the suggested place is worked out again with the place list's time zone (review F-003).
-  Process { id: prepareProc; command: [root.bin, "locate", "--prepare"]; onRunningChanged: if (!running) { if (root.live) liveTimer.restart(); if (searchProc.running) searchLimit.restart(); if (root.opened && !root.cfg.location) root.refresh() } }
+  Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"]); onRunningChanged: if (!running) { if (root.live) liveTimer.restart(); if (searchProc.running) searchLimit.restart(); if (root.opened && !root.cfg.location) root.refresh() } }
 
   Process {
     id: liveProc
@@ -559,7 +545,7 @@ Panel {
     function resume(): string { root.run(["resume"], "Filter returns gradually"); return "ok" }
     function evening(which: string): string { root.run([which === "tomorrow" ? "tomorrow" : "evening"], ""); return "ok" }
     function quit(): string { root.run(["quit"], "Sunshift is off · all screens neutral"); return "ok" }
-    function start(): string { root.run(["start"], "Sunshift is on again"); return "ok" }
+    function start(): string { root.start(); return "ok" }
     // Types into the location search as a user would, for scripts and checks without a screenshot.
     function typeLocation(text: string): string {
       root.open(); root.editingLocation = true; locationField.text = text; root.typed(); return "ok"
@@ -586,9 +572,11 @@ Panel {
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false
+  Component.onCompleted: Registry.panel = root
+  Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   onLoadedChanged: root.prepareFirstPlace()
   // No place yet: the suggestion's time zone comes from the place list, whose index is built now (review F-003).
-  function prepareFirstPlace() { if (root.opened && root.loaded && !root.cfg.location && !root.unready && !prepareProc.running) prepareProc.running = true }
+  function prepareFirstPlace() { if (root.opened && root.loaded && !root.cfg.location && !prepareProc.running) prepareProc.running = true }
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
   onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.missedOffline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
@@ -603,12 +591,12 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
-    tooltipText: root.opened ? "" : root.unready ? "Sunshift · " + (root.setup === "running" ? "setting up …" : root.setup === "failed" ? "setup did not finish" : "not set up yet") + "\nClick: open" : root.stopped ? "Sunshift · off" + (root.stoppedError ? " · " + root.stoppedError : "") + "\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · updated, restart the bar\nClick: open" : root.stopped ? "Sunshift · off" + (root.stoppedError ? " · " + root.stoppedError : "") + "\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
-      // `toggle` also starts Sunshift again after it was quit or died.
-      // Before the setup there is no sunshift command yet: both buttons open the panel with its Set up button (F-006).
-      if (b === Qt.RightButton && !root.unready) root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")
+      // The right-click also starts Sunshift again after it was quit or died.
+      if (b === Qt.RightButton && root.canStart) root.start()
+      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")
       else root.toggle()
     }
   }
@@ -684,7 +672,7 @@ Panel {
           width: scrollArea.availableWidth
           spacing: Style.space(12)
 
-          // ---------- Set up (only after `omarchy plugin add`) ----------
+          // ---------- Finish the update (only after an update from Sunshift 1.9.x) ----------
           Column {
             visible: root.setup !== ""
             width: parent.width
@@ -701,12 +689,12 @@ Panel {
             }
 
             PanelButton {
-              visible: root.setup !== "running"
+              visible: root.setup !== "finishing" && root.setup !== "restart"
               width: parent.width
-              text: root.setup === "failed" ? "Try again" : "Set up Sunshift"
+              text: root.setup === "failed" ? "Try again" : "Finish the update"
               active: true
-              tooltipText: "Runs install.sh from " + root.here
-              onClicked: { root.setupSeq++; root.setupStarting = true; root.setup = "running"; setupProc.running = true }
+              tooltipText: "Runs migration/finish-update.sh from " + root.here
+              onClicked: if (root.svc) root.svc.finishUpdate()
             }
           }
 
@@ -883,7 +871,7 @@ Panel {
               text: "Start Sunshift"
               active: true
               tooltipText: "Follow your schedule again"
-              onClicked: root.run(["start"], "Sunshift is on again")
+              onClicked: root.start()
             }
 
             Row {
@@ -1222,7 +1210,7 @@ Panel {
             spacing: Style.space(6)
 
             PanelButton {
-              visible: !root.stopped
+              visible: !root.stopped && !root.oldService  // the service of Sunshift 1.9 would not hear it
               text: "Quit Sunshift"
               onClicked: root.run(["quit"], "Sunshift is off · all screens neutral")
             }
@@ -1390,7 +1378,22 @@ Panel {
 
             Note {
               brief: "Lower Kelvin is warmer light. Fade is how long the change takes; with Fade through twilight, dawn and dusk set it, and Fade counts only on days without them."
-              more: "Brightness dims below the screen's own minimum, day and night (also Super + brightness keys). Turning a laptop screen above half brightness, or pressing brightness up when it is already at full, sets it back to 100 %."
+              more: "Brightness dims below the screen's own minimum, day and night. Turning a laptop screen above half brightness sets it back to 100 %."
+            }
+
+            // The optional shortcuts: the one thing Sunshift writes into Hyprland's settings, and only on this click.
+            PanelButton {
+              id: keysButton
+              width: parent.width
+              enabled: root.loaded
+              text: root.info.shortcuts ? "Remove Super + brightness keys" : "Add Super + brightness keys"
+              tooltipText: root.info.shortcuts ? "Takes Sunshift's line out of hyprland.lua and removes hypr/sunshift_keys.lua" : "Adds hypr/sunshift_keys.lua and one line in hyprland.lua that loads it"
+              onClicked: root.run(["keys", root.info.shortcuts ? "remove" : "add"], "")
+            }
+
+            Note {
+              brief: root.info.shortcuts ? "Super + brightness keys change Brightness in 5 % steps; brightness up at full ends the dimming." : "Super + brightness keys can change Brightness in 5 % steps."
+              more: root.info.shortcuts ? "They stay in Hyprland's settings when Sunshift is removed and do nothing then; remove them here first, or by hand as the README says." : "The button adds them to Hyprland's settings (one file and one line), and takes them out again."
             }
 
             // ---------- Location ----------
@@ -1468,7 +1471,7 @@ Panel {
                 implicitHeight: Math.max(locationField.implicitHeight, searchButton.implicitHeight)
                 // Opening the search builds the place list's index if this version has none yet (a few seconds, once)
                 // while the user types; suggestions stay empty until it is ready.
-                onVisibleChanged: if (visible && !prepareProc.running && !root.unready) prepareProc.running = true
+                onVisibleChanged: if (visible && !prepareProc.running) prepareProc.running = true
 
                 TextField {
                   id: locationField

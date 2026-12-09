@@ -13,7 +13,7 @@ own panels.
   fading over minutes or through **twilight**.
 - **Pauses** for a while, until the next sunset, while certain apps are in front, or in full screen.
 - **Quick profiles** (Reading, Movie, Candlelight, Late night) and a **colour you hold** for as long as you choose.
-- **Dims below the screen's minimum**, with `Super` + the brightness keys.
+- **Dims below the screen's minimum**, with a slider or, if you add them, `Super` + the brightness keys.
 - **Takes over Omarchy's night light** (`Super + Alt + N`, the menu entries) and covers every screen, also ones plugged in later.
 - **Private and offline**: sun times and the place search run on your computer; nothing is sent unless you ask.
 
@@ -21,86 +21,82 @@ Each of these is explained under [In detail](#in-detail).
 
 ## Requirements
 
-- Omarchy with the Quattro shell (the bar Sunshift plugs into)
+- Omarchy with the Quattro shell (the bar Sunshift plugs into), in a version whose bar runs a plugin's service and
+  hands its own night light over to a plugin
 - `hyprsunset` and `python3` (both part of Omarchy)
-- `jq`, `systemctl`, `hyprctl` and Omarchy's `omarchy` and `omarchy-shell` commands (all part of Omarchy; `install.sh` stops if one is missing)
+- `hyprctl` and Omarchy's `omarchy`, `omarchy-shell` and `uwsm-app` commands (all part of Omarchy)
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
 - About 60 MB of disk space: 6.5 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB),
   built when you first open the location search (10 to 30 seconds, once for each version of the list: an update
-  that ships the same list keeps it) and removed with Sunshift
+  that ships the same list keeps it)
 
 Tested with Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0 and Python 3.14. hyprsunset older than 0.4.0 works too,
 but the first fade after a start begins from neutral instead of the colour the screen had.
-`omarchy plugin add` and `omarchy plugin update` follow the `main` branch; for a fixed version, clone a release tag
-(`git clone --branch v1.9.3 …`) and run `install.sh`.
+`omarchy plugin add` and `omarchy plugin update` follow the `main` branch.
 
 ## Install
-
-There are two ways; both end in the same setup, and Sunshift takes the place of Omarchy's own night light on both.
-
-### With `omarchy plugin add`
 
 ```bash
 omarchy plugin add https://github.com/passport0819/sunshift.git --enable
 ```
 
-This puts the icon and panel in the bar, right of the clock. A plugin alone cannot replace Omarchy's night light, because Sunshift also
-needs a background service that keeps the schedule while the panel is closed, a setting that stops hyprsunset from
-following a schedule of its own, and the shortcut and menu entries. So the panel first shows **Set up Sunshift**: the
-button runs `install.sh` from the plugin's folder (`~/.config/omarchy/plugins/passport0819.sunshift/`), and its output goes to
-`~/.local/state/sunshift/setup.log`.
+That is all. The icon and panel appear in the bar, right of the clock; click the icon to choose your location and
+schedule. Sunshift is a plugin of the bar and nothing else: no installer, no background service of the system, no
+command in your home folder, and no change to Hyprland's or hyprsunset's settings.
 
-`omarchy plugin update passport0819.sunshift` brings a new panel; it then asks once more for **Set up Sunshift** to bring the
-service to the same version. Your settings stay. If Sunshift was installed with `install.sh` before, the panel offers
-the same button to remove the older icon, so it is in the bar only once.
+| What | How |
+|---|---|
+| The schedule | The bar runs Sunshift's program from the plugin's folder (`~/.config/omarchy/plugins/passport0819.sunshift/`) for as long as the plugin is on, and starts it again should it ever end by accident |
+| Omarchy's night light | The bar hands it over to Sunshift while the plugin is on: `Super + Alt + N` and the menu's night-light entries pause and resume Sunshift, and `omarchy-shell nightlight status` reports Sunshift (`enabled` means it runs and is not paused, also by day when the screen is neutral). When the key is pressed, the screen may show Omarchy's own colour for a moment before Sunshift's |
+| hyprsunset | Sunshift starts it if it does not run, and leaves `~/.config/hypr/hyprsunset.conf` alone. Should that file set a colour at a time of its own (Omarchy's sets neutral at 07:00), Sunshift sets its colour again within seconds |
+| `Super` + brightness keys | Optional: **Add Super + brightness keys** in the panel's settings (see below) |
+| Your settings | `~/.config/sunshift/config.json` |
+| What Sunshift remembers | `~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) and `~/.cache/sunshift/` (the index of the place list) |
 
-### With `install.sh`
+`omarchy plugin update passport0819.sunshift` brings a new version. Restart the bar afterwards
+(`omarchy restart shell`), so that it loads the new version whole.
+
+### Super + brightness keys
+
+Sunshift can dim the picture below the screen's own minimum. To do that from the keyboard, open the panel's settings
+and click **Add Super + brightness keys**. This is the one thing Sunshift writes outside its own folders, and only on
+that click: the file `~/.config/hypr/sunshift_keys.lua` and one line in `~/.config/hypr/hyprland.lua` that loads it.
+Keys you already use for something else are left alone. **Remove Super + brightness keys** takes both out again.
+
+If you removed Sunshift without removing the keys first, they do nothing and show no error. To take them out by hand:
 
 ```bash
-git clone https://github.com/passport0819/sunshift.git
-cd sunshift
-./install.sh
+sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua
 ```
 
-Run it from your Omarchy desktop session. Then click the new icon left of the clock to choose your
-location and schedule. Running `./install.sh` again updates Sunshift and keeps your settings. Log out and
-in once, so that programs already open find Omarchy's night-light command in its new place.
+### Updating from Sunshift 1.9
 
-What the installer does (on both ways):
+Up to 1.9, `install.sh` set up a background service, a `sunshift` command and changes to the menu, the shortcuts
+and hyprsunset's settings. Sunshift 2 needs none of them. After the update (`omarchy plugin update
+passport0819.sunshift`, or `omarchy plugin add` as above if you installed with `install.sh`) restart the bar, open the
+panel and click **Finish the update**. It stops and removes the old service and command, puts back your earlier
+`hyprsunset.conf`, menu file and night-light indicator, takes Sunshift's line and shortcut file out of Hyprland's
+settings and removes the old panel, as the `uninstall.sh` of 1.9.3 did. Your Sunshift settings, a running pause
+and your saved searches stay. Until you click it, the old service keeps the schedule and Sunshift 2 does not start
+beside it.
 
-| Where | What |
-|---|---|
-| `~/.local/share/sunshift/`, `~/.local/bin/sunshift` | The program |
-| `~/.config/systemd/user/sunshift.service` | The background service, started now and at every login |
-| `~/.config/systemd/user/hyprsunset.service.d/sunshift.conf` | hyprsunset starts neutral; Sunshift sets the temperature |
-| `~/.config/hypr/hyprsunset.conf` | Replaced by a note, so hyprsunset's own schedule doesn't fight Sunshift. If you change it while Sunshift is installed, the next `install.sh` or Set up saves your version in the backup and puts the note back, so `uninstall.sh` brings back your newest version. `uninstall.sh` replaces the file only while the note is still there; a file you changed since stays, and the saved one is put next to it as `hyprsunset.conf.before-sunshift` (or that name with a suffix, if it is taken) |
-| `~/.config/omarchy/plugins/sunshift.panel/` | The bar icon and panel, placed where the night-light indicator was (next to the indicators, left of the clock). After `omarchy plugin add` the panel is `plugins/passport0819.sunshift/` instead, and this folder is not made |
-| Bar settings | Quattro's night-light indicator is hidden (`omarchy bar set`) |
-| `~/.config/hypr/sunshift.lua` + one line in `hyprland.lua` | `Super + Alt + N` pauses and resumes Sunshift, `Super` + brightness keys change the Brightness slider (each left alone if you already use it); the brightness-up key also ends the dimming at full brightness, next to Omarchy's own binding; the folder in the next line comes first in the desktop's `PATH` |
-| `~/.local/share/sunshift/omarchy-bin/omarchy-toggle-nightlight` | Omarchy's night-light command pauses and resumes Sunshift; `--status` reports Sunshift: `enabled` means Sunshift runs and is not paused, also by day when the screen is neutral (Omarchy's own command means "the screen is warm now") |
-| `~/.config/omarchy/extensions/omarchy-menu.jsonc` | The menu's night-light entries pause and resume Sunshift |
-
-Before the first install, a copy of `hyprsunset.conf`, the menu file, `hyprland.lua` and the bar's indicator list is saved in
-`~/.local/state/sunshift/install-backup/`. `uninstall.sh` puts back the hyprsunset settings (unless you changed `hyprsunset.conf` since, see above) and the night-light indicator at its old place in the list, and takes
-Sunshift's own rows and line out of the menu file and `hyprland.lua`, and then deletes the copy.
+The button runs `migration/finish-update.sh` from the plugin's folder; you can run it from a terminal of your
+desktop session too. The `Super` + brightness keys of 1.9 go with the old shortcut file: add them again with the
+button in the panel's settings. The `sunshift` command is gone; see the commands below.
 
 ## Uninstall
 
 ```bash
-~/.local/share/sunshift/uninstall.sh
+omarchy plugin remove passport0819.sunshift
 ```
 
-(or `./uninstall.sh` in the cloned folder), in your desktop session: it removes nothing while the panel's Set up is
-running or when systemd cannot confirm that Sunshift stopped. It also takes away the plugin folder of `omarchy plugin add`, unless you changed something in it: then the folder stays, off the bar.
-`omarchy plugin remove passport0819.sunshift` alone removes only the icon and panel; the service keeps running until you run the
-line above.
+This ends Sunshift, sets every screen back to neutral, and gives the night-light key and menu entries back to
+Omarchy. If you added the `Super` + brightness keys, remove them in the panel first (or by hand, as above).
+Your settings and what Sunshift remembers stay for a later install; to remove them too:
 
-This stops Sunshift, removes it from the bar, gives the menu entries and the
-night-light command back to Omarchy, frees `Super + Alt + N` and the `Super` + brightness keys, stops listening to
-the brightness-up key, brings back the night-light indicator and puts back the saved `hyprsunset.conf` (as described in the table above). Your Sunshift settings stay
-in `~/.config/sunshift/` for a later install; `./uninstall.sh --purge` removes them too. Sunshift's state in
-`~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) is removed either way. While an online search is still
-running after 30 seconds, `uninstall.sh` removes nothing and says so; run it again once the search has ended.
+```bash
+rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift
+```
 
 ## Using it
 
@@ -108,49 +104,69 @@ Click the icon in the bar to open the panel. The icon shows the time of day: sun
 sunrise, a pause sign while paused, a light bulb during a profile or a held colour and a power sign after you quit Sunshift. Right-click the icon to
 pause or resume, or to start Sunshift again after quitting it.
 
-From a terminal or a key binding:
+From a terminal or a key binding, through the bar:
 
 ```bash
-sunshift                  # open the panel
-sunshift toggle           # pause for an hour, or resume
-sunshift pause --minutes 30
-sunshift pause --minutes 0   # until you resume
-sunshift resume
-sunshift evening          # pause until the next sunset
-sunshift tomorrow         # pause until tomorrow's sunset
-sunshift extend --minutes 5
-sunshift brightness down  # 5 % darker (Super + brightness down); up for brighter
-sunshift profile reading  # also movie, candlelight, late-night; until the morning
-sunshift profile off      # back to your schedule
-sunshift hold 3500 --minutes 60    # hold 3500 K for an hour; --minutes 0 until you let go
-sunshift hold 3500 --until evening # or tomorrow: until that evening starts
-sunshift hold extend --minutes 5   # a held colour lasts longer
-sunshift hold colour 3000          # another colour, same end
-sunshift hold off                  # back to your schedule
-sunshift status           # current temperature and pause state as JSON
-sunshift quit             # turn Sunshift off until you start it or log in again
-sunshift start            # turn it back on
+omarchy-shell passport0819.sunshift open            # open the panel
+omarchy-shell passport0819.sunshift toggle          # pause for an hour, or resume
+omarchy-shell passport0819.sunshift pause 30        # pause for 30 minutes; 0: until you resume
+omarchy-shell passport0819.sunshift resume
+omarchy-shell passport0819.sunshift evening         # pause until the next sunset
+omarchy-shell passport0819.sunshift tomorrow        # pause until tomorrow's sunset
+omarchy-shell passport0819.sunshift extend 5        # a pause lasts 5 minutes longer
+omarchy-shell passport0819.sunshift brightness down # 5 % darker; up for brighter
+omarchy-shell passport0819.sunshift profile reading # also movie, candlelight, late-night; until the morning
+omarchy-shell passport0819.sunshift profile off     # back to your schedule
+omarchy-shell passport0819.sunshift hold 3500 60        # hold 3500 K for an hour; 0: until you let go
+omarchy-shell passport0819.sunshift hold 3500 evening   # or tomorrow: until that evening starts
+omarchy-shell passport0819.sunshift holdExtend 5        # a held colour lasts longer
+omarchy-shell passport0819.sunshift holdColour 3000     # another colour, same end
+omarchy-shell passport0819.sunshift holdOff             # back to your schedule
+omarchy-shell passport0819.sunshift status          # current temperature and pause state as JSON
+omarchy-shell passport0819.sunshift quit            # turn Sunshift off until you start it or log in again
+omarchy-shell passport0819.sunshift start           # turn it back on
+omarchy-shell passport0819.sunshift keys add        # the Super + brightness keys; also remove, status
+omarchy-shell passport0819.sunshift version
 ```
+
+Each command has a fixed number of words after its name, which is how the bar finds it; so `sunshift pause
+--minutes 30` of 1.9 is `pause 30` now, and `hold extend` is `holdExtend`. A command answers `ok` as soon as the bar
+has passed it on, or says how it is used. What it did, or why it failed, is in the answer of
+
+```bash
+omarchy-shell passport0819.sunshift result          # the last command's answer as JSON
+```
+
+Omarchy's own night-light commands work too: `omarchy-shell nightlight toggle`, `enable`, `disable` and `status`.
 
 Settings live in `~/.config/sunshift/config.json`; the panel is the easiest way to change them.
 
 The apps that pause Sunshift and the full-screen pause can also be set from a terminal:
 
 ```bash
-hyprctl activewindow -j | jq -r .class                    # the class of the window in front
-sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
-sunshift app add                                          # adds the app in front, as the panel does
-sunshift app remove mpv                                   # takes one app off the list
-sunshift app list                                         # prints the apps that pause Sunshift
-sunshift set '{"pause_fullscreen": true}'                 # true colours while a window fills the screen
-sunshift set '{"twilight": true}'                         # with sun times: fade through dawn and dusk
-sunshift set '{"hints": false}'                           # as "Hide hints": no grey notes, except what is sent while you
-                                                          # search for a place or Wi-Fi location is on
-sunshift locate 'Springfield, Illinois'                   # search the place list on this computer only
-sunshift locate --online Bern                             # also ask the network, as "Search online" does
-sunshift locate --online --no-osm Bern                    # the same, but never OpenStreetMap, whatever its switch says
-sunshift set '{"osm_search": true}'                       # online searches also ask OpenStreetMap
-sunshift locate --forget                                  # remove the saved online searches
+hyprctl activewindow -j | jq -r .class                                       # the class of the window in front
+omarchy-shell passport0819.sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
+omarchy-shell passport0819.sunshift appAdd                                   # adds the app in front, as the panel does
+omarchy-shell passport0819.sunshift appRemove mpv                            # takes one app off the list
+omarchy-shell passport0819.sunshift appList                                  # the apps that pause Sunshift (see result)
+omarchy-shell passport0819.sunshift set '{"pause_fullscreen": true}'         # true colours while a window fills the screen
+omarchy-shell passport0819.sunshift set '{"twilight": true}'                 # with sun times: fade through dawn and dusk
+omarchy-shell passport0819.sunshift set '{"hints": false}'                   # as "Hide hints": no grey notes, except what is sent
+                                                                             # while you search for a place or Wi-Fi location is on
+omarchy-shell passport0819.sunshift locate 'Springfield, Illinois'           # search the place list on this computer only
+omarchy-shell passport0819.sunshift locateOnline Bern                        # also ask the network, as "Search online" does
+omarchy-shell passport0819.sunshift set '{"osm_search": true}'               # online searches also ask OpenStreetMap
+omarchy-shell passport0819.sunshift forgetSearches                           # remove the saved online searches
+omarchy-shell passport0819.sunshift finishUpdate                             # as the panel's button, after an update from 1.9
+```
+
+For a command's own output right in the terminal, run the program itself; it takes the words of Sunshift 1.9
+(`--help` lists them):
+
+```bash
+sunshift() { python3 -P ~/.config/omarchy/plugins/passport0819.sunshift/share/run.py "$@"; }
+sunshift app list
+sunshift locate --online --no-osm Bern   # an online search that never asks OpenStreetMap, whatever its switch says
 ```
 
 Sunshift then compares the class of the window in front with your list, on your computer. Window titles
@@ -233,7 +249,7 @@ Network access happens only when you ask for it:
   type and the search on Enter send nothing, also when the list finds nothing. A town or postal code is enough; no
   street address is needed. Only when you press **Search online** (offered after a search) does the typed text go to
   [Open-Meteo](https://open-meteo.com)'s geocoding service. [OpenStreetMap Nominatim](https://nominatim.org) is asked too only if you switch it on in the
-  search ("Online search also asks OpenStreetMap", or `sunshift set '{"osm_search": true}'`); it then also gets the
+  search ("Online search also asks OpenStreetMap", or `omarchy-shell passport0819.sunshift set '{"osm_search": true}'`); it then also gets the
   two-letter country code of your computer's time zone for a postal code, so codes in your own country come first, and
   Sunshift keeps to one request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy
   asks) in `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. The time zone

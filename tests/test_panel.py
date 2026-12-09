@@ -339,7 +339,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
 
     def test_wifi_switch_waits_for_the_first_load(self):
         # CodeRabbit 28.11.: a click before the first load set "locating" and the rejected change never cleared it.
-        self.assertIn('if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return', QML)
+        self.assertIn('if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return', QML)
 
     def test_an_old_error_counts_as_not_running(self):
         # CodeRabbit 28.11.: an error the daemon wrote before it died hid the Start button for good.
@@ -386,7 +386,9 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertEqual(self.node(script), ['Sunshift · 4000 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · off\nRight-click: start',
                                              'Sunshift · not running\nRight-click: start', ''])
-        self.assertIn('root.run(["toggle"], root.canStart ? "Sunshift is on again" : "")', QML)
+        # The bar's service starts it; the program's own `toggle` only pauses and resumes.
+        self.assertIn('if (b === Qt.RightButton && root.canStart) root.start()\n      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")', QML)
+        self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say("Sunshift is on again", false);', QML)
 
     def test_notes_show_whole(self):
         # 03.12. (the user's choice): no "More" any more; "Show hints" is the one click and shows each note whole.
@@ -404,7 +406,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 8)  # 1.9.0: one under the hold slider
+        self.assertEqual(len(uses), 9)  # 1.9.0: one under the hold slider; 2.0: one under the shortcuts button
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)
@@ -470,34 +472,64 @@ class Text(unittest.TestCase):
         self.assertNotIn('/ 15', QML)
 
     def test_the_repository_is_an_omarchy_plugin(self):
-        # `omarchy plugin add` takes the whole repository: one panel at the top, under a name of its own (account.name, as the marketplace asks), so it does
-        # not collide with the panel install.sh puts in place (sunshift.panel).
-        self.assertEqual(json.loads((ROOT / 'manifest.json').read_text())['id'], 'passport0819.sunshift')
-        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml'])
+        # `omarchy plugin add` takes the whole repository, under a name of its own (account.name, as the marketplace
+        # asks): the panel and the service that runs Sunshift's program, in place of Omarchy's own night light.
+        manifest = json.loads((ROOT / 'manifest.json').read_text())
+        self.assertEqual(manifest['id'], 'passport0819.sunshift')
+        self.assertEqual(manifest['version'], (ROOT / 'share/VERSION').read_text().strip())
+        self.assertEqual(manifest['kinds'], ['service', 'bar-widget'])
+        self.assertEqual(manifest['entryPoints'], dict(service='Service.qml', barWidget='Panel.qml'))
+        self.assertEqual(manifest['omarchy'], dict(clonedFrom='omarchy.nightlight'))
+        # What the marketplace asks for (gate N9).
+        self.assertEqual([manifest['license'], manifest['repository'], manifest['barWidget']['category']],
+                         ['MIT', 'https://github.com/passport0819/sunshift', 'Appearance'])
+        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml', 'Service.qml'])
         if shutil.which('omarchy-plugin-validate'):
             done = subprocess.run(['omarchy-plugin-validate', str(ROOT)], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
 
-    def test_set_up_button_only_where_the_check_is(self):
-        # The panel install.sh puts in place has no installer folder next to it: no check, no button.
-        self.assertIn('command: ["bash", root.here + "installer/panel-check.sh"]', QML)
-        self.assertIn('command: ["bash", root.here + "installer/setup.sh"]', QML)
+    def test_nothing_is_installed_outside_the_plugin(self):
+        # 2.0: no installer, no systemd service, no command in ~/.local/bin; the panel runs the program in its folder.
+        for gone in ('install.sh', 'uninstall.sh', 'installer', 'systemd', 'bin'):
+            self.assertFalse((ROOT / gone).exists(), gone)
+        self.assertNotIn('.local/bin', QML)
+        self.assertNotIn('root.bin', QML)
+        self.assertIn('readonly property var cmd: ["/usr/bin/python3", "-P", root.here + "share/run.py"]', QML)
+        service = (ROOT / 'Service.qml').read_text()
+        self.assertIn('readonly property var program: ["/usr/bin/python3", "-P", root.here + "share/run.py"]', service)
+        for text in (QML, service, (ROOT / 'share/sunshift.py').read_text(), (ROOT / 'share/keys.py').read_text()):
+            self.assertNotIn('systemctl', text)
+
+    def test_finish_the_update_is_offered_by_the_service(self):
+        # After an update from 1.9.x the service says what is left; the panel only shows it and passes the click on,
+        # so the update goes on when the bar reloads the panel.
+        self.assertIn('readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")', QML)
         self.assertIn('visible: root.setup !== ""', QML)
-
-    def test_set_up_is_asked_again_and_a_stale_answer_dropped(self):
-        # Antigravity F-002: opening the panel asks again after `omarchy plugin update`; F-003: an answer that was
-        # on its way when the button was clicked must not bring the button back.
+        self.assertIn('text: root.setup === "failed" ? "Try again" : "Finish the update"', QML)
+        self.assertIn('onClicked: if (root.svc) root.svc.finishUpdate()', QML)
         self.assertIn('onOpenedChanged: if (opened) { root.refresh(); root.checkSetup();', QML)
-        self.assertIn('onStreamFinished: { if (root.setupStarting || setupCheck.seq !== root.setupSeq) return;', QML)
-        self.assertIn('onClicked: { root.setupSeq++; root.setupStarting = true;', QML)
+        self.assertIn('function checkSetup() { if (root.svc) root.svc.recheck() }', QML)
+        script = function('setupText') + '\nconst root = { svc: { updateError: "The bar did not answer." } }\n' \
+                 'console.log(JSON.stringify(["legacy", "takeover", "failed", "finishing", "restart", ""].map(setupText)))'
+        texts = Functions.node(self, script)
+        self.assertIn('Finish the update takes them away', texts[0])
+        self.assertIn('your Sunshift settings stay', texts[0])
+        self.assertIn('night-light key', texts[1])
+        self.assertEqual(texts[2], 'The update did not finish: The bar did not answer.')
+        self.assertEqual(texts[4:], ['Sunshift was updated. Restart the bar to load it: omarchy restart shell', ''])
 
-    def test_before_the_setup_the_icon_only_opens_the_panel(self):
-        # Antigravity F-006: there is no sunshift command to run yet.
-        self.assertIn('if (b === Qt.RightButton && !root.unready)', QML)
-        self.assertIn('if (!root.loaded || root.unready || on === !!root.cfg.auto_locate || root.locating) return', QML)
-        # Reaudit: the panel's own buttons say so too, instead of failing after two seconds.
-        for name in ('run', 'search'):
-            self.assertRegex(QML, rf'function {name}\(.*\n.*\n?\s*if \(root\.unready\) {{ root\.say\("Set up Sunshift first')
+    def test_the_service_of_1_9_is_left_alone_until_the_update_is_finished(self):
+        # It would not hear Quit, and Start would put a second Sunshift beside it.
+        self.assertIn('readonly property bool oldService: !!root.svc && String(root.svc.check || "") === "service"', QML)
+        self.assertIn('visible: !root.stopped && !root.oldService', QML)
+
+    def test_the_shortcuts_have_a_button_in_the_settings(self):
+        block = re.search(r'id: keysButton(.*?)\n {12}\}', QML, re.S)[1]
+        self.assertIn('text: root.info.shortcuts ? "Remove Super + brightness keys" : "Add Super + brightness keys"', block)
+        self.assertIn('onClicked: root.run(["keys", root.info.shortcuts ? "remove" : "add"], "")', block)
+        # Inside the folded settings, after the brightness slider.
+        settings = QML[QML.index('// ---------- Colors and fade ----------'):QML.index('// ---------- Location ----------')]
+        self.assertIn('id: keysButton', settings)
 
     def test_default_place_in_the_bar(self):
         manifest = json.loads((ROOT / 'manifest.json').read_text())
@@ -537,14 +569,14 @@ class Text(unittest.TestCase):
 
     def test_search_text_cannot_be_read_as_an_option(self):
         # A text starting with "-" must reach `locate` as text (Antigravity F-005).
-        self.assertIn('[root.bin, "locate", "--live", "--offline", "--", query]', QML)
-        self.assertIn('[root.bin, "locate"].concat(root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])', QML)
+        self.assertIn('root.cmd.concat(["locate", "--live", "--offline", "--", query])', QML)
+        self.assertIn('root.cmd.concat(["locate"], root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])', QML)
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
-        self.assertRegex(QML, r'readonly property bool canStart: \(root\.stopped \|\| root\.barError === "Sunshift is not running\."\) && !root\.unready')
+        self.assertIn('readonly property bool canStart: (root.stopped || root.barError === "Sunshift is not running.") && !!root.svc && !root.oldService', QML)
         block = re.search(r'PanelButton \{\s*visible: root\.canStart(.*?)\n {12}\}', QML, re.S)[1]
-        self.assertIn('root.run(["start"]', block)
+        self.assertIn('onClicked: root.start()', block)
 
     def test_buttons_wait_for_the_first_load(self):
         # Before the first answer cfg is empty: a click would save 00:15 or a default as the user's setting (F-006, F-020).
@@ -575,8 +607,8 @@ class Text(unittest.TestCase):
         self.assertIn('if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results', QML)
 
     def test_opening_the_search_prepares_the_place_list(self):
-        self.assertIn('Process { id: prepareProc; command: [root.bin, "locate", "--prepare"]', QML)
-        self.assertIn('onVisibleChanged: if (visible && !prepareProc.running && !root.unready) prepareProc.running = true', QML)
+        self.assertIn('Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"])', QML)
+        self.assertIn('onVisibleChanged: if (visible && !prepareProc.running) prepareProc.running = true', QML)
 
     def test_the_whole_search_has_a_time_limit(self):
         # F-015: the panel gives up too, a little after Sunshift's own 20 seconds.
@@ -616,13 +648,9 @@ class Text(unittest.TestCase):
         self.assertIn('Only when you press Search online', QML)
         self.assertNotIn('Only when the list finds nothing', QML)
 
-    def test_enter_never_reaches_an_older_program_that_would_go_online(self):
-        # Marketplace review of 1.9.0 (#16856): after `omarchy plugin update` the panel can be newer than the program
-        # install.sh put in place, and up to 1.8.7 that program went online on a miss. The panel says --offline (older
-        # programs refuse it) and asks for the update first.
-        self.assertIn('searchProc.command = [root.bin, "locate"].concat(root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])', QML)
-        self.assertIn('if (root.setup === "update") { root.say("Update Sunshift first (Set up, at the top).", true); return }',
-                      QML.split('function search(text, online) {')[1].split('\n  }')[0])
+    def test_enter_says_whether_the_search_may_go_online(self):
+        # Marketplace review of 1.9.0 (#16856): Enter asks the place list only; the flag is always said out loud.
+        self.assertIn('searchProc.command = root.cmd.concat(["locate"], root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])', QML)
 
     def test_a_search_right_after_switching_openstreetmap_off_says_so(self):
         # Neon on 1.9.2 (F-001): the switch shows "Off" at once, but is saved by a command in the queue; a search
@@ -648,12 +676,9 @@ class Text(unittest.TestCase):
         self.assertIn('root.stoppedError = s.stopped && s.error ? String(s.error) : ""', QML)
         self.assertIn('root.stopped ? (root.stoppedError ? "Off · " + root.stoppedError : "Off · all screens neutral")', QML)
 
-    def test_suggestions_never_reach_an_older_program_that_would_go_online(self):
-        # Review of 1.9.2 (F-001): up to 1.8.1 `locate --live` went online too. Suggestions say --offline (older
-        # programs refuse it) and wait for the update, like Enter.
-        self.assertIn('liveProc.command = [root.bin, "locate", "--live", "--offline", "--", query]', QML)
-        self.assertIn('if (root.unready || root.setup === "update") return',
-                      QML.split('function suggest(text) {')[1].split('\n  }')[0])
+    def test_suggestions_never_go_online(self):
+        # Review of 1.9.2 (F-001): suggestions while typing say --offline, like Enter.
+        self.assertIn('liveProc.command = root.cmd.concat(["locate", "--live", "--offline", "--", query])', QML)
 
     def test_online_search_openstreetmap_and_forgetting_are_offered(self):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.
