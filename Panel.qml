@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Registry.js" as Registry
+import "ServiceLogic.js" as Logic
 
 // Sunshift in the bar: the night-light icon, and under it a panel in the look of
 // Omarchy's own display and battery panels with everything
@@ -49,6 +50,11 @@ Panel {
   property int barBrightness: 100     // what the screen shows now, in percent
   property string barProfile: ""      // the quick profile in use, by name
   property string barApp: ""          // the app in front that pauses Sunshift
+  property int barNight: 0            // the evening colour, as the running program says (0: not known)
+  property int barDay: 0              // the day colour, the evening colour's upper limit
+  property int barPreview: 0          // a colour shown for a moment (a slider moved, the wheel turned), 0: none
+  property real wheelRest: 0          // the wheel over the icon: what is left short of a whole notch
+  property int wheelNight: 0          // the evening colour the wheel chose, shown until the program says it (0: none)
   property string note: ""
   property bool noteError: false
   property bool editingLocation: false
@@ -172,6 +178,9 @@ Panel {
     root.barBrightness = fresh && s.brightness !== undefined ? Number(s.brightness) : 100
     root.barProfile = fresh && s.profile ? String(s.profile) : ""
     root.barApp = fresh && s.app ? String(s.app) : ""
+    root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0
+    root.barDay = fresh && Number(s.day) > 0 ? Number(s.day) : 0
+    root.barPreview = fresh && s.preview && Number(s.preview.temperature) > 0 ? Number(s.preview.temperature) : 0
     // A pause, an app in front, a profile, a new phase or an error: the open panel reads its data at once instead
     // of at the next 30-second read (IMP-03).
     var seen = root.statusKey(s, fresh)
@@ -341,6 +350,21 @@ Panel {
   // write over the place set here and the panel would jerk back and forth.
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
   function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+
+  // The wheel over the bar icon: the evening colour 100 K warmer (up) or cooler (down) a notch, while Sunshift runs.
+  // The service runs the steps one at a time; the tooltip shows the new value at once.
+  function iconWheel(delta: real) {
+    var w = Logic.wheelSteps(root.wheelRest, delta)
+    root.wheelRest = w.remainder
+    if (!w.steps || !root.svc || root.barNight <= 0) return
+    root.wheelNight = Logic.stepNight(root.wheelNight || root.barNight, w.steps, root.barDay)
+    wheelShown.restart()
+    root.svc.stepEvening(w.steps)
+  }
+  Timer { id: wheelShown; interval: 3000; onTriggered: root.wheelNight = 0 }
+  function wheelTip(night: int, previewing: bool): string { return night > 0 ? "\nWheel: evening colour " + night + " K" + (previewing ? " · preview on screen" : "") : "" }
+  // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
+  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
   // Plain text, so an error message from a web service stays text.
@@ -518,6 +542,9 @@ Panel {
         barPhase: root.barPhase,
         barBrightness: root.barBrightness,
         barProfile: root.barProfile,
+        barNight: root.barNight,
+        barPreview: root.barPreview,
+        wheelNight: root.wheelNight,
         profileButtons: root.showProfiles ? profileRepeater.count : 0,
         barIcon: button.text.codePointAt(0).toString(16),
         suggestion: root.info.suggestion ? String(root.info.suggestion.name) : "",
@@ -559,6 +586,8 @@ Panel {
     }
     // Turns the wheel over a slider by so many pixels, for checks without a screenshot.
     function wheel(pixels: string): string { root.wheelOverSlider({ pixelDelta: { y: parseInt(pixels, 10) || 0 }, angleDelta: { y: 0 } }); return "ok" }
+    // Turns the wheel over the bar icon by so much (120 a notch, up positive), for the same checks.
+    function iconWheel(delta: string): string { root.iconWheel(parseInt(delta, 10) || 0); return "ok" }
     // Starts the list's own animated scrolling, as the wheel beside a slider does, for the same checks.
     function flick(velocity: string): string { scrollArea.contentItem.flick(0, parseInt(velocity, 10) || 0); return "ok" }
     function open() { root.open() }
@@ -592,13 +621,14 @@ Panel {
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
     tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · updated, restart the bar\nClick: open" : root.stopped ? "Sunshift · off" + (root.stoppedError ? " · " + root.stoppedError : "") + "\nRight-click: start" : root.canStart ? "Sunshift · not running\nRight-click: start" : "Sunshift · " + (root.barError !== "" ? root.barError : (root.barPaused ? "paused" + root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
-      + "\nRight-click: pause 1 hour / resume"
+      + root.wheelTip(root.wheelNight || root.barNight, root.barPreview > 0) + "\nRight-click: pause 1 hour / resume"
     onPressed: function(b) {
       // The right-click also starts Sunshift again after it was quit or died.
       if (b === Qt.RightButton && root.canStart) root.start()
       else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")
       else root.toggle()
     }
+    onWheelMoved: function(delta) { root.iconWheel(delta) }
   }
 
   KeyboardPanel {
@@ -1001,6 +1031,7 @@ Panel {
             SliderBlock {
               title: "HOLD"
               unit: "K"
+              preview: true
               minimum: holdBlock.range.minimum
               maximum: holdBlock.range.maximum
               step: holdBlock.range.step
@@ -1348,6 +1379,7 @@ Panel {
               title: "EVENING"
               unit: "K"
               key: "night"
+              preview: true
               minimum: 1800
               maximum: 6500
               step: 100
@@ -1833,6 +1865,7 @@ Panel {
     property string key: ""
     property string override: ""  // what rules the screen instead of the slider for now
     property var pick: null  // instead of saving a setting: what the chosen value does
+    property bool preview: false  // a colour: the screen shows it while the slider moves (N5)
     property real minimum: 0
     property real maximum: 1
     property real step: 1
@@ -1889,6 +1922,7 @@ Panel {
         step: block.step
         integer: true
         value: block.value
+        onMoved: function(v) { if (block.preview) root.previewColour(Math.round(v / block.step) * block.step) }
         onReleased: function(v) {
           if (block.pick) { block.pick(Math.round(v / block.step) * block.step); return }
           var changes = {}

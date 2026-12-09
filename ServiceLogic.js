@@ -10,6 +10,7 @@ var STALE_AFTER = 12        // seconds: the program writes its status every 5 at
 var LOCKED = 3              // the program's exit code when another Sunshift already runs
 var STEADY_AFTER = 60000    // ms: a run this long was no failed start
 var USE = "Use: omarchy-shell " + PLUGIN_ID + " "
+var NIGHT = { minimum: 1800, maximum: 6500, step: 100 }  // the evening colour's slider, as the program checks it
 
 function parse(text) {
   try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null }
@@ -143,6 +144,10 @@ function command(name, a) {
     return { args: ["locate", "--forget"] }
   case "keys":
     return ["add", "remove", "status"].indexOf(a[0]) !== -1 ? { args: ["keys", a[0]] } : use("keys add|remove|status")
+  case "preview":
+    return whole(a[0]) || a[0] === "off" ? { args: ["preview", a[0]] } : use("preview <Kelvin>|off   (shows the colour for 10 seconds)")
+  case "warmer": case "cooler":
+    return { args: [name] }
   }
   return use("<command>   (see the README's command list)")
 }
@@ -167,9 +172,43 @@ function lastError(text) {
   return lines.length ? lines[lines.length - 1].replace(/^Error: /, "") : "The update did not finish."
 }
 
+// The wheel over the bar icon, as Omarchy's own bar widgets count it (Util.wheelSteps): whole notches of 120. A
+// touchpad's small deltas add up instead of each making a step; a turn the other way starts afresh; a mouse that
+// reports more than 120 for one notch still makes one step. Returns the steps (up: positive) and what is left over.
+function wheelSteps(rest, delta) {
+  delta = Math.max(-120, Math.min(120, Number(delta) || 0))
+  rest = Number(rest) || 0
+  if (rest * delta < 0) rest = 0
+  var total = rest + delta
+  var steps = total < 0 ? Math.ceil(total / 120) : Math.floor(total / 120)
+  return { steps: steps, remainder: total - steps * 120 }
+}
+
+// The evening colour so many steps warmer (negative: cooler), within its slider's range and never cooler than the
+// day (0: not known). The program decides the same; this is what the bar's tooltip shows until it has.
+function stepNight(night, steps, day) {
+  var top = Math.min(NIGHT.maximum, Number(day) > 0 ? Number(day) : NIGHT.maximum)
+  return Math.max(NIGHT.minimum, Math.min(top, Number(night) - steps * NIGHT.step))
+}
+
+// Commands that may come many times a second (a dragged slider's preview, the wheel's steps) run one at a time.
+// What arrives while one runs waits: only the latest value (sum false) or the sum of all (sum true). send: what to
+// run now, null for nothing.
+function idle() { return { busy: false, waiting: null } }
+function enqueue(q, value, sum) {
+  if (!q.busy) return { q: { busy: true, waiting: null }, send: value }
+  return { q: { busy: true, waiting: sum && q.waiting !== null ? q.waiting + value : value }, send: null }
+}
+// The one running has ended: the next to run, if any.
+function dequeue(q) {
+  if (q.waiting === null || q.waiting === 0) return { q: idle(), send: null }
+  return { q: { busy: true, waiting: null }, send: q.waiting }
+}
+
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
   module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, LOCKED: LOCKED, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
-    mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError }
+    mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
+    wheelSteps: wheelSteps, stepNight: stepNight, idle: idle, enqueue: enqueue, dequeue: dequeue }
 }
