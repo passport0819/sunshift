@@ -11,7 +11,7 @@ set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-# shellcheck source=installer/common.sh
+# shellcheck source=tests/legacy-1.9.3/installer/common.sh
 . "$SRC/installer/common.sh"
 COMMANDS=$DATA/omarchy-bin
 
