@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""Sunshift: night light on a schedule for the Omarchy bar."""
+"""Sunshift: night light on a schedule for the Omarchy bar.
+
+The bar runs this program from the plugin's own folder: `daemon` as a child of the bar's Sunshift service
+(Service.qml), everything else for a click in the panel or a command sent through the bar
+(omarchy-shell passport0819.sunshift ...)."""
 import argparse
 from contextlib import contextmanager
 import contextlib
@@ -57,7 +61,13 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
-NOT_NEUTRAL = 'colours not reset; run: systemctl --user restart hyprsunset'  # kept while off (review of 1.9.2, F-009)
+NOT_NEUTRAL = 'colours not reset; run: omarchy-restart-hyprsunset'  # kept while off (review of 1.9.2, F-009)
+# Marks and requests in the runtime folder, which is emptied at logout. QUIT: the user quit Sunshift, and it stays off
+# until started again or the next login, also when the bar restarts. TOGGLE_REQUEST: Omarchy's night-light key or menu
+# entry was used (the bar's service writes it when `nightlight refresh` arrives).
+QUIT = 'quit'
+TOGGLE_REQUEST = 'toggle-request'
+LOCKED = 3  # the daemon's exit code when another Sunshift already runs: the bar tries again later
 HEARTBEAT = 5  # seconds between status writes when nothing changed; the panel gives up on a status after 12
 MAX_PAUSE_MINUTES = 7 * 24 * 60  # a longer pause is "until you resume" (0): a huge end time breaks the panel's read
 LOCALTIME = Path('/etc/localtime')
@@ -928,27 +938,83 @@ def stop_process(process):
         process.wait()
 
 
-def restart_colors():
-    """Start hyprsunset afresh. Hyprland keeps the last colour hyprsunset gave each screen for as
-    long as hyprsunset runs, also for a screen hyprsunset no longer reaches (a TV that was plugged
-    in again stayed warm). When it exits, Hyprland sets every screen back to neutral, and the new
-    one binds the screens connected now. True once the new one answers."""
+_started = []  # launchers this daemon started itself, collected once they ended, so none is left as a zombie
+
+
+def hyprsunset_runs():
+    """Whether this user runs a hyprsunset, asked the way Omarchy's own night-light toggle asks (pgrep). None when
+    that cannot be said."""
     import subprocess
     try:
-        result = subprocess.run(['systemctl', '--user', 'restart', 'hyprsunset.service'], capture_output=True, timeout=10)
+        found = subprocess.run(['pgrep', '-x', '-u', str(os.getuid()), 'hyprsunset'], capture_output=True, timeout=3)
     except (OSError, subprocess.TimeoutExpired):
+        return None
+    return found.returncode == 0 if found.returncode in (0, 1) else None
+
+
+def start_hyprsunset():
+    """Start hyprsunset the way Omarchy's own night-light toggle does (uwsm-app -- hyprsunset), in a session of its
+    own, so it outlives this process and the bar. False if it could not be started."""
+    import subprocess
+    _started[:] = [process for process in _started if process.poll() is None]
+    launcher = shutil.which('uwsm-app')
+    try:
+        _started.append(subprocess.Popen([launcher, '--', 'hyprsunset'] if launcher else ['hyprsunset'],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True))
+    except OSError:
         return False
-    if result.returncode:
-        return False
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
+    return True
+
+
+def hyprsunset_answers(seconds=3):
+    """Wait until hyprsunset answers, for a few seconds at most."""
+    import subprocess
+    deadline = time.monotonic() + seconds
+    while True:
         try:
             if ipc('temperature').isdigit():
                 return True
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             pass
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(.1)
-    return False
+
+
+def ensure_hyprsunset():
+    """Sunshift needs a running hyprsunset, and Omarchy starts none at login: start one when none answers and
+    none runs. True once one answers."""
+    import subprocess
+    try:
+        if ipc('temperature').isdigit():
+            return True
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        pass
+    if hyprsunset_runs():
+        return hyprsunset_answers()  # one is there and may still be starting
+    return start_hyprsunset() and hyprsunset_answers()
+
+
+def restart_colors():
+    """Start hyprsunset afresh. Hyprland keeps the last colour hyprsunset gave each screen for as
+    long as hyprsunset runs, also for a screen hyprsunset no longer reaches (a TV that was plugged
+    in again stayed warm). When it exits, Hyprland sets every screen back to neutral, and the new
+    one binds the screens connected now. True once the new one answers. Without systemd, as Omarchy's own
+    omarchy-restart-hyprsunset does it, but the new one starts only once the old one is gone."""
+    import subprocess
+    try:
+        subprocess.run(['pkill', '-x', '-u', str(os.getuid()), 'hyprsunset'], capture_output=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    deadline = time.monotonic() + 3
+    while hyprsunset_runs() is not False:
+        for process in _started:
+            process.poll()  # one this daemon started directly is gone only once it is collected
+        if time.monotonic() >= deadline:
+            return False  # it did not end: a second one beside it would not get the screens
+        time.sleep(.05)
+    return start_hyprsunset() and hyprsunset_answers()
 
 
 def hyprland_events():
@@ -1050,15 +1116,94 @@ def forget_old_searches():
         pass
 
 
-def daemon():
+def screen_temperature():
+    """The colour hyprsunset shows now in Kelvin, None if it does not say."""
+    import subprocess
+    try:
+        answer = ipc('temperature')
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+    return int(answer) if answer.isdigit() else None
+
+
+KEY_WINDOW = 3  # seconds: a colour set by someone else and overwritten this shortly before the request still counts
+
+
+def key_pressed(seen, sent, since_foreign):
+    """Whether a `nightlight refresh` came from Omarchy's night-light key or menu entry. Their script
+    (omarchy-toggle-nightlight) sets 4000 K or 6500 K on hyprsunset itself and only then says `refresh`, so the
+    screen then shows a colour Sunshift did not set: never its own, as the script sets 6500 K only over a warm screen
+    and 4000 K only over a neutral one. seen: the screen's colour now; sent: the one Sunshift set last (None: none
+    yet); since_foreign: seconds since Sunshift last found a foreign colour just before overwriting it with its
+    own, for a key pressed in the moment before a regular send. A refresh that finds Sunshift's own colour and no such
+    moment is someone asking for the state, not a key."""
+    if since_foreign is not None and 0 <= since_foreign <= KEY_WINDOW:
+        return True
+    return seen is not None and sent is not None and seen != sent
+
+
+def hyprsunset_conf():
+    """hyprsunset's own settings, which Sunshift only reads."""
+    return CONFIG.parent / 'hypr' / 'hyprsunset.conf'
+
+
+PROFILE_TIME = re.compile(r'^\s*time\s*=\s*(\d{1,2}):(\d{2})\s*(?:#.*)?$')
+REASSERT_AFTER_PROFILE = 5  # seconds after one of hyprsunset's own profile times in which every round sets the colour
+
+
+def profile_times(text):
+    """The times of day, in minutes, at which hyprsunset applies a profile of its own settings file. Omarchy's
+    file has one that sets the screen neutral at 07:00; Sunshift leaves the file alone and sets its colour again
+    right after each of these times."""
+    found = set()
+    for line in text.splitlines():
+        match = PROFILE_TIME.match(line)
+        if match and int(match[1]) < 24 and int(match[2]) < 60:
+            found.add(int(match[1]) * 60 + int(match[2]))
+    return sorted(found)
+
+
+def read_profile_times():
+    try:
+        return profile_times(hyprsunset_conf().read_text(errors='replace'))
+    except OSError:
+        return []
+
+
+def after_profile_time(times, now, within=REASSERT_AFTER_PROFILE):
+    """Whether now is within a few seconds after one of hyprsunset's profile times, on this computer's clock, which
+    hyprsunset goes by."""
+    if not times:
+        return False
+    clock = time.localtime(now)
+    second = clock.tm_hour * 3600 + clock.tm_min * 60 + clock.tm_sec
+    return any(0 <= second - minute * 60 < within for minute in times)
+
+
+def quit_marked():
+    return (RUNTIME / QUIT).exists()
+
+
+def daemon(resume=False, child=False):
+    """The schedule, kept by one process. Ends with 0 when it was asked to (SIGTERM, Quit), with LOCKED when another
+    Sunshift already runs, and with anything else only by accident: the bar's service starts it again then.
+    resume: started by the user (Start, the key, a right-click), so a Quit from before no longer counts.
+    child: started by the bar, and to end with it: when the bar is gone without having stopped it (a crash), this
+    process has another parent, ends and sets the screens neutral, instead of running on beside the next bar's own."""
     import subprocess
     STATE.mkdir(parents=True, exist_ok=True)
     lock = open_lock(STATE / 'daemon.lock')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return
-    running = True
+        # Also the service of Sunshift 1.9, until "Finish the update" took it away: never two at the screens.
+        lock.close()
+        raise SystemExit(LOCKED) from None
+    if resume:
+        (RUNTIME / QUIT).unlink(missing_ok=True)
+    elif quit_marked():
+        return  # quit by the user, and the bar restarted since: off until started again or the next login
+    running, quitting = True, False
 
     def stop(*_):
         nonlocal running
@@ -1066,6 +1211,12 @@ def daemon():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    parent = os.getppid() if child else None
+
+    def orphaned():
+        return parent is not None and os.getppid() != parent
+
+    ensure_hyprsunset()
     current, previous, last_sent, neutral = 6500., time.monotonic(), float('-inf'), False
     sent_value = None
     was_paused, quick_transition, warm_sent = transition_state(False, None), False, False
@@ -1078,6 +1229,7 @@ def daemon():
         (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
     locator, locate_due = None, 0.
     events, events_due, restart_due, tidy_due = None, 0., 0., 0.
+    foreign_at, revive_due, profiles, profiles_due = None, 0., [], 0.
     days, days_for = None, None
     watch = Watch()
     zone, written, written_at, failing, matters = notice_zone_change(None), None, 0., False, True
@@ -1104,6 +1256,23 @@ def daemon():
             woke = slept - before > WOKE_AFTER
             now = time.time()
             try:
+                if quit_marked():
+                    running, quitting = False, True
+                    break
+                if orphaned():
+                    break
+                if (RUNTIME / TOGGLE_REQUEST).exists():
+                    # Omarchy's night-light key or menu entry: pause for an hour or resume, as `toggle` does, and go
+                    # on from the colour their script left on the screen instead of jumping back first.
+                    (RUNTIME / TOGGLE_REQUEST).unlink(missing_ok=True)
+                    seen = screen_temperature()
+                    if key_pressed(seen, sent_value, None if foreign_at is None else time.monotonic() - foreign_at):
+                        pause_action('toggle')
+                        if seen is not None:
+                            current = float(seen)
+                        last_sent, sent_value, foreign_at, quick_transition = float('-inf'), None, None, True
+                if now >= profiles_due:
+                    profiles, profiles_due = read_profile_times(), now + 60
                 zone = notice_zone_change(zone)
                 levels = backlight()
                 requested = undim_on_request()
@@ -1179,9 +1348,16 @@ def daemon():
                     last_sent, neutral, gamma_sent, sent_value = float('-inf'), False, 100, None
                 # Reassert every 10 seconds, including after monitor reconnects. The monotonic clock, so a wall clock
                 # stepped back does not pause it (Fable R-013).
-                due = tick - last_sent >= 10
+                # hyprsunset's own profile times set its colour behind Sunshift's back (07:00 in Omarchy's file).
+                due = tick - last_sent >= 10 or after_profile_time(profiles, now)
                 percent = round(next_gamma)
                 if due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition):
+                    if sent_value is not None and not quick_transition:
+                        # A colour someone else set is noted before it is overwritten: the night-light key may have
+                        # been pressed a moment ago, and its `refresh` is still on its way (key_pressed).
+                        seen = screen_temperature()
+                        if seen is not None and seen != sent_value:
+                            foreign_at = tick
                     ipc('temperature', value)
                     if value == 6500:
                         ipc('identity')
@@ -1207,6 +1383,11 @@ def daemon():
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
                 failing = True
+                # hyprsunset gone (ended by hand, crashed): started again, at most every 10 seconds.
+                if isinstance(error, RuntimeError) and time.monotonic() >= revive_due:
+                    revive_due = time.monotonic() + 10
+                    if hyprsunset_runs() is False and start_hyprsunset():
+                        last_sent, sent_value = float('-inf'), None
                 # Wake again for the next change only: with the old stamps a broken settings file woke every round
                 # at once and kept a core busy (all four reviews of 28.11.).
                 with contextlib.suppress(OSError):
@@ -1223,7 +1404,8 @@ def daemon():
             # Not every tenth of a second while something fails: the next round would only fail again (Fable R-008).
             events, added = wait_for_screens(events, .1 if quick_transition and not failing else 1, watch,
                                              lambda: not running or matters and backlight() != screens  # noqa: B023
-                                             or watched_files() != stamp or (RUNTIME / UNDIM_REQUEST).exists())  # noqa: B023
+                                             or watched_files() != stamp or (RUNTIME / UNDIM_REQUEST).exists()  # noqa: B023
+                                             or (RUNTIME / TOGGLE_REQUEST).exists() or quit_marked() or orphaned())
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
@@ -1232,9 +1414,11 @@ def daemon():
             events.close()
         if locator:
             stop_process(locator)
-        # A reset that failed is said, as `sunshift quit` says it: the screen may stay warm (review of 1.9.2).
-        reset = True
-        for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 else []):
+        # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
+        # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar or
+        # the session ends, where a new hyprsunset would only get in the way.
+        reset = restart_colors() if quitting else True
+        for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
             try:
                 ipc(*command)
             except (RuntimeError, OSError, subprocess.TimeoutExpired):
@@ -1406,7 +1590,17 @@ def panel_data():
         next_sunset_today=next_is_today,
         tomorrow_sunset=sunset_tomorrow,
         zone_hint=zone_hint(c, now),
+        shortcuts=shortcuts_installed(),
     )
+
+
+def shortcuts_installed():
+    """Whether the optional Super + brightness shortcuts are set up, for the panel's button."""
+    import keys
+    try:
+        return keys.installed()
+    except OSError:
+        return False
 
 
 def add_front_app():
@@ -1546,56 +1740,70 @@ def answer(work):
         raise SystemExit(1) from None
 
 
-def service(action):
-    import subprocess
+def daemon_runs():
+    """Whether a Sunshift daemon holds its lock, None if that cannot be said."""
     try:
-        result = subprocess.run(['systemctl', '--user', action, 'sunshift.service'], capture_output=True, text=True, timeout=30)
-    except subprocess.TimeoutExpired:
-        raise ValueError(f'Sunshift did not {action} in time.') from None
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f'Could not {action} Sunshift.')
+        STATE.mkdir(parents=True, exist_ok=True)
+        with open_lock(STATE / 'daemon.lock') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+    except OSError:
+        return None
 
 
-def quit_sunshift():
-    """Stop until started again or the next login, with every screen neutral."""
+def quit_sunshift(patience=12):
+    """Off until started again or the next login, with every screen neutral. The mark is what the daemon ends for
+    (within a fifth of a second) and what keeps the bar from starting it again; the daemon sets the screens neutral and
+    says in its last status whether that worked."""
     import subprocess
-    service('stop')
-    # Also when the daemon was dead already and could not say so itself (Carbon F-013).
-    with contextlib.suppress(OSError):
-        atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
-    # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).
-    neutral = restart_colors()
-    if neutral:
-        try:
-            ipc('identity')
-            ipc('gamma', 100)
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            neutral = False
+    asked = time.time()
+    atomic_json(RUNTIME / QUIT, dict(time=asked))
+    deadline = time.monotonic() + patience
+    while daemon_runs() is not False:
+        if time.monotonic() >= deadline:
+            # Not left behind: the mark would keep Sunshift off after the next start of the bar, with nothing said.
+            (RUNTIME / QUIT).unlink(missing_ok=True)
+            raise ValueError('Sunshift did not stop in time, so it stays on.')
+        time.sleep(.1)
+    state = read_json(RUNTIME / 'status.json', {})
+    updated = state.get('updated')
+    if state.get('stopped') and isinstance(updated, (int, float)) and updated >= asked:
+        neutral = not state.get('error')  # the daemon ended for this Quit and said how
+    else:
+        # The daemon was dead already and could not say so itself (Carbon F-013).
+        with contextlib.suppress(OSError):
+            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
+        # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).
+        neutral = restart_colors()
+        if neutral:
+            try:
+                ipc('identity')
+                ipc('gamma', 100)
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                neutral = False
     if not neutral:
         # Said also later, when the panel is opened again: the screen may still be warm or dim (review of 1.9.2, F-009).
         with contextlib.suppress(OSError):
             atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=NOT_NEUTRAL))
         raise ValueError('Sunshift stopped, but the screen colours could not be reset. '
-                         'Run: systemctl --user restart hyprsunset')
+                         'Run: omarchy-restart-hyprsunset')
     return {}
 
 
-def start_sunshift():
-    asked = time.time()
-    service('start')
-    # Wait for the first status of the new process, so the panel shows Sunshift running when this returns. A
-    # status written before the start (a daemon that died seconds ago) proves nothing (F-021).
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        state = snapshot()
-        fresh = isinstance(state.get('updated'), (int, float)) and state['updated'] >= asked
-        if fresh and not state.get('stopped') and state.get('error') != NOT_RUNNING:
-            break
-        time.sleep(.1)
-    else:
-        # systemctl returns at once; a daemon that fails on its first round would else be reported as on (P-5).
-        raise ValueError('Sunshift did not start. See: journalctl --user -u sunshift')
-    return {}
+def nightlight_refresh():
+    """Omarchy's night-light key or menu entry was used: their script set a colour on hyprsunset itself and then
+    said `nightlight refresh` to the bar, whose Sunshift service runs this. While Sunshift runs, the daemon is asked to
+    look (it knows what it set last): a key press pauses or resumes. While Sunshift is off, the key starts it again if
+    it turned the night light on (start: true)."""
+    state = snapshot()
+    if state.get('stopped') or state.get('error') == NOT_RUNNING:
+        seen = screen_temperature()
+        return dict(start=seen is not None and seen < 6000)  # below 6000 K is "on" to Omarchy's script
+    atomic_json(RUNTIME / TOGGLE_REQUEST, dict(time=time.time()))
+    return dict(start=False)
 
 
 def osm_search():
@@ -1606,7 +1814,7 @@ def osm_search():
         return False
 
 
-PANEL_IDS = ('passport0819.sunshift', 'sunshift.panel')  # added with `omarchy plugin add`, or by ./install.sh
+PANEL_IDS = ('passport0819.sunshift',)
 
 
 def open_panel():
@@ -1629,8 +1837,8 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'start', 'brightness', 'profile', 'hold', 'app'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · pause, extend: minutes, as with --minutes')
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'nightlight'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · pause, extend: minutes, as with --minutes')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
@@ -1640,6 +1848,8 @@ def main():
     parser.add_argument('--offline', action='store_true', help='locate: only the place list on this computer (the default; said by the panel, so a program older than 1.9.1 refuses instead of going online)')
     parser.add_argument('--forget', action='store_true', help='locate: remove the saved online searches')
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
+    parser.add_argument('--resume', action='store_true', help='daemon: started by the user, so a Quit from before no longer counts')
+    parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
     timed = args.command in ('pause', 'extend')
@@ -1667,10 +1877,17 @@ def main():
                 results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=not args.no_osm and osm_search())
                 return dict(results=results, online=online)
             answer(search)
-    elif args.command in ('quit', 'start') or args.command == 'toggle' and (
-            snapshot().get('stopped') or snapshot().get('error') == NOT_RUNNING):
-        # The shortcut and right-click start Sunshift again after it was quit or died.
-        answer(quit_sunshift if args.command == 'quit' else start_sunshift)
+    elif args.command == 'quit':
+        answer(quit_sunshift)
+    elif args.command == 'nightlight':
+        if args.value != 'refresh' or args.name is not None:
+            parser.error('Use: sunshift nightlight refresh')
+        answer(nightlight_refresh)
+    elif args.command == 'keys':
+        import keys
+        if args.name is not None or args.value not in ('add', 'remove', 'status'):
+            parser.error('Use: sunshift keys add, sunshift keys remove or sunshift keys status')
+        answer(dict(add=keys.add, remove=keys.remove, status=lambda: dict(shortcuts=keys.installed()))[args.value])
     elif args.command in PAUSE_COMMANDS:
         try:
             pause_action(args.command, 60 if args.minutes is None else args.minutes)
@@ -1723,8 +1940,10 @@ def main():
             raise SystemExit(f'sunshift: {error}') from None
     elif args.command == 'status':
         print(json.dumps(snapshot(), indent=2, ensure_ascii=False))
+    elif args.command == 'daemon':
+        daemon(resume=args.resume, child=args.child)
     else:
-        {'open': open_panel, 'daemon': daemon, 'relocate': relocate}[args.command]()
+        {'open': open_panel, 'relocate': relocate}[args.command]()
 
 
 if __name__ == '__main__':

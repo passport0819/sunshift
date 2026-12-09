@@ -1765,26 +1765,36 @@ class WaitForScreens(unittest.TestCase):
 
 
 class Daemon(TempCase):
-    """The real daemon process, with fake hyprctl, systemctl and nmcli."""
+    """The real daemon process, started as the bar starts it (share/run.py), with stand-ins for hyprctl, nmcli and
+    the programs that look for, end and start hyprsunset."""
 
     def tearDownDaemon(self):
         """Lets one test start the daemon again with fresh stand-ins."""
-        for name in ('bin', 'calls', 'st', 'cfg'):
+        for name in ('bin', 'calls', 'st', 'cfg', 'sunset-gone', 'kelvin'):
             shutil.rmtree(self.tmp / name, ignore_errors=True)
             (self.tmp / name).unlink(missing_ok=True)
 
-    def start(self, gamma_reply='100', prepare=None, **changes):
+    def start(self, gamma_reply='100', prepare=None, arguments=(), remembers=False, **changes):
+        """remembers: hyprsunset answers with the colour it was given last, as the real one does; otherwise it
+        always says 6000."""
         fake, self.log = self.tmp / 'bin', self.tmp / 'calls'
-        fake.mkdir()
+        fake.mkdir(exist_ok=True)
         self.log.touch()
+        kelvin = self.tmp / 'kelvin'
+        answer = f'cat {kelvin} 2>/dev/null || echo 6000' if remembers else 'echo 6000'
         tools = dict(
             hyprctl=f'''echo "$*" >> {self.log}
 [[ $1 == activewindow ]] && {{ cat {self.tmp}/window 2>/dev/null || echo '{{}}'; exit; }}
 [[ $* == "monitors -j" ]] && {{ echo '[{{"name": "eDP-1", "focused": true}}]'; exit; }}
-(( $# == 2 )) && [[ $2 == temperature ]] && echo 6000
+(( $# == 2 )) && [[ $2 == temperature ]] && {{ {answer}; }}
+(( $# == 3 )) && [[ $2 == temperature ]] && echo "$3" > {kelvin}
 (( $# == 2 )) && [[ $2 == gamma ]] && echo {gamma_reply}
 [[ $* == "hyprsunset identity get" ]] && echo true
 exit 0''',
+            # hyprsunset is there until pkill ended it, and again once uwsm-app started it.
+            pgrep=f'[[ ! -e {self.tmp}/sunset-gone ]]',
+            pkill=f'echo "pkill $*" >> {self.log}; touch {self.tmp}/sunset-gone',
+            **{'uwsm-app': f'echo "uwsm-app $*" >> {self.log}; rm -f {self.tmp}/sunset-gone'},
             systemctl=f'echo "systemctl $*" >> {self.log}',
             # Its parent is the Wi-Fi lookup process the daemon started.
             nmcli=f'echo $PPID > {self.tmp}/lookup.new; mv {self.tmp}/lookup.new {self.tmp}/lookup; exec sleep 60')
@@ -1799,13 +1809,13 @@ exit 0''',
                    HYPRLAND_INSTANCE_SIGNATURE='test', **PYTHON_ENV,
                    SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20')
         self.daemon_env = env
-        process = subprocess.Popen([sys.executable, str(ROOT / 'share/sunshift.py'), 'daemon'], env=env)
+        process = subprocess.Popen([sys.executable, '-P', str(ROOT / 'share/run.py'), 'daemon', *arguments], env=env)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         return process
 
     def stop(self, process):
-        """Ends the daemon as systemd does; it must clean up and exit cleanly (T-07)."""
+        """Ends the daemon as the bar's service does; it must clean up and exit cleanly (T-07)."""
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(15), 0)
 
@@ -1880,6 +1890,94 @@ exit 0''',
                 self.stop(process)
                 self.tearDownDaemon()
 
+    def run_command(self, *words):
+        """A command of the program, as the bar's service and panel run it."""
+        return subprocess.run([sys.executable, '-P', str(ROOT / 'share/run.py'), *words], env=self.daemon_env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_a_second_daemon_says_that_one_runs(self):
+        # Its own exit code, so the bar's service can tell it from a crash; also beside the service of Sunshift 1.9.
+        process = self.start()
+        self.until(lambda: self.status().get('updated'))
+        second = self.run_command('daemon')
+        self.assertEqual(second.returncode, sunshift.LOCKED)
+        self.assertIsNone(process.poll())
+        self.stop(process)
+
+    def test_quit_ends_the_daemon_until_it_is_started_again(self):
+        process = self.start(**self.night(), day=6500, night=4000, brightness=60)
+        self.until(lambda: self.status().get('brightness') == 60)
+        done = self.run_command('quit')
+        self.assertEqual((done.returncode, json.loads(done.stdout)), (0, dict(ok=True)))
+        self.assertEqual(process.wait(15), 0)  # asked to end: the service does not start it again
+        self.assertEqual(self.status(), dict(self.status(), stopped=True, error=None))
+        calls = self.calls()
+        # hyprsunset afresh (every screen neutral, also one it no longer reaches), then neutral said once more.
+        restart = calls.index(f'pkill -x -u {os.getuid()} hyprsunset')
+        self.assertIn('uwsm-app -- hyprsunset', calls[restart:])
+        self.assertIn('hyprsunset identity', calls[restart:])
+        self.assertIn('hyprsunset gamma 100', calls[restart:])
+        # The bar restarts: its service starts the daemon, which ends at once and stays off.
+        again = self.run_command('daemon', '--child')
+        self.assertEqual(again.returncode, 0)
+        self.assertTrue(self.status()['stopped'])
+        # Start (the panel, the key, a right-click): the mark no longer counts.
+        process = self.start(arguments=('--resume',), **self.night(), day=6500, night=4000)
+        self.until(lambda: not self.status().get('stopped') and self.status().get('temperature'))
+        self.assertFalse((self.tmp / 'run/sunshift/quit').exists())
+        self.stop(process)
+
+    def test_the_night_light_key_pauses_and_resumes(self):
+        process = self.start(remembers=True, **self.night(), day=6500, night=4000)
+        self.until(lambda: self.status().get('temperature') == 4000)
+        # Someone asks (the bar after a restart): the screen shows Sunshift's own colour, and nothing changes.
+        self.assertEqual(json.loads(self.run_command('nightlight', 'refresh').stdout), dict(ok=True, start=False))
+        self.until(lambda: not (self.tmp / 'run/sunshift/toggle-request').exists())
+        self.assertFalse(self.status().get('paused'))
+        # Omarchy's key: its script sets the screen neutral itself, then says refresh.
+        (self.tmp / 'kelvin').write_text('6500\n')
+        self.run_command('nightlight', 'refresh')
+        self.until(lambda: self.status().get('paused') and self.status().get('temperature') == 6500)
+        pause = sunshift.read_json(self.tmp / 'st/sunshift/pause.json', {})
+        self.assertAlmostEqual(pause['until'] - time.time(), 3600, delta=120)  # the key's hour
+        # The key again: its script sets 4000 K over the neutral screen.
+        (self.tmp / 'kelvin').write_text('4000\n')
+        self.run_command('nightlight', 'refresh')
+        self.until(lambda: not self.status().get('paused') and self.status().get('temperature') == 4000)
+        self.stop(process)
+
+    def test_the_daemon_ends_with_the_bar_that_started_it(self):
+        # --child: the bar crashed without stopping it. It ends and sets the screens neutral, instead of running on
+        # beside the daemon of the next bar.
+        first = self.start(**self.night(), day=6500, night=4000)  # for the stand-ins and settings
+        self.until(lambda: self.status().get('temperature') == 4000)
+        self.stop(first)
+        self.log.write_text('')
+        (self.tmp / 'run/sunshift/status.json').unlink()
+        # The daemon as the child of a parent that is then killed.
+        script = f'{sys.executable} -P {ROOT}/share/run.py daemon --child & echo $! > {self.tmp}/pid; read -r _; kill -KILL $$'
+        parent = subprocess.Popen(['/bin/bash', '-c', script], env=self.daemon_env, stdin=subprocess.PIPE)
+        self.addCleanup(parent.wait)
+        self.addCleanup(parent.kill)
+        self.until(lambda: (self.tmp / 'pid').exists() and self.status().get('temperature') == 4000)
+        pid = int((self.tmp / 'pid').read_text())
+
+        def gone():
+            try:
+                return Path(f'/proc/{pid}/stat').read_text().split()[2] == 'Z'
+            except OSError:
+                return True
+
+        def end():
+            if not gone():
+                os.kill(pid, signal.SIGKILL)
+        self.addCleanup(end)
+        parent.stdin.close()
+        parent.wait(15)
+        self.until(gone)
+        self.assertEqual(self.calls()[-1], 'hyprsunset identity')
+        self.assertTrue(sunshift.read_json(self.tmp / 'run/sunshift/status.json', {}).get('updated'))
+
     def test_pause_after_a_dimmed_night_never_flashes(self):
         for night, restarts in ((5500, 1), (6500, 1)):
             with self.subTest(night=night):
@@ -1887,9 +1985,9 @@ exit 0''',
                 self.until(lambda: self.status().get('brightness') == 40)
                 sunshift.atomic_json(self.tmp / 'st/sunshift/pause.json', dict(until=-1))
                 self.until(lambda: self.status().get('brightness') == 100 and self.status().get('temperature') == 6500)
-                self.until(lambda: len([c for c in self.calls() if c.startswith('systemctl')]) >= restarts)
+                self.until(lambda: len([c for c in self.calls() if c.startswith('uwsm-app')]) >= restarts)
                 calls = self.calls()
-                restart = next(i for i, c in enumerate(calls) if c.startswith('systemctl'))
+                restart = next(i for i, c in enumerate(calls) if c.startswith('pkill'))
                 # Only once the screen is fully back: no dimming sent after the restart.
                 self.assertEqual([c for c in calls[restart:] if c.startswith('hyprsunset gamma ') and c != 'hyprsunset gamma 100'], [])
                 self.assertIn('hyprsunset gamma 100', calls[:restart])
@@ -1998,7 +2096,7 @@ exit 0''',
                    and self.status().get('temperature', 6500) < 6000)
         connection.sendall(b'activewindow>>mpv,film\n')
         self.until(lambda: self.status().get('app') == 'mpv' and self.status().get('temperature') == 6500)
-        self.assertEqual([c for c in self.calls() if c.startswith('systemctl')], [])  # no hyprsunset restart
+        self.assertEqual([c for c in self.calls() if c.startswith(('pkill', 'uwsm-app', 'systemctl'))], [])  # no hyprsunset restart
 
     def test_profile_is_followed_and_ends(self):
         def reading():
@@ -2241,10 +2339,6 @@ class OpenPanel(TempCase):
         # the widgets on all monitors.
         self.assertEqual(self.open({'passport0819.sunshift': 'ok'}), (0, ['shell summon passport0819.sunshift ']))
 
-    def test_the_panel_of_install_sh_and_the_old_route_follow(self):
-        self.assertEqual(self.open({'passport0819.sunshift': 'unknown', 'sunshift.panel': 'ok'}),
-                         (0, ['shell summon passport0819.sunshift ', 'shell summon sunshift.panel ']))
-
     def test_without_omarchy_shell_there_is_a_message_not_a_traceback(self):
         # Neon on 1.9.2 (F-009).
         self.env(PATH=str(self.tmp / 'nothing'))
@@ -2271,6 +2365,7 @@ class DaemonRound(TempCase):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         self.patch(sunshift, 'hyprland_events', lambda: None)
         self.patch(sunshift, 'restart_colors', lambda: None)
+        self.patch(sunshift, 'ensure_hyprsunset', lambda: True)
         self.patch(sunshift, 'ipc', hyprctl)
         for number in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
@@ -2586,23 +2681,6 @@ class Robustness(TempCase):
         path.chmod(0o600)
         self.assertEqual(path.read_bytes(), saved)
 
-    def test_systemctl_failures_are_messages(self):
-        # T-06 (29.11.): a failed or hanging systemctl is said, not taken for done.
-        with self.assertRaisesRegex(ValueError, '^Could not start Sunshift.$'):
-            sunshift.service('start')  # the stand-in fails without a word
-        fake = self.tmp / 'bin'
-        fake.mkdir()
-        (fake / 'systemctl').write_text('#!/bin/bash\necho "Unit sunshift.service not found." >&2\nexit 5\n')
-        (fake / 'systemctl').chmod(0o755)
-        self.env(PATH=self.path(fake))
-        with self.assertRaisesRegex(ValueError, '^Unit sunshift.service not found.$'):
-            sunshift.service('stop')
-        (fake / 'systemctl').write_text('#!/bin/bash\nexit 0\n')
-        self.assertIsNone(sunshift.service('start'))
-        with mock.patch.object(sunshift.subprocess, 'run', side_effect=subprocess.TimeoutExpired('systemctl', 30)), \
-                self.assertRaisesRegex(ValueError, 'did not stop in time'):
-            sunshift.service('stop')
-
     def test_hyprsunset_errors_are_found_in_its_answer(self):
         # T-06 (29.11.): hyprctl says 'ok' by its exit code also when hyprsunset refused.
         fake = self.tmp / 'bin'
@@ -2621,89 +2699,200 @@ class Robustness(TempCase):
                 else:
                     self.assertEqual(sunshift.ipc('temperature'), answer)
 
-    def test_start_waits_for_the_first_status(self):
-        # T-06 (29.11.): so the panel shows Sunshift running when the command returns.
-        clock, naps = itertools.count(), []
-
-        def nap(_):
-            naps.append(1)
-            if len(naps) == 3:
-                sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time(), error=None))
-        self.patch(sunshift, 'service', lambda action: None)
-        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=nap))
-        self.assertEqual(sunshift.start_sunshift(), {})
-        self.assertEqual(len(naps), 3)
-
-    def test_a_status_from_before_the_start_does_not_count(self):
-        # F-021: a daemon that died seconds ago left a status that still looked fresh.
-        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time() - 3, error=None))
-        clock = itertools.count()
-        self.patch(sunshift, 'service', lambda action: None)
-        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
-        with self.assertRaisesRegex(ValueError, 'journalctl --user -u sunshift'):
-            sunshift.start_sunshift()
-
-    def test_start_says_so_when_sunshift_does_not_come_up(self):
-        # P-5 (29.11.): after five seconds without a status it said nothing, and the panel showed "on again".
-        clock = itertools.count()
-        self.patch(sunshift, 'service', lambda action: None)
-        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
-        with self.assertRaisesRegex(ValueError, 'journalctl --user -u sunshift'):
-            sunshift.start_sunshift()
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
-            sunshift.answer(sunshift.start_sunshift)
-        self.assertIs(json.loads(out.getvalue())['ok'], False)
+    def quit_with(self, **stand_ins):
+        """Quit with no daemon running, so the command itself sets the screens neutral."""
+        with mock.patch.multiple(sunshift, daemon_runs=lambda: False, **stand_ins):
+            return sunshift.quit_sunshift()
 
     def test_quit_leaves_the_stopped_state_even_if_the_daemon_was_dead(self):
         # Carbon F-013
         sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time() - 500, error=None))
         self.assertEqual(sunshift.snapshot()['error'], 'Sunshift is not running.')
-        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors', return_value=True), \
-                mock.patch.object(sunshift, 'ipc', return_value='ok'):
-            sunshift.quit_sunshift()
+        self.quit_with(restart_colors=lambda: True, ipc=lambda *a: 'ok')
         self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=None))
+        self.assertTrue(sunshift.quit_marked())  # the bar's service does not start it again
 
     def test_quit_says_neutral_only_when_hyprsunset_confirmed_it(self):
         # F-008: "all screens neutral" showed even when hyprsunset did not come back.
         asked = []
-        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors', return_value=True), \
-                mock.patch.object(sunshift, 'ipc', side_effect=lambda *a: asked.append(a) or 'ok'):
-            self.assertEqual(sunshift.quit_sunshift(), {})
+        self.assertEqual(self.quit_with(restart_colors=lambda: True, ipc=lambda *a: asked.append(a) or 'ok'), {})
         self.assertEqual(asked, [('identity',), ('gamma', 100)])
-        for restarted, ipc in ((False, 'ok'), (True, RuntimeError('Cannot reach the color service.'))):
-            with self.subTest(restarted=restarted), mock.patch.object(sunshift, 'service'), \
-                    mock.patch.object(sunshift, 'restart_colors', return_value=restarted), \
-                    mock.patch.object(sunshift, 'ipc', side_effect=ipc if isinstance(ipc, Exception) else None), \
+
+        def unreachable(*_):
+            raise RuntimeError('Cannot reach the color service.')
+        for restarted, ipc in ((False, lambda *a: 'ok'), (True, unreachable)):
+            with self.subTest(restarted=restarted), \
                     self.assertRaisesRegex(ValueError, r'^Sunshift stopped, but the screen colours could not be reset\.'):
-                sunshift.quit_sunshift()
+                self.quit_with(restart_colors=lambda restarted=restarted: restarted, ipc=ipc)
             # Stopped all the same, and the status keeps saying the colours were not reset (review of 1.9.2, F-009).
             self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=sunshift.NOT_NEUTRAL))
             self.assertEqual(sunshift.status_text(sunshift.snapshot()), 'Off · ' + sunshift.NOT_NEUTRAL)
         self.assertEqual(sunshift.status_text(dict(stopped=True, error=None)), 'Off · all screens neutral')
 
-    def test_restart_colors_reports_a_failed_restart(self):
-        failed = subprocess.CompletedProcess([], 1, b'', b'Job failed')
-        with mock.patch.object(sunshift.subprocess, 'run', return_value=failed):
-            self.assertFalse(sunshift.restart_colors())
-        done = subprocess.CompletedProcess([], 0, b'', b'')
-        with mock.patch.object(sunshift.subprocess, 'run', return_value=done), \
-                mock.patch.object(sunshift, 'ipc', return_value='6000'):
-            self.assertTrue(sunshift.restart_colors())
+    def test_quit_takes_the_daemons_word_for_the_screens(self):
+        # The daemon ends for the mark, sets the screens neutral itself and says in its last status how that went.
+        for error in (None, sunshift.NOT_NEUTRAL):
+            with self.subTest(error=error):
+                (sunshift.RUNTIME / sunshift.QUIT).unlink(missing_ok=True)
+                answers = iter([True, True, False])
 
-    def test_toggle_starts_sunshift_that_is_not_running(self):
-        # Carbon F-013: the shortcut and the right click start the service when the panel says it is not running.
-        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time() - 500, error=None))
-        with mock.patch.object(sys, 'argv', ['sunshift', 'toggle']), mock.patch.object(sunshift, 'start_sunshift', return_value={}) as start, \
-                mock.patch.object(sunshift, 'pause_action') as pause, contextlib.redirect_stdout(io.StringIO()):
-            sunshift.main()
-        start.assert_called_once()
-        pause.assert_not_called()
-        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time(), error=None))
-        with mock.patch.object(sys, 'argv', ['sunshift', 'toggle']), mock.patch.object(sunshift, 'start_sunshift', return_value={}) as start, \
-                mock.patch.object(sunshift, 'pause_action') as pause:
-            sunshift.main()
-        start.assert_not_called()
+                def runs(error=error):
+                    alive = next(answers)
+                    if not alive:
+                        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=time.time() + 1, stopped=True, error=error))
+                    return alive
+                self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=lambda _: None))
+                with mock.patch.multiple(sunshift, daemon_runs=runs, restart_colors=mock.DEFAULT, ipc=mock.DEFAULT) as used:
+                    if error:
+                        with self.assertRaisesRegex(ValueError, 'omarchy-restart-hyprsunset'):
+                            sunshift.quit_sunshift()
+                    else:
+                        self.assertEqual(sunshift.quit_sunshift(), {})
+                used['restart_colors'].assert_not_called()  # the daemon did it
+                used['ipc'].assert_not_called()
+
+    def test_quit_that_is_not_obeyed_leaves_no_mark(self):
+        # Left behind, the mark would keep Sunshift off after the next start of the bar with nothing said.
+        clock = itertools.count()
+        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
+        with mock.patch.object(sunshift, 'daemon_runs', return_value=True), \
+                self.assertRaisesRegex(ValueError, 'did not stop in time'):
+            sunshift.quit_sunshift()
+        self.assertFalse(sunshift.quit_marked())
+
+    def test_daemon_runs_reads_the_lock(self):
+        self.assertIs(sunshift.daemon_runs(), False)
+        sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        with sunshift.open_lock(sunshift.STATE / 'daemon.lock') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIs(sunshift.daemon_runs(), True)
+        self.assertIs(sunshift.daemon_runs(), False)
+
+    def hyprsunset(self, pgrep, pkill='exit 0', launcher='exit 0'):
+        """Stand-ins for the programs that look for, end and start hyprsunset; each call is noted."""
+        fake = self.tmp / 'sunset'
+        fake.mkdir(exist_ok=True)
+        for name, body in (('pgrep', pgrep), ('pkill', pkill), ('uwsm-app', launcher)):
+            (fake / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.tmp}/sunset-calls"\n{body}\n')
+            (fake / name).chmod(0o755)
+        (self.tmp / 'sunset-calls').write_text('')
+        self.env(PATH=self.path(fake))
+        def calls():
+            for process in sunshift._started:  # the launcher is not waited for by the program itself
+                process.wait()
+            return (self.tmp / 'sunset-calls').read_text().splitlines()
+        self.addCleanup(calls)
+        return calls
+
+    def test_restart_colors_ends_hyprsunset_before_it_starts_a_new_one(self):
+        # Without systemd: pkill, wait until it is gone, then start it the way Omarchy does.
+        gone = self.tmp / 'gone'
+        calls = self.hyprsunset(f'[[ ! -e {gone} ]]', f'touch {gone}', f'rm {gone}')
+        with mock.patch.object(sunshift, 'ipc', return_value='6000'):
+            self.assertTrue(sunshift.restart_colors())
+        uid = os.getuid()
+        self.assertEqual(calls()[0], f'pkill -x -u {uid} hyprsunset')
+        self.assertEqual(calls()[-1], 'uwsm-app -- hyprsunset')
+        self.assertEqual(set(calls()[1:-1]), {f'pgrep -x -u {uid} hyprsunset'})
+
+    def test_restart_colors_reports_a_failed_restart(self):
+        clock = itertools.count()
+        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
+        # It does not end: no second one is started beside it.
+        calls = self.hyprsunset('exit 0')
+        self.assertFalse(sunshift.restart_colors())
+        self.assertNotIn('uwsm-app -- hyprsunset', calls())
+        # It ended, but the new one never answers.
+        calls = self.hyprsunset('exit 1')
+        with mock.patch.object(sunshift, 'ipc', side_effect=RuntimeError('Cannot reach the color service.')):
+            self.assertFalse(sunshift.restart_colors())
+        self.assertIn('uwsm-app -- hyprsunset', calls())
+
+    def test_hyprsunset_is_started_only_when_none_runs(self):
+        # Omarchy starts hyprsunset on demand, not at login: Sunshift starts one when none is there.
+        calls = self.hyprsunset('exit 0')
+        with mock.patch.object(sunshift, 'ipc', return_value='6000'):
+            self.assertTrue(sunshift.ensure_hyprsunset())
+        self.assertEqual(calls(), [])  # it answers: nothing is looked up or started
+        answers = iter([RuntimeError('Cannot reach the color service.'), '6000'])
+
+        def ipc(*_):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(sunshift, 'ipc', side_effect=ipc):
+            self.assertTrue(sunshift.ensure_hyprsunset())
+        self.assertEqual(len(calls()), 1)  # one runs and was still starting: no second one beside it
+        calls = self.hyprsunset('exit 1')
+        answers = iter([RuntimeError('Cannot reach the color service.'), '6000'])
+        with mock.patch.object(sunshift, 'ipc', side_effect=ipc):
+            self.assertTrue(sunshift.ensure_hyprsunset())
+        self.assertEqual(calls()[-1], 'uwsm-app -- hyprsunset')
+
+    def test_the_night_light_key_is_told_from_a_question(self):
+        # Omarchy's key sets 4000 K or 6500 K itself and then says `refresh`: the screen shows a colour Sunshift
+        # did not set. A refresh that finds Sunshift's own colour is no key.
+        self.assertTrue(sunshift.key_pressed(6500, 3400, None))   # warm evening, key: neutral
+        self.assertTrue(sunshift.key_pressed(4000, 6500, None))   # paused or day, key: warm
+        self.assertFalse(sunshift.key_pressed(3400, 3400, None))  # a question
+        self.assertFalse(sunshift.key_pressed(None, 3400, None))  # hyprsunset does not say
+        self.assertFalse(sunshift.key_pressed(4000, None, None))  # nothing set yet
+        # The key's colour was overwritten by a regular send just before its refresh arrived.
+        self.assertTrue(sunshift.key_pressed(3400, 3400, 1.5))
+        self.assertFalse(sunshift.key_pressed(3400, 3400, sunshift.KEY_WINDOW + 1))
+
+    def test_refresh_asks_the_daemon_or_says_start(self):
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(temperature=4000, updated=time.time(), error=None))
+        self.assertEqual(sunshift.nightlight_refresh(), dict(start=False))
+        self.assertTrue((sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).exists())
+        (sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).unlink()
+        # Off: the key starts Sunshift again when it turned the night light on, not when it turned it off.
+        for state in (dict(updated=time.time(), stopped=True, error=None), dict(updated=time.time() - 500, error=None)):
+            sunshift.atomic_json(sunshift.RUNTIME / 'status.json', state)
+            for seen, start in (('4000', True), ('6500', False), ('', False)):
+                with self.subTest(state=state, seen=seen), mock.patch.object(sunshift, 'ipc', return_value=seen):
+                    self.assertEqual(sunshift.nightlight_refresh(), dict(start=start))
+            self.assertFalse((sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).exists())
+
+    def test_hyprsunsets_own_profile_times_are_read(self):
+        text = 'max-gamma = 150\nprofile {\n    time = 07:00\n    identity = true\n}\nprofile {\n  time=20:30 # evening\n}\n# time = 03:00\ntime = 25:00\n'
+        self.assertEqual(sunshift.profile_times(text), [420, 1230])
+        self.assertEqual(sunshift.profile_times(''), [])
+        at = lambda clock: time.mktime(time.strptime('2026-12-10 ' + clock, '%Y-%m-%d %H:%M:%S'))  # noqa: E731
+        self.assertTrue(sunshift.after_profile_time([420], at('07:00:00')))
+        self.assertTrue(sunshift.after_profile_time([420], at('07:00:04')))
+        self.assertFalse(sunshift.after_profile_time([420], at('07:00:05')))
+        self.assertFalse(sunshift.after_profile_time([420], at('06:59:59')))
+        self.assertFalse(sunshift.after_profile_time([], at('07:00:00')))
+        self.assertEqual(sunshift.read_profile_times(), [])  # no file
+        path = sunshift.hyprsunset_conf()
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+        self.assertEqual(sunshift.read_profile_times(), [420, 1230])
+
+    def command(self, *words):
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', *words]), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                sunshift.main()
+            except SystemExit as done:
+                return done.code, out.getvalue()
+        return 0, out.getvalue()
+
+    def test_commands_of_the_installed_program_are_gone_or_new(self):
+        self.assertEqual(self.command('start')[0], 2)  # the bar's service starts Sunshift
+        self.assertEqual(self.command('nightlight', 'status')[0], 2)
+        self.assertEqual(self.command('keys', 'press')[0], 2)
+        with mock.patch.object(sunshift, 'daemon') as daemon:
+            self.command('daemon', '--resume', '--child')
+            self.command('daemon')
+        self.assertEqual(daemon.call_args_list, [mock.call(resume=True, child=True), mock.call(resume=False, child=False)])
+        with mock.patch.object(sunshift, 'pause_action') as pause:
+            # After Quit, `toggle` no longer starts anything itself: the bar's service does, before it runs this.
+            sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time() - 500, error=None))
+            self.command('toggle')
         pause.assert_called_once()
 
     def test_a_changed_time_zone_is_noticed(self):

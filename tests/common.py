@@ -34,10 +34,10 @@ os.environ.pop('PYTHONDONTWRITEBYTECODE', None)
 os.environ.update(PYTHON_ENV)
 
 # Programs that act on the running desktop. A test must never reach the real ones: Omarchy's display would
-# show up on the user's screen, hyprctl and systemctl would change the real night light, nmcli would scan the real
-# Wi-Fi.
-DESKTOP = ('omarchy-osd', 'omarchy-shell', 'omarchy-hw-display', 'hyprctl', 'hyprsunset', 'systemctl',
-           'brightnessctl', 'notify-send', 'nmcli')
+# show up on the user's screen, hyprctl and systemctl would change the real night light, pkill would end the real
+# hyprsunset and uwsm-app start another, nmcli would scan the real Wi-Fi.
+DESKTOP = ('omarchy-osd', 'omarchy-shell', 'omarchy-hw-display', 'omarchy', 'omarchy-restart-hyprsunset', 'hyprctl',
+           'hyprsunset', 'systemctl', 'pgrep', 'pkill', 'uwsm-app', 'brightnessctl', 'notify-send', 'nmcli')
 
 
 class TempCase(unittest.TestCase):

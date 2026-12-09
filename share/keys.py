@@ -1,0 +1,137 @@
+"""The optional Super + brightness shortcuts, added and removed by a button in the panel's settings.
+
+Hyprland reads shortcuts only from its settings, so this is the one place where Sunshift writes outside its own
+folders, and only when asked: a file of its own (hypr/sunshift_keys.lua) and one line in hyprland.lua that loads it.
+Both are harmless without Sunshift: the line ignores a missing file, and the keys call the bar quietly
+(omarchy-shell -q), which does nothing when the plugin is gone. Removing them by hand is deleting that line and
+that file."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+
+FILE = 'sunshift_keys.lua'
+LINE = 'pcall(require, "hypr.sunshift_keys") -- Sunshift: Super + brightness keys'
+# That line, however it was edited: spacing, quotes, a semicolon, another comment.
+LOADS = re.compile(r"""^\s*pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)\s*(?:;\s*)?(?P<note>--.*)?$""")
+COMMAND = 'omarchy-shell -q passport0819.sunshift brightness'
+KEYS = f'''-- Written by Sunshift (the button "Add Super + brightness keys" in its panel). Take it away with the same
+-- button, or by hand: delete this file and the line in hyprland.lua that loads it.
+-- Super + brightness keys dim the picture below the screen's own minimum (Sunshift's Brightness slider).
+o.bind("SUPER + XF86MonBrightnessUp", "Sunshift: brighter", "{COMMAND} up", {{ locked = true, repeating = true }})
+o.bind("SUPER + XF86MonBrightnessDown", "Sunshift: darker", "{COMMAND} down", {{ locked = true, repeating = true }})
+-- Omarchy's own brightness-up key stays as it is; Sunshift listens to it as well, so pressing it at full
+-- brightness ends the dimming (the screen cannot get brighter, so Sunshift would not notice otherwise).
+o.bind("XF86MonBrightnessUp", "Sunshift: end the dimming at full brightness", "{COMMAND} key", {{ locked = true }})
+'''
+SUPER = 64  # Hyprland's number for Super alone
+TAKEN = 'Super + brightness keys are already used on your desktop, so Sunshift adds none.'
+
+
+def lua():
+    """The handling of lines in hyprland.lua (comments, long comments, a careful write) that took Sunshift 1.9's own
+    line out again: the same code, used here with another line."""
+    spec = importlib.util.spec_from_file_location('sunshift_lua_lines', Path(__file__).resolve().parent.parent / 'migration' / 'menu.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def hypr():
+    return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'hypr'
+
+
+def taken(binds):
+    """Whether another shortcut than Sunshift's own is on Super + a brightness key. Hyprland 0.57.1 reports the bare
+    key ("XF86MonBrightnessUp"); a key given with its modifiers is read by its last part (Carbon on 1.9.2, F-001)."""
+    for bind in binds:
+        if not isinstance(bind, dict) or bind.get('modmask') != SUPER:
+            continue
+        key = re.sub(r'^.* \+ ', '', str(bind.get('key') or ''))
+        if re.fullmatch(r'XF86MonBrightness(Up|Down)', key, re.I) and not str(bind.get('description') or '').startswith('Sunshift'):
+            return True
+    return False
+
+
+def desktop_binds():
+    """The desktop's shortcuts, or None without an answer that can be read (Hyprland 0.56.0 gave invalid JSON)."""
+    import subprocess
+    try:
+        done = subprocess.run(['hyprctl', 'binds', '-j'], capture_output=True, text=True, timeout=5)
+        binds = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return binds if isinstance(binds, list) else None
+
+
+def config_errors():
+    """What Hyprland says about errors in its settings, or ''."""
+    import subprocess
+    try:
+        errors = subprocess.run(['hyprctl', 'configerrors'], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    text = errors.stdout.strip() if errors.returncode == 0 else ''
+    return '' if 'no errors' in text else text
+
+
+def reload():
+    """Hyprland reads its settings again."""
+    import subprocess
+    try:
+        subprocess.run(['hyprctl', 'reload'], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def loaded(main):
+    try:
+        return lua().required(main, LOADS) == 0
+    except (OSError, UnicodeError):
+        return False
+
+
+def installed():
+    """Whether the shortcuts are set up: the file is there and hyprland.lua loads it."""
+    folder = hypr()
+    return (folder / FILE).is_file() and loaded(folder / 'hyprland.lua')
+
+
+def add():
+    folder = hypr()
+    main = folder / 'hyprland.lua'
+    if not main.is_file():
+        raise ValueError(f'{main} does not exist, so nothing would load the shortcuts. '
+                         f'Sunshift changed nothing.')
+    binds = desktop_binds()
+    if binds is not None and taken(binds):
+        raise ValueError(TAKEN)
+    before = config_errors()
+    tools = lua()
+    # Sunshift's own file takes the place of a link put there, instead of writing into its target.
+    (folder / FILE).unlink(missing_ok=True)
+    tools.write(folder / FILE, KEYS)
+    if not loaded(main):
+        tools.write(main, main.read_text() + '\n' + LINE + '\n')
+    reload()
+    errors = config_errors()
+    if errors and errors != before:
+        # Not left behind: a settings error would show on every start of the desktop. Errors that were there before
+        # are not Sunshift's.
+        remove()
+        raise ValueError('Hyprland reported an error with the shortcuts, so they were taken out again: ' + errors.splitlines()[0])
+    note = 'Super + brightness keys added'
+    if binds is None:
+        note += ' · could not check whether they were already in use'
+    return dict(shortcuts=True, note=note)
+
+
+def remove():
+    folder = hypr()
+    main = folder / 'hyprland.lua'
+    if main.is_file() and loaded(main):
+        lua().unrequire(main, LOADS)
+    (folder / FILE).unlink(missing_ok=True)
+    reload()
+    return dict(shortcuts=False, note='Super + brightness keys removed')
