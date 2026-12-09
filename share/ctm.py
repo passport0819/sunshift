@@ -15,13 +15,12 @@ import math
 import os
 from pathlib import Path
 import re
-import select
-import signal
-import socket
 import struct
-import subprocess
 import sys
 import time
+
+# socket, select, signal and subprocess are imported where they are used: the panel and the settings read this
+# module on every look, and need none of them.
 
 PROTOCOL = Path(__file__).resolve().with_name('protocols') / 'hyprland-ctm-control-v1.xml'
 EXIT_BLOCKED = 4       # another program holds the screens' colour matrices
@@ -166,6 +165,7 @@ def socket_path(env):
 
 def ask_socket(path, request, timeout=1.):
     """One request to whoever listens at path, as hyprctl sends it. None without an answer."""
+    import socket
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(timeout)
@@ -212,6 +212,7 @@ class Listener:
             self.sock.close()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.unlink(missing_ok=True)
+        import socket
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.bind(str(self.path))
         self.sock.listen(10)
@@ -282,6 +283,7 @@ class Outputs:
 # ------------------------------------------------------------------ hyprsunset
 
 def _run(*args):
+    import subprocess
     try:
         return subprocess.run(list(args), capture_output=True, timeout=3).returncode
     except (OSError, subprocess.TimeoutExpired):
@@ -421,6 +423,8 @@ class Wayland:
 
 def main(argv=None):
     import argparse
+    import select
+    import signal
     parser = argparse.ArgumentParser(prog='sunshift-ctm', description=__doc__.split('\n\n')[0])
     parser.add_argument('--config', required=True, help="Sunshift's settings file, for neutral_screens")
     parser.add_argument('--cache', default=str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'sunshift'))
