@@ -14,3 +14,14 @@ Attribution 4.0 (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
 Modified: only places of 1,000 people or more, other names limited to some
 languages, postal codes rounded and partly merged; see share/places/SOURCE.json
 and tools/build_places.py, which rebuilds the files from the GeoNames dumps.
+
+share/protocols/hyprland-ctm-control-v1.xml is the Wayland protocol
+hyprland-ctm-control-v1 from hyprland-protocols
+(https://github.com/hyprwm/hyprland-protocols), Copyright (c) 2024 Vaxry,
+licensed under the BSD 3-Clause License, whose full text is in the file's
+copyright block. Unchanged.
+
+share/ctm.py works out colour matrices with the formula hyprsunset 0.4.0 uses
+(https://github.com/hyprwm/hyprsunset, BSD 3-Clause License, Copyright (c) 2024
+Hypr Development), Tanner Helland's approximation of a black body; the code is
+Sunshift's own.
