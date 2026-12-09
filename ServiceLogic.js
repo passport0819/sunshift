@@ -143,6 +143,12 @@ function command(name, a) {
     return { args: ["locate", "--forget"] }
   case "keys":
     return ["add", "remove", "status"].indexOf(a[0]) !== -1 ? { args: ["keys", a[0]] } : use("keys add|remove|status")
+  case "screen":
+    // A screen's name as Hyprland gives it (DP-1, HDMI-A-1), never an option of the program's.
+    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(a[0]) && (a[1] === "follow" || a[1] === "neutral")
+      ? { args: ["screen", a[0], a[1]] } : use("screen <name> follow|neutral   (the names: screens)")
+  case "screens":
+    return { args: ["screens"] }
   }
   return use("<command>   (see the README's command list)")
 }

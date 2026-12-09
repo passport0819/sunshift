@@ -36,12 +36,15 @@ COMMANDS = [
     ('locate', ['Zürich'], ['locate', '--offline', '--', 'Zürich']), ('locate', ['--online'], ['locate', '--offline', '--', '--online']),
     ('locateOnline', ['8001'], ['locate', '--online', '--', '8001']), ('forgetSearches', [], ['locate', '--forget']),
     ('keys', ['add'], ['keys', 'add']), ('keys', ['remove'], ['keys', 'remove']), ('keys', ['status'], ['keys', 'status']),
+    ('screen', ['DP-1', 'neutral'], ['screen', 'DP-1', 'neutral']), ('screen', ['HDMI-A-1', 'follow'], ['screen', 'HDMI-A-1', 'follow']),
+    ('screens', [], ['screens']),
 ]
 REFUSED = [('pause', ['']), ('pause', ['-5']), ('pause', ['1.5']), ('pause', ['x']), ('extend', ['--minutes']),
            ('brightness', ['left']), ('profile', ['--help']), ('profile', ['']), ('hold', ['warm', '30']), ('hold', ['3400', 'never']),
            ('hold', ['3400', '']), ('holdExtend', ['x']), ('holdColour', ['']), ('set', ['night=3000']), ('set', ['3000']),
            ('appRemove', [' ']), ('locate', ['']), ('locateOnline', [' ']), ('keys', ['press']), ('daemon', []), ('panel', []),
-           ('relocate', []), ('nightlight', ['refresh'])]
+           ('relocate', []), ('nightlight', ['refresh']),
+           ('screen', ['DP-1', 'off']), ('screen', ['--help', 'neutral']), ('screen', ['', 'follow']), ('screen', ['DP 1', 'neutral'])]
 
 
 def status(**values):

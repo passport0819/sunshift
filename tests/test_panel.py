@@ -406,7 +406,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 9)  # 1.9.0: one under the hold slider; 2.0: one under the shortcuts button
+        self.assertEqual(len(uses), 10)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts button and Screens
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)
@@ -530,6 +530,32 @@ class Text(unittest.TestCase):
         # Inside the folded settings, after the brightness slider.
         settings = QML[QML.index('// ---------- Colors and fade ----------'):QML.index('// ---------- Location ----------')]
         self.assertIn('id: keysButton', settings)
+
+    def test_screens_have_a_part_in_the_settings(self):
+        # N4: each screen follows the schedule or stays neutral; offered only with python-pywayland, else one line
+        # names the package, also with the hints hidden.
+        settings = QML[QML.index('id: settingsBlock'):]
+        block = settings[settings.index('// ---------- Screens ----------'):settings.index('// ---------- Location ----------')]
+        self.assertIn('model: root.screensInfo.available ? root.screensInfo.list : []', block)
+        self.assertIn('text: screenRow.modelData.neutral ? "Stays neutral" : "Follows schedule"', block)
+        self.assertIn('onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")', block)
+        self.assertIn('visible: !root.screensInfo.available || !!root.screensInfo.error', block)
+        self.assertIn('text: root.screensInfo.error || root.screensInfo.hint || ""', block)
+        self.assertIn('readonly property var screensInfo: info.screens || ({ available: false, hint: "", list: [], active: false, error: null })', QML)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_screens_are_named_and_summed_up(self):
+        script = function('screenLabel') + '\n' + function('screensValue') + '\nconsole.log(JSON.stringify([' \
+            'screenLabel({name: "DP-1", description: "Dell U2720Q", connected: true}), ' \
+            'screenLabel({name: "HDMI-A-1", description: "", connected: false}), ' \
+            'screensValue({available: false, list: []}), ' \
+            'screensValue({available: true, list: [{neutral: false, connected: true}]}), ' \
+            'screensValue({available: true, list: [{neutral: true, connected: false}]}), ' \
+            'screensValue({available: true, list: [{neutral: true, connected: true}]}), ' \
+            'screensValue({available: true, error: "broke", list: [{neutral: true, connected: true}]})]))'
+        out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ['DP-1 · Dell U2720Q', 'HDMI-A-1 · not connected', 'ALL ALIKE', 'ALL ALIKE', 'ALL ALIKE',
+                               'EACH ON ITS OWN', 'ALL ALIKE · SEE BELOW'])
 
     def test_default_place_in_the_bar(self):
         manifest = json.loads((ROOT / 'manifest.json').read_text())
