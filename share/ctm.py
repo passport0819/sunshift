@@ -290,15 +290,35 @@ def _run(*args):
         return None
 
 
+def _ended(pid):
+    """Whether a process found by pgrep has ended: gone, or a zombie its parent has not collected yet (the daemon
+    collects a hyprsunset it started itself only in its next round, and pgrep still finds it until then)."""
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[0] == 'Z'
+    except (OSError, IndexError):
+        return True
+
+
+def _hyprsunset_runs(uid):
+    """Whether the user runs a hyprsunset that has not ended; False also when pgrep cannot say."""
+    import subprocess
+    try:
+        found = subprocess.run(['pgrep', '-x', '-u', uid, 'hyprsunset'], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    pids = [pid for pid in found.stdout.split() if pid.isdigit()]
+    return found.returncode == 0 and (not pids or not all(_ended(pid) for pid in pids))
+
+
 def stop_hyprsunset(patience=3.):
     """End the user's own hyprsunset, never another user's, as the daemon and Omarchy's restart do it (pkill -x -u).
     True once none runs."""
     uid = str(os.getuid())
-    if _run('pgrep', '-x', '-u', uid, 'hyprsunset') != 0:
+    if not _hyprsunset_runs(uid):
         return True
     _run('pkill', '-x', '-u', uid, 'hyprsunset')
     deadline = time.monotonic() + patience
-    while _run('pgrep', '-x', '-u', uid, 'hyprsunset') == 0:
+    while _hyprsunset_runs(uid):
         if time.monotonic() >= deadline:
             return False
         time.sleep(.05)

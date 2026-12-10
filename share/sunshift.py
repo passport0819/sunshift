@@ -951,6 +951,9 @@ def hyprsunset_runs():
     """Whether this user runs a hyprsunset, asked the way Omarchy's own night-light toggle asks (pgrep). None when
     that cannot be said."""
     import subprocess
+    # One this daemon started and someone else ended (the helper for screens of their own, Omarchy's restart) is
+    # found by pgrep until it is collected.
+    _started[:] = [process for process in _started if process.poll() is None]
     try:
         found = subprocess.run(['pgrep', '-x', '-u', str(os.getuid()), 'hyprsunset'], capture_output=True, timeout=3)
     except (OSError, subprocess.TimeoutExpired):

@@ -3235,6 +3235,16 @@ class EachScreen(TempCase):
         self.assertFalse(each.step(['DP-1'], 0))
         self.assertFalse(each.active)
 
+    def test_a_hyprsunset_the_helper_ended_is_collected(self):
+        # The helper ends a hyprsunset this daemon started; until it is collected, pgrep still finds it, and the
+        # daemon would never start hyprsunset again once the helper is gone.
+        ended = subprocess.Popen([sys.executable, '-c', 'pass'])
+        os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)
+        self.patch(sunshift, '_started', [ended])
+        sunshift.hyprsunset_runs()
+        self.assertEqual(sunshift._started, [])
+        self.assertEqual(ended.returncode, 0)
+
     def test_stop_says_whether_the_helper_held_the_screens(self):
         each = sunshift.EachScreen(self.spawn)
         self.assertFalse(each.stop())

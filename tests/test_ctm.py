@@ -166,7 +166,8 @@ class TakeOver(TempCase):
 
     def test_only_the_users_own_hyprsunset_is_ended(self):
         gone = self.tmp / 'gone'
-        (self.desktop / 'pgrep').write_text(f'#!/bin/bash\necho "pgrep $*" >> "{self.tmp}/desktop-calls"\n[[ ! -e {gone} ]]\n')
+        (self.desktop / 'pgrep').write_text(f'#!/bin/bash\necho "pgrep $*" >> "{self.tmp}/desktop-calls"\n'
+                                            f'[[ ! -e {gone} ]] && echo {os.getpid()}\n')
         (self.desktop / 'pkill').write_text(f'#!/bin/bash\necho "pkill $*" >> "{self.tmp}/desktop-calls"\ntouch {gone}\n')
         self.assertTrue(ctm.stop_hyprsunset())
         self.assertEqual(self.desktop_calls()[:2], [f'pgrep -x -u {os.getuid()} hyprsunset', f'pkill -x -u {os.getuid()} hyprsunset'])
@@ -179,6 +180,20 @@ class TakeOver(TempCase):
     def test_one_that_does_not_end_is_said(self):
         (self.desktop / 'pgrep').write_text('#!/bin/bash\nexit 0\n')
         (self.desktop / 'pkill').write_text('#!/bin/bash\nexit 0\n')
+        self.assertFalse(ctm.stop_hyprsunset(patience=0))
+
+    def test_one_that_ended_but_was_not_collected_yet_counts_as_ended(self):
+        # A hyprsunset the daemon started itself stays a zombie until the daemon collects it, and pgrep still
+        # finds it then; waiting for it would make the helper fail.
+        zombie = subprocess.Popen([sys.executable, '-c', 'pass'])
+        self.addCleanup(zombie.wait)
+        os.waitid(os.P_PID, zombie.pid, os.WEXITED | os.WNOWAIT)  # ended, not collected
+        (self.desktop / 'pgrep').write_text(f'#!/bin/bash\necho {zombie.pid}\n')
+        (self.desktop / 'pkill').write_text(f'#!/bin/bash\necho "pkill $*" >> "{self.tmp}/desktop-calls"\n')
+        self.assertTrue(ctm.stop_hyprsunset(patience=0))
+        self.assertEqual(self.desktop_calls(), [])
+        # One still running is waited for, as before.
+        (self.desktop / 'pgrep').write_text(f'#!/bin/bash\necho {zombie.pid}; echo {os.getpid()}\n')
         self.assertFalse(ctm.stop_hyprsunset(patience=0))
 
 
