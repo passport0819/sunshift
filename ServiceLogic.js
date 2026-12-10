@@ -6,8 +6,9 @@
 
 var PLUGIN_ID = "passport0819.sunshift"
 var NOT_RUNNING = "Sunshift is not running."
-var STALE_AFTER = 12        // seconds: the program writes its status every 5 at least
+var STALE_AFTER = 12        // seconds: Sunshift 1.9 writes its status every 5 at least; 2.0 only when it changes
 var LOCKED = 3              // the program's exit code when another Sunshift already runs
+var UPDATED = 75            // the program's exit code when a newer version of it is on disk: started again at once
 var STEADY_AFTER = 60000    // ms: a run this long was no failed start
 var USE = "Use: omarchy-shell " + PLUGIN_ID + " "
 
@@ -15,12 +16,19 @@ function parse(text) {
   try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null }
 }
 
-// The status file as the service needs it. now: seconds since 1970.
-function view(text, now) {
+// Whether the status counts as the word of a running program: the bar's own process runs (alive; the status is
+// written only when it changes, so its age says nothing then), or it was written within the last STALE_AFTER seconds
+// (by Sunshift 1.9's service, or just before the process ended).
+function current(s, now, alive) {
+  return !s.stopped && (alive === true || s.updated !== undefined && now - Number(s.updated) <= STALE_AFTER)
+}
+
+// The status file as the service needs it. now: seconds since 1970; alive: the bar's own process runs.
+function view(text, now, alive) {
   var s = parse(text)
   if (!s || typeof s !== "object") s = {}
   var stopped = !!s.stopped
-  var fresh = !stopped && s.updated !== undefined && now - Number(s.updated) <= STALE_AFTER
+  var fresh = current(s, now, alive)
   return {
     stopped: stopped,                       // quit by the user
     running: fresh,                         // the background process is alive
@@ -32,11 +40,11 @@ function view(text, now) {
 }
 
 // What `status` answers: the status file's content, as the program's own `status` command gives it.
-function statusAnswer(text, now) {
+function statusAnswer(text, now, alive) {
   var s = parse(text)
   if (!s || typeof s !== "object") s = {}
   if (s.stopped) return { stopped: true, error: typeof s.error === "string" && s.error ? s.error : null }
-  if (s.updated === undefined || now - Number(s.updated) > STALE_AFTER) s.error = NOT_RUNNING
+  if (!current(s, now, alive)) s.error = NOT_RUNNING
   return s
 }
 
@@ -73,11 +81,13 @@ function backoffMs(failures) {
 
 // The background process ended. code: its exit code, -1 when a signal ended it. wanted: the service still wants it
 // (the plugin is on, no Sunshift 1.9 is in charge). Asked to end (0: Quit, or the service stopped it) it stays off;
-// after anything else it is started again, later each time it fails in a row.
+// after anything else it is started again, later each time it fails in a row. A newer version on disk (UPDATED) is
+// started at once and is no failure.
 function afterExit(o) {
   var failures = Number(o.failures) || 0
   if (Number(o.ranMs) >= STEADY_AFTER) failures = 0
   if (!o.wanted || o.code === 0) return { restart: false, delayMs: 0, failures: 0 }
+  if (o.code === UPDATED) return { restart: true, delayMs: 0, failures: failures }
   return { restart: true, delayMs: backoffMs(failures), failures: failures + 1 }
 }
 
@@ -169,7 +179,7 @@ function lastError(text) {
 
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, LOCKED: LOCKED, parse: parse, view: view, statusAnswer: statusAnswer,
+  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, LOCKED: LOCKED, UPDATED: UPDATED, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError }
 }

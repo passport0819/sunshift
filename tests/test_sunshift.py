@@ -2858,6 +2858,19 @@ class Asleep(TempCase):
         self.assertFalse(record.writes[1:])
 
 
+class Snapshot(TempCase):
+    def test_an_old_status_counts_while_the_daemon_holds_its_lock(self):
+        # Gate N3: the status is written only when it changes; whether the daemon runs is its lock's to say.
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(temperature=4000, error=None, updated=time.time() - 7200))
+        self.assertEqual(sunshift.snapshot()['error'], sunshift.NOT_RUNNING)
+        with sunshift.open_lock(sunshift.STATE / 'daemon.lock') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(sunshift.snapshot(), dict(temperature=4000, error=None, updated=mock.ANY))
+            # The night-light key then asks the running daemon, instead of starting Sunshift.
+            self.assertEqual(sunshift.nightlight_refresh(), dict(start=False))
+            self.assertTrue((sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).exists())
+
+
 class Robustness(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
 
