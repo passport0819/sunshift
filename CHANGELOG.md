@@ -48,6 +48,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   tooltip names it. A touchpad's small movements add up to whole notches. Also as commands: `warmer` and `cooler`,
   whose answer says which of the two happened (`step`: `hold`, `day` or `evening`) and the colour (`kelvin`).
 - A new colour for a running hold shows on the screen at once instead of fading.
+- Warmer colours: the Evening and Hold sliders, the wheel and the `hold`, `holdColour` and `preview` commands go down
+  to 1000 K (from 1800 K), the lowest hyprsunset takes; the helper for single screens takes the same range.
 - Single screens can stay neutral (optional, needs `python-pywayland`): **Screens** in the panel's settings lists
   the connected screens with **Follows schedule** or **Stays neutral**, kept by the screen's name, so a monitor
   plugged in again keeps its choice. While a screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes

@@ -56,7 +56,7 @@ class Settings(TempCase):
         # T-03 (29.11.): each limit the panel and the README name is valid, one step beyond it is not.
         for changes, valid in ((dict(day=2500, night=1800), True), (dict(day=2499, night=1800), False),
                                (dict(day=6500), True), (dict(day=6501), False),
-                               (dict(night=1800), True), (dict(night=1799), False),
+                               (dict(night=1000), True), (dict(night=999), False),
                                (dict(night=6500), True), (dict(night=6501, day=6500), False),
                                (dict(transition=5), True), (dict(transition=4), False),
                                (dict(transition=180), True), (dict(transition=181), False),
@@ -1328,7 +1328,7 @@ class Hold(TempCase):
         self.assertIsNone(sunshift.active_profile(now))
 
     def test_values_outside_the_slider_are_refused(self):
-        for kelvin, minutes, until in ((1700, 60, None), (6600, 60, None), (4050, 60, None), ('4000', 60, None),
+        for kelvin, minutes, until in ((900, 60, None), (6600, 60, None), (4050, 60, None), ('4000', 60, None),
                                        (True, 60, None), (4000, -1, None), (4000, 7 * 1440 + 1, None),
                                        (4000, 60, 'week')):
             with self.subTest(kelvin=kelvin, minutes=minutes, until=until), self.assertRaises(ValueError):
@@ -1357,7 +1357,7 @@ class Hold(TempCase):
                          ('hold', 3700, -1))
         self.assertEqual(data['profile']['until_text'], 'until you let go')
         self.assertEqual(data['status'], 'Hold 3700 K · until you let go')
-        self.assertEqual(data['hold'], dict(minimum=1800, maximum=6500, step=100))
+        self.assertEqual(data['hold'], dict(minimum=1000, maximum=6500, step=100))  # hyprsunset's lowest
         sunshift.hold_action(3700, 60, None, now)
         self.assertRegex(sunshift.panel_data()['status'], r'^Hold 3700 K · until (tomorrow )?\d\d:\d\d$')
         self.assertGreater(sunshift.panel_data()['profile']['remaining'], 3500)
@@ -1398,7 +1398,7 @@ class Hold(TempCase):
         self.assertEqual(state()['temperature'], 3300)
         run('off')
         self.assertEqual(state(), {})
-        self.assertIn('1800', run('9000', ok=False).stderr)
+        self.assertIn('1000', run('9000', ok=False).stderr)
         run('4200', '--until', 'week', ok=False)
         # Review 04.12. (F-007): options that do not fit are refused, as with a pause, not passed over.
         for words in (('4200', '--minutes', '15', '--until', 'evening'), ('extend', '--until', 'evening'),
@@ -3470,11 +3470,11 @@ class Preview(TempCase):
                 self.assertIsNone(sunshift.active_preview(self.now))
 
     def test_values_outside_the_sliders_are_refused(self):
-        for value in (1700, 6600, '3000', True, 3000.5, None):
+        for value in (900, 999, 6600, '3000', True, 3000.5, None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 sunshift.preview_action(value, now=self.now)
         self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
-        sunshift.preview_action(1800, now=self.now)
+        sunshift.preview_action(1000, now=self.now)
         sunshift.preview_action(6500, now=self.now)
         sunshift.preview_action(3450, now=self.now)  # any Kelvin of the range, not only the sliders' steps
 

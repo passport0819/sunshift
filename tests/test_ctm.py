@@ -26,6 +26,16 @@ class Colours(unittest.TestCase):
                     self.assertAlmostEqual(got, want, places=4)
                 self.assertEqual([m[i] for i in (1, 2, 3, 5, 6, 7)], [0.0] * 6)
 
+    def test_every_colour_sunshift_sets_has_a_matrix(self):
+        # The sliders and the wheel go down to hyprsunset's own lowest, 1000 K; the helper takes the same range.
+        import sunshift
+        self.assertEqual(sunshift.HOLD['minimum'], 1000)
+        for kelvin in range(sunshift.HOLD['minimum'], sunshift.HOLD['maximum'] + 1, sunshift.HOLD['step']):
+            m = ctm.matrix(kelvin)
+            self.assertTrue(all(0 <= v <= 1 for v in m), kelvin)
+            self.assertEqual(ctm.Sunset().handle(f'temperature {kelvin}'), ('ok', True))
+        self.assertGreater(ctm.matrix(1000)[0], ctm.matrix(1000)[4])  # red above green, no blue: as warm as it gets
+
     def test_brightness_scales_every_channel_also_without_colour(self):
         # hyprsunset multiplies the matrix by the gamma, the identity matrix too.
         warm, dim = ctm.matrix(4000), ctm.matrix(4000, gamma=.6)

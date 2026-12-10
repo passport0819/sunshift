@@ -11,7 +11,7 @@ var LOCKED = 3              // the program's exit code when another Sunshift alr
 var UPDATED = 75            // the program's exit code when a newer version of it is on disk: started again at once
 var STEADY_AFTER = 60000    // ms: a run this long was no failed start
 var USE = "Use: omarchy-shell " + PLUGIN_ID + " "
-var NIGHT = { minimum: 1800, maximum: 6500, step: 100 }  // the evening colour's slider, as the program checks it
+var NIGHT = { minimum: 1000, maximum: 6500, step: 100 }  // the evening colour's slider, as the program checks it (hyprsunset's lowest)
 
 function parse(text) {
   try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null }

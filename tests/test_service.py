@@ -209,10 +209,11 @@ class Logic(unittest.TestCase):
         self.assertEqual(turn([0, 0]), [0, 0])
 
     def test_the_evening_colour_in_steps_within_its_range(self):
-        # Up is warmer (fewer Kelvin), as on Omarchy's own panels up is more; never cooler than the day.
-        self.assertEqual(self.node('[[4000, 1, 6500], [4000, -2, 6500], [1900, 3, 6500], [6400, -3, 6500], [4000, -30, 5000], '
+        # Up is warmer (fewer Kelvin), as on Omarchy's own panels up is more; never cooler than the day, never warmer than
+        # hyprsunset's lowest, 1000 K.
+        self.assertEqual(self.node('[[4000, 1, 6500], [4000, -2, 6500], [1900, 3, 6500], [1100, 3, 6500], [6400, -3, 6500], [4000, -30, 5000], '
                                    '[4050, 1, 6500], [4000, 1, 0]].map(a => L.stepNight(...a))'),
-                         [3900, 4200, 1800, 6500, 5000, 3950, 3900])
+                         [3900, 4200, 1600, 1000, 6500, 5000, 3950, 3900])
 
     def test_by_day_the_wheel_holds_a_colour_as_the_program_does(self):
         # What the icon shows while the wheel turns, before the program has said it (sunshift.py, wheel_step): from the
@@ -221,7 +222,7 @@ class Logic(unittest.TestCase):
                                    '["hold", 5900, -1, 4000, 6000, 0], ["hold", 0, -2, 4000, 6000, 0], ["hold", 0, 1, 4000, 6450, 0], '
                                    '["hold", 6450, 1, 4000, 6450, 0], ["hold", 0, 99, 4000, 6500, 0], ["evening", 0, 1, 4000, 6500, 3000], '
                                    '["evening", 3800, 2, 4000, 6500, 0]].map(a => L.stepWheel(...a))'),
-                         [5800, 5500, 2900, 6000, 6000, 6400, 6400, 1800, 3900, 3600])
+                         [5800, 5500, 2900, 6000, 6000, 6400, 6400, 1000, 3900, 3600])
 
     def test_commands_that_come_fast_run_one_at_a_time(self):
         # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,

@@ -940,7 +940,7 @@ Panel {
               var left = Style.space(6), right = width - Style.space(6)
               var top = Style.space(6), bottom = height - labelHeight
               function x(minute) { return left + (right - left) * minute / 1440 }
-              function y(kelvin) { return bottom - (kelvin - 1800) / 4700 * (bottom - top) }
+              function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }
 
               ctx.lineWidth = 1
               ctx.strokeStyle = root.css(root.fg, 0.12)
@@ -980,7 +980,7 @@ Panel {
                   ctx.lineWidth = 2
                   ctx.strokeStyle = root.css(root.fg, 1)
                   ctx.beginPath()
-                  ctx.arc(x(now), y(Math.max(1800, Math.min(6500, shown))), Style.space(4), 0, Math.PI * 2)
+                  ctx.arc(x(now), y(Math.max(1000, Math.min(6500, shown))), Style.space(4), 0, Math.PI * 2)
                   ctx.stroke()
                 }
               }
@@ -1149,7 +1149,7 @@ Panel {
             visible: !root.stopped
             width: parent.width
             spacing: Style.space(10)
-            readonly property var range: root.info.hold || ({ minimum: 1800, maximum: 6500, step: 100 })
+            readonly property var range: root.info.hold || ({ minimum: 1000, maximum: 6500, step: 100 })
             readonly property bool timed: root.holding && Number(root.info.profile.until) !== -1
             property int chosen: 0  // the slider's choice before a hold, until the panel closes (F-005); 0: the screen's colour now
             Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }
@@ -1507,7 +1507,7 @@ Panel {
               unit: "K"
               key: "night"
               preview: true
-              minimum: 1800
+              minimum: 1000
               maximum: 6500
               step: 100
               value: Number(root.cfg.night) || 4000

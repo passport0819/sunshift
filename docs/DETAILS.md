@@ -102,7 +102,7 @@ place.
   brightness keys step 5 % from what the screen shows, so brighter is always brighter and darker always darker. The
   bar icon shows a light bulb and the tooltip names the profile while one is in use. Moving the morning time while a
   profile runs moves its end, too.
-- **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1800 to 6500 K; it starts
+- **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
   at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
   three hours, until the next sunset, until tomorrow's sunset, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**

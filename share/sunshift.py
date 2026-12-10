@@ -89,8 +89,9 @@ PROFILES = {
     'candlelight': dict(name='Candlelight', temperature=2300, brightness=60),
     'late-night': dict(name='Late night', temperature=2700, brightness=45),
 }
-# A colour of the user's own, held as long as a pause can last or until the user lets go; the slider's range.
-HOLD = dict(minimum=1800, maximum=6500, step=100)
+# A colour of the user's own, held as long as a pause can last or until the user lets go; the slider's range. The
+# lowest is hyprsunset's own (0.4.0: "an integer in range 1000-20000"), which the helper for single screens keeps too.
+HOLD = dict(minimum=1000, maximum=6500, step=100)
 # A colour shown for a moment while a colour slider moves or the wheel turns over the bar icon, in the runtime folder:
 # a restart of the bar or the session never leaves it on the screen.
 PREVIEW = 'preview.json'
@@ -174,7 +175,7 @@ def minutes(value):
 def validate(config):
     c = DEFAULT | config
     morning, evening = minutes(c['morning']), minutes(c['evening'])
-    for key, lo, hi in [('day', 2500, 6500), ('night', 1800, 6500), ('transition', 5, 180)]:
+    for key, lo, hi in [('day', 2500, 6500), ('night', HOLD['minimum'], 6500), ('transition', 5, 180)]:
         if type(c[key]) is not int or not lo <= c[key] <= hi:
             raise ValueError(f'{key}: Value must be between {lo} and {hi}.')
     if type(c['brightness']) is not int or not 40 <= c['brightness'] <= 100:
@@ -2497,7 +2498,7 @@ def open_panel():
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps, 1 if not given (by day for a colour held until the evening, else for the evening colour)')
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1000-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1000-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps, 1 if not given (by day for a colour held until the evening, else for the evening colour)')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin · screen: follow or neutral')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')

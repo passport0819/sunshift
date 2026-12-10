@@ -743,6 +743,13 @@ class Text(unittest.TestCase):
         self.assertIn('(5 to 180 minutes)', README)
         self.assertEqual((self.number('transition', 'minimum'), self.number('transition', 'maximum'), self.number('transition', 'step')), (5, 180, 5))
 
+    def test_the_colour_sliders_reach_hyprsunsets_lowest(self):
+        # hyprsunset 0.4.0 takes 1000 to 20000 K; the evening and hold sliders and the curve go down to 1000 K.
+        import sunshift
+        self.assertEqual((self.number('night', 'minimum'), self.number('night', 'maximum')), (sunshift.HOLD['minimum'], 6500))
+        self.assertIn('root.info.hold || ({ minimum: 1000, maximum: 6500, step: 100 })', QML)
+        self.assertIn('function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }', QML)
+
     def test_brightness_slider(self):
         self.assertEqual((self.number('brightness', 'minimum'), self.number('brightness', 'maximum')), (40, 100))
 
