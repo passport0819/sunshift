@@ -139,6 +139,34 @@ class Logic(unittest.TestCase):
         self.assertEqual(exits[5], dict(restart=False, delayMs=0, failures=0))
         self.assertEqual(exits[6], dict(restart=False, delayMs=0, failures=0))
 
+    def test_a_new_version_on_disk_is_started_at_once(self):
+        # Gate N3: after `omarchy plugin update` the daemon ends with its own code; the new one starts at once, and
+        # that is no failed start.
+        self.assertEqual(self.node('L.UPDATED'), sunshift.UPDATED)
+        exits = self.node('[{code: L.UPDATED, wanted: true, failures: 3, ranMs: 500}, '
+                          '{code: L.UPDATED, wanted: false, failures: 0, ranMs: 500}].map(L.afterExit)')
+        self.assertEqual(exits[0], dict(restart=True, delayMs=0, failures=3))
+        self.assertEqual(exits[1], dict(restart=False, delayMs=0, failures=0))
+
+    def test_an_old_status_counts_while_the_process_runs(self):
+        # Gate N3: the program writes its status only when it changes, so its age says nothing while the bar's own
+        # process runs. Without that process (Sunshift 1.9's service, still in charge) the age counts, as before.
+        old = status(updated=NOW - 7200)
+        self.assertEqual(self.node(f'L.view({json.dumps(old)}, {NOW}, true)'),
+                         dict(stopped=False, running=True, paused=False, temperature=3400, brightness=100, error=''))
+        self.assertFalse(self.node(f'L.view({json.dumps(old)}, {NOW}, false)')['running'])
+        self.assertFalse(self.node(f'L.view({json.dumps(old)}, {NOW})')['running'])
+        self.assertTrue(self.node(f'L.view({json.dumps(status())}, {NOW}, false)')['running'])
+        stopped = json.dumps(dict(stopped=True, updated=NOW, error=None))
+        self.assertFalse(self.node(f'L.view({json.dumps(stopped)}, {NOW}, true)')['running'])
+        self.assertEqual(self.node(f'L.statusAnswer({json.dumps(old)}, {NOW}, true)'), json.loads(old))
+        self.assertEqual(self.node(f'L.statusAnswer({json.dumps(old)}, {NOW}, false)')['error'], sunshift.NOT_RUNNING)
+        self.assertIn('Logic.view(root.statusText, root.now, daemon.running)', SERVICE)
+        self.assertIn('Logic.view(statusFile.text(), root.now, daemon.running)', SERVICE)
+        self.assertIn('Logic.statusAnswer(statusFile.text(), root.now, daemon.running)', SERVICE)
+        self.assertIn('readonly property bool daemonRunning: daemon.running', SERVICE)
+        self.assertIn('var fresh = (!!root.svc && root.svc.daemonRunning === true) || ', (ROOT / 'Panel.qml').read_text())
+
     def test_what_the_panel_is_told_about_the_update(self):
         base = dict(service=True, finishing=False, error='', check='', checked=True, ownsNightlight=True)
         cases = [({}, ''), (dict(check='service'), 'legacy'), (dict(check='leftovers\n'), 'legacy'),

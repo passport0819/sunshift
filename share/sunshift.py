@@ -68,7 +68,14 @@ NOT_NEUTRAL = 'colours not reset; run: omarchy-restart-hyprsunset'  # kept while
 QUIT = 'quit'
 TOGGLE_REQUEST = 'toggle-request'
 LOCKED = 3  # the daemon's exit code when another Sunshift already runs: the bar tries again later
-HEARTBEAT = 5  # seconds between status writes when nothing changed; the panel gives up on a status after 12
+UPDATED = 75  # the daemon's exit code when the program on disk is a newer version: the bar starts it again at once
+# Seconds between two settings of the colour when nothing else is due. hyprsunset keeps the colour by itself, and
+# whatever is known to change it wakes the daemon at once: the night-light key (its `refresh`), a screen plugged in,
+# hyprsunset's own profile times, the settings, a pause, a profile. Left over is someone setting a colour without
+# saying so (hyprctl typed by hand, a hyprsunset restarted by another program): put right within five minutes, for
+# one or two hyprctl calls each time instead of two or three every 10 seconds.
+REASSERT_EVERY = 300
+SETTLE = 3  # seconds after the program's version changed before it counts: an update writes many files
 MAX_PAUSE_MINUTES = 7 * 24 * 60  # a longer pause is "until you resume" (0): a huge end time breaks the panel's read
 LOCALTIME = Path('/etc/localtime')
 BACKLIGHT = Path(os.environ.get('SUNSHIFT_BACKLIGHT', '/sys/class/backlight'))
@@ -553,7 +560,9 @@ def snapshot():
         error = state.get('error')
         return dict(stopped=True, error=error if isinstance(error, str) and error else None)
     updated = state.get('updated')
-    if not isinstance(updated, (int, float)) or time.time() - updated > 12:
+    # The daemon writes its status only when it changes: an old one is still the current one while the daemon runs.
+    # Only a status written within the last 12 seconds counts without asking, as Sunshift 1.9 wrote one every 5.
+    if (not isinstance(updated, (int, float)) or time.time() - updated > 12) and daemon_runs() is not True:
         return state | dict(error=NOT_RUNNING)
     return state
 
@@ -1078,34 +1087,258 @@ def front_info():
 
 
 
-def wait_for_screens(sock, seconds, watch, check=None):
-    """Sleep like time.sleep, but wake up when another window comes to the front, or when check(),
-    asked every 0.2 seconds, says something changed. Returns the socket (None once Hyprland closed
-    it) and whether a screen was plugged in meanwhile."""
-    import select
-    deadline, added = time.monotonic() + seconds, False
-    while (left := deadline - time.monotonic()) > 0:
-        if check and check():
-            break
-        slice_ = min(left, .2) if check else left
-        if not sock:
-            time.sleep(slice_)
-            continue
-        if not select.select([sock], [], [], slice_)[0]:
+SHARE = Path(__file__).resolve().parent  # the program's own folder, which `omarchy plugin update` changes in place
+# inotify: what happened to a file in a watched folder (linux/inotify.h).
+IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x8, 0x40, 0x80, 0x100, 0x200
+IN_DELETE_SELF, IN_MOVE_SELF, IN_IGNORED = 0x400, 0x800, 0x8000
+WATCH_MASK = IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF
+POLL_FILES = .5  # seconds: without inotify the files are compared this often instead
+
+
+def watched_names():
+    """The files whose change wakes the daemon at once, by folder: the settings, a pause and a profile (the panel, the
+    keys and the commands save them), the requests of the night-light key, the brightness key and Quit, hyprsunset's
+    own settings, the system's time zone, and the program's version (an update)."""
+    folders = {}
+    for folder, name in ((CONFIG, 'config.json'), (STATE, 'pause.json'), (STATE, 'profile.json'),
+                         (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT),
+                         (hyprsunset_conf().parent, hyprsunset_conf().name), (LOCALTIME.parent, LOCALTIME.name),
+                         (SHARE, 'VERSION')):
+        folders.setdefault(str(folder), set()).add(name)
+    return folders
+
+
+def code_version(folder=None):
+    """The version of the program on disk, None while there is none (the plugin is being removed)."""
+    try:
+        return ((folder or SHARE) / 'VERSION').read_text().strip() or None
+    except OSError:
+        return None
+
+
+class Sleeper:
+    """Where the daemon sleeps between rounds. It sleeps until the time it asks for, and wakes before that only when
+    something happened: a file it watches changed (inotify), Hyprland said something (the event socket), a signal
+    arrived, the bar that started it ended, a Wi-Fi lookup ended, the wall clock was set, or the computer woke from a
+    suspend. The timer runs on the wall clock (timerfd, CLOCK_REALTIME): the monotonic clock stands still during a
+    suspend, so a nap of five minutes would otherwise end five minutes after waking up."""
+
+    def __init__(self, folders, parent=None):
+        self.folders = {Path(folder): set(names) for folder, names in folders.items()}
+        self.fd = self.timer = self.parent = self._libc = None
+        self.wds, self.names = {}, {}  # watch number -> folder; folder watched -> names that count there
+        self.version_changed = False
+        try:
+            import ctypes
+            libc = ctypes.CDLL(None, use_errno=True)
+            fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+            if fd >= 0:
+                self.fd, self._libc = fd, libc
+        except (OSError, AttributeError):
+            pass
+        self.watch_folders()
+        with contextlib.suppress(AttributeError, OSError):
+            self.timer = os.timerfd_create(_clock.CLOCK_REALTIME, flags=os.TFD_NONBLOCK | os.TFD_CLOEXEC)
+        if parent is not None:
+            with contextlib.suppress(AttributeError, OSError):
+                self.parent = os.pidfd_open(parent)
+        # A signal (SIGTERM from the bar) ends the sleep at once: Python writes a byte to this pipe for it.
+        self.wake_r, self.wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            self.old_wakeup = signal.set_wakeup_fd(self.wake_w, warn_on_full_buffer=False)
+        except ValueError:  # not the main thread
+            self.old_wakeup = None
+
+    @property
+    def watching(self):
+        """Whether every folder that counts is watched itself, not only through a parent that waits for it."""
+        return self.fd is not None and all(folder in self.names and self.names[folder] >= names
+                                           for folder, names in self.folders.items() if folder.is_dir())
+
+    def watch_folders(self):
+        """Watch each folder, or, while it does not exist (no settings saved yet, a folder taken away), the nearest
+        folder above it for the one that leads there."""
+        if self.fd is None:
+            return
+        wanted = {}
+        for folder, names in self.folders.items():
+            below, at = None, folder
+            while not at.is_dir() and at.parent != at:
+                below, at = at.name, at.parent
+            wanted.setdefault(at, set()).update(names if below is None else {below})
+        for wd, folder in list(self.wds.items()):
+            if folder not in wanted:
+                self._libc.inotify_rm_watch(self.fd, wd)
+                del self.wds[wd]
+        self.names = {}
+        for folder, names in wanted.items():
+            wd = self._libc.inotify_add_watch(self.fd, os.fsencode(folder), WATCH_MASK)
+            if wd >= 0:
+                self.wds[wd], self.names[folder] = folder, names
+
+    def file_events(self):
+        """Read what inotify says. Returns whether a file that counts changed."""
+        import struct
+        try:
+            data = os.read(self.fd, 65536)
+        except BlockingIOError:
+            return False
+        counts, offset = False, 0
+        while offset + 16 <= len(data):
+            wd, mask, _, size = struct.unpack_from('iIII', data, offset)
+            name = data[offset + 16:offset + 16 + size].rstrip(b'\0').decode(errors='replace')
+            offset += 16 + size
+            folder = self.wds.get(wd)
+            if mask & IN_IGNORED:
+                self.wds.pop(wd, None)
+            if folder is None:
+                continue
+            if mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF) or name in self.names.get(folder, ()):
+                counts = True
+                if folder == SHARE and (name == 'VERSION' or not name):
+                    self.version_changed = True
+        if counts:
+            self.watch_folders()
+        return counts
+
+    def arm(self, seconds):
+        """The timer on the wall clock: due after this many seconds awake or asleep. Cancelled when the clock is set."""
+        if self.timer is not None:
+            os.timerfd_settime(self.timer, flags=os.TFD_TIMER_ABSTIME | os.TFD_TIMER_CANCEL_ON_SET,
+                               initial=max(_clock.time() + seconds, 1.))
+
+    def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
+        """Sleep for seconds or until something happened. sock: Hyprland's event socket or None; watch: what was
+        read from it; check: asked every POLL_FILES seconds while the files cannot be watched (no inotify), says
+        whether one changed; children: process files (pidfd) of helpers whose end counts; screens: open backlight
+        files whose change the kernel announces. Returns the socket (None once Hyprland closed it), whether a
+        screen was plugged in, and what woke it ('time', 'files', 'version', 'signal', 'parent', 'child', 'clock',
+        'window', 'screen', 'backlight')."""
+        import select
+        deadline = time.monotonic() + seconds
+        polling = check is not None and not self.watching
+        self.arm(seconds)
+        while (left := deadline - time.monotonic()) > 0:
+            if polling and check():
+                return sock, False, 'files'
+            reads = [x for x in (sock, self.fd, self.timer, self.wake_r, self.parent, *children) if x is not None]
+            # Without a timer on the wall clock a suspend is noticed within a minute.
+            slice_ = min(left, POLL_FILES) if polling else left if self.timer is not None else min(left, 60)
+            ready, _, flagged = select.select(reads, [], list(screens), slice_)
+            if flagged:
+                return sock, False, 'backlight'
+            for item in ready:
+                if item == self.wake_r:
+                    with contextlib.suppress(OSError):
+                        os.read(self.wake_r, 4096)
+                    return sock, False, 'signal'
+                if item == self.parent and self.parent is not None:
+                    return sock, False, 'parent'
+                if item in children:
+                    return sock, False, 'child'
+                if item == self.timer and self.timer is not None:
+                    try:
+                        os.read(self.timer, 8)
+                    except BlockingIOError:
+                        continue
+                    except OSError:  # ECANCELED: the wall clock was set
+                        return sock, False, 'clock'
+                    return sock, False, 'time'
+                if item == self.fd and self.fd is not None and self.file_events():
+                    return sock, False, 'version' if self.version_changed else 'files'
+                if item is sock:
+                    try:
+                        data = sock.recv(65536)
+                    except OSError:
+                        data = b''
+                    if not data:
+                        sock.close()
+                        return None, False, 'screen'  # reconnected in the next round
+                    plugged, moved = watch.feed(data)
+                    if plugged or moved:
+                        return sock, plugged, 'screen' if plugged else 'window'
+        return sock, False, 'time'
+
+    def close(self):
+        if self.old_wakeup is not None:
+            with contextlib.suppress(ValueError):
+                signal.set_wakeup_fd(self.old_wakeup)
+        for fd in (self.fd, self.timer, self.parent, self.wake_r, self.wake_w):
+            close_fd(fd)
+
+
+LOOK_AGAIN = 2  # seconds: what has no event of its own is looked at this often while it matters (a dimmed backlight)
+
+
+def next_wait(**waits):
+    """Seconds until the first of these is due (None: not at all): how long the daemon may sleep."""
+    return max(.05, min(wait for wait in waits.values() if wait is not None))
+
+
+def pidfd(pid):
+    """A file that becomes readable when the process ends, None where there is none."""
+    try:
+        return os.pidfd_open(pid)
+    except (AttributeError, OSError):
+        return None
+
+
+def close_fd(fd):
+    """Close a file number, if there is one. Returns None."""
+    if fd is not None:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def backlight_files():
+    """The backlights' current level, opened and read: the kernel marks such a file when the level changes (sysfs
+    notifies actual_brightness), which wakes the daemon at once where that works."""
+    files = []
+    try:
+        devices = list(BACKLIGHT.iterdir())
+    except OSError:
+        return files
+    for device in devices:
+        if device.name == 'appletb_backlight' or device.name.startswith('ddcci'):
             continue
         try:
-            data = sock.recv(65536)
+            file = open(device / 'actual_brightness', 'rb', buffering=0)  # noqa: SIM115 - closed after the sleep
         except OSError:
-            data = b''
-        if not data:
-            sock.close()
-            sock = None
             continue
-        plugged, moved = watch.feed(data)
-        added = added or plugged
-        if moved:
-            break
-    return sock, added
+        try:
+            file.read()
+        except OSError:
+            file.close()
+            continue
+        files.append(file)
+    return files
+
+
+def schedule_wait(c, now, events=None):
+    """Seconds until the scheduled colour has moved by the 4 K the daemon sends at a time while it fades, a minute at
+    most; while it stays, until the next morning or evening starts."""
+    events = events or schedule_events(c, now)
+    here, last = schedule_temperature(c, now, events), None
+    for step in (1, 2, 4, 8, 15, 30, 60):
+        if abs(schedule_temperature(c, now + step, events) - here) >= 4:
+            return last or step
+        last = step
+    if schedule_temperature(c, now + 60, events) != here:
+        return 60  # the slow start or end of a fade
+    return max(1., min((event[0] for event in events if event[0] > now), default=now + 3600) - now)
+
+
+def profile_wait(times, now):
+    """Seconds until hyprsunset's next own profile time, after which the colour is set again; one second while in
+    the few seconds after one, so it is set in each of them. None without such times."""
+    if not times:
+        return None
+    if after_profile_time(times, now):
+        return 1.
+    today = dt.datetime.fromtimestamp(now).date()
+    coming = [stamp for days in (0, 1, 2) for minute in times
+              if (stamp := wall_stamp(today + dt.timedelta(days=days), minute // 60, minute % 60)) > now]
+    return min(coming) - now + .5 if coming else None
 
 
 def forget_old_searches():
@@ -1233,6 +1466,8 @@ def daemon(resume=False, child=False):
     days, days_for = None, None
     watch = Watch()
     zone, written, written_at, failing, matters = notice_zone_change(None), None, 0., False, True
+    started_version, version_due, updating, why = code_version(), None, False, 'time'
+    child_fd, seconds = None, 1.
     try:
         # hyprsunset started with --identity still reports its default 6000 K.
         response = ipc('temperature')
@@ -1248,6 +1483,9 @@ def daemon(resume=False, child=False):
             gamma, gamma_sent, quick_transition = found, None, True
     except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
         pass
+    with contextlib.suppress(OSError):
+        RUNTIME.mkdir(parents=True, exist_ok=True)  # watched from the start, before the first status is written
+    sleeper = Sleeper(watched_names(), parent)
     try:
         while running:
             # The sleep clock first, then the time: a suspend between the two counts in the next round, whose time
@@ -1261,6 +1499,17 @@ def daemon(resume=False, child=False):
                     break
                 if orphaned():
                     break
+                # `omarchy plugin update` changed the program on disk: the bar's service starts the new one, which
+                # goes on from the colour on the screen. Once the files have settled; an update that is rolled back
+                # leaves the old version, and nothing happens.
+                if why == 'version' or sleeper.fd is None and version_due is None and \
+                        code_version() not in (None, started_version):
+                    sleeper.version_changed, version_due = False, time.monotonic() + SETTLE
+                if version_due is not None and time.monotonic() >= version_due:
+                    version_due = None
+                    if code_version() not in (None, started_version):
+                        running, updating = False, True
+                        break
                 if (RUNTIME / TOGGLE_REQUEST).exists():
                     # Omarchy's night-light key or menu entry: pause for an hour or resume, as `toggle` does, and go
                     # on from the colour their script left on the screen instead of jumping back first.
@@ -1271,7 +1520,9 @@ def daemon(resume=False, child=False):
                         if seen is not None:
                             current = float(seen)
                         last_sent, sent_value, foreign_at, quick_transition = float('-inf'), None, None, True
-                if now >= profiles_due:
+                    # Either way the colour is set again now: a `refresh` says someone else may have set one.
+                    last_sent = float('-inf')
+                if now >= profiles_due or why == 'files':
                     profiles, profiles_due = read_profile_times(), now + 60
                 zone = notice_zone_change(zone)
                 levels = backlight()
@@ -1292,16 +1543,17 @@ def daemon(resume=False, child=False):
                     tidy_due = now + 3600
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
-                    locator = None
+                    locator, child_fd = None, close_fd(child_fd)
                 if locator and not c['auto_locate']:
                     # Switched off while a lookup runs: it stops now instead of sending its request (F-011).
-                    locator = stop_process(locator)
+                    locator, child_fd = stop_process(locator), close_fd(child_fd)
                 if c['auto_locate'] and not locator and now >= locate_due:
                     locate_due = wifi_due(locate_due, now, read_json(STATE / 'locate.json', {}))
                 if c['auto_locate'] and not locator and now >= locate_due:
                     # Network lookups run in their own process so the colour ramp never waits.
                     locator = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'relocate'],
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    child_fd = pidfd(locator.pid)  # its end wakes the daemon
                 elif not c['auto_locate']:
                     locate_due = 0.
                 pause = read_pause(c)
@@ -1346,10 +1598,10 @@ def daemon(resume=False, child=False):
                     restart_due = 0.
                     restart_colors()
                     last_sent, neutral, gamma_sent, sent_value = float('-inf'), False, 100, None
-                # Reassert every 10 seconds, including after monitor reconnects. The monotonic clock, so a wall clock
-                # stepped back does not pause it (Fable R-013).
+                # Reassert every few minutes (REASSERT_EVERY), and at once after a screen came or a `refresh`. The
+                # monotonic clock, so a wall clock stepped back does not pause it (Fable R-013).
                 # hyprsunset's own profile times set its colour behind Sunshift's back (07:00 in Omarchy's file).
-                due = tick - last_sent >= 10 or after_profile_time(profiles, now)
+                due = tick - last_sent >= REASSERT_EVERY or after_profile_time(profiles, now)
                 percent = round(next_gamma)
                 if due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition):
                     if sent_value is not None and not quick_transition:
@@ -1380,9 +1632,24 @@ def daemon(resume=False, child=False):
                               profile=profile['name'] if profile else None,
                               until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None)
                 failing = False
+                # Asleep until the next thing is due (next_wait); a step of a fade is due soon.
+                if quick_transition:
+                    seconds = .1
+                elif current != goal or gamma != gamma_goal:
+                    seconds = 1.
+                else:
+                    seconds = next_wait(
+                        reassert=REASSERT_EVERY - (time.monotonic() - last_sent),
+                        schedule=None if is_paused or profile else schedule_wait(c, now, days),
+                        pause_end=pause['until'] - now if timed and pause.get('until', 0) != -1 else None,
+                        profile_end=profile['until'] - now if profile and profile['until'] != -1 else None,
+                        hyprsunset_profile=profile_wait(profiles, now),
+                        wifi=(locate_due - now if c['auto_locate'] and not locator else
+                              LOOK_AGAIN if locator and child_fd is None else None),
+                        backlight=LOOK_AGAIN if matters else None)
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
-                failing = True
+                failing, seconds = True, 1.
                 # hyprsunset gone (ended by hand, crashed): started again, at most every 10 seconds.
                 if isinstance(error, RuntimeError) and time.monotonic() >= revive_due:
                     revive_due = time.monotonic() + 10
@@ -1400,31 +1667,50 @@ def daemon(resume=False, child=False):
                     written, written_at = status, time.monotonic()
             if not events and time.monotonic() >= events_due:
                 events, events_due = hyprland_events(), time.monotonic() + 10
-                watch = Watch()
+                # A new socket starts with a new event. What is followed stays: the next round may be minutes away.
+                watch.rest = b''
+            mono = time.monotonic()
             # Not every tenth of a second while something fails: the next round would only fail again (Fable R-008).
-            events, added = wait_for_screens(events, .1 if quick_transition and not failing else 1, watch,
-                                             lambda: not running or matters and backlight() != screens  # noqa: B023
-                                             or watched_files() != stamp or (RUNTIME / UNDIM_REQUEST).exists()  # noqa: B023
-                                             or (RUNTIME / TOGGLE_REQUEST).exists() or quit_marked() or orphaned())
+            others = [w for w in (restart_due - mono if restart_due else None, version_due - mono if version_due else None,
+                                  None if events else LOOK_AGAIN * 5) if w is not None]
+            seconds = max(.05, min([seconds, *others]))
+            screen_files = backlight_files() if matters and not failing else []
+            try:
+                # Without inotify the files are compared instead, as often as POLL_FILES says.
+                events, added, why = sleeper.wait(
+                    events, seconds, watch,
+                    lambda: not running or matters and backlight() != screens  # noqa: B023
+                    or watched_files() != stamp or (RUNTIME / UNDIM_REQUEST).exists()  # noqa: B023
+                    or (RUNTIME / TOGGLE_REQUEST).exists() or quit_marked() or orphaned(),
+                    () if child_fd is None else (child_fd,), screen_files)
+            finally:
+                for file in screen_files:
+                    file.close()
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
     finally:
+        sleeper.close()
+        close_fd(child_fd)
         if events:
             events.close()
         if locator:
             stop_process(locator)
-        # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
-        # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar or
-        # the session ends, where a new hyprsunset would only get in the way.
-        reset = restart_colors() if quitting else True
-        for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
-            try:
-                ipc(*command)
-            except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                reset = False
-        with contextlib.suppress(OSError):
-            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))
+        if not updating:
+            # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
+            # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar
+            # or the session ends, where a new hyprsunset would only get in the way.
+            reset = restart_colors() if quitting else True
+            for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
+                try:
+                    ipc(*command)
+                except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                    reset = False
+            with contextlib.suppress(OSError):
+                atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))
+    if updating:
+        # The colours stay as they are: the new version goes on from them.
+        raise SystemExit(UPDATED)
 
 
 def notice_zone_change(known):
@@ -1441,15 +1727,15 @@ def notice_zone_change(known):
 
 
 def status_due(written, status, written_at, now):
-    """Whether status.json needs writing: its content (without the time) changed, or the heartbeat is due. The panel
-    calls a status older than 12 seconds 'not running', so the heartbeat stays well below that."""
-    return written is None or status != written or now - written_at >= HEARTBEAT
+    """Whether status.json needs writing: only when its content (without the time) changed. Whether the daemon
+    runs is told by its lock (daemon_runs) and, in the bar, by its process, not by the age of this file."""
+    return written is None or status != written
 
 
 def send_temperature(sent, value, quick):
     """Whether to tell hyprsunset this colour. A slow scheduled fade moves about a Kelvin a second, one hyprctl process
     each: it waits for 4 K, imperceptible. Not for the goal either, which moves with the fade, so the colour reaches it
-    every round; the reassertion every 10 seconds brings the exact value (D-1). Quick changes send every step
+    every round; the next reassertion brings the exact value (D-1). Quick changes send every step
     (Fable R-008)."""
     return sent is None or value != sent and (quick or abs(value - sent) >= 4)
 

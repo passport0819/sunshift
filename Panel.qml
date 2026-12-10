@@ -157,11 +157,12 @@ Panel {
   }
 
   // ------------------------------------------------------------ reading
-  // Sunshift's service writes status.json when it changes, else every 5 s; older than 12 s means it
-  // is not running (the same rule as `sunshift status`), unless it was quit on purpose.
+  // Sunshift's program writes status.json only when it changes: while the service's process runs, the status is
+  // current however old it is. Otherwise older than 12 s means it is not running (the same rule as `sunshift
+  // status`; Sunshift 1.9 wrote it every 5 s), unless it was quit on purpose.
   function readStatus(text) {
     var s = root.parse(text) || {}
-    var fresh = s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= 12
+    var fresh = (!!root.svc && root.svc.daemonRunning === true) || s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= 12
     root.stopped = !!s.stopped
     root.stoppedError = s.stopped && s.error ? String(s.error) : ""
     // An old status is a dead daemon, whatever error it last wrote: then the Start button shows (CodeRabbit).

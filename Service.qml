@@ -9,7 +9,8 @@ import "Registry.js" as Registry
 // is installed outside the plugin's folder: no background service of the system, no command in the home folder.
 //
 // - The background process (`daemon`) keeps the schedule. It is started with the bar and started again when it
-//   dies, later each time it fails in a row; "Quit" ends it until Start or the next login.
+//   dies, later each time it fails in a row; "Quit" ends it until Start or the next login. After
+//   `omarchy plugin update` it notices the new version on disk, ends with its own code and is started again at once.
 // - Omarchy hands its own night light over to this plugin (manifest: clonedFrom omarchy.nightlight), so the
 //   `nightlight` target is answered here: the night-light key and the menu entries pause and resume Sunshift.
 // - `omarchy-shell passport0819.sunshift <command>` reaches the program's commands (see the README).
@@ -39,8 +40,9 @@ Item {
   // ------------------------------------------------------------ state
   property string statusText: ""
   property real now: Date.now() / 1000
-  readonly property var view: Logic.view(root.statusText, root.now)
+  readonly property var view: Logic.view(root.statusText, root.now, daemon.running)
   readonly property bool running: root.view.running
+  readonly property bool daemonRunning: daemon.running  // the panel's word for "the status is current"
   readonly property bool stopped: root.view.stopped
   readonly property bool paused: root.view.paused
 
@@ -67,7 +69,7 @@ Item {
     statusFile.reload()
     statusFile.waitForJob()
     root.now = Date.now() / 1000
-    return Logic.view(statusFile.text(), root.now)
+    return Logic.view(statusFile.text(), root.now, daemon.running)
   }
 
   FileView {
@@ -80,7 +82,8 @@ Item {
     onLoaded: { root.now = Date.now() / 1000; root.statusText = text() }
     onLoadFailed: { root.now = Date.now() / 1000; root.statusText = "" }
   }
-  // The status is written when it changes and every 5 seconds; this also notices when it stops being written.
+  // The status is written when it changes (by Sunshift 1.9 also every 5 seconds); this keeps `now` current for
+  // the age of a status that no process of this bar writes.
   Timer { interval: 2000; running: true; repeat: true; onTriggered: root.readStatus() }
 
   // ------------------------------------------------------------ the background process
@@ -200,7 +203,7 @@ Item {
     target: root.pluginId
 
     function open(): string { return root.openPanel() ? "ok" : "The panel is not in the bar." }
-    function status(): string { root.freshView(); return JSON.stringify(Logic.statusAnswer(statusFile.text(), root.now), null, 2) }
+    function status(): string { root.freshView(); return JSON.stringify(Logic.statusAnswer(statusFile.text(), root.now, daemon.running), null, 2) }
     function result(): string { return JSON.stringify(root.last) }
     function version(): string { return "Sunshift " + (root.loadedVersion || "?") + (root.restartNeeded ? " (" + root.manifest.version + " is installed: restart the bar with `omarchy restart shell`)" : "") }
     function start(): string { root.start(); return "ok" }
