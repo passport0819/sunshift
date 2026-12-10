@@ -9,8 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import tempfile
 import time
 
 NAME = 'NightLight'
@@ -121,6 +119,7 @@ def status():
 
 
 def write_memory(data):
+    import tempfile  # loaded only here: the panel's look at the status runs without it
     path = memory_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
@@ -150,6 +149,7 @@ def set_items(items):
     """Write the list with Omarchy's own command, which asks the bar to save it. The bar does not answer while it
     loads a changed plugin, so ask again for a while (SUNSHIFT_BAR_PATIENCE seconds, 60 if not set), as the update
     from 1.9 does. True once the bar took it."""
+    import subprocess  # loaded only here, as in keys.py: the panel's look at the status runs without it
     try:
         patience = float(os.environ.get('SUNSHIFT_BAR_PATIENCE') or 60)
     except ValueError:
