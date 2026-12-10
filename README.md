@@ -18,6 +18,7 @@ own panels.
 - **Keeps single screens neutral, if you like** (with `python-pywayland` installed): a monitor for photo work stays
   true while the laptop's screen warms.
 - **Private and offline**: sun times and the place search run on your computer; nothing is sent unless you ask.
+- **Speaks your language**: German or English, as picked in Omarchy (Setup > Language); English for any other.
 
 Each of these is explained under [In detail](#in-detail).
 
@@ -208,6 +209,11 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
 
 ## In detail
 
+- **Language.** The panel and Sunshift's messages follow the language picked in Omarchy (Setup > Language, kept in
+  `~/.config/omarchy/language`): German or English, English for any other language and for any text without a
+  translation. The panel changes language together with the bar; the command line with its next message. Names of commands
+  and settings, and machine-readable output such as `status --json`, stay English. Translations lie in `i18n/`, one
+  file a language, keyed by the English text.
 - **Fixed times or sun times.** Pick "Day starts" / "Evening starts" yourself, or let Sunshift follow
   sunrise and sunset, with optional offsets in 30-minute steps.
 - **Smooth transitions.** The color temperature fades over a period you choose (5 to 180 minutes)

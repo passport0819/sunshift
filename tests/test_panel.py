@@ -19,9 +19,17 @@ def function(name):
     return f'function {name}({re.sub(r": *[a-z]+", "", line[1])}) {line[2]}'
 
 
+# The panel's words, as they read without a catalogue: English, with %1 … filled in (I18n.js).
+WORDS = (ROOT / 'I18n.js').read_text().replace('.pragma library', '') + \
+    '\nconst WORDS = { tr: (k, ...a) => translate({}, k, a), loc: t => String(t === undefined || t === null ? "" : t) }\n'
+
+
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
 class Functions(unittest.TestCase):
     def node(self, script):
+        # Every stand-in for the panel (root) gets its tr() and loc().
+        script = WORDS + (re.sub(r'\bconst root = \{', 'const root = { ...WORDS, ', script, count=1) if 'const root = {' in script
+                          else 'const root = { ...WORDS }\n' + script)
         return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
 
     def test_ipc_pause_minutes(self):
@@ -82,12 +90,16 @@ class Functions(unittest.TestCase):
 
     def test_the_schedule_names_dawn_and_dusk_when_the_fades_follow_them(self):
         # Review 04.12. (F-002): "Day starts 04:48" stood beside "sunrise 05:29" alone.
-        script = 'const root = {cfg: {twilight: true}}\n' + function('twilightText') + \
-                 '\nconst out = [twilightText("dawn", "04:48", ""), twilightText("dusk", "22:08", " "), twilightText("dusk", null, " ")]' \
-                 '\nroot.cfg.twilight = false; out.push(twilightText("dawn", "04:48", "")); console.log(JSON.stringify(out))'
-        self.assertEqual(self.node(script), ['from dawn 04:48 · ', ' until dusk 22:08', '', ''])
-        self.assertIn('root.twilightText("dawn", root.info.sun.dawn, "") + "sunrise "', QML)
-        self.assertIn('"sunset " + root.info.sun.sunset + root.twilightText("dusk", root.info.sun.dusk, " ")', QML)
+        script = 'const root = {cfg: {twilight: true}}\n' + function('offsetText') + '\nroot.offsetText = offsetText\n' + \
+                 function('sunDetail') + '\nconst sun = {dawn: "04:48", sunrise: "05:29", sunset: "21:30", dusk: "22:08"}' \
+                 '\nconst out = [sunDetail("morning", sun, 0), sunDetail("evening", sun, 30), sunDetail("evening", {...sun, dusk: null}, -60),' \
+                 ' sunDetail("morning", {}, 0), sunDetail("evening", {}, 0)]' \
+                 '\nroot.cfg.twilight = false; out.push(sunDetail("morning", sun, 0)); console.log(JSON.stringify(out))'
+        self.assertEqual(self.node(script), ['from dawn 04:48 · sunrise 05:29 · no offset', 'sunset 21:30 until dusk 22:08 · 30 min later',
+                                             'sunset 21:30 · 60 min earlier', 'no sunrise today · fixed time used',
+                                             'no sunset today · fixed time used', 'sunrise 05:29 · no offset'])
+        self.assertIn('detail: root.solar ? root.sunDetail("morning", root.info.sun || {}, root.cfg.sunrise_offset) : ""', QML)
+        self.assertIn('detail: root.solar ? root.sunDetail("evening", root.info.sun || {}, root.cfg.sunset_offset) : ""', QML)
 
     def test_the_hold_slider_starts_afresh_when_the_panel_opens(self):
         # Review 04.12. (F-005): a choice made once stayed for good, though the slider starts at the screen's colour.
@@ -139,8 +151,8 @@ class Functions(unittest.TestCase):
             self.assertIn(f'root.hold(["--minutes", "{minutes}"]', block)
         for until in ('evening', 'tomorrow'):
             self.assertIn(f'root.hold(["--until", "{until}"]', block)
-        for text in ('"15 min"', '"1 hour"', '"3 hours"', '"Until next sunset"', '"Until tomorrow\'s sunset"',
-                     '"Until you let go"', '"+5 min"', '"+1 hour"', '"Let go"'):
+        for text in ('root.tr("15 min")', 'root.tr("1 hour")', 'root.tr("3 hours")', 'root.tr("Until next sunset")', 'root.tr("Until tomorrow\'s sunset")',
+                     'root.tr("Until you let go")', 'root.tr("+5 min")', 'root.tr("+1 hour")', 'root.tr("Let go")'):
             self.assertIn(text, block)
         self.assertIn('root.run(["hold", "extend", "--minutes", "5"]', block)
         self.assertIn('root.run(["hold", "extend", "--minutes", "60"]', block)
@@ -148,12 +160,12 @@ class Functions(unittest.TestCase):
         self.assertIn('root.run(["hold", "colour", String(k)]', block)  # a held colour moved: same end
 
     def test_sun_times_can_fade_through_twilight(self):
-        self.assertIn('root.change({ twilight: true }, "Fades follow the twilight")', QML)
-        self.assertIn('root.change({ twilight: false }, "Fades last the minutes under Fade")', QML)
+        self.assertIn('root.change({ twilight: true }, root.tr("Fades follow the twilight"))', QML)
+        self.assertIn('root.change({ twilight: false }, root.tr("Fades last the minutes under Fade"))', QML)
 
     def test_the_profile_head_does_not_claim_a_held_colour(self):
         self.assertIn('readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"', QML)
-        self.assertIn('value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : "OFF"', QML)
+        self.assertIn('value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("OFF")', QML)
 
     def test_tooltip_names_the_brightness_when_dimmed(self):
         script = function('brightnessTip') + '\nconsole.log(JSON.stringify([100, 75, 40, 0].map(brightnessTip)))'
@@ -173,13 +185,13 @@ class Functions(unittest.TestCase):
             self.assertIn(line, wheel)
         script = function('wheelTip') + '\nconsole.log(JSON.stringify([[3800, false], [3800, true], [0, false]].map(a => wheelTip(...a))))'
         self.assertEqual(self.node(script), ['\nWheel: evening colour 3800 K', '\nWheel: evening colour 3800 K · preview on screen', ''])
-        self.assertIn('+ root.wheelTip(root.wheelNight || root.barNight, root.barPreview > 0) + "\\nRight-click', QML)
+        self.assertIn('+ root.wheelTip(root.wheelNight || root.barNight, root.barPreview > 0) + "\\n" + root.tr("Right-click', QML)
         self.assertIn('root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0', QML)
 
     def test_the_colour_sliders_preview_their_colour(self):
         # N5: the Evening and Hold sliders show their colour while they move; the other sliders do not.
         def block(title):
-            start = QML.index(f'title: "{title}"')
+            start = QML.index(f'title: root.tr("{title}")')
             return QML[start:QML.index('\n            }\n', start)]
         for title in ('EVENING', 'HOLD'):
             self.assertIn('preview: true', block(title), title)
@@ -200,7 +212,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         self.assertEqual(self.node(script), [True, 6, True])
 
     def test_the_brightness_header_names_a_profile_that_rules_it(self):
-        script = function('brightnessOverride') + '\nconsole.log(JSON.stringify([["Candlelight", 60, 100], ' \
+        script = 'const root = {}\n' + function('profileLabel') + '\nroot.profileLabel = profileLabel\n' + function('brightnessOverride') + '\nconsole.log(JSON.stringify([["Candlelight", 60, 100], ' \
                  '["", 80, 80], ["Reading", 80, 80], ["Late night", 45, 45], ["Candlelight", 100, 80, true]]' \
                  '.map(a => brightnessOverride(a[0], a[1], a[2], !!a[3]))))'
         self.assertEqual(self.node(script), ['now 60 % · Candlelight', '', '', '', ''])  # paused: the pause rules (F-005)
@@ -208,8 +220,8 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 
     def test_the_tooltip_names_the_app_that_pauses(self):
         script = function('appTip') + '\nconsole.log(JSON.stringify(["mpv", ""].map(appTip)))'
-        self.assertEqual(self.node(script), [' (mpv in front)', ''])
-        self.assertIn('"paused" + root.appTip(root.barApp)', QML)
+        self.assertEqual(self.node(script), ['paused (mpv in front)', 'paused'])
+        self.assertIn('root.barPaused ? root.appTip(root.barApp)', QML)
         self.assertIn('root.barApp = fresh && s.app ? String(s.app) : ""', QML)
 
     def test_a_ring_marks_the_screen_when_it_is_off_the_schedule(self):
@@ -223,20 +235,20 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location', QML)  # review F-002
         self.assertIn('onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true', QML)
         fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- End of the settings')]
-        for part in ('title: "SCHEDULE"', 'key: "day"', 'key: "brightness"', 'id: locationField'):
+        for part in ('title: root.tr("SCHEDULE")', 'key: "day"', 'key: "brightness"', 'id: locationField'):
             self.assertIn(part, fold)
-        for part in ('title: "PAUSE"', 'title: "PROFILE"', 'Quit Sunshift'):
+        for part in ('title: root.tr("PAUSE")', 'title: root.tr("PROFILE")', 'Quit Sunshift'):
             self.assertNotIn(part, fold)
 
     def test_the_settings_are_the_last_part_of_the_panel(self):
         # The user's choice, 02.12.: at the very bottom, folded or not; pause, profiles, apps and Quit above them.
         # Since 02.12. late: a "Show settings" button between Quit and the hints button; the settings unfold
         # right under these buttons.
-        order = [QML.index(mark) for mark in ('title: "PAUSE"', 'title: "PROFILE"', '// ---------- True colours',
-                                              'text: "Quit Sunshift"', 'id: settingsButton',
-                                              'text: root.hints ? "Hide hints" : "Show hints"', 'id: settingsBlock',
+        order = [QML.index(mark) for mark in ('title: root.tr("PAUSE")', 'title: root.tr("PROFILE")', '// ---------- True colours',
+                                              'text: root.tr("Quit Sunshift")', 'id: settingsButton',
+                                              'text: root.hints ? root.tr("Hide hints") : root.tr("Show hints")', 'id: settingsBlock',
                                               '// ---------- End of the settings')]
-        self.assertIn('text: root.settingsShown ? "Hide settings" : "Show settings"', QML)
+        self.assertIn('text: root.settingsShown ? root.tr("Hide settings") : root.tr("Show settings")', QML)
         self.assertNotIn('id: settingsHead', QML)
         between = QML[QML.index('id: bottomButtons'):QML.index('id: settingsBlock')]
         self.assertEqual(between.count('PanelButton {'), 3)
@@ -278,7 +290,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
                  dict(out='{"ok": true, "note": "mpv is already on the list"}', err='', code=0),  # Antigravity F-003, 28.11.
                  dict(out='{"ok": false, "error": "No app is in front.", "note": "x"}', err='', code=0)]
         script = function('parse') + '\nconst root = { parse: parse }\n' + function('outcome') + \
-                 f'\nconsole.log(JSON.stringify({json.dumps(cases)}.map(o => outcome(o, "Pause extended"))))'
+                 f'\nconsole.log(JSON.stringify({json.dumps(cases)}.map(o => outcome(o, root.tr("Pause extended")))))'
         self.assertEqual(self.node(script), [
             dict(text='sunshift: No pause is running.', error=True),
             dict(text='Sunshift could not do that.', error=True),
@@ -338,19 +350,19 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
 
     def test_full_screen_switch(self):
         # FEAT-002 (H1): Off and On in the panel, saved like the other settings.
-        self.assertIn('root.change({ pause_fullscreen: false }, "Full-screen pause off")', QML)
-        self.assertIn('root.change({ pause_fullscreen: true }, "Full-screen pause on · true colours in full screen")', QML)
+        self.assertIn('root.change({ pause_fullscreen: false }, root.tr("Full-screen pause off"))', QML)
+        self.assertIn('root.change({ pause_fullscreen: true }, root.tr("Full-screen pause on · true colours in full screen"))', QML)
         self.assertIn('active: !!root.cfg.pause_fullscreen', QML)
 
     def test_pause_apps_in_the_panel(self):
         # FEAT-001 (H2): the list, one Remove per app, and Add for the app in front.
         self.assertIn('model: root.cfg.pause_apps || []', QML)
         # One app at a time, in Sunshift under its lock: an app added meanwhile stays (Antigravity F-002, 27.11.).
-        self.assertIn('root.run(["app", "remove", "--", appRow.modelData], appRow.modelData + " removed")', QML)
+        self.assertIn('root.run(["app", "remove", "--", appRow.modelData], root.tr("%1 removed", appRow.modelData))', QML)
         self.assertNotIn('pause_apps: root.', QML)
         # 1.7.1: the message names the app that was added, or says it was there already.
         # Sunshift words the message ("note"); the panel shows it instead of its own text.
-        self.assertIn('root.run(["app", "add"], "App added · true colours while it is in front")', QML)
+        self.assertIn('root.run(["app", "add"], root.tr("App added · true colours while it is in front"))', QML)
         self.assertIn('(d && typeof d.note === "string" && d.note) || okText', QML)
         self.assertNotIn('function(d)', QML)
 
@@ -376,7 +388,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
 
     def test_an_old_error_counts_as_not_running(self):
         # CodeRabbit 28.11.: an error the daemon wrote before it died hid the Start button for good.
-        self.assertIn('root.barError = s.stopped ? "" : !fresh ? "Sunshift is not running." : s.error ? String(s.error) : ""', QML)
+        self.assertIn('root.barError = s.stopped ? "" : !fresh ? Logic.NOT_RUNNING : s.error ? String(s.error) : ""', QML)
 
     def test_message_height_is_counted_once(self):
         # Antigravity WIP 28.11. F-004: the panel and the state() report must count the message the same way.
@@ -423,7 +435,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
                                              'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume'])
         # The bar's service starts it; the program's own `toggle` only pauses and resumes.
         self.assertIn('if (b === Qt.RightButton && root.canStart) root.start()\n      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")', QML)
-        self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say("Sunshift is on again", false);', QML)
+        self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false);', QML)
 
     def test_notes_show_whole(self):
         # 03.12. (the user's choice): no "More" any more; "Show hints" is the one click and shows each note whole.
@@ -449,7 +461,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
     def test_hints_can_be_hidden(self):
         # 1.7.3: one button hides every note and brings them back; the choice is saved with the settings.
         self.assertIn('readonly property bool hints: root.cfg.hints !== false', QML)
-        self.assertIn('text: root.hints ? "Hide hints" : "Show hints"', QML)
+        self.assertIn('text: root.hints ? root.tr("Hide hints") : root.tr("Show hints")', QML)
         self.assertIn('root.change({ hints: !root.hints }, "")', QML)  # no "Hints hidden" message (03.12.)
         self.assertNotIn('Hints hidden', QML)
         # What leaves the computer stays in sight where it happens: while searching, and while Wi-Fi location is on.
@@ -457,8 +469,8 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertRegex(QML, r'Note \{\s*visible: root\.hints \|\| !!root\.cfg\.auto_locate \|\| root\.locating\s*brief: ')
         self.assertIn('hints: root.hints,', QML)
         # The button sits left of Quit and stays when Sunshift is off; Quit's own note goes with the hints.
-        self.assertRegex(QML, r'(?s)layoutDirection: Qt\.RightToLeft.*?text: "Quit Sunshift".*?text: root\.hints \? "Hide hints"')
-        self.assertRegex(QML, r'Note \{\s*visible: root\.hints && !root\.stopped\s*brief: "Quit turns')
+        self.assertRegex(QML, r'(?s)layoutDirection: Qt\.RightToLeft.*?text: root\.tr\("Quit Sunshift"\).*?text: root\.hints \? root\.tr\("Hide hints"\)')
+        self.assertRegex(QML, r'Note \{\s*visible: root\.hints && !root\.stopped\s*brief: root\.tr\("Quit turns')
 
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : ""', QML)
@@ -756,7 +768,7 @@ class Text(unittest.TestCase):
         # What the marketplace asks for (gate N9).
         self.assertEqual([manifest['license'], manifest['repository'], manifest['barWidget']['category']],
                          ['MIT', 'https://github.com/passport0819/sunshift', 'Appearance'])
-        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml', 'Service.qml'])
+        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml', 'Service.qml', 'Strings.qml'])
         if shutil.which('omarchy-plugin-validate'):
             done = subprocess.run(['omarchy-plugin-validate', str(ROOT)], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -778,7 +790,7 @@ class Text(unittest.TestCase):
         # so the update goes on when the bar reloads the panel.
         self.assertIn('readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")', QML)
         self.assertIn('visible: root.setup !== ""', QML)
-        self.assertIn('text: root.setup === "failed" ? "Try again" : "Finish the update"', QML)
+        self.assertIn('text: root.setup === "failed" ? root.tr("Try again") : root.tr("Finish the update")', QML)
         self.assertIn('onClicked: if (root.svc) root.svc.finishUpdate()', QML)
         self.assertIn('onOpenedChanged: if (opened) { root.refresh(); root.checkSetup();', QML)
         self.assertIn('function checkSetup() { if (root.svc) root.svc.recheck() }', QML)
@@ -798,7 +810,7 @@ class Text(unittest.TestCase):
 
     def test_the_shortcuts_have_a_button_in_the_settings(self):
         block = re.search(r'id: keysButton(.*?)\n {12}\}', QML, re.S)[1]
-        self.assertIn('text: root.info.shortcuts ? "Remove Super + brightness keys" : "Add Super + brightness keys"', block)
+        self.assertIn('text: root.info.shortcuts ? root.tr("Remove Super + brightness keys") : root.tr("Add Super + brightness keys")', block)
         self.assertIn('onClicked: root.run(["keys", root.info.shortcuts ? "remove" : "add"], "")', block)
         # Inside the folded settings, after the brightness slider.
         settings = QML[QML.index('// ---------- Colors and fade ----------'):QML.index('// ---------- Location ----------')]
@@ -810,7 +822,7 @@ class Text(unittest.TestCase):
         settings = QML[QML.index('id: settingsBlock'):]
         block = settings[settings.index('// ---------- Screens ----------'):settings.index('// ---------- Location ----------')]
         self.assertIn('model: root.screensInfo.available ? root.screensInfo.list : []', block)
-        self.assertIn('text: screenRow.modelData.neutral ? "Stays neutral" : "Follows schedule"', block)
+        self.assertIn('text: screenRow.modelData.neutral ? root.tr("Stays neutral") : root.tr("Follows schedule")', block)
         self.assertIn('onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")', block)
         self.assertIn('visible: !root.screensInfo.available || !!root.screensInfo.error', block)
         self.assertIn('text: root.screensInfo.error || root.screensInfo.hint || ""', block)
@@ -826,6 +838,7 @@ class Text(unittest.TestCase):
             'screensValue({available: true, list: [{neutral: true, connected: false}]}), ' \
             'screensValue({available: true, list: [{neutral: true, connected: true}]}), ' \
             'screensValue({available: true, error: "broke", list: [{neutral: true, connected: true}]})]))'
+        script = WORDS + 'const root = { ...WORDS }\n' + script
         out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ['DP-1 · Dell U2720Q', 'HDMI-A-1 · not connected', 'ALL ALIKE', 'ALL ALIKE', 'ALL ALIKE',
                                'EACH ON ITS OWN', 'ALL ALIKE · SEE BELOW'])
@@ -842,14 +855,14 @@ class Text(unittest.TestCase):
         return re.search(r'component SectionHead:.*?id: headValue(.*?)\n    \}', QML, re.S)[1]
 
     def test_long_app_names_are_cut(self):
-        self.assertRegex(QML, r'SectionHead \{\s*title: "PAUSE"')
+        self.assertRegex(QML, r'SectionHead \{\s*title: root\.tr\("PAUSE"\)')
         block = self.head_value()
         self.assertIn('elide: Text.ElideRight', block)
         self.assertIn('anchors.left: headTitle.right', block)
 
     def test_long_place_names_are_cut(self):
         # A long place name must not run into the SCHEDULE header (F-005).
-        self.assertRegex(QML, r'SectionHead \{\s*title: "SCHEDULE"')
+        self.assertRegex(QML, r'SectionHead \{\s*title: root\.tr\("SCHEDULE"\)')
         block = self.head_value()
         for line in ('elide: Text.ElideRight', 'anchors.left: headTitle.right', 'horizontalAlignment: Text.AlignRight'):
             self.assertIn(line, block)
@@ -873,7 +886,7 @@ class Text(unittest.TestCase):
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
-        self.assertIn('readonly property bool canStart: (root.stopped || root.barError === "Sunshift is not running.") && !!root.svc && !root.oldService', QML)
+        self.assertIn('readonly property bool canStart: (root.stopped || root.barError === Logic.NOT_RUNNING) && !!root.svc && !root.oldService', QML)
         block = re.search(r'PanelButton \{\s*visible: root\.canStart(.*?)\n {12}\}', QML, re.S)[1]
         self.assertIn('onClicked: root.start()', block)
 
@@ -896,7 +909,7 @@ class Text(unittest.TestCase):
     def test_a_slow_search_does_not_cover_newer_typing(self):
         # 1.7.3: typing while an Enter search runs makes its answer stale: drop it, suggest for the new text instead.
         search = re.search(r'id: searchProc(.*?)\n  \}\n', QML, re.S)[1]
-        self.assertRegex(search, r'(?s)if \(root\.live \|\| searchProc\.query !== root\.clean\(locationField\.text\)\) \{ if \(/\^\(Searching\|Preparing\)/\.test\(root\.note\)\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
+        self.assertRegex(search, r'(?s)if \(root\.live \|\| searchProc\.query !== root\.clean\(locationField\.text\)\) \{ if \(root\.searchSaid\(\)\) root\.note = ""; liveTimer\.restart\(\); return \}.*root\.results = ')
 
     def test_results_for_older_text_cannot_be_chosen(self):
         # F-007: typing on left the results of the text before clickable until the new answer came.
@@ -940,7 +953,7 @@ class Text(unittest.TestCase):
         # to search online, and the hint says that nothing typed leaves the computer without that button.
         self.assertIn('property bool missedOffline: false', QML)
         self.assertIn('root.missedOffline = !root.results.length && !d.online', QML)
-        self.assertIn('"Not in the place list on this computer. Search online?"', QML)
+        self.assertIn('root.tr("Not in the place list on this computer. Search online?")', QML)
         self.assertNotIn('nothing here: Sunshift asked the network already', QML)
         for place in ('function typed() {', 'function search(text, online) {', 'onEditingLocationChanged:'):
             self.assertIn('root.missedOffline = false', QML.split(place)[1].split('\n  }')[0].split('\n')[0 if place.startswith('on') else None] if place.startswith('on') else QML.split(place)[1].split('\n  }')[0])
@@ -963,7 +976,7 @@ class Text(unittest.TestCase):
         self.assertIn('color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim', QML)
         self.assertIn('wrapMode: root.stopped && root.stoppedError ? Text.WordWrap : Text.NoWrap', QML)
         self.assertIn('active: root.barError !== "" || root.stoppedError !== ""', QML)
-        self.assertIn('root.stopped ? "Sunshift · off" + (root.stoppedError ? " · " + root.stoppedError : "") + "\\nRight-click: start"', QML)
+        self.assertIn('root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + "\\n" + root.tr("Right-click: start")', QML)
 
     def test_switching_wifi_on_prepares_the_place_list_beside_the_queue(self):
         # Neon on 1.9.2 (F-005): the lookup no longer builds the index, so the panel starts it in the background.
@@ -973,7 +986,7 @@ class Text(unittest.TestCase):
     def test_off_says_neutral_only_without_an_error(self):
         # Review of 1.9.2 (F-009): after a failed reset the title said "all screens neutral" once the note was gone.
         self.assertIn('root.stoppedError = s.stopped && s.error ? String(s.error) : ""', QML)
-        self.assertIn('root.stopped ? (root.stoppedError ? "Off · " + root.stoppedError : "Off · all screens neutral")', QML)
+        self.assertIn('root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral"))', QML)
 
     def test_suggestions_never_go_online(self):
         # Review of 1.9.2 (F-001): suggestions while typing say --offline, like Enter.
@@ -981,7 +994,7 @@ class Text(unittest.TestCase):
 
     def test_online_search_openstreetmap_and_forgetting_are_offered(self):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.
-        self.assertIn('text: "Search online"', QML)
+        self.assertIn('text: root.tr("Search online")', QML)
         self.assertIn('onClicked: root.search(locationField.text, true)', QML)
         self.assertIn('readonly property bool canSearchOnline: (root.results.length > 0 || root.missedOffline) && !root.live && !root.searchedOnline && !root.searching', QML)
         # Review 01.12. (F-002): Enter that already asked the network offers no second online search.
@@ -1003,8 +1016,8 @@ class Text(unittest.TestCase):
 
     def test_the_wifi_note_names_all_that_is_sent(self):
         # PR review 29.11.: while Wi-Fi location is on, the sentence in sight names the signal strengths too.
-        self.assertIn('var sent = "On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB."', QML)
-        self.assertIn('"On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB"', QML)
+        self.assertIn('var sent = root.tr("On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB.")', QML)
+        self.assertIn('root.tr("On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB', QML)
 
     def test_change_marks_the_old_search_text(self):
         # 1.7.3 (Antigravity FEAT-001): the text of the search before is selected, so typing replaces it.

@@ -133,11 +133,7 @@ Panel {
     var t = ((parseInt(p[0], 10) * 60 + parseInt(p[1], 10) + minutes) % 1440 + 1440) % 1440
     return pad(Math.floor(t / 60)) + ":" + pad(t % 60)
   }
-  function offsetText(value) {
-    var v = Number(value) || 0
-    if (!v) return root.tr("no offset")
-    return v > 0 ? root.tr("%1 min later", v) : root.tr("%1 min earlier", -v)
-  }
+  function offsetText(value): string { var v = Number(value) || 0; return !v ? root.tr("no offset") : v > 0 ? root.tr("%1 min later", v) : root.tr("%1 min earlier", -v) }
   function placeName() {
     var l = cfg.location
     return l && l.name ? root.loc(l.name).split(",")[0] : ""

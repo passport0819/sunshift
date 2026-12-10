@@ -701,7 +701,7 @@ class ZoneHint(TempCase):
             with self.subTest(zone=zone):
                 self.assertTrue(sunshift.until_clock(end, ZoneInfo(zone)).endswith(
                     dt.datetime.fromtimestamp(end, ZoneInfo(zone)).strftime('%H:%M')))
-        self.assertIn("'Paused · until ' + until_clock(until, tz)", inspect.getsource(sunshift.status_text))
+        self.assertIn("tr('Paused · until %1', until_clock(until, tz))", inspect.getsource(sunshift.status_text))
 
     def test_one_reading_of_the_panel_is_one_moment(self):
         # Carbon on 1.9.2 (F-008): the panel's data took the time once and the date again from the clock, so a

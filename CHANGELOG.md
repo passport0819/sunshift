@@ -60,6 +60,11 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   then the panel. The cursor shows from the first key, uses the stock highlight, and never rests on a hidden
   control. `Tab` past the last control goes on to the next panel of the bar, as `Tab` does in the stock panels.
   `omarchy-shell sunshift key tab` presses a key from a script and names the control under the cursor.
+- The panel, its tooltips and notes, and every message for people speak the language picked in Omarchy (Setup >
+  Language, `omarchy language`): German or English, and English for any other language and for any text without a
+  translation. The words lie in `i18n/en.json` and `i18n/de.json`, read through the shell's own translations; a
+  shell without them keeps English. The command line and the bar's commands answer in that language too; what a
+  program reads (`status --json`, the status file, command names, setting names) stays English.
 
 ## 1.9.3 (2026-12-08)
 
