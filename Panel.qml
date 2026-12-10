@@ -26,6 +26,10 @@ Panel {
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir
 
   property var info: ({})            // what `sunshift panel` said
+  // A slider is being dragged with the pointer. The list does not scroll meanwhile: Omarchy's slider ends a drag only
+  // on its release, so a list that took the pointer over (a drag that strays up or down) left the knob following the
+  // pointer until the next click.
+  property bool sliderHeld: false
   readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0
   readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
   property int remaining: 0          // seconds of pause left, counted down here between reads
@@ -351,7 +355,7 @@ Panel {
   // The list's own scrolling beside a slider is animated; an animation still running is stopped, or it would
   // write over the place set here and the panel would jerk back and forth.
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
-  function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+  function wheelOverSlider(wheel) { if (root.sliderHeld || (!wheel.pixelDelta.y && !wheel.angleDelta.y)) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
   // Plain text, so an error message from a web service stays text.
@@ -663,7 +667,7 @@ Panel {
         Binding {
           target: scrollArea.contentItem
           property: "interactive"
-          value: panelColumn.implicitHeight > scrollArea.height
+          value: panelColumn.implicitHeight > scrollArea.height && !root.sliderHeld
         }
         // When the message goes and the list grows (or the list shrinks), a scrolled list could stay cut off at the
         // top with no scroll bar left to fix it: bring it back into bounds (Antigravity WIP F-002).
@@ -1872,8 +1876,18 @@ Panel {
     }
 
     Item {
+      id: sliderStop
       width: parent.width
       height: slider.implicitHeight + Style.spacing.controlGap
+
+      // Should the pointer be lost another way while a drag runs, the drag ends without saving, so the knob stops
+      // following the pointer: when the list moves (it cannot be moved by the pointer while a slider holds it) and
+      // when the panel closes. Omarchy's slider has no handler for a lost pointer of its own.
+      // The button may still be down then: its release, when it comes, saves nothing either.
+      property bool lost: false
+      function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value }
+      Connections { target: scrollArea.contentItem; function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() } }
+      Connections { target: root; function onOpenedChanged() { if (!root.opened) sliderStop.letGo() } }
 
       PanelSlider {
         id: slider
@@ -1886,7 +1900,10 @@ Panel {
         step: block.step
         integer: true
         value: block.value
+        onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) sliderStop.lost = false }
+        Component.onDestruction: if (slider.dragging) root.sliderHeld = false
         onReleased: function(v) {
+          if (sliderStop.lost) { sliderStop.lost = false; return }
           if (block.pick) { block.pick(Math.round(v / block.step) * block.step); return }
           var changes = {}
           changes[block.key] = Math.round(v / block.step) * block.step

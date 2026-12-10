@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.4 (2026-12-10)
+
+- A slider in the panel let go of late: when the panel was long enough to scroll and the pointer strayed up or down
+  while dragging, the list took the pointer over, the slider never heard of the release, and its knob followed the
+  pointer until the next click. While a slider is dragged the list no longer scrolls; should the pointer be lost
+  another way, the drag ends without saving when the list moves or the panel closes, and the wheel does not scroll
+  the list under a drag.
+
 ## 1.9.3 (2026-12-08)
 
 - From the marketplace review of 1.9.2: `uninstall.sh` makes every copy of a saved `hyprsunset.conf` it puts beside
