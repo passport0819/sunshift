@@ -53,8 +53,12 @@ command in your home folder, and no change to Hyprland's or hyprsunset's setting
 | Your settings | `~/.config/sunshift/config.json` |
 | What Sunshift remembers | `~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) and `~/.cache/sunshift/` (the index of the place list) |
 
-`omarchy plugin update passport0819.sunshift` brings a new version. Restart the bar afterwards
-(`omarchy restart shell`), so that it loads the new version whole.
+`omarchy plugin update passport0819.sunshift` brings a new version. Sunshift's background process switches to it by
+itself within seconds; restart the bar afterwards (`omarchy restart shell`), so that the panel is new as well.
+
+Sunshift sleeps until something is due (the next step of a fade, the end of a pause, the next morning or evening) and
+wakes at once for a click, a key, a screen plugged in or a resume from suspend. It sets its colour again every 5
+minutes, so a colour set by another program without telling Sunshift is put right within 5 minutes.
 
 ### Super + brightness keys
 

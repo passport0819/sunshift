@@ -1667,7 +1667,8 @@ def daemon(resume=False, child=False):
                     written, written_at = status, time.monotonic()
             if not events and time.monotonic() >= events_due:
                 events, events_due = hyprland_events(), time.monotonic() + 10
-                watch = Watch()
+                # A new socket starts with a new event. What is followed stays: the next round may be minutes away.
+                watch.rest = b''
             mono = time.monotonic()
             # Not every tenth of a second while something fails: the next round would only fail again (Fable R-008).
             others = [w for w in (restart_due - mono if restart_due else None, version_due - mono if version_due else None,

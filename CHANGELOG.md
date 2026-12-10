@@ -25,6 +25,17 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   `uninstall.sh` did) and keeps your settings, a running pause and your saved searches. Until then the old service
   stays in charge and Sunshift 2 does not start beside it.
 - The manifest names the license, the repository and the category (Appearance).
+- The background process sleeps until something is due instead of waking five times a second: the next step of a
+  fade, the end of a pause, hold or profile, the next morning or evening, hyprsunset's own profile time, a Wi-Fi
+  retry. A click, a key, a setting saved by hand, a screen plugged in, `nightlight refresh`, a resume from suspend
+  and a change of the clock or time zone wake it at once. It sets the colour again every 5 minutes (was every 10
+  seconds), so a colour someone else set without saying so is put right within 5 minutes. In a simulated idle hour:
+  12 wakeups instead of 20551, 39 programs instead of 1083 by day (27 instead of 723 at night), one status write
+  instead of 720.
+- The status file is written only when it changes. Whether Sunshift runs is told by the bar's own process and by the
+  program's lock, not by the age of that file.
+- After `omarchy plugin update` the background process notices the new version on disk and is started again from it
+  at once, keeping the colour on the screen; the panel itself is new after a restart of the bar.
 
 ## 1.9.3 (2026-12-08)
 
