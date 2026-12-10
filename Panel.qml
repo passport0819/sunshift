@@ -37,7 +37,7 @@ Panel {
   // Asked again for a while after the bar loaded the panel: the service may be loaded a moment later.
   readonly property var svc: root.findService(root.svcAsked)
   property int svcAsked: 0
-  function findService(asked: int) { return (root.bar && root.bar.shell && typeof root.bar.shell.serviceFor === "function" ? root.bar.shell.serviceFor("passport0819.sunshift") : null) || Registry.service }
+  function findService(asked: int): var { return (root.bar && root.bar.shell && typeof root.bar.shell.serviceFor === "function" ? root.bar.shell.serviceFor("passport0819.sunshift") : null) || Registry.service }
   Timer { interval: 1000; running: !root.svc; repeat: true; onTriggered: { root.svcAsked++; if (root.svcAsked >= 4) root.svcWaited = true } }
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sunshift"
   // Where the service keeps its status: the session's runtime folder, as Sunshift itself decides (IMP-04).
@@ -386,7 +386,7 @@ Panel {
 
   // What the panel shows counts for the search: the OpenStreetMap switch is saved by a command in the queue, and a
   // search started meanwhile would still read "on" from the settings file (Neon on 1.9.2, F-001).
-  function searchFlags(online: bool, osm: bool) { return online ? (osm ? ["--online"] : ["--online", "--no-osm"]) : ["--offline"] }
+  function searchFlags(online: bool, osm: bool): var { return online ? (osm ? ["--online"] : ["--online", "--no-osm"]) : ["--offline"] }
 
   function search(text, online) {
     if (searchProc.running) return
