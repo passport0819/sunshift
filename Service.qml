@@ -248,6 +248,8 @@ Item {
     function appRemove(name: string): string { return root.send("appRemove", [name]) }
     function locate(text: string): string { return root.send("locate", [text]) }
     function locateOnline(text: string): string { return root.send("locateOnline", [text]) }
+    function screen(name: string, choice: string): string { return root.send("screen", [name, choice]) }
+    function screens(): string { return root.send("screens", []) }
     function forgetSearches(): string { return root.send("forgetSearches", []) }
     function keys(what: string): string { return root.send("keys", [what]) }
     function preview(kelvin: string): string { return root.send("preview", [kelvin]) }

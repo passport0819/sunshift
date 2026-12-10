@@ -15,6 +15,8 @@ own panels.
 - **Quick profiles** (Reading, Movie, Candlelight, Late night) and a **colour you hold** for as long as you choose.
 - **Dims below the screen's minimum**, with a slider or, if you add them, `Super` + the brightness keys.
 - **Takes over Omarchy's night light** (`Super + Alt + N`, the menu entries) and covers every screen, also ones plugged in later.
+- **Keeps single screens neutral, if you like** (with `python-pywayland` installed): a monitor for photo work stays
+  true while the laptop's screen warms.
 - **Private and offline**: sun times and the place search run on your computer; nothing is sent unless you ask.
 
 Each of these is explained under [In detail](#in-detail).
@@ -26,6 +28,8 @@ Each of these is explained under [In detail](#in-detail).
 - `hyprsunset` and `python3` (both part of Omarchy)
 - `hyprctl` and Omarchy's `omarchy`, `omarchy-shell` and `uwsm-app` commands (all part of Omarchy)
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
+- `python-pywayland` (`sudo pacman -S python-pywayland`), only to keep single screens neutral; without it every
+  screen follows the schedule, as with Omarchy's own night light
 - About 60 MB of disk space: 6.5 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB),
   built when you first open the location search (10 to 30 seconds, once for each version of the list: an update
   that ships the same list keeps it)
@@ -168,6 +172,8 @@ omarchy-shell passport0819.sunshift locateOnline Bern                        # a
 omarchy-shell passport0819.sunshift set '{"osm_search": true}'               # online searches also ask OpenStreetMap
 omarchy-shell passport0819.sunshift forgetSearches                           # remove the saved online searches
 omarchy-shell passport0819.sunshift finishUpdate                             # as the panel's button, after an update from 1.9
+omarchy-shell passport0819.sunshift screens                                  # the screens and their choice (see result)
+omarchy-shell passport0819.sunshift screen DP-1 neutral                      # DP-1 stays neutral; follow: it follows again
 ```
 
 For a command's own output right in the terminal, run the program itself; it takes the words of Sunshift 1.9
@@ -232,6 +238,18 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
   icon's tooltip says how bright the screen is. Off (100 %) by default.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift binds all
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
+- **Single screens neutral, if you like.** hyprsunset gives every screen the same colour. With `python-pywayland`
+  installed, **Screens** in the panel's settings lists the connected screens, each with **Follows schedule** or
+  **Stays neutral**. A neutral screen gets neither colour nor dimming. The choice is kept by the screen's name
+  (`DP-1`, `HDMI-A-1`), so a monitor plugged in again keeps it, and a neutral screen that is not connected is listed
+  too. While at least one screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes hyprsunset's place: it
+  takes over hyprsunset's colour, ends your hyprsunset (only your own), sets each screen through Hyprland's protocol
+  `hyprland-ctm-control-v1` with hyprsunset's colour formula, and answers hyprsunset's socket, so `hyprctl
+  hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no screen stays neutral, the helper
+  ends and hyprsunset is back. Should the helper end by accident, Sunshift starts it again; after three failures
+  within ten minutes, or at once when another program holds the screens' colours, every screen follows the schedule
+  through hyprsunset and the panel says why (choose again to retry). Without `python-pywayland` the panel says which
+  package to install, and nothing changes.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
   start it again (panel, right-click or `Super + Alt + N`) or log in next time.
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
@@ -290,6 +308,13 @@ tests/run.sh --parallel    # every test class in a process of its own
 The tests work in temporary folders with stand-ins for Omarchy's commands. They don't touch your desktop,
 your settings or the network.
 
+The Wayland part of the helper for single screens (`Wayland` and `load_protocol` in `share/ctm.py`) needs
+`python-pywayland` and a running Hyprland, so no test runs it. With the package installed, check by hand: choose
+**Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in
+again; press `Super + Alt + N` and the `Super` + brightness keys; run `hyprctl hyprsunset temperature`; end the helper
+(`pkill -f share/ctm.py`) and see it come back; choose **Follows schedule** again and see hyprsunset back
+(`pgrep -x hyprsunset`); Quit leaves every screen neutral.
+
 ## Credits and license
 
 Sunshift is released under the [MIT License](LICENSE).
@@ -300,3 +325,6 @@ The place list is made from [GeoNames](https://www.geonames.org) data, licensed 
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (`share/places/SOURCE.json`; `tools/build_places.py`
 rebuilds it). Online place search data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 Wi-Fi location by [BeaconDB](https://beacondb.net). Online geocoding by [Open-Meteo](https://open-meteo.com).
+The Wayland protocol `hyprland-ctm-control-v1` (`share/protocols/`) is from
+[hyprland-protocols](https://github.com/hyprwm/hyprland-protocols), BSD 3-Clause License; the colour formula is the
+one [hyprsunset](https://github.com/hyprwm/hyprsunset) uses (see `NOTICE`).

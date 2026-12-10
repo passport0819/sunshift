@@ -45,6 +45,14 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   slider's range and never cooler than the day, without opening the panel. At night the screen follows at once; by
   day it shows the new colour for 10 seconds. A touchpad's small movements add up to whole notches. The icon's tooltip
   names the evening colour. Also as commands: `warmer` and `cooler`.
+- Single screens can stay neutral (optional, needs `python-pywayland`): **Screens** in the panel's settings lists
+  the connected screens with **Follows schedule** or **Stays neutral**, kept by the screen's name, so a monitor
+  plugged in again keeps its choice. While a screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes
+  hyprsunset's place through Hyprland's `hyprland-ctm-control-v1` and answers hyprsunset's socket; otherwise
+  hyprsunset stays in charge as before. A helper that ends by accident is started again; after repeated failures
+  every screen follows the schedule through hyprsunset and the panel says why. New commands: `screens` and
+  `screen <name> follow|neutral`; new setting `neutral_screens`. Without `python-pywayland` the panel names the
+  package and nothing changes.
 
 ## 1.9.3 (2026-12-08)
 

@@ -58,7 +58,8 @@ def runtime_dir(env, users=Path('/run/user')):
 RUNTIME = runtime_dir(os.environ)
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
-               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False)
+               brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False,
+               neutral_screens=[])
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 NOT_NEUTRAL = 'colours not reset; run: omarchy-restart-hyprsunset'  # kept while off (review of 1.9.2, F-009)
@@ -199,6 +200,11 @@ def validate(config):
     for key in ('sunrise_offset', 'sunset_offset'):
         if type(c[key]) is not int or not -360 <= c[key] <= 360 or c[key] % 30:
             raise ValueError('Offsets must be in 30-minute steps, between −6 and +6 hours.')
+    import ctm
+    screens = c['neutral_screens']
+    if not isinstance(screens, list) or len(screens) > 16 or not all(isinstance(s, str) and ctm.SCREEN_NAME.fullmatch(s) for s in screens):
+        raise ValueError('neutral_screens: List up to 16 screens by the names Hyprland gives them, e.g. ["DP-1"].')
+    c['neutral_screens'] = list(dict.fromkeys(screens))
     return {key: c[key] for key in DEFAULT}
 
 
@@ -1040,6 +1046,9 @@ def hyprsunset_runs():
     """Whether this user runs a hyprsunset, asked the way Omarchy's own night-light toggle asks (pgrep). None when
     that cannot be said."""
     import subprocess
+    # One this daemon started and someone else ended (the helper for screens of their own, Omarchy's restart) is
+    # found by pgrep until it is collected.
+    _started[:] = [process for process in _started if process.poll() is None]
     try:
         found = subprocess.run(['pgrep', '-x', '-u', str(os.getuid()), 'hyprsunset'], capture_output=True, timeout=3)
     except (OSError, subprocess.TimeoutExpired):
@@ -1503,6 +1512,97 @@ def quit_marked():
     return (RUNTIME / QUIT).exists()
 
 
+# The helper for screens of their own (ctm.py); a test puts a stand-in here.
+CTM_HELPER = os.environ.get('SUNSHIFT_CTM_HELPER') or str(Path(__file__).resolve().with_name('ctm.py'))
+SCREENS_HINT = 'Install the package python-pywayland to keep single screens neutral.'
+UNANSWERED = 3  # rounds in a row in which the helper did not answer: then it counts as failed
+
+
+class EachScreen:
+    """Screens of their own (optional): while at least one screen is to stay neutral and python-pywayland is
+    installed, the helper (ctm.py) holds the screens' colours in hyprsunset's place and answers its socket, so the
+    daemon talks to it as to hyprsunset. Started again when it ends by accident; after repeated failures hyprsunset
+    is in charge again and error says why (ctm.Guard)."""
+
+    def __init__(self, spawn=None):
+        import ctm
+        self.guard, self.process, self.wish, self.missed = ctm.Guard(), None, (), 0
+        self.spawn = spawn or self._spawn
+        self.fd = None  # readable once the helper ended: its end wakes the sleeping daemon
+
+    def _forget(self):
+        self.process, self.fd = None, close_fd(self.fd)
+
+    def due(self, now):
+        """Seconds until a helper that ended may be started again, None when none is waiting to start."""
+        if not self.wish or self.process or self.guard.error is not None:
+            return None
+        return max(0., self.guard.next_start - now)
+
+    @property
+    def active(self):
+        return self.process is not None
+
+    @property
+    def error(self):
+        return self.guard.error
+
+    @staticmethod
+    def _spawn():
+        import subprocess
+        return subprocess.Popen([sys.executable, '-P', CTM_HELPER, '--config', str(CONFIG / 'config.json'),
+                                 '--parent', str(os.getpid())],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def step(self, neutral, now):
+        """Start or end the helper as the settings ask. True when the colours changed hands: whoever let go of them
+        left every screen neutral, so the daemon sends its colour again (and starts hyprsunset when it is in charge)."""
+        import ctm
+        wish = tuple(neutral) if neutral and ctm.available() else ()
+        if wish != self.wish:
+            self.wish = wish
+            self.guard.forgive()  # a new choice: worth another try
+        switched = False
+        if self.process and self.process.poll() is not None:
+            self.guard.ended(self.process.returncode, now)
+            self._forget()
+            switched = True
+        if wish and not self.process and self.guard.may_start(now):
+            try:
+                self.process, self.missed = self.spawn(), 0
+                pid = getattr(self.process, 'pid', None)
+                self.fd = pidfd(pid) if pid else None
+            except OSError:
+                self.guard.ended(1, now)
+                return switched
+            return True
+        if not wish and self.process:
+            return self.stop()
+        return switched
+
+    def answered(self):
+        self.missed = 0
+
+    def unanswered(self, now):
+        """The helper runs but did not answer. True once it was ended for that, as a failure."""
+        if not self.process:
+            return False
+        self.missed += 1
+        if self.missed < UNANSWERED:
+            return False
+        self.stop()
+        self.guard.ended(1, now)
+        return True
+
+    def stop(self):
+        """End the helper; Hyprland then sets every screen neutral. True if it ran."""
+        if not self.process:
+            return False
+        stop_process(self.process)
+        self._forget()
+        return True
+
+
 def daemon(resume=False, child=False):
     """The schedule, kept by one process. Ends with 0 when it was asked to (SIGTERM, Quit), with LOCKED when another
     Sunshift already runs, and with anything else only by accident: the bar's service starts it again then.
@@ -1553,6 +1653,7 @@ def daemon(resume=False, child=False):
     foreign_at, revive_due, profiles, profiles_due = None, 0., [], 0.
     days, days_for = None, None
     watch = Watch()
+    each = EachScreen()
     zone, written, written_at, failing, matters = notice_zone_change(None), None, 0., False, True
     started_version, version_due, updating, why = code_version(), None, False, 'time'
     child_fd, seconds = None, 1.
@@ -1622,6 +1723,13 @@ def daemon(resume=False, child=False):
                 if undimmed:
                     end_profile_brightness(now)  # a profile's own dimming ends too; its colour stays
                 stamp, profile, c = read_round(now)
+                if each.step(c['neutral_screens'], time.monotonic()):
+                    # The helper started or ended: the one now in charge gets the colour anew.
+                    if each.active:
+                        hyprsunset_answers()
+                    else:
+                        ensure_hyprsunset()
+                    last_sent, sent_value, gamma_sent = float('-inf'), None, None
                 matters = dimming_to_end(c, profile)
                 if chosen is not None and chosen_values(c) != chosen:
                     quick_transition = True  # the user moved a slider or pressed a key: follow at once
@@ -1692,8 +1800,10 @@ def daemon(resume=False, child=False):
                 value = round(next_value)
                 if restart_due and tick >= restart_due:
                     restart_due = 0.
-                    restart_colors()
-                    last_sent, neutral, gamma_sent, sent_value = float('-inf'), False, 100, None
+                    if not each.active:  # the helper gives a new screen its colour itself
+                        restart_colors()
+                        gamma_sent = 100
+                    last_sent, neutral, sent_value = float('-inf'), False, None
                 # Reassert every few minutes (REASSERT_EVERY), and at once after a screen came or a `refresh`. The
                 # monotonic clock, so a wall clock stepped back does not pause it (Fable R-013).
                 # hyprsunset's own profile times set its colour behind Sunshift's back (07:00 in Omarchy's file).
@@ -1720,7 +1830,9 @@ def daemon(resume=False, child=False):
                     # Fully neutral now, after a pause or in the morning: make sure every screen is,
                     # not only the ones hyprsunset still knows. Not halfway (the screen would flash
                     # bright), and not for a listed app, which comes and goes: the screens are the same.
-                    restart_colors()
+                    # The helper sets every screen at each change, also those it holds neutral.
+                    if not each.active:
+                        restart_colors()
                     warm_sent = False
                 if current == goal:
                     returning = False
@@ -1729,8 +1841,9 @@ def daemon(resume=False, child=False):
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
                               until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None,
-                              preview=preview, night=c['night'], day=c['day'])
+                              preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error)
                 failing = False
+                each.answered()
                 # Asleep until the next thing is due (next_wait); a step of a fade is due soon.
                 if quick_transition:
                     seconds = .1
@@ -1746,12 +1859,17 @@ def daemon(resume=False, child=False):
                         wifi=(locate_due - now if c['auto_locate'] and not locator else
                               LOOK_AGAIN if locator and child_fd is None else None),
                         backlight=LOOK_AGAIN if matters else None,
-                        preview=preview['until'] - now if preview else None)  # back to the schedule on time
+                        preview=preview['until'] - now if preview else None,  # back to the schedule on time
+                        helper=each.due(time.monotonic()))  # a screen helper that ended is started again
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
                 failing, seconds = True, 1.
+                # The helper does not answer: after a few rounds it is ended, and hyprsunset takes over for now.
+                if isinstance(error, RuntimeError) and each.unanswered(time.monotonic()):
+                    ensure_hyprsunset()
+                    last_sent, sent_value, gamma_sent = float('-inf'), None, None
                 # hyprsunset gone (ended by hand, crashed): started again, at most every 10 seconds.
-                if isinstance(error, RuntimeError) and time.monotonic() >= revive_due:
+                elif isinstance(error, RuntimeError) and not each.active and time.monotonic() >= revive_due:
                     revive_due = time.monotonic() + 10
                     if hyprsunset_runs() is False and start_hyprsunset():
                         last_sent, sent_value = float('-inf'), None
@@ -1782,7 +1900,7 @@ def daemon(resume=False, child=False):
                     lambda: not running or matters and backlight() != screens  # noqa: B023
                     or watched_files() != stamp or (RUNTIME / UNDIM_REQUEST).exists()  # noqa: B023
                     or (RUNTIME / TOGGLE_REQUEST).exists() or quit_marked() or orphaned(),
-                    () if child_fd is None else (child_fd,), screen_files)
+                    tuple(fd for fd in (child_fd, each.fd) if fd is not None), screen_files)
             finally:
                 for file in screen_files:
                     file.close()
@@ -1796,12 +1914,15 @@ def daemon(resume=False, child=False):
             events.close()
         if locator:
             stop_process(locator)
+        # Ending the helper set every screen neutral; a quit then hands them to a new hyprsunset, as without it.
+        # Also before an update: the new version starts it again and sends the colour anew.
+        handed = each.stop()
         if not updating:
             # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
             # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar
             # or the session ends, where a new hyprsunset would only get in the way.
             reset = restart_colors() if quitting else True
-            for command in [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
+            for command in [] if handed and not quitting else [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
                 try:
                     ipc(*command)
                 except (RuntimeError, OSError, subprocess.TimeoutExpired):
@@ -1809,7 +1930,8 @@ def daemon(resume=False, child=False):
             with contextlib.suppress(OSError):
                 atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))
     if updating:
-        # The colours stay as they are: the new version goes on from them.
+        # The colours stay as they are: the new version goes on from them (screens of their own are neutral until it
+        # has started the helper again).
         raise SystemExit(UPDATED)
 
 
@@ -1977,7 +2099,61 @@ def panel_data():
         tomorrow_sunset=sunset_tomorrow,
         zone_hint=zone_hint(c, now),
         shortcuts=shortcuts_installed(),
+        screens=screens_info(c, s),
     )
+
+
+def monitors():
+    """The screens connected now, as Hyprland names and describes them; none when it does not say."""
+    import ctm
+    import subprocess
+    try:
+        result = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=3)
+        found = json.loads(result.stdout) if result.returncode == 0 else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    if not isinstance(found, list):
+        return []
+    return [dict(name=m['name'], description=m.get('description') if isinstance(m.get('description'), str) else '')
+            for m in found if isinstance(m, dict) and isinstance(m.get('name'), str) and ctm.SCREEN_NAME.fullmatch(m['name'])]
+
+
+def screens_info(c, s):
+    """The panel's Screens part: whether screens of their own can be had (python-pywayland), and if so every screen
+    connected now and every one chosen to stay neutral, also while it is unplugged; whether the helper holds the
+    colours now (active), and why not after it failed (error)."""
+    import ctm
+    if not ctm.available():
+        return dict(available=False, hint=SCREENS_HINT, list=[], active=False, error=None)
+    neutral = c['neutral_screens']
+    connected = monitors()
+    names = {m['name'] for m in connected}
+    shown = [m | dict(connected=True, neutral=m['name'] in neutral) for m in connected]
+    shown += [dict(name=name, description='', connected=False, neutral=True) for name in neutral if name not in names]
+    error = s.get('screens_error')
+    return dict(available=True, hint='', list=shown, active=s.get('each_screen') is True,
+                error=error if isinstance(error, str) and error else None)
+
+
+def set_screen(name, choice):
+    """One screen follows the schedule or stays neutral, kept by its name, so a screen plugged in later keeps its
+    choice. Under the settings lock, so another change made meanwhile stays."""
+    import ctm
+    if choice not in ('follow', 'neutral'):
+        raise ValueError('Use follow or neutral.')
+    if not isinstance(name, str) or not ctm.SCREEN_NAME.fullmatch(name):
+        raise ValueError('Name the screen as Hyprland does, e.g. DP-1 (see: sunshift screens).')
+    with config_lock():
+        saved = read_config()
+        before = saved.get('neutral_screens') if isinstance(saved.get('neutral_screens'), list) else []
+        chosen = [n for n in before if n != name] + ([name] if choice == 'neutral' else [])
+        c = solar_settings(saved | dict(neutral_screens=chosen))
+        if chosen != before:
+            atomic_json(CONFIG / 'config.json', c)
+    note = f'{name} stays neutral' if choice == 'neutral' else f'{name} follows the schedule'
+    if choice == 'neutral' and not ctm.available():
+        note += ' once python-pywayland is installed'
+    return dict(config=c, note=note)
 
 
 def shortcuts_installed():
@@ -2224,9 +2400,9 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'nightlight', 'preview', 'warmer', 'cooler'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps for the evening colour, 1 if not given')
-    parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin')
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps for the evening colour, 1 if not given')
+    parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin · screen: follow or neutral')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
     parser.add_argument('--live', action='store_true', help='locate: quick suggestions while typing, from the place list on this computer')
@@ -2281,6 +2457,14 @@ def main():
             parser.error(f'Use: sunshift {args.command} [steps of 100 K]')
         steps = 1 if args.value is None else int(args.value)
         answer(lambda: night_step(steps if args.command == 'warmer' else -steps))
+    elif args.command == 'screen':
+        if args.value is None or args.name is None:
+            parser.error('Use: sunshift screen <name> follow|neutral')
+        answer(lambda: set_screen(args.value, args.name))
+    elif args.command == 'screens':
+        if args.value is not None:
+            parser.error('screens takes no value')
+        answer(lambda: dict(screens=screens_info(load_config(), snapshot())))
     elif args.command == 'keys':
         import keys
         if args.name is not None or args.value not in ('add', 'remove', 'status'):

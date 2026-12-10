@@ -38,13 +38,16 @@ COMMANDS = [
     ('keys', ['add'], ['keys', 'add']), ('keys', ['remove'], ['keys', 'remove']), ('keys', ['status'], ['keys', 'status']),
     ('preview', ['3400'], ['preview', '3400']), ('preview', ['off'], ['preview', 'off']),
     ('warmer', [], ['warmer']), ('cooler', [], ['cooler']),
+    ('screen', ['DP-1', 'neutral'], ['screen', 'DP-1', 'neutral']), ('screen', ['HDMI-A-1', 'follow'], ['screen', 'HDMI-A-1', 'follow']),
+    ('screens', [], ['screens']),
 ]
 REFUSED = [('pause', ['']), ('pause', ['-5']), ('pause', ['1.5']), ('pause', ['x']), ('extend', ['--minutes']),
            ('brightness', ['left']), ('profile', ['--help']), ('profile', ['']), ('hold', ['warm', '30']), ('hold', ['3400', 'never']),
            ('hold', ['3400', '']), ('holdExtend', ['x']), ('holdColour', ['']), ('set', ['night=3000']), ('set', ['3000']),
            ('appRemove', [' ']), ('locate', ['']), ('locateOnline', [' ']), ('keys', ['press']), ('daemon', []), ('panel', []),
            ('relocate', []), ('nightlight', ['refresh']), ('preview', ['']), ('preview', ['warm']), ('preview', ['-300']),
-           ('preview', ['3400 K'])]
+           ('preview', ['3400 K']),
+           ('screen', ['DP-1', 'off']), ('screen', ['--help', 'neutral']), ('screen', ['', 'follow']), ('screen', ['DP 1', 'neutral'])]
 
 
 def status(**values):

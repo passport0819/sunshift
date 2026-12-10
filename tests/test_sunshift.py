@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
@@ -1877,7 +1878,7 @@ class Daemon(TempCase):
             shutil.rmtree(self.tmp / name, ignore_errors=True)
             (self.tmp / name).unlink(missing_ok=True)
 
-    def start(self, gamma_reply='100', prepare=None, arguments=(), remembers=False, **changes):
+    def start(self, gamma_reply='100', prepare=None, arguments=(), remembers=False, environment=None, **changes):
         """remembers: hyprsunset answers with the colour it was given last, as the real one does; otherwise it
         always says 6000."""
         fake, self.log = self.tmp / 'bin', self.tmp / 'calls'
@@ -1910,7 +1911,7 @@ exit 0''',
         env = dict(PATH=self.path(fake), HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
                    HYPRLAND_INSTANCE_SIGNATURE='test', **PYTHON_ENV,
-                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20')
+                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20', **(environment or {}))
         self.daemon_env = env
         process = subprocess.Popen([sys.executable, '-P', str(ROOT / 'share/run.py'), 'daemon', *arguments], env=env)
         self.addCleanup(process.wait)
@@ -2383,6 +2384,72 @@ exit 0''',
                 writes, last = writes + 1, path.stat().st_ino
         self.assertLessEqual(writes, 1)
 
+
+    def each_screen(self, fail_first=0):
+        """A stand-in pywayland, so screens of their own are offered, and a stand-in helper that notes its start and
+        its end, and ends at once by accident for its first fail_first starts."""
+        site = self.tmp / 'site'
+        (site / 'pywayland').mkdir(parents=True, exist_ok=True)
+        (site / 'pywayland/__init__.py').write_text('')
+        helper, starts = self.tmp / 'helper.py', self.tmp / 'helper-starts'
+        helper.write_text(f"""import signal, sys, threading
+from pathlib import Path
+log, starts = Path({str(self.tmp / 'calls')!r}), Path({str(starts)!r})
+done = threading.Event()
+signal.signal(signal.SIGTERM, lambda *_: done.set())  # before it says it started: a test may end it then
+count = len(starts.read_text()) if starts.exists() else 0
+starts.write_text('x' * (count + 1))
+with log.open('a') as f:
+    f.write('helper ' + ' '.join(sys.argv[1:]) + '\\n')
+if count < {fail_first}:
+    sys.exit(1)
+while not done.wait(.05):
+    pass
+with log.open('a') as f:
+    f.write('helper end\\n')
+""")
+        return dict(PYTHONPATH=str(site), SUNSHIFT_CTM_HELPER=str(helper))
+
+    def test_screens_of_their_own_run_the_helper_in_hyprsunsets_place(self):
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=self.each_screen())
+        def started():
+            return [c for c in self.calls() if c.startswith('helper --config')]
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000 and started())
+        started = started()
+        self.assertEqual(len(started), 1)
+        self.assertIn(f'--parent {process.pid}', started[0])
+        # The colour still goes to hyprsunset's socket, which the helper answers.
+        mark = len(self.calls())
+        self.until(lambda: 'hyprsunset temperature 4000' in self.calls()[mark:])
+        # No screens to keep neutral: the helper ends and hyprsunset is in charge again.
+        sunshift.atomic_json(self.tmp / 'cfg/sunshift/config.json', config(**self.night()))
+        self.until(lambda: self.status().get('each_screen') is False and 'helper end' in self.calls())
+        self.stop(process)
+        self.assertEqual(set(self.calls()[-2:]), {'hyprsunset identity', 'hyprsunset gamma 100'})
+
+    def test_a_helper_that_ends_by_accident_is_started_again(self):
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=self.each_screen(fail_first=1))
+        self.until(lambda: len([c for c in self.calls() if c.startswith('helper --config')]) == 2
+                   and self.status().get('each_screen') is True, seconds=30)
+        self.assertIsNone(self.status().get('screens_error'))
+        # Stopped by the bar: the helper ends, which sets every screen neutral; nothing is asked of hyprsunset then.
+        mark = len(self.calls())
+        self.stop(process)
+        self.assertEqual(self.calls()[mark:], ['helper end'])
+        self.assertTrue(self.status()['stopped'])
+        self.assertIsNone(self.status()['error'])
+
+    def test_quit_hands_the_screens_back_to_hyprsunset(self):
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=self.each_screen())
+        self.until(lambda: self.status().get('each_screen') is True and any(c.startswith('helper --config') for c in self.calls()))
+        done = self.run_command('quit')
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(process.wait(15), 0)
+        calls = self.calls()
+        restart = calls.index(f'pkill -x -u {os.getuid()} hyprsunset')
+        self.assertLess(calls.index('helper end'), restart)
+        self.assertIn('uwsm-app -- hyprsunset', calls[restart:])
+        self.assertIn('hyprsunset identity', calls[restart:])
 
 class Runtime(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
@@ -3783,6 +3850,199 @@ class PolarTransitions(TempCase):
                         if None not in (tomorrow['sunrise'], tomorrow['sunset']) and tomorrow['sunrise'] - today['sunset'] > 2 * 3600 + 60:
                             midnight = (today['sunset'] + tomorrow['sunrise']) / 2
                             self.assertEqual(round(sunshift.schedule_temperature(c, midnight)), 3000, date)
+
+
+class FakeHelper:
+    """A stand-in for the helper's process."""
+
+    def __init__(self):
+        self.returncode, self.signals = None, []
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.signals.append('TERM')
+        self.returncode = 0
+
+    def kill(self):
+        self.signals.append('KILL')
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class EachScreen(TempCase):
+    """When the daemon runs the helper for screens of their own (share/ctm.py), and when hyprsunset instead."""
+
+    def setUp(self):
+        super().setUp()
+        import ctm
+        self.ctm = ctm
+        self.helpers = []
+        self.offered = True
+        self.patch(ctm, 'available', lambda: self.offered)
+
+    def spawn(self):
+        self.helpers.append(FakeHelper())
+        return self.helpers[-1]
+
+    def test_the_helper_runs_only_for_a_neutral_screen_and_with_pywayland(self):
+        each = sunshift.EachScreen(self.spawn)
+        self.assertFalse(each.step([], 0))
+        self.offered = False
+        self.assertFalse(each.step(['DP-1'], 0))
+        self.assertEqual(self.helpers, [])
+        self.offered = True
+        self.assertTrue(each.step(['DP-1'], 1))  # the colours changed hands: send them again
+        self.assertTrue(each.active)
+        self.assertFalse(each.step(['DP-1'], 2))
+        self.assertTrue(each.step([], 3))
+        self.assertFalse(each.active)
+        self.assertEqual(self.helpers[0].signals, ['TERM'])
+        self.assertEqual(len(self.helpers), 1)
+
+    def test_after_repeated_failures_hyprsunset_is_in_charge_and_the_panel_is_told(self):
+        each, now = sunshift.EachScreen(self.spawn), 0
+        each.step(['DP-1'], now)
+        for _ in range(self.ctm.Guard.TRIES):
+            self.helpers[-1].returncode = 1
+            now += 1
+            self.assertTrue(each.step(['DP-1'], now))  # ended: hyprsunset takes over
+            self.assertFalse(each.active)
+            now += 100
+            each.step(['DP-1'], now)
+        self.assertEqual(len(self.helpers), self.ctm.Guard.TRIES)
+        self.assertFalse(each.active)
+        self.assertIn('hyprsunset', each.error)
+        # A new choice in the panel tries again.
+        self.assertTrue(each.step(['DP-1', 'HDMI-A-1'], now))
+        self.assertTrue(each.active)
+        self.assertIsNone(each.error)
+
+    def test_a_helper_that_no_longer_answers_counts_as_failed(self):
+        each = sunshift.EachScreen(self.spawn)
+        each.step(['DP-1'], 0)
+        self.assertFalse(each.unanswered(1))
+        each.answered()
+        self.assertFalse(each.unanswered(2))
+        self.assertFalse(each.unanswered(3))
+        self.assertTrue(each.unanswered(4))
+        self.assertFalse(each.active)
+        self.assertEqual(self.helpers[0].signals, ['TERM'])
+        self.assertFalse(each.step(['DP-1'], 5))  # later, not at once
+        self.assertTrue(each.step(['DP-1'], 4 + self.ctm.Guard.DELAYS[0]))
+
+    def test_a_helper_that_cannot_start_counts_as_failed(self):
+        def broken():
+            raise OSError('no python')
+        each = sunshift.EachScreen(broken)
+        self.assertFalse(each.step(['DP-1'], 0))
+        self.assertFalse(each.active)
+
+    def test_a_hyprsunset_the_helper_ended_is_collected(self):
+        # The helper ends a hyprsunset this daemon started; until it is collected, pgrep still finds it, and the
+        # daemon would never start hyprsunset again once the helper is gone.
+        ended = subprocess.Popen([sys.executable, '-c', 'pass'])
+        os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)
+        self.patch(sunshift, '_started', [ended])
+        sunshift.hyprsunset_runs()
+        self.assertEqual(sunshift._started, [])
+        self.assertEqual(ended.returncode, 0)
+
+    def test_the_sleeping_daemon_knows_when_a_helper_starts_again(self):
+        each, now = sunshift.EachScreen(self.spawn), 100
+        self.assertIsNone(each.due(now))  # no screen stays neutral
+        each.step(['DP-1'], now)
+        self.assertIsNone(each.due(now))  # it runs
+        self.helpers[-1].returncode = 1
+        each.step(['DP-1'], now + 1)
+        self.assertEqual(each.due(now + 1), self.ctm.Guard.DELAYS[0])
+        self.assertEqual(each.due(now + 5), 0)
+        each.step(['DP-1'], now + 5)
+        self.assertIsNone(each.due(now + 5))  # started again
+        self.helpers[-1].returncode = self.ctm.EXIT_BLOCKED
+        each.step(['DP-1'], now + 6)
+        self.assertIsNone(each.due(now + 6))  # blocked: hyprsunset stays in charge, nothing to wait for
+
+    def test_the_end_of_a_helper_wakes_the_sleeping_daemon(self):
+        started = []
+
+        def spawn():
+            started.append(subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE))
+            self.addCleanup(started[-1].stdin.close)
+            return started[-1]
+        each = sunshift.EachScreen(spawn)
+        each.step(['DP-1'], 0)
+        self.addCleanup(each.stop)
+        first = each.fd
+        self.assertIsNotNone(first)
+        self.assertEqual(select.select([first], [], [], 0)[0], [])
+        started[0].stdin.close()  # the helper ends
+        self.assertEqual(select.select([first], [], [], 30)[0], [first])
+        self.assertTrue(each.step(['DP-1'], 1))  # noticed; it ended without a failure, so a new one starts at once
+        self.assertEqual(len(started), 2)
+        self.assertEqual(select.select([each.fd], [], [], 0)[0], [])  # the new helper's end is watched now
+
+    def test_stop_says_whether_the_helper_held_the_screens(self):
+        each = sunshift.EachScreen(self.spawn)
+        self.assertFalse(each.stop())
+        each.step(['DP-1'], 0)
+        self.assertTrue(each.stop())
+        self.assertFalse(each.active)
+
+    def test_the_setting_holds_screen_names(self):
+        self.assertEqual(sunshift.DEFAULT['neutral_screens'], [])
+        self.assertEqual(config(neutral_screens=['DP-1', 'HDMI-A-1', 'DP-1'])['neutral_screens'], ['DP-1', 'HDMI-A-1'])
+        for wrong in ('DP-1', ['../DP-1'], [''], [5], ['DP 1'], ['x'] * 17):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, 'neutral_screens'):
+                config(neutral_screens=wrong)
+
+    def test_a_screen_is_chosen_by_its_name(self):
+        said = sunshift.set_screen('DP-1', 'neutral')
+        self.assertEqual(said['config']['neutral_screens'], ['DP-1'])
+        self.assertEqual(said['note'], 'DP-1 stays neutral')
+        sunshift.set_screen('HDMI-A-1', 'neutral')
+        sunshift.set_screen('DP-1', 'neutral')  # once only
+        self.assertEqual(sunshift.load_config()['neutral_screens'], ['HDMI-A-1', 'DP-1'])
+        self.assertEqual(sunshift.set_screen('DP-1', 'follow')['note'], 'DP-1 follows the schedule')
+        self.assertEqual(sunshift.load_config()['neutral_screens'], ['HDMI-A-1'])
+        for name, choice in (('DP-1', 'off'), ('--all', 'neutral'), ('', 'follow')):
+            with self.subTest(name=name, choice=choice), self.assertRaises(ValueError):
+                sunshift.set_screen(name, choice)
+        self.offered = False
+        self.assertIn('python-pywayland', sunshift.set_screen('DP-2', 'neutral')['note'])
+
+    def test_the_panel_lists_the_screens(self):
+        (self.desktop / 'hyprctl').write_text('#!/bin/bash\n[[ $* == "monitors -j" ]] || exit 1\n'
+                                              'echo \'[{"name": "eDP-1", "description": "Laptop panel"}, '
+                                              '{"name": "DP-1", "description": "Dell U2720Q"}, {"name": "bad name"}]\'\n')
+        sunshift.set_screen('DP-1', 'neutral')
+        sunshift.set_screen('HDMI-A-1', 'neutral')  # not plugged in now: its choice stays, and is shown
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=time.time(), each_screen=True, screens_error=None))
+        screens = sunshift.panel_data()['screens']
+        self.assertEqual(screens['available'], True)
+        self.assertEqual(screens['active'], True)
+        self.assertEqual(screens['list'], [
+            dict(name='eDP-1', description='Laptop panel', connected=True, neutral=False),
+            dict(name='DP-1', description='Dell U2720Q', connected=True, neutral=True),
+            dict(name='HDMI-A-1', description='', connected=False, neutral=True)])
+        self.offered = False
+        screens = sunshift.panel_data()['screens']
+        self.assertEqual((screens['available'], screens['list']), (False, []))
+        self.assertIn('python-pywayland', screens['hint'])
+
+    def test_the_command_line_sets_and_lists_screens(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', 'screen', 'DP-1', 'neutral']), contextlib.redirect_stdout(out):
+            sunshift.main()
+        self.assertEqual(json.loads(out.getvalue())['config']['neutral_screens'], ['DP-1'])
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', 'screens']), contextlib.redirect_stdout(out):
+            sunshift.main()
+        self.assertEqual(json.loads(out.getvalue())['screens']['list'],
+                         [dict(name='DP-1', description='', connected=False, neutral=True)])
 
 
 if __name__ == '__main__':

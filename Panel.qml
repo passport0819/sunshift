@@ -97,6 +97,8 @@ Panel {
   readonly property var cfg: info.config || ({})
   readonly property var sched: info.schedule || ({})
   readonly property var located: info.located || ({})
+  // Screens of their own: offered with python-pywayland only (`sunshift panel` says, under screens).
+  readonly property var screensInfo: info.screens || ({ available: false, hint: "", list: [], active: false, error: null })
   readonly property bool solar: cfg.mode === "solar"
   // The grey notes; on until the settings say otherwise, so nothing flickers before the first load.
   readonly property bool hints: root.cfg.hints !== false
@@ -144,6 +146,8 @@ Panel {
   // What the folded settings hold, in a few words: the schedule's kind and place, the night colour.
   function settingsSummary(): string { return ((root.solar ? (root.placeName() || "sun times") : (root.cfg.morning || "07:00") + "–" + (root.cfg.evening || "20:00")) + " · " + (Number(root.cfg.night) || 4000) + " K").toUpperCase() }
   function appTip(app: string): string { return app ? " (" + app + " in front)" : "" }
+  function screenLabel(s): string { return s.name + (s.description ? " · " + s.description : "") + (s.connected ? "" : " · not connected") }
+  function screensValue(i): string { return !i.available ? "ALL ALIKE" : i.error ? "ALL ALIKE · SEE BELOW" : i.list.some(function(s) { return s.neutral && s.connected }) ? "EACH ON ITS OWN" : "ALL ALIKE" }
   // A dimming profile rules the screen over the slider: the slider's header says so (IMP-06).
   // During a pause the screen is at full for the pause, not for the profile (review F-005).
   function brightnessOverride(profile: string, now: int, chosen: int, paused: bool): string { return profile && !paused && now !== chosen ? "now " + now + " % · " + profile : "" }
@@ -1427,6 +1431,76 @@ Panel {
             Note {
               brief: root.info.shortcuts ? "Super + brightness keys change Brightness in 5 % steps; brightness up at full ends the dimming." : "Super + brightness keys can change Brightness in 5 % steps."
               more: root.info.shortcuts ? "They stay in Hyprland's settings when Sunshift is removed and do nothing then; remove them here first, or by hand as the README says." : "The button adds them to Hyprland's settings (one file and one line), and takes them out again."
+            }
+
+            // ---------- Screens ----------
+            // Single screens neutral: only with python-pywayland, which Sunshift's helper (share/ctm.py) needs; else
+            // one line says which package to install.
+            PanelSeparator { foreground: root.fg }
+
+            Column {
+              id: screensBlock
+              width: parent.width
+              spacing: Style.space(6)
+
+              SectionHead {
+                title: "SCREENS"
+                value: root.screensValue(root.screensInfo)
+              }
+
+              Repeater {
+                id: screensRepeater
+                model: root.screensInfo.available ? root.screensInfo.list : []
+
+                Item {
+                  id: screenRow
+                  required property var modelData
+                  width: screensBlock.width
+                  implicitHeight: Math.max(screenName.implicitHeight, screenButton.implicitHeight)
+
+                  Text {
+                    id: screenName
+                    anchors.left: parent.left
+                    anchors.right: screenButton.left
+                    anchors.rightMargin: Style.space(6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: root.screenLabel(screenRow.modelData)
+                    color: screenRow.modelData.connected ? root.fg : root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    elide: Text.ElideRight
+                  }
+
+                  PanelButton {
+                    id: screenButton
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    enabled: root.loaded
+                    text: screenRow.modelData.neutral ? "Stays neutral" : "Follows schedule"
+                    tooltipText: screenRow.modelData.neutral ? "Click: this screen follows the schedule again" : "Click: this screen stays neutral, without colour or dimming"
+                    onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")
+                  }
+                }
+              }
+
+              // Said also with the hints hidden: it is the only thing this part shows then.
+              Text {
+                width: parent.width
+                visible: !root.screensInfo.available || !!root.screensInfo.error
+                textFormat: Text.PlainText
+                text: root.screensInfo.error || root.screensInfo.hint || ""
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+
+              Note {
+                visible: root.hints && root.screensInfo.available
+                brief: "A neutral screen keeps true colours, for photo work or a TV."
+                more: "The choice stays with the screen's name, also while it is unplugged. While one stays neutral, Sunshift's own helper takes hyprsunset's place."
+              }
             }
 
             // ---------- Location ----------
