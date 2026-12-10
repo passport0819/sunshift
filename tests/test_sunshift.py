@@ -1913,10 +1913,18 @@ exit 0''',
                    HYPRLAND_INSTANCE_SIGNATURE='test', **PYTHON_ENV,
                    SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20', **(environment or {}))
         self.daemon_env = env
-        process = subprocess.Popen([sys.executable, '-P', str(ROOT / 'share/run.py'), 'daemon', *arguments], env=env)
+        # A group of its own: at the end the stand-ins it started go with it, so none of them writes into the test's
+        # folder while that is removed (seen under the load of a parallel run).
+        process = subprocess.Popen([sys.executable, '-P', str(ROOT / 'share/run.py'), 'daemon', *arguments], env=env,
+                                   process_group=0)
         self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
+        self.addCleanup(self.end_group, process)
         return process
+
+    @staticmethod
+    def end_group(process):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
 
     def stop(self, process):
         """Ends the daemon as the bar's service does; it must clean up and exit cleanly (T-07)."""
