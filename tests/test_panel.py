@@ -430,6 +430,22 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
 
 
 class Text(unittest.TestCase):
+    def test_a_slider_drag_keeps_the_list_still(self):
+        # Seen on the desktop: a drag that strayed up or down let the list take the pointer, Omarchy's slider never
+        # heard its release, and the knob followed the pointer until the next click. The slider says when it is
+        # dragged, and the list does not scroll meanwhile.
+        self.assertEqual(QML.count('PanelSlider {'), 1)
+        block = QML[QML.index('component SliderBlock: Column {'):]
+        self.assertIn('onDraggingChanged: root.sliderHeld = slider.dragging', block)
+        self.assertIn('Component.onDestruction: if (slider.dragging) root.sliderHeld = false', block)
+        self.assertIn('property bool sliderHeld: false', QML)
+        binding = re.search(r'Binding \{\s*target: scrollArea\.contentItem\s*property: "interactive"\s*value: ([^\n]*)', QML)
+        self.assertEqual(binding[1], 'panelColumn.implicitHeight > scrollArea.height && !root.sliderHeld')
+        # A pointer lost another way ends the drag without saving: when the list moves, and when the panel closes.
+        self.assertIn('function letGo() { if (!slider.dragging) return; slider.dragging = false; slider.liveValue = slider.value }', block)
+        self.assertIn('function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() }', block)
+        self.assertIn('function onOpenedChanged() { if (!root.opened) sliderStop.letGo() }', block)
+
     def block(self, key):
         # Each block up to the closing brace at its own indentation (the settings fold moved them in, IMP-08).
         return next(b for _, b in re.findall(r'\n( +)SliderBlock \{(.*?)\n\1\}', QML, re.S) if f'key: "{key}"' in b)
