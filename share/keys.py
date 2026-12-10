@@ -1,7 +1,8 @@
 """The optional Super + brightness shortcuts, added and removed by a button in the panel's settings.
 
-Hyprland reads shortcuts only from its settings, so this is the one place where Sunshift writes outside its own
-folders, and only when asked: a file of its own (hypr/sunshift_keys.lua) and one line in hyprland.lua that loads it.
+Hyprland reads shortcuts only from its settings, so this is the one place where Sunshift writes into Hyprland's
+settings, and only when asked: a file of its own (hypr/sunshift_keys.lua) and one line in hyprland.lua that loads it.
+(The other change outside its own folders, also only when asked, is Omarchy's night-light icon: share/indicator.py.)
 Both are harmless without Sunshift: the line ignores a missing file, and the keys call the bar quietly
 (omarchy-shell -q), which does nothing when the plugin is gone. Removing them by hand is deleting that line and
 that file."""

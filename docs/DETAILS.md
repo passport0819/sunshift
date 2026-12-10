@@ -38,8 +38,9 @@ your home folder, and no change to Hyprland's or hyprsunset's settings.
 | Omarchy's night light | The bar hands it over to Sunshift while the plugin is on; see [Omarchy's night light](#omarchys-night-light) |
 | hyprsunset | Sunshift starts it if it does not run, and leaves `~/.config/hypr/hyprsunset.conf` alone. Should that file set a colour at a time of its own (Omarchy's sets neutral at 07:00), Sunshift sets its colour again within seconds |
 | `Super` + brightness keys | Optional, see [Super + brightness keys](#super--brightness-keys) |
+| Omarchy's night-light icon in the bar | Stays unless you hide it, see [Omarchy's night-light icon](#omarchys-night-light-icon) |
 | Your settings | `~/.config/sunshift/config.json` |
-| What Sunshift remembers | `~/.local/state/sunshift/` (a running pause or hold, online searches, calendars) and `~/.cache/sunshift/` (the index of the place list) |
+| What Sunshift remembers | `~/.local/state/sunshift/` (a running pause or hold, online searches, calendars, the place of Omarchy's night-light icon while it is out of the bar) and `~/.cache/sunshift/` (the index of the place list) |
 
 Sunshift sleeps until something is due (the next step of a fade, the end of a pause, the next morning or evening) and
 wakes at once for a click, a key, a screen plugged in or a resume from suspend. It sets its colour again every 5
@@ -61,7 +62,8 @@ so while the plugin is on, the bar switches Omarchy's night light off and hands 
 - `omarchy-shell nightlight status`, `toggle`, `enable` and `disable` are answered by Sunshift. `enabled` means
   Sunshift runs and is not paused, also by day when the screen is neutral.
 - The bar's night-light indicator stays in its quiet form, because Sunshift's own icon already shows the state;
-  clicking it still pauses and resumes.
+  clicking it still pauses and resumes. A button in the panel's settings takes it out of the bar, see
+  [Omarchy's night-light icon](#omarchys-night-light-icon).
 - Omarchy's toggle script, its menu file and `hyprland.lua` are not changed. When you remove the plugin, the bar gives
   the night light back to Omarchy.
 
@@ -194,6 +196,7 @@ omarchy-shell passport0819.sunshift status          # current temperature and pa
 omarchy-shell passport0819.sunshift quit            # turn Sunshift off until you start it or log in again
 omarchy-shell passport0819.sunshift start           # turn it back on
 omarchy-shell passport0819.sunshift keys add        # the Super + brightness keys; also remove, status
+omarchy-shell passport0819.sunshift indicator hide  # Omarchy's night-light icon out of the bar; also show, status
 omarchy-shell passport0819.sunshift version
 ```
 
@@ -242,7 +245,7 @@ sunshift locate --online --no-osm Bern   # an online search that never asks Open
 
 Sunshift can dim the picture below the screen's own minimum. To do that from the keyboard, open the panel's settings
 and click **Add Super + brightness keys** (or run `omarchy-shell passport0819.sunshift keys add`). This is the one
-thing Sunshift writes outside its own folders, and only on that click: the file `~/.config/hypr/sunshift_keys.lua`
+thing Sunshift writes into Hyprland's settings, and only on that click: the file `~/.config/hypr/sunshift_keys.lua`
 and one line in `~/.config/hypr/hyprland.lua` that loads it. Keys you already use for something else are left alone.
 **Remove Super + brightness keys** takes both out again.
 
@@ -251,6 +254,18 @@ If you removed Sunshift without removing the keys first, they do nothing and sho
 ```bash
 sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua
 ```
+
+## Omarchy's night-light icon
+
+Sunshift's icon in the bar shows the night light, so Omarchy's own night-light icon among the bar's indicators says
+the same again. Sunshift leaves the bar as it is unless you ask: **Hide Omarchy's night-light icon** in the panel's
+settings (or `omarchy-shell passport0819.sunshift indicator hide`) takes `NightLight` out of the indicators' list in
+`~/.config/omarchy/shell.json`, through Omarchy's own `omarchy bar set omarchy.indicators items … --json`, and
+remembers the entry (with its own settings, if it had any) and its place in `~/.local/state/sunshift/indicator.json`.
+**Show Omarchy's night-light icon** puts it back at that place and forgets it. With nothing remembered (you took the
+icon out by hand), it goes right after the last indicator in your list that comes before it in Omarchy's own order,
+or first if there is none. The button is offered only when the bar has indicators, and the icon is never added twice.
+When it is the only indicator in your bar it stays, because Omarchy reads an empty list as all of its indicators.
 
 ## Single screens
 
@@ -284,9 +299,11 @@ Up to 1.9, `install.sh` set up a background service, a `sunshift` command and ch
 and hyprsunset's settings. Sunshift 2 needs none of them. After the update (`omarchy plugin update
 passport0819.sunshift`, or `omarchy plugin add` as in the README if you installed with `install.sh`) restart the bar
 (`omarchy restart shell`), open the panel and click **Finish the update**. It stops and removes the old service and
-command, puts back your earlier `hyprsunset.conf`, menu file and night-light indicator, takes Sunshift's line and
-shortcut file out of Hyprland's settings and removes the old panel, as the `uninstall.sh` of 1.9.3 did. Your Sunshift
-settings, a running pause and your saved searches stay. Until you click it, the old service keeps the schedule and
+command, puts back your earlier `hyprsunset.conf` and menu file, takes Sunshift's line and shortcut file out of
+Hyprland's settings and removes the old panel, as the `uninstall.sh` of 1.9.3 did. Your Sunshift settings, a running
+pause and your saved searches stay. Omarchy's night-light icon, which 1.9 took out of the bar, stays out: Sunshift's
+own icon shows the state. **Show Omarchy's night-light icon** in the panel's settings brings it back to where it was
+(see [Omarchy's night-light icon](#omarchys-night-light-icon)). Until you click it, the old service keeps the schedule and
 Sunshift 2 does not start beside it.
 
 The button runs `migration/finish-update.sh` from the plugin's folder; you can run it from a terminal of your
@@ -298,8 +315,11 @@ button in the panel's settings. The `sunshift` command is gone; see [Commands](#
 
 `omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
 night-light key and menu entries back to Omarchy. If you added the `Super` + brightness keys, remove them in the panel
-first (or by hand, see [Super + brightness keys](#super--brightness-keys)). Your settings and what Sunshift
-remembers stay for a later install; to remove them too:
+first (or by hand, see [Super + brightness keys](#super--brightness-keys)). If Omarchy's night-light icon is out of
+the bar, bring it back with **Show Omarchy's night-light icon** before you remove Sunshift; afterwards, add
+`"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json` by hand (`omarchy bar set
+omarchy.indicators items '<the list>' --json`). Your settings and what Sunshift remembers stay for a later install;
+to remove them too:
 
 ```bash
 rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift

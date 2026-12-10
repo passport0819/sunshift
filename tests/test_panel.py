@@ -454,7 +454,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 10)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts button and Screens
+        self.assertEqual(len(uses), 11)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons and Screens
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)
@@ -816,6 +816,22 @@ class Text(unittest.TestCase):
         # Inside the folded settings, after the brightness slider.
         settings = QML[QML.index('// ---------- Colors and fade ----------'):QML.index('// ---------- Location ----------')]
         self.assertIn('id: keysButton', settings)
+
+    def test_omarchys_night_light_icon_has_a_button_in_the_settings(self):
+        # Sunshift changes the bar only on this click, and offers it only when the bar has indicators.
+        block = re.search(r'id: indicatorButton(.*?)\n {12}\}', QML, re.S)[1]
+        self.assertIn('visible: root.indicatorState === "shown" || root.indicatorState === "hidden"', block)
+        self.assertIn('text: root.indicatorState === "hidden" ? root.tr("Show Omarchy\'s night-light icon") : root.tr("Hide Omarchy\'s night-light icon")', block)
+        self.assertIn('onClicked: root.run(["indicator", root.indicatorState === "hidden" ? "show" : "hide"], "")', block)
+        self.assertIn('tooltipText: ', block)
+        self.assertIn('readonly property string indicatorState: String(root.info.indicator || "absent")', QML)
+        # Below the keys button, with its own note, inside the folded settings.
+        settings = QML[QML.index('// ---------- Colors and fade ----------'):QML.index('// ---------- Location ----------')]
+        self.assertLess(settings.index('id: keysButton'), settings.index('id: indicatorButton'))
+        self.assertRegex(settings, r'(?s)id: indicatorButton.*?\n {12}\}\s*Note \{\s*visible: root\.hints && indicatorButton\.visible\s*brief: ')
+        # A keyboard stop like every button: a PanelButton, which is one.
+        button = next(o for o in KeyboardInPanel.OBJECTS if 'id: indicatorButton' in KeyboardInPanel.own(KeyboardInPanel, o))
+        self.assertEqual(button['type'], 'PanelButton')
 
     def test_a_slider_drag_keeps_the_list_still(self):
         # Seen on the desktop: a drag that strayed up or down let the list take the pointer, Omarchy's slider never

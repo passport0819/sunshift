@@ -2109,6 +2109,7 @@ def panel_data():
         tomorrow_sunset=sunset_tomorrow,
         zone_hint=zone_hint(c, now),
         shortcuts=shortcuts_installed(),
+        indicator=indicator_status(),
         screens=screens_info(c, s),
     )
 
@@ -2174,6 +2175,15 @@ def shortcuts_installed():
         return keys.installed()
     except OSError:
         return False
+
+
+def indicator_status():
+    """Omarchy's night-light icon in the bar: shown, hidden or absent (no indicators), for the panel's button."""
+    import indicator
+    try:
+        return indicator.status()
+    except OSError:
+        return 'absent'
 
 
 def add_front_app():
@@ -2420,8 +2430,8 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps for the evening colour, 1 if not given')
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps for the evening colour, 1 if not given')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin · screen: follow or neutral')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
@@ -2494,6 +2504,11 @@ def main():
         if args.name is not None or args.value not in ('add', 'remove', 'status'):
             refuse('Use: sunshift keys add, sunshift keys remove or sunshift keys status')
         answer(dict(add=keys.add, remove=keys.remove, status=lambda: dict(shortcuts=keys.installed()))[args.value])
+    elif args.command == 'indicator':
+        import indicator
+        if args.name is not None or args.value not in ('hide', 'show', 'status'):
+            refuse('Use: sunshift indicator hide, sunshift indicator show or sunshift indicator status')
+        answer(dict(hide=indicator.hide, show=indicator.show, status=lambda: dict(indicator=indicator.status()))[args.value])
     elif args.command in PAUSE_COMMANDS:
         try:
             pause_action(args.command, 60 if args.minutes is None else args.minutes)

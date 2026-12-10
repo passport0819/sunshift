@@ -16,7 +16,7 @@ import i18n
 EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
 DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
 QML_FILES = ('Panel.qml', 'Service.qml')
-PY_FILES = ('share/sunshift.py', 'share/solar.py', 'share/keys.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
+PY_FILES = ('share/sunshift.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
 # A key handed to tr() (the panel's, the service's words.t()), as the first argument.
 KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
@@ -252,7 +252,7 @@ class Usage(unittest.TestCase):
     def test_every_usage_line_of_the_service_has_a_german_entry(self):
         logic = (ROOT / 'ServiceLogic.js').read_text().replace('.pragma library', '')
         names = ['pause', 'extend', 'brightness', 'profile', 'hold', 'holdExtend', 'holdColour', 'set', 'appRemove',
-                 'locate', 'locateOnline', 'keys', 'preview', 'screen', 'nothing']
+                 'locate', 'locateOnline', 'keys', 'indicator', 'preview', 'screen', 'nothing']
         script = logic + f'\nconsole.log(JSON.stringify({json.dumps(names)}.map(n => command(n, [""]).error)))'
         errors = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
         for error in errors:
@@ -450,7 +450,8 @@ class Fits(unittest.TestCase):
     def test_buttons_across_the_panel(self):
         room = self.button(1)
         for key in ('Start Sunshift', 'Until you let go', 'Add the app in front', 'Finish the update', 'Try again',
-                    'Remove Super + brightness keys', 'Add Super + brightness keys'):
+                    'Remove Super + brightness keys', 'Add Super + brightness keys', "Hide Omarchy's night-light icon",
+                    "Show Omarchy's night-light icon"):
             self.assertLessEqual(len(self.de(key)), room, self.de(key))
 
     def test_the_bottom_buttons_fit_in_one_row(self):

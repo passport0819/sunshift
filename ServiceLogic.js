@@ -154,6 +154,8 @@ function command(name, a) {
     return { args: ["locate", "--forget"] }
   case "keys":
     return ["add", "remove", "status"].indexOf(a[0]) !== -1 ? { args: ["keys", a[0]] } : use("keys add|remove|status")
+  case "indicator":
+    return ["hide", "show", "status"].indexOf(a[0]) !== -1 ? { args: ["indicator", a[0]] } : use("indicator hide|show|status")
   case "preview":
     return whole(a[0]) || a[0] === "off" ? { args: ["preview", a[0]] } : use("preview <Kelvin>|off   (shows the colour for 10 seconds)")
   case "warmer": case "cooler":

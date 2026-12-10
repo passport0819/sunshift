@@ -1,0 +1,224 @@
+"""Omarchy's own night-light icon in the bar's indicators, hidden and shown again by a button in the panel's settings.
+
+Sunshift takes Omarchy's night light over, so its own icon in the bar already shows the state and Omarchy's icon
+beside it says the same again. Sunshift changes the bar only on that click: "hide" takes "NightLight" out of the list
+of the bar's indicators (`omarchy.indicators` in ~/.config/omarchy/shell.json) and remembers the entry and its place
+in Sunshift's state folder (indicator.json); "show" puts it back there and forgets it. The list is read as Omarchy
+reads it (Indicators.qml), the same way the update from Sunshift 1.9 reads it (migration/common.sh)."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+NAME = 'NightLight'
+WIDGET = 'omarchy.indicators'
+# Omarchy's own list when the bar has none of its own, should Indicators.qml not say (as in migration/common.sh).
+FALLBACK = ['PasswordlessSudo', 'ScreenRecording', 'RemoteSession', 'Reminder', 'NightLight', 'Dnd', 'StayAwake']
+PAUSE = 0.3  # between two asks while the bar does not answer
+
+HIDDEN = "Omarchy's night-light icon hidden"
+SHOWN = "Omarchy's night-light icon shown again"
+ALREADY_HIDDEN = "Omarchy's night-light icon is already hidden"
+ALREADY_SHOWN = "Omarchy's night-light icon is already shown"
+ABSENT = 'The bar has no indicators, so Sunshift changed nothing.'
+ONLY = ("Omarchy's night-light icon is the only indicator in your bar, so it stays: an empty list would bring back "
+        "all of Omarchy's indicators.")
+NO_ANSWER = "The bar did not answer, so Omarchy's night-light icon was not changed. Try again."
+
+
+def omarchy_dirs():
+    """Where Omarchy may live, the session's own choice first (OMARCHY_DIRS in migration/common.sh)."""
+    return [os.environ.get('OMARCHY_PATH') or '/usr/share/omarchy', '/usr/share/omarchy',
+            str(Path.home() / '.local/share/omarchy')]
+
+
+def omarchy_file(inside):
+    """The first one of a file of Omarchy's that exists, or None."""
+    for folder in omarchy_dirs():
+        if (Path(folder) / inside).exists():
+            return Path(folder) / inside
+    return None
+
+
+def bar_file():
+    return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'omarchy' / 'shell.json'
+
+
+def memory_file():
+    return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift' / 'indicator.json'
+
+
+def name(entry):
+    """An entry is a name, or an object with the name as "id" and settings of its own."""
+    return (entry.get('id') or '') if isinstance(entry, dict) else entry
+
+
+def defaults():
+    """The indicators Omarchy shows when the bar has no list of its own."""
+    path = omarchy_file('shell/plugins/bar/widgets/Indicators.qml')
+    try:
+        found = re.search(r'defaultIndicatorEntries:\s*\[([^\]]*)', path.read_text()) if path else None
+    except (OSError, UnicodeError):
+        found = None
+    names = [re.sub(r'["\s]', '', part) for part in found[1].split(',')] if found else []
+    names = [n for n in names if n]
+    return names or list(FALLBACK)
+
+
+def widget_in(node):
+    """The first entry of the indicators anywhere in the bar file, in the order jq's `..` walks it."""
+    if isinstance(node, dict):
+        if node.get('id') == WIDGET:
+            return node
+        children = node.values()
+    elif isinstance(node, list):
+        children = node
+    else:
+        return None
+    for child in children:
+        found = widget_in(child)
+        if found is not None:
+            return found
+    return None
+
+
+def own_list(widget):
+    """The widget's own list: "items", else the older "indicators"; an empty list is no list."""
+    for key in ('items', 'indicators'):
+        if isinstance(widget.get(key), list) and widget[key]:
+            return widget[key]
+    return None
+
+
+def current():
+    """The list of indicators the bar shows, or None when the bar has no indicators. A bar file that cannot be read
+    is an error (ValueError)."""
+    path = bar_file()
+    try:
+        layout = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError, ValueError):
+        raise ValueError(f'{path} could not be read, so Sunshift changed nothing.') from None
+    widget = widget_in(layout)
+    if widget is None:
+        return None
+    return list(own_list(widget) or defaults())
+
+
+def status():
+    """shown, hidden, or absent: no indicators in the bar, or a bar file that cannot be read."""
+    try:
+        items = current()
+    except ValueError:
+        return 'absent'
+    if items is None:
+        return 'absent'
+    return 'shown' if NAME in map(name, items) else 'hidden'
+
+
+def write_memory(data):
+    path = memory_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(data, stream, indent=2)
+            stream.write('\n')
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def remembered():
+    """The entry hidden last and its place, or None."""
+    try:
+        data = json.loads(memory_file().read_text())
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if (isinstance(data, dict) and name(data.get('entry')) == NAME and isinstance(data.get('index'), int)
+            and not isinstance(data.get('index'), bool)):
+        return data
+    return None
+
+
+def set_items(items):
+    """Write the list with Omarchy's own command, which asks the bar to save it. The bar does not answer while it
+    loads a changed plugin, so ask again for a while (SUNSHIFT_BAR_PATIENCE seconds, 60 if not set), as the update
+    from 1.9 does. True once the bar took it."""
+    try:
+        patience = float(os.environ.get('SUNSHIFT_BAR_PATIENCE') or 60)
+    except ValueError:
+        patience = 60
+    deadline = time.monotonic() + patience
+    command = ['omarchy', 'bar', 'set', WIDGET, 'items', json.dumps(items), '--json']
+    while True:
+        try:
+            if subprocess.run(command, capture_output=True, timeout=10).returncode == 0:
+                return True
+        except OSError:
+            return False  # no omarchy command: asking again does not help
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(PAUSE)
+
+
+def default_place(items):
+    """Where NightLight goes back when nothing was remembered: right after the last indicator present that comes
+    before it in Omarchy's own order, else first."""
+    order = defaults()
+    before = set(order[:order.index(NAME)]) if NAME in order else set()
+    places = [i for i, entry in enumerate(items) if name(entry) in before]
+    return places[-1] + 1 if places else 0
+
+
+def hide():
+    items = current()
+    if items is None:
+        return dict(indicator='absent', note=ABSENT)
+    names = list(map(name, items))
+    if NAME not in names:
+        return dict(indicator='hidden', note=ALREADY_HIDDEN)
+    at = names.index(NAME)
+    rest = [entry for entry in items if name(entry) != NAME]
+    if not rest:
+        # Omarchy reads an empty list as its defaults: every indicator would appear, the night light among them.
+        raise ValueError(ONLY)
+    path = memory_file()
+    try:
+        before = path.read_bytes()
+    except FileNotFoundError:
+        before = None
+    write_memory(dict(entry=items[at], index=at))
+    if not set_items(rest):
+        # Nothing changed in the bar, so nothing new is remembered either.
+        if before is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(before)
+        raise ValueError(NO_ANSWER)
+    return dict(indicator='hidden', note=HIDDEN)
+
+
+def show():
+    items = current()
+    if items is None:
+        return dict(indicator='absent', note=ABSENT)
+    if NAME in map(name, items):
+        memory_file().unlink(missing_ok=True)  # added back by hand meanwhile: nothing left to bring back
+        return dict(indicator='shown', note=ALREADY_SHOWN)
+    saved = remembered()
+    if saved:
+        entry, at = saved['entry'], max(0, min(saved['index'], len(items)))
+    else:
+        entry, at = NAME, default_place(items)
+    if not set_items(items[:at] + [entry] + items[at:]):
+        raise ValueError(NO_ANSWER)
+    memory_file().unlink(missing_ok=True)
+    return dict(indicator='shown', note=SHOWN)

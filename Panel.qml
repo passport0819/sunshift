@@ -44,6 +44,8 @@ Panel {
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir
 
   property var info: ({})            // what `sunshift panel` said
+  // Omarchy's night-light icon in the bar: "shown", "hidden", or "absent" (no indicators; also before the first read).
+  readonly property string indicatorState: String(root.info.indicator || "absent")
   // A slider is being dragged with the pointer. The list does not scroll meanwhile: Omarchy's slider ends a drag only
   // on its release, so a list that took the pointer over (a drag that strays up or down) left the knob following the
   // pointer until the next click.
@@ -1541,6 +1543,23 @@ Panel {
             Note {
               brief: root.info.shortcuts ? root.tr("Super + brightness keys change Brightness in 5 % steps; brightness up at full ends the dimming.") : root.tr("Super + brightness keys can change Brightness in 5 % steps.")
               more: root.info.shortcuts ? root.tr("They stay in Hyprland's settings when Sunshift is removed and do nothing then; remove them here first, or by hand as the README says.") : root.tr("The button adds them to Hyprland's settings (one file and one line), and takes them out again.")
+            }
+
+            // Omarchy's own night-light icon says what Sunshift's icon says. Sunshift changes the bar only on this
+            // click; without indicators in the bar there is nothing to offer.
+            PanelButton {
+              id: indicatorButton
+              width: parent.width
+              visible: root.indicatorState === "shown" || root.indicatorState === "hidden"
+              enabled: root.loaded
+              text: root.indicatorState === "hidden" ? root.tr("Show Omarchy's night-light icon") : root.tr("Hide Omarchy's night-light icon")
+              tooltipText: root.indicatorState === "hidden" ? root.tr("Puts NightLight back into the bar's indicators, where it was") : root.tr("Takes NightLight out of the bar's indicators; Sunshift remembers its place")
+              onClicked: root.run(["indicator", root.indicatorState === "hidden" ? "show" : "hide"], "")
+            }
+
+            Note {
+              visible: root.hints && indicatorButton.visible
+              brief: root.tr("Sunshift's icon shows the night light, so Omarchy's own icon can go; this changes the bar's list of indicators.")
             }
 
             // ---------- Screens ----------

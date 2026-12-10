@@ -254,6 +254,7 @@ Item {
     function screens(): string { return root.send("screens", []) }
     function forgetSearches(): string { return root.send("forgetSearches", []) }
     function keys(what: string): string { return root.send("keys", [what]) }
+    function indicator(what: string): string { return root.send("indicator", [what]) }
     function preview(kelvin: string): string { return root.send("preview", [kelvin]) }
     function warmer(): string { return root.send("warmer", []) }
     function cooler(): string { return root.send("cooler", []) }

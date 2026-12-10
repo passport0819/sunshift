@@ -18,7 +18,7 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - `Super` + brightness keys are no longer set up with Sunshift: a button in the panel's settings adds and removes
   them (one file and one line in Hyprland's settings, harmless without Sunshift).
 - Omarchy's night-light command, its menu file, `hyprland.lua`, `hyprsunset.conf` and the bar's indicator list are
-  no longer changed (see Changed below for how the night-light key reaches Sunshift now).
+  no longer changed unasked (see Changed below for how the night-light key reaches Sunshift now).
 - A colour set by another program without telling Sunshift is put right within 5 minutes instead of 10 seconds.
 
 ### Updating from 1.9.x
@@ -26,8 +26,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - Update the plugin (`omarchy plugin update passport0819.sunshift`, or `omarchy plugin add … --enable` after an
   install with `install.sh`), restart the bar, open the panel and click **Finish the update**. It runs
   `migration/finish-update.sh`, which removes what `install.sh` had set up, as `uninstall.sh` of 1.9.3 did, and puts
-  your earlier `hyprsunset.conf`, menu file and night-light indicator back. Your settings, a running pause and your
-  saved searches stay. It can be run again, also as `omarchy-shell passport0819.sunshift finishUpdate`.
+  your earlier `hyprsunset.conf` and menu file back. Omarchy's night-light icon, which 1.9 took out of the bar, stays
+  out; **Show Omarchy's night-light icon** in the panel's settings brings it back to its old place. Your settings, a
+  running pause and your saved searches stay. It can be run again, also as `omarchy-shell passport0819.sunshift finishUpdate`.
 - Until then the old service stays in charge and Sunshift 2 does not start beside it. If Omarchy's own night light
   still answers the key, the panel says so and the same button lets Sunshift take its place.
 - Add the `Super` + brightness keys again with the button in the panel's settings, if you used them.
@@ -59,6 +60,10 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   the first key, uses the stock highlight, and never rests on a hidden control. `Tab` past the last control goes on
   to the next panel of the bar, as `Tab` does in the stock panels. `omarchy-shell sunshift key tab` presses a key from
   a script and names the control under the cursor.
+- **Hide Omarchy's night-light icon** in the panel's settings takes Omarchy's own night-light icon out of the bar's
+  indicators, since Sunshift's icon shows the same; **Show Omarchy's night-light icon** puts it back where it was.
+  Offered only when the bar has indicators; Sunshift changes the bar only on that click. Also as a command:
+  `omarchy-shell passport0819.sunshift indicator hide` (`show`, `status`); the panel's data has an `indicator` field.
 - German: the panel, its tooltips and notes, and every message for people speak the language picked in Omarchy
   (Setup > Language, `omarchy language`): German or English, and English for any other language and for any text
   without a translation. The words lie in `i18n/en.json` and `i18n/de.json`, read through the shell's own
