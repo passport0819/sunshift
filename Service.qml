@@ -323,19 +323,21 @@ Item {
     checkProc.running = true
   }
 
-  // The plugin is switched off or removed, or the bar ends: the background process ends with it and the screens
-  // go back to neutral. Done by a command of its own that outlives this service; the plugin's folder may be gone
-  // by the time it runs, so it uses nothing from there. The process is asked to end; it then sets the screens
-  // neutral itself and says so in its status. Only when it did not (the bar ended it the hard way first, or it
-  // hangs) are the colours reset from here: a reset sent late would undo the colour of the next bar's Sunshift.
+  // The plugin is switched off or removed, a reload of the bar's settings makes a new service, or the bar ends: the
+  // background process ends with this service. Done by a command of its own that outlives it; the plugin's folder
+  // may be gone by the time it runs, so it uses nothing from there. The process is asked to end and leave the colours
+  // (SIGUSR1). When the next service's process holds the lock within 5 seconds, it goes on from them, so a reload
+  // does not show the screen neutral and fading back. Otherwise the colours are reset from here and the status says
+  // so. A reset sent late would undo the colour of the next bar's Sunshift, hence the check of the lock first.
   Component.onDestruction: {
     root.wanted = false
     if (Registry.service === root) Registry.service = null
     if (!daemon.running) return
     Quickshell.execDetached(["sh", "-c",
-      'kill -TERM "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
-      'if kill -0 "$1" 2>/dev/null; then kill -KILL "$1" 2>/dev/null; elif grep -q \'"stopped"\' "$2" 2>/dev/null; then exit 0; fi; ' +
-      'hyprctl hyprsunset identity >/dev/null 2>&1; hyprctl hyprsunset gamma 100 >/dev/null 2>&1',
-      "sunshift-teardown", String(daemon.processId), root.runtimeDir + "/status.json"])
+      'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
+      'kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 50 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
+      'e=null; hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; [ "$e" = null ] || e="\\"$4\\""; ' +
+      'printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$2.tmp" && mv -f "$2.tmp" "$2"',
+      "sunshift-teardown", String(daemon.processId), root.runtimeDir + "/status.json", root.stateDir + "/daemon.lock", Logic.NOT_NEUTRAL])
   }
 }

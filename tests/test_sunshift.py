@@ -1984,6 +1984,23 @@ exit 0''',
         self.assertEqual(set(self.calls()[-2:]), {'hyprsunset identity', 'hyprsunset gamma 100'})
         self.assertTrue(self.status()['stopped'])
 
+    def test_handing_over_leaves_the_colours(self):
+        # SIGUSR1 from the bar's service as it goes (a reload of its settings): the next process goes on from the
+        # colours, so the screen does not go neutral and fade back. The service resets them should none take over.
+        process = self.start(**self.night(), brightness=70)
+        self.until(lambda: self.status().get('target') == 4000 and 'hyprsunset gamma 70' in self.calls())
+        before = len(self.calls())
+        process.send_signal(signal.SIGUSR1)
+        self.assertEqual(process.wait(15), 0)
+        self.assertNotIn('hyprsunset identity', self.calls()[before:])
+        self.assertNotIn('hyprsunset gamma 100', self.calls()[before:])
+        self.assertFalse(self.status().get('stopped'))
+        # The next one takes the lock at once.
+        (self.tmp / 'run/sunshift/status.json').unlink()
+        second = self.start(**self.night(), brightness=70)
+        self.until(lambda: self.status().get('target') == 4000)
+        self.stop(second)
+
     def test_a_stop_that_could_not_reset_the_screens_says_so(self):
         # Review of 1.9.2: stopped by systemd while hyprsunset did not answer, the daemon still said "all screens
         # neutral"; `sunshift quit` already said the truth (F-009).

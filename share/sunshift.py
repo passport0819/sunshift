@@ -1729,7 +1729,8 @@ class EachScreen:
 
 
 def daemon(resume=False, child=False):
-    """The schedule, kept by one process. Ends with 0 when it was asked to (SIGTERM, Quit), with LOCKED when another
+    """The schedule, kept by one process. Ends with 0 when it was asked to (SIGTERM, Quit; SIGUSR1 leaves the colours
+    on the screens for the next process), with LOCKED when another
     Sunshift already runs, and with anything else only by accident: the bar's service starts it again then.
     resume: started by the user (Start, the key, a right-click), so a Quit from before no longer counts.
     child: started by the bar, and to end with it: when the bar is gone without having stopped it (a crash), this
@@ -1747,14 +1748,22 @@ def daemon(resume=False, child=False):
         (RUNTIME / QUIT).unlink(missing_ok=True)
     elif quit_marked():
         return  # quit by the user, and the bar restarted since: off until started again or the next login
-    running, quitting = True, False
+    running, quitting, handing = True, False, False
 
     def stop(*_):
         nonlocal running
         running = False
 
+    def hand_over(*_):
+        # SIGUSR1 from the bar's service when it goes: perhaps only for a reload of the bar's settings, after which the
+        # next service starts a new process at once. The colours stay for it, so the screen does not go neutral and
+        # fade back for half a minute; should none take over, the service's own command sets them neutral.
+        nonlocal running, handing
+        running, handing = False, True
+
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGUSR1, hand_over)
     parent = os.getppid() if child else None
 
     def orphaned():
@@ -2053,7 +2062,7 @@ def daemon(resume=False, child=False):
         # Ending the helper set every screen neutral; a quit then hands them to a new hyprsunset, as without it.
         # Also before an update: the new version starts it again and sends the colour anew.
         handed = each.stop()
-        if not updating:
+        if not updating and not (handing and not quitting):
             # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
             # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar
             # or the session ends, where a new hyprsunset would only get in the way.

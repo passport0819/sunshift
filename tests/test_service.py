@@ -1,12 +1,16 @@
 """What Sunshift's service in the bar decides (ServiceLogic.js), run with node, and checks on Service.qml's text."""
 import contextlib
+import fcntl
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from common import ROOT, TempCase, sunshift
@@ -81,7 +85,8 @@ class Logic(unittest.TestCase):
         self.assertEqual(empty, stale)
         self.assertEqual(broken, stale)
         self.assertEqual(dimmed['brightness'], 60)
-        self.assertEqual(self.node('[L.NOT_RUNNING, L.LOCKED, L.PLUGIN_ID]'), [sunshift.NOT_RUNNING, sunshift.LOCKED, sunshift.PANEL_IDS[0]])
+        self.assertEqual(self.node('[L.NOT_RUNNING, L.LOCKED, L.PLUGIN_ID, L.NOT_NEUTRAL]'),
+                         [sunshift.NOT_RUNNING, sunshift.LOCKED, sunshift.PANEL_IDS[0], sunshift.NOT_NEUTRAL])
 
     def test_status_answers_like_the_programs_own_command(self):
         for state in (dict(updated=NOW - 2, temperature=3400, error=None), dict(updated=NOW - 600, temperature=3400, error=None),
@@ -266,6 +271,63 @@ class Program(TempCase):
                     self.assertNotEqual(done.code, 2, said.getvalue())
 
 
+@unittest.skipUnless(shutil.which('node') and shutil.which('flock'), 'node or flock is not installed')
+class Teardown(unittest.TestCase):
+    """The command Service.qml leaves behind when it goes, run as the bar runs it."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory(prefix='sunshift-test-')
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name)
+        end = SERVICE[SERVICE.index('Component.onDestruction'):]
+        expression = end[end.index('["sh", "-c",') + len('["sh", "-c",'):end.index(',\n      "sunshift-teardown"')]
+        script = f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))}); console.log({expression})'
+        script = 'const Module = require("module"); const fs = require("fs");\n' \
+                 'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' + script
+        self.command = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout.rstrip('\n')
+        self.fake = self.tmp / 'bin'
+        self.fake.mkdir()
+        self.log = self.tmp / 'log'
+        self.hyprctl(0)
+        self.status = self.tmp / 'status.json'
+        self.status.write_text('{"updated": 1, "temperature": 3000}')
+        self.lock = self.tmp / 'daemon.lock'
+
+    def hyprctl(self, code):
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexit {code}\n')
+        (self.fake / 'hyprctl').chmod(0o755)
+
+    def run_it(self):
+        # The background process stands in as `sleep`, which ends at SIGUSR1 as Sunshift's does.
+        daemon = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(daemon.wait)
+        self.addCleanup(daemon.kill)
+        env = dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}')
+        subprocess.run(['sh', '-c', self.command, 'sunshift-teardown', str(daemon.pid), str(self.status), str(self.lock),
+                        sunshift.NOT_NEUTRAL],
+                       env=env, check=True, timeout=30)
+        self.assertIsNotNone(daemon.poll())
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_a_new_process_goes_on_from_the_colours(self):
+        # A reload of the bar's settings: the next service's process holds the lock, nothing is reset.
+        with open(self.lock, 'w') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(self.run_it(), [])
+        self.assertEqual(json.loads(self.status.read_text())['temperature'], 3000)
+
+    def test_with_no_new_process_the_screens_go_neutral(self):
+        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        said = json.loads(self.status.read_text())
+        self.assertEqual((said['stopped'], said['error']), (True, None))
+        self.assertGreater(said['updated'], 1)
+
+    def test_a_reset_that_failed_is_said(self):
+        self.hyprctl(1)
+        self.run_it()
+        self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
+
+
 class Text(unittest.TestCase):
     """Service.qml cannot run in a test: these hold what the rest relies on."""
 
@@ -302,7 +364,7 @@ class Text(unittest.TestCase):
         # plugin's folder (it may be gone already).
         end = SERVICE[SERVICE.index('Component.onDestruction'):]
         self.assertIn('Quickshell.execDetached(["sh", "-c",', end)
-        self.assertIn('kill -TERM "$1"', end)
+        self.assertIn('kill -USR1 "$1"', end)
         self.assertIn('hyprctl hyprsunset identity', end)
         self.assertNotIn('root.here', end)
         self.assertNotIn('root.program', end)

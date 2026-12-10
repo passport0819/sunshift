@@ -6,6 +6,7 @@
 
 var PLUGIN_ID = "passport0819.sunshift"
 var NOT_RUNNING = "Sunshift is not running."
+var NOT_NEUTRAL = "colours not reset; run: omarchy-restart-hyprsunset"  // as the program says it (NOT_NEUTRAL)
 var STALE_AFTER = 12        // seconds: Sunshift 1.9 writes its status every 5 at least; 2.0 only when it changes
 var LOCKED = 3              // the program's exit code when another Sunshift already runs
 var UPDATED = 75            // the program's exit code when a newer version of it is on disk: started again at once
@@ -238,7 +239,7 @@ function dequeue(q) {
 
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, LOCKED: LOCKED, UPDATED: UPDATED, parse: parse, view: view, statusAnswer: statusAnswer,
+  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, idle: idle, enqueue: enqueue, dequeue: dequeue }
