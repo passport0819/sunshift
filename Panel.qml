@@ -355,7 +355,7 @@ Panel {
   // The list's own scrolling beside a slider is animated; an animation still running is stopped, or it would
   // write over the place set here and the panel would jerk back and forth.
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
-  function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
+  function wheelOverSlider(wheel) { if (root.sliderHeld || (!wheel.pixelDelta.y && !wheel.angleDelta.y)) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
   // Plain text, so an error message from a web service stays text.
@@ -1883,7 +1883,9 @@ Panel {
       // Should the pointer be lost another way while a drag runs, the drag ends without saving, so the knob stops
       // following the pointer: when the list moves (it cannot be moved by the pointer while a slider holds it) and
       // when the panel closes. Omarchy's slider has no handler for a lost pointer of its own.
-      function letGo() { if (!slider.dragging) return; slider.dragging = false; slider.liveValue = slider.value }
+      // The button may still be down then: its release, when it comes, saves nothing either.
+      property bool lost: false
+      function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value }
       Connections { target: scrollArea.contentItem; function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() } }
       Connections { target: root; function onOpenedChanged() { if (!root.opened) sliderStop.letGo() } }
 
@@ -1898,9 +1900,10 @@ Panel {
         step: block.step
         integer: true
         value: block.value
-        onDraggingChanged: root.sliderHeld = slider.dragging
+        onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) sliderStop.lost = false }
         Component.onDestruction: if (slider.dragging) root.sliderHeld = false
         onReleased: function(v) {
+          if (sliderStop.lost) { sliderStop.lost = false; return }
           if (block.pick) { block.pick(Math.round(v / block.step) * block.step); return }
           var changes = {}
           changes[block.key] = Math.round(v / block.step) * block.step
