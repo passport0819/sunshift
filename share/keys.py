@@ -102,8 +102,7 @@ def add():
     folder = hypr()
     main = folder / 'hyprland.lua'
     if not main.is_file():
-        raise ValueError(f'{main} does not exist, so nothing would load the shortcuts. '
-                         f'Sunshift changed nothing.')
+        raise ValueError(f'{main} does not exist, so nothing would load the shortcuts. Sunshift changed nothing.')
     binds = desktop_binds()
     if binds is not None and taken(binds):
         raise ValueError(TAKEN)
@@ -120,10 +119,9 @@ def add():
         # Not left behind: a settings error would show on every start of the desktop. Errors that were there before
         # are not Sunshift's.
         remove()
-        raise ValueError('Hyprland reported an error with the shortcuts, so they were taken out again: ' + errors.splitlines()[0])
-    note = 'Super + brightness keys added'
-    if binds is None:
-        note += ' · could not check whether they were already in use'
+        raise ValueError(f'Hyprland reported an error with the shortcuts, so they were taken out again: {errors.splitlines()[0]}')
+    note = ('Super + brightness keys added' if binds is not None else
+            'Super + brightness keys added · could not check whether they were already in use')
     return dict(shortcuts=True, note=note)
 
 

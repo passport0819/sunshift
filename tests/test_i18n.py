@@ -1,0 +1,498 @@
+"""The German interface (gate N7): every word a person sees comes from the catalogues in i18n/, the panel and the
+program pick the same words, and German fits where the English did."""
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import unittest
+from unittest import mock
+
+from common import ROOT, TempCase
+import i18n
+
+EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
+DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
+QML_FILES = ('Panel.qml', 'Service.qml')
+PY_FILES = ('share/sunshift.py', 'share/solar.py', 'share/keys.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
+LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
+# A key handed to tr() (the panel's, the service's words.t()), as the first argument.
+KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
+
+# Literals in the QML that are no words for people: commands and their options, settings and state names, paths,
+# environment variables, keys of the panel's own test commands, symbols, glyphs and the brand.
+NOT_WORDS = {
+    '', ' ', ' K', ' · ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '–', '—', '…', '−', 'K', 'Sunshift',
+    'Sunshift · ', 'Sunshift ', 'hh:mm', 'px \\"', 'rgba(', '00', '06', '12', '18', '24', '0', '5', '15', '60', '180', '2d',
+    '00:00', '07:00', '20:00',
+    # The name the program gives a held colour in its status file, read back by profileLabel().
+    'Hold ',
+    # The keys and words of the panel's own test commands (key, locationKey), for scripts.
+    'down, up, enter, online',
+}
+MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/run\.py|'
+                     r'migration/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
+# Shell code the service runs, and its own words for Omarchy's night-light commands.
+SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep) ')
+
+
+def qml_literals(path):
+    """(text, is a tr() key) for every string literal in a QML file, comments left out."""
+    found = []
+    for line in (ROOT / path).read_text().splitlines():
+        pos = 0
+        while True:
+            m = LITERAL.search(line, pos)
+            comment = line.find('//', pos)
+            if not m or (comment != -1 and comment < m.start()):
+                break
+            text = m[1] if m[1] is not None else m[2]
+            found.append((text, bool(KEY_BEFORE.search(line[:m.start()]))))
+            pos = m.end()
+    return found
+
+
+def qml_keys():
+    return {text for path in QML_FILES for text, key in qml_literals(path) if key}
+
+
+def template(node):
+    """The English text an expression makes, with %1, %2 … for what goes in; None when it is no text."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        out, n = '', 0
+        for part in node.values:
+            if isinstance(part, ast.Constant):
+                out += part.value
+            else:
+                n += 1
+                out += f'%{n}'
+        return out
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = template(node.left), template(node.right)
+        if left is None and right is None:
+            return None
+        left = '%1' if left is None else left
+        right = '%9' if right is None else right
+        merged = left + right
+        n = 0
+
+        def renumber(_):
+            nonlocal n
+            n += 1
+            return f'%{n}'
+        return re.sub(r'%\d', renumber, merged)
+    return None
+
+
+def texts(node):
+    """The English texts an expression can make: both sides of `a if c else b`."""
+    if isinstance(node, ast.IfExp):
+        return texts(node.body) + texts(node.orelse)
+    t = template(node)
+    return [t] if t is not None else []
+
+
+# Messages of the program that no person reads: hyprsunset's own answers (Sunshift's helper speaks its protocol),
+# an internal reason a search gives up, a developer's tool, and Python's own error for a missing attribute.
+PY_INTERNAL = {
+    'No profile is currently loaded', 'Invalid identity value (should be true or false)',
+    'Invalid temperature (should be an integer in range 1000-20000)', 'Invalid gamma value (should be in range 0-%1%)',
+    'removed meanwhile', 'usage: places.py build', 'module %1 has no attribute %2',
+}
+RAISES = {'ValueError', 'RuntimeError', 'OSError', 'SystemExit'}
+# Text that is code, not words: the shortcuts' Lua, a database query, the user agent sent to web services.
+CODE = re.compile(r'(?s)^(?:.*\n|SELECT |pcall\(|omarchy-shell -q |Sunshift/%1 )')
+
+
+def python_messages():
+    """Every message the program's sources make for people: what they raise, refuse, note, hint, hand to tr(), and
+    the sentences they keep in constants."""
+    found = {}
+    for path in PY_FILES:
+        tree = ast.parse((ROOT / path).read_text())
+        for node in ast.walk(tree):
+            exprs = []
+            if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and getattr(node.exc.func, 'id', None) in RAISES:
+                exprs += node.exc.args[:1]
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, 'id', None) or getattr(node.func, 'attr', None)
+                if name in ('tr', 'tn', 'refuse', 'said', 'error') and node.args:
+                    exprs.append(node.args[0])
+                exprs += [k.value for k in node.keywords if k.arg in ('note', 'hint')]
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    name = getattr(target, 'id', None) or getattr(target, 'attr', None)
+                    if name in ('note', 'error', 'message', 'too_long') or (isinstance(target, ast.Name) and target.id.isupper()):
+                        exprs.append(node.value)
+            for expr in exprs:
+                for text in texts(expr):
+                    if ' ' in text and re.search(r'[A-Za-z]{2}', text) and text not in PY_INTERNAL and not CODE.match(text):
+                        found.setdefault(text, f'{path}:{getattr(node, "lineno", "?")}')
+    return found
+
+
+# The errors of migration/finish-update.sh and common.sh, as the panel shows them after "The update did not finish:",
+# with the paths for %1 …; stop_here() puts its two parts together.
+def migration_messages():
+    out = set()
+    for name in ('finish-update.sh', 'common.sh'):
+        for m in re.finditer(r'echo "Error: (.*?)" >&2', (ROOT / 'migration' / name).read_text()):
+            text = m[1]
+            if text.startswith('$1, so nothing was changed'):
+                continue  # stop_here(), below
+            n = 0
+
+            def number(_):
+                nonlocal n
+                n += 1
+                return f'%{n}'
+            out.add(re.sub(r'\$\{?[A-Za-z_][A-Za-z_0-9]*\}?(?:/[\w$/-]+(?:\.[\w$-]+)*)?|\$\d', number, text))
+    out.add("a copy of %1 could not be put beside %2, so nothing was changed, but the service of Sunshift 1.9 did not "
+            "start again. Start it with 'systemctl --user start sunshift.service'.")
+    out.add('a copy of %1 could not be put beside %2, so nothing was changed. Every saved file stays in %3. '
+            'Make %4 writable, then click Finish the update again.')
+    return out
+
+
+def node_available():
+    return shutil.which('node') is not None
+
+
+class Catalogue(unittest.TestCase):
+    def test_every_word_in_the_panel_and_service_has_a_german_entry(self):
+        missing = sorted(k for k in qml_keys() if k not in DE)
+        self.assertEqual(missing, [])
+
+    def test_every_message_of_the_program_has_a_german_entry(self):
+        missing = {t: where for t, where in python_messages().items() if t not in DE}
+        self.assertEqual(missing, {})
+
+    def test_every_error_of_the_update_has_a_german_entry(self):
+        self.assertEqual(sorted(t for t in migration_messages() if t not in DE), [])
+        self.assertIn('The update did not finish.', DE)
+
+    def test_no_word_for_people_is_left_outside_the_catalogue(self):
+        for path in QML_FILES:
+            left = sorted({t for t, key in qml_literals(path) if not key and t not in NOT_WORDS and not MACHINE.match(t)
+                           and not SHELL_CODE.search(t)})
+            self.assertEqual(left, [], path)
+
+    def test_the_catalogue_holds_no_word_nobody_uses(self):
+        used = qml_keys() | set(python_messages()) | migration_messages() | set(SERVICE_USAGE) | EXTRA
+        self.assertEqual(sorted(set(DE) - used), [])
+
+    def test_placeholders_match_between_the_languages(self):
+        def holes(value):
+            forms = value.values() if isinstance(value, dict) else [value]
+            return [sorted(set(re.findall(r'%\d', f))) for f in forms]
+        for key, value in DE.items():
+            for found in holes(value):
+                self.assertEqual(found, sorted(set(re.findall(r'%\d', key))), key)
+        for key, value in EN.items():
+            self.assertIsInstance(value, dict, key)  # en.json holds only plural forms; any other English is its key
+            self.assertEqual(set(value), {'one', 'other'}, key)
+            self.assertEqual(value['other'], key)
+            for found in holes(value):
+                self.assertEqual(found, sorted(set(re.findall(r'%\d', key))), key)
+
+    def test_german_counts_have_both_forms(self):
+        for key in EN:
+            self.assertIsInstance(DE.get(key), dict, key)
+            self.assertEqual(set(DE[key]), {'one', 'other'}, key)
+
+    def test_german_says_du_and_never_sie(self):
+        formal = re.compile(r'\b(Sie|Ihnen|Ihr|Ihre|Ihren|Ihrem|Ihrer|Ihres)\b')
+        for key, value in DE.items():
+            for form in (value.values() if isinstance(value, dict) else [value]):
+                self.assertIsNone(formal.search(form), f'{key} -> {form}')
+
+    def test_german_is_not_english_left_as_it_was(self):
+        # Words that are the same in both languages (brands, commands, units) may stay.
+        same = {k for k, v in DE.items() if v == k}
+        self.assertEqual(sorted(same - SAME_IN_GERMAN), [])
+
+    def test_the_terms_are_used_alike(self):
+        # One German word for one thing, throughout.
+        words = ' '.join(f for v in DE.values() for f in (v.values() if isinstance(v, dict) else [v]))
+        for avoid in ('Zeitschema', 'Nachtmodus', 'Ortung', 'Wifi', 'WiFi', 'W-LAN', 'Bildschirmfarbe halten', 'Leiste oben',
+                      'Hinweistexte', 'Standpunkt'):
+            self.assertNotIn(avoid, words)
+
+
+# Usage lines of the service's own commands (ServiceLogic.command), put into the desktop's language by Service.qml.
+SERVICE_USAGE = (
+    'Use: omarchy-shell %1 %2',
+    'Use: omarchy-shell %1 pause <minutes>   (0: until you resume)',
+    'Use: omarchy-shell %1 extend <minutes>',
+    'Use: omarchy-shell %1 hold <Kelvin> <minutes>|evening|tomorrow   (0 minutes: until you let go)',
+    'Use: omarchy-shell %1 holdExtend <minutes>',
+    'Use: omarchy-shell %1 holdColour <Kelvin>',
+    "Use: omarchy-shell %1 set '<JSON object of settings>'",
+    'Use: omarchy-shell %1 appRemove <window class>',
+    'Use: omarchy-shell %1 locate <town or postal code>',
+    'Use: omarchy-shell %1 locateOnline <town or postal code>',
+    'Use: omarchy-shell %1 preview <Kelvin>|off   (shows the colour for 10 seconds)',
+    'Use: omarchy-shell %1 screen <name> follow|neutral   (the names: screens)',
+    "Use: omarchy-shell %1 <command>   (see the README's command list)",
+)
+# Words that reach the catalogue another way: the profiles' names, the days of the week, names the program gives a
+# place found via Wi-Fi (shown by the panel), and the service's fallback for a failed update.
+EXTRA = {'Reading', 'Movie', 'Candlelight', 'Late night', 'Hold %1 K', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
+         'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'}
+# Units and a word German shares with English.
+SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE'}
+
+
+class Usage(unittest.TestCase):
+    @unittest.skipUnless(node_available(), 'node is not installed')
+    def test_every_usage_line_of_the_service_has_a_german_entry(self):
+        logic = (ROOT / 'ServiceLogic.js').read_text().replace('.pragma library', '')
+        names = ['pause', 'extend', 'brightness', 'profile', 'hold', 'holdExtend', 'holdColour', 'set', 'appRemove',
+                 'locate', 'locateOnline', 'keys', 'preview', 'screen', 'nothing']
+        script = logic + f'\nconsole.log(JSON.stringify({json.dumps(names)}.map(n => command(n, [""]).error)))'
+        errors = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        for error in errors:
+            self.assertTrue(error.startswith('Use: omarchy-shell passport0819.sunshift '), error)
+            localized = i18n.localize(error, lang='de')
+            self.assertTrue(localized.startswith('So geht'), (error, localized))
+            self.assertNotIn('until you', localized)
+            self.assertNotIn('postal code', localized)
+
+
+class Choice(TempCase):
+    def language(self, content):
+        path = self.tmp / 'language'
+        if content is not None:
+            path.write_text(content)
+        with mock.patch.dict(os.environ, OMARCHY_LANGUAGE_FILE=str(path)):
+            return i18n.language()
+
+    def test_the_language_follows_omarchys_choice(self):
+        self.assertEqual(self.language('de\n'), 'de')
+        self.assertEqual(self.language('en\n'), 'en')
+
+    def test_any_other_language_falls_back_to_english(self):
+        for code in ('fr', 'pt-BR', 'zh-CN', 'xx', '', '../../etc', 'DE DE', None):
+            self.assertEqual(self.language(code), 'en', code)
+
+    def test_without_the_override_the_language_lies_in_the_config_folder(self):
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.tmp)):
+            os.environ.pop('OMARCHY_LANGUAGE_FILE', None)
+            (self.tmp / 'omarchy').mkdir()
+            (self.tmp / 'omarchy' / 'language').write_text('de')
+            self.assertEqual(i18n.language(), 'de')
+
+    def test_the_tests_never_read_the_desktops_own_choice(self):
+        self.assertIn('OMARCHY_LANGUAGE_FILE', os.environ)
+        self.assertFalse(Path(os.environ['OMARCHY_LANGUAGE_FILE']).exists())
+
+    def test_a_missing_key_says_the_english_text(self):
+        self.assertEqual(i18n.tr('Nothing like this is in the catalogue %1', 7, lang='de'), 'Nothing like this is in the catalogue 7')
+        self.assertEqual(i18n.localize('A program said this.', lang='de'), 'A program said this.')
+
+    def test_a_missing_catalogue_says_english(self):
+        with mock.patch.object(i18n, 'FOLDER', self.tmp):
+            self.assertEqual(i18n.tr('Following your schedule', lang='de'), 'Following your schedule')
+            self.assertEqual(i18n.tn('%1 hours', 1, 1, lang='de'), '%1 hours'.replace('%1', '1'))
+
+    def test_a_broken_catalogue_says_english(self):
+        (self.tmp / 'de.json').write_text('{ not json')
+        (self.tmp / 'en.json').write_text(json.dumps(EN))
+        with mock.patch.object(i18n, 'FOLDER', self.tmp):
+            self.assertEqual(i18n.tr('Following your schedule', lang='de'), 'Following your schedule')
+            self.assertEqual(i18n.tr('%1 hours', 1, lang='de'), '1 hour')
+
+
+# The same questions to the panel's I18n.js and the program's i18n.py, in German and in English.
+CASES = [
+    ('t', 'Following your schedule', []),
+    ('t', 'Holding %1 K', [3400]),
+    ('t', '%1 hours', [1]),
+    ('t', '%1 hours', [2]),
+    ('t', '%1 minutes earlier', [15]),
+    ('t', 'Not in the catalogue %1 %2', ['a', '%1']),
+    ('l', 'Sunshift is not running.', []),
+    ('l', 'Hold a colour between 1800 and 6500 K, in steps of 100.', []),
+    ('l', 'pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].', []),
+    ('l', 'night: Value must be between 1800 and 6500.', []),
+    ('l', 'Near Munich · Wi-Fi', []),
+    ('l', 'Hold 3400 K', []),
+    ('l', '1 hour', []),
+    ('l', '3 hours', []),
+    ('l', 'hyprctl: something odd happened', []),
+    ('l', '', []),
+]
+
+
+@unittest.skipUnless(node_available(), 'node is not installed')
+class SameWords(unittest.TestCase):
+    def node(self, lang):
+        catalogue = dict(EN) | (DE if lang == 'de' else {})
+        script = (ROOT / 'I18n.js').read_text().replace('.pragma library', '') + \
+            f'\nconst C = {json.dumps(catalogue)}, E = {json.dumps(EN)};\n' \
+            f'console.log(JSON.stringify({json.dumps(CASES)}.map(([f, k, a]) => f === "t" ? translate(C, k, a) : localize(C, E, k))))'
+        return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+
+    def python(self, lang):
+        return [i18n.tr(k, *a, lang=lang) if f == 't' else i18n.localize(k, lang=lang) for f, k, a in CASES]
+
+    def test_the_panel_and_the_program_say_the_same(self):
+        for lang in ('en', 'de'):
+            self.assertEqual(self.node(lang), self.python(lang), lang)
+
+    def test_english_stays_english(self):
+        said = self.python('en')
+        self.assertEqual(said[:6], ['Following your schedule', 'Holding 3400 K', '1 hour', '2 hours', '15 minutes earlier',
+                                    'Not in the catalogue a %1'])
+        self.assertEqual(said[6:], [k for f, k, a in CASES[6:]])
+
+    def test_german(self):
+        said = self.python('de')
+        self.assertEqual(said, [
+            'Folgt deinem Zeitplan', '3400 K wird gehalten', '1 Stunde', '2 Stunden', '15 Minuten früher', 'Not in the catalogue a %1',
+            'Sunshift läuft nicht.', 'Halte eine Farbe zwischen 1800 und 6500 K, in Schritten von 100.',
+            'pause_apps: Höchstens 50 Fensterklassen, z. B. ["gimp", "mpv"].',
+            'night: Der Wert muss zwischen 1800 und 6500 liegen.', 'Bei Munich · WLAN', 'Halten 3400 K', '1 Stunde',
+            '3 Stunden', 'hyprctl: something odd happened', ''])
+
+    def test_the_shells_language_codes_are_read_alike(self):
+        script = (ROOT / 'I18n.js').read_text().replace('.pragma library', '') + \
+            '\nconsole.log(JSON.stringify(["de", "en", "pt-BR", "fr", "", null, "DE"].map(language)))'
+        out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ['de', 'en', 'en', 'en', 'en', 'en', 'de'])
+
+
+class InTheProgram(TempCase):
+    """The program's answers for people in German, its machine-readable output in English."""
+
+    def german(self):
+        path = self.tmp / 'language'
+        path.write_text('de\n')
+        return mock.patch.dict(os.environ, OMARCHY_LANGUAGE_FILE=str(path))
+
+    def test_status_line_and_times(self):
+        import sunshift
+        with self.german():
+            self.assertEqual(sunshift.status_text({}), 'Folgt deinem Zeitplan')
+            self.assertEqual(sunshift.status_text(dict(stopped=True, error=None)), 'Aus · alle Bildschirme neutral')
+            self.assertEqual(sunshift.status_text(dict(stopped=True, error=sunshift.NOT_NEUTRAL)),
+                             'Aus · Farben nicht zurückgesetzt; führe aus: omarchy-restart-hyprsunset')
+            self.assertEqual(sunshift.status_text(dict(app='gimp')), 'Pausiert · gimp ist im Vordergrund')
+            self.assertEqual(sunshift.status_text(dict(profile='Hold 3400 K', profile_until='until you let go')),
+                             'Halten 3400 K · bis du loslässt')
+            self.assertEqual(sunshift.status_text(dict(profile='Movie')), 'Film · bis zum Morgen')
+        self.assertEqual(sunshift.status_text({}), 'Following your schedule')
+
+    def test_until_clock_names_tomorrow_and_the_weekday(self):
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        import sunshift
+        zone = ZoneInfo('Europe/Berlin')
+        now = dt.datetime(2026, 12, 7, 12, 0, tzinfo=zone).timestamp()  # a Monday
+        tomorrow = dt.datetime(2026, 12, 8, 18, 0, tzinfo=zone).timestamp()
+        later = dt.datetime(2026, 12, 10, 18, 0, tzinfo=zone).timestamp()
+        with self.german():
+            self.assertEqual(sunshift.until_clock(tomorrow, zone, now), 'morgen 18:00')
+            self.assertEqual(sunshift.until_clock(later, zone, now), 'Do 18:00')
+        self.assertEqual(sunshift.until_clock(later, zone, now), 'Thu 18:00')
+
+    def test_errors_and_notes_go_out_in_german(self):
+        import contextlib
+        import io
+        import sunshift
+        out = io.StringIO()
+        with self.german(), contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            sunshift.answer(lambda: (_ for _ in ()).throw(ValueError('Hold a colour first.')))
+        self.assertEqual(json.loads(out.getvalue()), dict(ok=False, error='Halte zuerst eine Farbe.'))
+        out = io.StringIO()
+        with self.german(), contextlib.redirect_stdout(out):
+            sunshift.answer(lambda: dict(note='Super + brightness keys removed', shortcuts=False))
+        self.assertEqual(json.loads(out.getvalue()), dict(ok=True, note='Super + Helligkeitstasten entfernt', shortcuts=False))
+        with self.german():
+            self.assertEqual(sunshift.said('Extension must be positive.'), 'sunshift: Die Verlängerung muss positiv sein.')
+
+
+class Fits(unittest.TestCase):
+    """German fits where the English does, the way Panel.qml lays it out: Omarchy's font is monospaced (JetBrains Mono,
+    0.6 em a character) at 11 px on buttons and 10 px for captions; the panel is 380 px wide, and every size grows with
+    the font, so the number of characters that fit stays the same. A button gives its label its width less half its
+    padding (5 px a side) and the border."""
+    WIDTH, GAP, PAD = 380, 6, 10
+
+    @staticmethod
+    def chars(width, px):
+        return int(width / (px * 0.6))
+
+    def button(self, columns):
+        cell = (self.WIDTH - self.GAP * (columns - 1)) / columns
+        return self.chars(cell - self.PAD - 2, 11)
+
+    def de(self, key, *args):
+        return i18n.translate(i18n.catalogue('de'), key, args)
+
+    def test_buttons_in_rows_of_three(self):
+        room = self.button(3)
+        for key in ('15 min', '1 hour', '3 hours', '+5 min', '+1 hour', 'Resume', 'Let go'):
+            self.assertLessEqual(len(self.de(key)), room, self.de(key))
+
+    def test_buttons_in_rows_of_two(self):
+        room = self.button(2)
+        for key in ('Until next sunset', "Until tomorrow's sunset", 'Off', 'On', 'Fixed times', 'Sun times', 'Fade for set minutes',
+                    'Fade through twilight', 'Search online', 'Forget searches', 'Finding …'):
+            self.assertLessEqual(len(self.de(key)), room, self.de(key))
+        for name in ('Reading', 'Movie', 'Candlelight', 'Late night'):
+            self.assertLessEqual(len(self.de(name)), room, self.de(name))
+
+    def test_buttons_across_the_panel(self):
+        room = self.button(1)
+        for key in ('Start Sunshift', 'Until you let go', 'Add the app in front', 'Finish the update', 'Try again',
+                    'Remove Super + brightness keys', 'Add Super + brightness keys'):
+            self.assertLessEqual(len(self.de(key)), room, self.de(key))
+
+    def test_the_bottom_buttons_fit_in_one_row(self):
+        # Quit, the settings and the hints share a Flow; in English they fit in one row, and so must German.
+        labels = [self.de('Quit Sunshift'), self.de('Hide settings'), self.de('Hide hints')]
+        width = sum(len(label) * 11 * 0.6 + 2 * self.PAD + 2 for label in labels) + 2 * self.GAP
+        self.assertLessEqual(width, self.WIDTH)
+
+    def test_buttons_beside_a_name_leave_it_room(self):
+        # Remove beside an app, the screen's choice beside its name, Change and Use beside the location: at most a
+        # third of the panel, so the name keeps the rest.
+        for key in ('Remove', 'Stays neutral', 'Follows schedule', 'Change', 'Cancel', 'Use', 'Search'):
+            self.assertLessEqual(len(self.de(key)) * 11 * 0.6 + 2 * self.PAD, self.WIDTH / 3, self.de(key))
+
+    def test_section_heads_leave_room_for_their_value(self):
+        # A section's title (10 px bold caps) and its value share a line; the value is cut short only when a name
+        # in it (an app, a place) is long.
+        room = self.chars(self.WIDTH - 6 - 10, 10)
+        heads = [('PAUSE', 'UNTIL YOU RESUME'), ('PAUSE', 'SUNSHIFT IS OFF'), ('PAUSE', 'FILTER ON'), ('PROFILE', 'OFF'),
+                 ('SCHEDULE', 'SAME TIMES EVERY DAY'), ('SCREENS', 'ALL ALIKE · SEE BELOW'), ('SCREENS', 'EACH ON ITS OWN')]
+        for title, value in heads:
+            self.assertLessEqual(len(self.de(title)) + len(self.de(value)), room, (self.de(title), self.de(value)))
+        self.assertLessEqual(len(self.de('PAUSE')) + len('01:00:00 · ') + len(self.de('until %1', self.de('tomorrow %1', '20:00'))), room)
+        for title in ('HOLD', 'DAYTIME', 'EVENING', 'FADE', 'BRIGHTNESS'):
+            value = '6500 K · ' + self.de('twilight · %1 min today', 41)
+            self.assertLessEqual(len(self.de(title)) + len(value), room, self.de(title))
+
+    def test_the_state_line_under_the_title(self):
+        # Caption bold with 1.2 px between letters, beside the moon and the Kelvin: about 34 characters.
+        room = int((self.WIDTH - 28 - 12 - 10 - 28 * 0.6 * 5) / (10 * 0.6 + 1.2))
+        for key, args in (('Following your schedule', ()), ('Paused · until you resume', ()), ('Paused · until %1', ('morgen 18:30',)),
+                          ('Off · all screens neutral', ()), ('Reading …', ())):
+            self.assertLessEqual(len(self.de(key, *args)), room, self.de(key, *args))
+
+    def test_the_times_under_day_and_evening(self):
+        # Caption beside the time and its two buttons; the English with twilight is cut short there too, so German
+        # is held to the English length where that is longer than the room.
+        room = self.chars(self.WIDTH - 8 - 5 * 14 * 0.6 - 10 - 48 - 6 - 48, 10)
+        for key, args in (('sunrise %1 · %2', ('06:12', self.de('%1 min later', 30))), ('sunset %1 · %2', ('16:12', self.de('no offset'))),
+                          ('no sunrise today · fixed time used', ()), ('no sunset today · fixed time used', ())):
+            self.assertLessEqual(len(self.de(key, *args)), room, self.de(key, *args))
+        for key, times in (('from dawn %1 · sunrise %2 · %3', ('05:30', '06:12')), ('sunset %1 until dusk %2 · %3', ('16:12', '16:55'))):
+            english = i18n.translate(i18n.catalogue('en'), key, (*times, '30 min later'))
+            german = self.de(key, *times, self.de('%1 min later', 30))
+            self.assertLessEqual(len(german), max(room, len(english)), german)

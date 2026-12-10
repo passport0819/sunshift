@@ -25,6 +25,8 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: Logic.PLUGIN_ID
+  // Answers for people in the language picked under Setup > Language (Strings.qml); JSON answers stay English.
+  Strings { id: words }
   readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
   // -P keeps the current folder out of Python's search path; run.py adds the program's own.
   readonly property var program: ["/usr/bin/python3", "-P", root.here + "share/run.py"]
@@ -142,7 +144,7 @@ Item {
       property Timer settle: Timer {
         interval: 2000
         onTriggered: {
-          var missing = [["out", ""], ["err", "Sunshift's program could not be started."], ["code", -1]]
+          var missing = [["out", ""], ["err", words.t("Sunshift's program could not be started.")], ["code", -1]]
           for (var i = 0; i < missing.length; i++) if (!(missing[i][0] in job.parts)) { job.arrived(missing[i][0], missing[i][1]); if (i === 2) return }
         }
       }
@@ -159,7 +161,7 @@ Item {
   // A command from the bar: "ok" once it is on its way, or how to use it. What it said is under `result`.
   function send(name, args) {
     var found = Logic.command(name, args)
-    if (found.error) return found.error
+    if (found.error) return words.localize(found.error)
     // The right-click, the key and `toggle` start Sunshift again after Quit, or when its process died.
     if (name === "toggle" && !root.freshView().running) { root.start(); return "ok" }
     root.run(name, found.args)
@@ -224,10 +226,10 @@ Item {
   ShellIpc {
     target: root.pluginId
 
-    function open(): string { return root.openPanel() ? "ok" : "The panel is not in the bar." }
+    function open(): string { return root.openPanel() ? "ok" : words.t("The panel is not in the bar.") }
     function status(): string { root.freshView(); return JSON.stringify(Logic.statusAnswer(statusFile.text(), root.now, daemon.running), null, 2) }
     function result(): string { return JSON.stringify(root.last) }
-    function version(): string { return "Sunshift " + (root.loadedVersion || "?") + (root.restartNeeded ? " (" + root.manifest.version + " is installed: restart the bar with `omarchy restart shell`)" : "") }
+    function version(): string { return root.restartNeeded ? words.t("Sunshift %1 (%2 is installed: restart the bar with `omarchy restart shell`)", root.loadedVersion, root.manifest.version) : "Sunshift " + (root.loadedVersion || "?") }
     function start(): string { root.start(); return "ok" }
     function quit(): string { return root.send("quit", []) }
     function toggle(): string { return root.send("toggle", []) }
@@ -255,7 +257,7 @@ Item {
     function preview(kelvin: string): string { return root.send("preview", [kelvin]) }
     function warmer(): string { return root.send("warmer", []) }
     function cooler(): string { return root.send("cooler", []) }
-    function finishUpdate(): string { return root.finishUpdate() ? "ok" : "Nothing to finish." }
+    function finishUpdate(): string { return root.finishUpdate() ? "ok" : words.t("Nothing to finish.") }
   }
 
   function openPanel() {

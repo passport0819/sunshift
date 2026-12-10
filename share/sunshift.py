@@ -20,6 +20,7 @@ import sys
 import time
 import time as _clock  # the real clocks, also where a test stands in for time
 from zoneinfo import ZoneInfo
+from i18n import localize, tr
 import solar
 
 # Imported where they are used: Python starts anew for every key press and every look of the panel, and these are
@@ -816,7 +817,7 @@ def preview_action(kelvin, now=None):
         return {}
     preview_kelvin(kelvin)
     if not sunshift_runs():
-        raise ValueError(f'{NOT_RUNNING[:-1]}, so there is no screen colour to preview.')
+        raise ValueError('Sunshift is not running, so there is no screen colour to preview.')
     state = dict(temperature=kelvin, until=now + PREVIEW_SECONDS)
     atomic_json(RUNTIME / PREVIEW, state)
     return state
@@ -956,7 +957,7 @@ def profile_follows_morning(now, config, before=None):
 def profile_action(key, now=None):
     """Use a quick profile until the next morning, or end it with 'off'. The schedule is not changed."""
     if key != 'off' and key not in PROFILES:
-        raise ValueError('Use: sunshift profile ' + '|'.join([*PROFILES, 'off']))
+        raise ValueError(f"Use: sunshift profile {'|'.join([*PROFILES, 'off'])}")
     now = time.time() if now is None else now
     with config_lock():  # the morning is read under the lock, so one saved meanwhile is not missed
         state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
@@ -1968,28 +1969,33 @@ def dimming_to_end(c, profile):
     return c['brightness'] != 100 or bool(profile and profile['brightness'] is not None)
 
 
+WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
+
+
 def until_clock(until, tz=None, now=None):
-    """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead; on the schedule's clock (tz), like the other
-    times in the panel (review F-004). Seen from now, the moment the panel's other values were taken at, so a
-    reading across midnight does not mix two days (Carbon on 1.9.2, F-008)."""
+    """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead (in the desktop's language); on the schedule's
+    clock (tz), like the other times in the panel (review F-004). Seen from now, the moment the panel's other values
+    were taken at, so a reading across midnight does not mix two days (Carbon on 1.9.2, F-008)."""
     when = dt.datetime.fromtimestamp(until, tz)
     days = (when.date() - dt.datetime.fromtimestamp(time.time() if now is None else now, tz).date()).days
-    return when.strftime('%H:%M') if days <= 0 else ('tomorrow ' if days == 1 else when.strftime('%a ')) + when.strftime('%H:%M')
+    clock = when.strftime('%H:%M')
+    return clock if days <= 0 else tr('tomorrow %1', clock) if days == 1 else tr('%1 %2', tr(WEEKDAYS[when.weekday()]), clock)
 
 
 def status_text(s, tz=None):
+    """The panel's state line, in the desktop's language; the English messages it holds are put into it as well."""
     if s.get('stopped'):
-        return 'Off · ' + s['error'] if s.get('error') else 'Off · all screens neutral'
+        return tr('Off · %1', localize(s['error'])) if s.get('error') else tr('Off · all screens neutral')
     if s.get('error'):
-        return s['error']
+        return localize(s['error'])
     if s.get('paused'):
         until = s.get('until', -1)
-        return 'Paused · until you resume' if until == -1 else 'Paused · until ' + until_clock(until, tz)
+        return tr('Paused · until you resume') if until == -1 else tr('Paused · until %1', until_clock(until, tz))
     if s.get('app'):
-        return f"Paused · {s['app']} is in front"
+        return tr('Paused · %1 is in front', s['app'])
     if s.get('profile'):
-        return f"{s['profile']} · {s.get('profile_until') or 'until the morning'}"
-    return 'Following your schedule'
+        return f"{localize(s['profile'])} · {localize(s.get('profile_until')) or tr('until the morning')}"
+    return tr('Following your schedule')
 
 
 def zone_hint(c, now):
@@ -2003,11 +2009,11 @@ def zone_hint(c, now):
     if not minutes:
         return ''
     hours, rest = divmod(abs(minutes), 60)
-    size = (f'{hours} hour' + ('s' if hours != 1 else '') if not rest else
-            f'{hours} h {rest} min' if hours else f'{rest} min')
-    side = 'ahead of' if minutes > 0 else 'behind'
+    size = tr('%1 hours', hours) if not rest else tr('%1 h %2 min', hours, rest) if hours else tr('%1 min', rest)
     # The zone, not the place's name: a Wi-Fi place is called "Near … · Wi-Fi" or coordinates (review F-004).
-    return f"Times here are on {c['location']['timezone']} time, {size} {side} this computer's clock."
+    zone = c['location']['timezone']
+    return (tr("Times here are on %1 time, %2 ahead of this computer's clock.", zone, size) if minutes > 0 else
+            tr("Times here are on %1 time, %2 behind this computer's clock.", zone, size))
 
 
 def twilight_minutes(c, schedule):
@@ -2039,10 +2045,10 @@ def panel_data():
 
     profile_until = profile_until_text = None
     if profile and profile['key'] == 'hold':
-        profile_until = profile_until_text = ('until you let go' if profile['until'] == -1
-                                              else 'until ' + until_clock(profile['until'], tz, now))
+        profile_until = profile_until_text = (tr('until you let go') if profile['until'] == -1
+                                              else tr('until %1', until_clock(profile['until'], tz, now)))
     elif profile:
-        profile_until_text = 'until ' + hm(profile['until'])
+        profile_until_text = tr('until %1', hm(profile['until']))
 
     effective = dated_schedule(c, date)
     clock = dt.datetime.fromtimestamp(now, tz)  # what the labels under the curve mean, also when the clocks change
@@ -2066,15 +2072,19 @@ def panel_data():
         next_is_today = evening_next < evening_tomorrow
     except ValueError:
         sunset_next, sunset_tomorrow, next_is_today = None, None, False
+    located = read_json(STATE / 'locate.json', {})
+    if isinstance(located, dict) and isinstance(located.get('error'), str):
+        located = located | dict(error=localize(located['error']))
+    # What the panel shows is in the desktop's language; the values it computes with stay as they are.
     return dict(
-        error=s.get('error') or config_error,
+        error=localize(s.get('error') or config_error),
         stopped=bool(s.get('stopped')),
         temperature=s.get('temperature'),
         target=s.get('target'),
         paused=active,
         app=s.get('app'),
         until=until,
-        until_text=('' if not active else 'until you resume' if until == -1 else 'until ' + until_clock(until, tz, now)),
+        until_text=('' if not active else tr('until you resume') if until == -1 else tr('until %1', until_clock(until, tz, now))),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
         status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'],
                                     profile_until=profile_until), tz),
@@ -2083,13 +2093,13 @@ def panel_data():
                                  remaining=-1 if profile['until'] == -1 else max(0, math.ceil(profile['until'] - now))),
         hold=HOLD,
         twilight=twilight_minutes(c, effective),
-        profiles=[dict(key=key, name=p['name'], temperature=p['temperature'], brightness=p['brightness'])
+        profiles=[dict(key=key, name=tr(p['name']), temperature=p['temperature'], brightness=p['brightness'])
                   for key, p in PROFILES.items()],
         config=c,
         schedule=dict(morning=hm(effective['sunrise']), evening=hm(effective['sunset']), fallback=effective['fallback']),
         sun=sun,
         suggestion=None if c['location'] else solar.suggestion(),
-        located=read_json(STATE / 'locate.json', {}),
+        located=located,
         search_history=solar.has_searches(STATE),  # shows "Forget searches" (F-023)
         curve=curve,
         now_minute=round(clock.hour * 60 + clock.minute + clock.second / 60, 1),
@@ -2124,7 +2134,7 @@ def screens_info(c, s):
     colours now (active), and why not after it failed (error)."""
     import ctm
     if not ctm.available():
-        return dict(available=False, hint=SCREENS_HINT, list=[], active=False, error=None)
+        return dict(available=False, hint=tr(SCREENS_HINT), list=[], active=False, error=None)
     neutral = c['neutral_screens']
     connected = monitors()
     names = {m['name'] for m in connected}
@@ -2132,7 +2142,7 @@ def screens_info(c, s):
     shown += [dict(name=name, description='', connected=False, neutral=True) for name in neutral if name not in names]
     error = s.get('screens_error')
     return dict(available=True, hint='', list=shown, active=s.get('each_screen') is True,
-                error=error if isinstance(error, str) and error else None)
+                error=localize(error) if isinstance(error, str) and error else None)
 
 
 def set_screen(name, choice):
@@ -2150,9 +2160,10 @@ def set_screen(name, choice):
         c = solar_settings(saved | dict(neutral_screens=chosen))
         if chosen != before:
             atomic_json(CONFIG / 'config.json', c)
-    note = f'{name} stays neutral' if choice == 'neutral' else f'{name} follows the schedule'
-    if choice == 'neutral' and not ctm.available():
-        note += ' once python-pywayland is installed'
+    if choice == 'follow':
+        note = f'{name} follows the schedule'
+    else:
+        note = f'{name} stays neutral' if ctm.available() else f'{name} stays neutral once python-pywayland is installed'
     return dict(config=c, note=note)
 
 
@@ -2199,7 +2210,7 @@ def list_apps():
     """Print the apps that pause Sunshift, one window class a line, for the command line."""
     apps = load_config()['pause_apps']
     if not apps:
-        print('sunshift: no app pauses Sunshift yet. Add the app in front with: sunshift app add', file=sys.stderr)
+        print('sunshift: ' + tr('no app pauses Sunshift yet. Add the app in front with: sunshift app add'), file=sys.stderr)
     for app in apps:
         print(app)
 
@@ -2289,16 +2300,25 @@ def relocate():
         raise SystemExit(1)  # noqa: B904
 
 
+def said(error):
+    """An error for the command line, in the desktop's language."""
+    return 'sunshift: ' + localize(str(error))
+
+
 def answer(work):
-    """Panel commands always print JSON, so the bar can show the message."""
+    """Panel commands always print JSON, so the bar can show the message: a message for people (note, error) in the
+    desktop's language, everything else as it is."""
     try:
-        print(json.dumps(dict(ok=True) | work(), ensure_ascii=False))
+        done = dict(ok=True) | work()
+        if isinstance(done.get('note'), str):
+            done['note'] = localize(done['note'])
+        print(json.dumps(done, ensure_ascii=False))
     except Exception as error:  # noqa: BLE001 - whatever a web service's odd answer raises
         # An odd answer from a web service (a KeyError, a garbled status line) is a message too, not a traceback
         # (Fable R-011). The JSON is what the panel reads; the exit code is for scripts (Carbon F-018).
-        text = str(error) if isinstance(error, (ValueError, TypeError, OSError)) and str(error) else \
+        message = str(error) if isinstance(error, (ValueError, TypeError, OSError)) and str(error) else \
             f'Unexpected answer ({type(error).__name__}). Try again.'
-        print(json.dumps(dict(ok=False, error=text), ensure_ascii=False))
+        print(json.dumps(dict(ok=False, error=localize(message)), ensure_ascii=False))
         raise SystemExit(1) from None
 
 
@@ -2395,7 +2415,7 @@ def open_panel():
     try:
         raise SystemExit(subprocess.run(['omarchy-shell', 'sunshift', 'open'], timeout=10).returncode)
     except (OSError, subprocess.TimeoutExpired):
-        raise SystemExit('sunshift: could not open the panel: omarchy-shell is missing or does not answer.') from None
+        raise SystemExit(said('could not open the panel: omarchy-shell is missing or does not answer.')) from None
 
 
 def main():
@@ -2415,11 +2435,15 @@ def main():
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
+
+    def refuse(text):
+        parser.error(localize(text))
+
     timed = args.command in ('pause', 'extend')
     if args.command in PAUSE_COMMANDS and args.value is not None:
         # Passed over in silence before: 'sunshift pause 30' paused for an hour (D-2).
         if not timed or args.name is not None or args.minutes is not None or not re.fullmatch(r'[0-9]{1,9}', args.value):
-            parser.error(f'Use: sunshift {args.command} [minutes], a whole number' if timed else f'{args.command} takes no value')
+            refuse(f'Use: sunshift {args.command} [minutes], a whole number' if timed else f'{args.command} takes no value')
         args.minutes = int(args.value)
     if args.command == 'panel':
         answer(panel_data)
@@ -2427,7 +2451,7 @@ def main():
         answer(lambda: dict(config=set_config(json.loads(args.value or 'null'))))
     elif args.command == 'locate':
         if args.offline and args.online:
-            parser.error('Use --online or --offline, not both.')
+            refuse('Use --online or --offline, not both.')
         if args.forget:
             answer(lambda: solar.forget_searches(STATE) or {})
         elif args.prepare:
@@ -2444,37 +2468,37 @@ def main():
         answer(quit_sunshift)
     elif args.command == 'nightlight':
         if args.value != 'refresh' or args.name is not None:
-            parser.error('Use: sunshift nightlight refresh')
+            refuse('Use: sunshift nightlight refresh')
         answer(nightlight_refresh)
     elif args.command == 'preview':
         if (args.name is not None or args.minutes is not None or args.until is not None or args.value is None
                 or not re.fullmatch(r'[0-9]{1,5}|off', args.value)):
-            parser.error('Use: sunshift preview <Kelvin> or sunshift preview off')
+            refuse('Use: sunshift preview <Kelvin> or sunshift preview off')
         answer(lambda: preview_action(args.value if args.value == 'off' else int(args.value)))
     elif args.command in ('warmer', 'cooler'):
         if (args.name is not None or args.minutes is not None or args.until is not None
                 or args.value is not None and not re.fullmatch(r'[0-9]{1,3}', args.value)):
-            parser.error(f'Use: sunshift {args.command} [steps of 100 K]')
+            refuse(f'Use: sunshift {args.command} [steps of 100 K]')
         steps = 1 if args.value is None else int(args.value)
         answer(lambda: night_step(steps if args.command == 'warmer' else -steps))
     elif args.command == 'screen':
         if args.value is None or args.name is None:
-            parser.error('Use: sunshift screen <name> follow|neutral')
+            refuse('Use: sunshift screen <name> follow|neutral')
         answer(lambda: set_screen(args.value, args.name))
     elif args.command == 'screens':
         if args.value is not None:
-            parser.error('screens takes no value')
+            refuse('screens takes no value')
         answer(lambda: dict(screens=screens_info(load_config(), snapshot())))
     elif args.command == 'keys':
         import keys
         if args.name is not None or args.value not in ('add', 'remove', 'status'):
-            parser.error('Use: sunshift keys add, sunshift keys remove or sunshift keys status')
+            refuse('Use: sunshift keys add, sunshift keys remove or sunshift keys status')
         answer(dict(add=keys.add, remove=keys.remove, status=lambda: dict(shortcuts=keys.installed()))[args.value])
     elif args.command in PAUSE_COMMANDS:
         try:
             pause_action(args.command, 60 if args.minutes is None else args.minutes)
         except ValueError as error:
-            raise SystemExit(f'sunshift: {error}') from None
+            raise SystemExit(said(error)) from None
     elif args.command == 'app':
         if args.value == 'add' and args.name is None:
             answer(add_front_app)
@@ -2484,14 +2508,14 @@ def main():
             try:
                 list_apps()
             except (ValueError, OSError) as error:
-                raise SystemExit(f'sunshift: {error}') from None
+                raise SystemExit(said(error)) from None
         else:
-            parser.error('Use: sunshift app add, sunshift app list, or: sunshift app remove <window class>')
+            refuse('Use: sunshift app add, sunshift app list, or: sunshift app remove <window class>')
     elif args.command == 'profile':
         try:
             profile_action(args.value or '')
         except (ValueError, OSError) as error:
-            raise SystemExit(f'sunshift: {error}') from None
+            raise SystemExit(said(error)) from None
     elif args.command == 'hold':
         try:
             # Options that do not fit are refused, as with a pause, not passed over (review 04.12., F-007).
@@ -2506,20 +2530,20 @@ def main():
                   and (args.minutes is None or args.until is None)):
                 hold_action(int(args.value), 60 if args.minutes is None else args.minutes, args.until)
             else:
-                parser.error('Use: sunshift hold <Kelvin> [--minutes N | --until evening|tomorrow], '
-                             'sunshift hold extend [--minutes N], sunshift hold colour <Kelvin> or sunshift hold off')
+                refuse('Use: sunshift hold <Kelvin> [--minutes N | --until evening|tomorrow], '
+                       'sunshift hold extend [--minutes N], sunshift hold colour <Kelvin> or sunshift hold off')
         except (ValueError, OSError) as error:
-            raise SystemExit(f'sunshift: {error}') from None
+            raise SystemExit(said(error)) from None
     elif args.command == 'brightness' and args.value == 'key':
         try:
             brightness_key()
         except OSError as error:
-            raise SystemExit(f'sunshift: {error}') from None
+            raise SystemExit(said(error)) from None
     elif args.command == 'brightness':
         try:
             step_brightness(args.value)
         except (ValueError, TypeError, OSError) as error:
-            raise SystemExit(f'sunshift: {error}') from None
+            raise SystemExit(said(error)) from None
     elif args.command == 'status':
         print(json.dumps(snapshot(), indent=2, ensure_ascii=False))
     elif args.command == 'daemon':

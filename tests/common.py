@@ -16,6 +16,9 @@ sys.path.insert(0, str(ROOT / 'share'))
 _RUNTIME = tempfile.mkdtemp(prefix='sunshift-run-')
 atexit.register(shutil.rmtree, _RUNTIME, True)
 os.environ['XDG_RUNTIME_DIR'] = _RUNTIME
+# The language picked in Omarchy: none, so the tests read English, whatever this desktop speaks. A test that wants
+# another language points OMARCHY_LANGUAGE_FILE at a file of its own.
+os.environ['OMARCHY_LANGUAGE_FILE'] = str(Path(_RUNTIME) / 'no-language')
 import solar  # noqa: E402
 import sunshift  # noqa: E402
 
