@@ -578,7 +578,7 @@ Panel {
     function onCanStartChanged() { root.navLater() }
     function onCanSearchOnlineChanged() { root.navLater() }
     function onCanForgetChanged() { root.navLater() }
-    function onHintsChanged() { root.navLater() }
+    function onOldServiceChanged() { root.navLater() }
   }
 
   // ------------------------------------------------------------ ipc
@@ -1594,6 +1594,9 @@ Panel {
                   Keys.onDownPressed: if (root.results.length) root.picked = root.stepPick(root.picked, root.results.length, 1); else root.navDo("down", false)
                   Keys.onUpPressed: if (root.picked >= 0) root.picked = root.stepPick(root.picked, root.results.length, -1); else root.navDo("up", false)
                   Keys.onEscapePressed: root.editingLocation = false
+                  // Tab goes on from the field to the next control, whatever the text input would do with it.
+                  Keys.onTabPressed: root.navDo("next", false)
+                  Keys.onBacktabPressed: root.navDo("previous", false)
                   // The text of the search before is selected: typing replaces it.
                   onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })
                 }

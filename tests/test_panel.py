@@ -639,7 +639,8 @@ class KeyboardInPanel(unittest.TestCase):
         self.assertIn('function walk(item) { if (!item || !item.visible) return;', QML)
         self.assertIn('function navShows(item): bool { return root.navOn && root.navItem === item && !!item && item.visible }', QML)
         watch = QML[QML.index('function onInfoChanged() { root.navLater() }') - 200:QML.index('// ------------------------------------------------------------ ipc')]
-        for name in ('Info', 'Results', 'SettingsShown', 'Stopped', 'Setup', 'CanStart', 'CanSearchOnline', 'CanForget'):
+        for name in ('Info', 'Results', 'SettingsShown', 'Stopped', 'Setup', 'CanStart', 'CanSearchOnline', 'CanForget',
+                     'OldService'):
             self.assertIn(f'function on{name}Changed() {{ root.navLater() }}', watch)
         # Closing the search puts the cursor back on Change.
         self.assertIn('if (root.opened) keyCatcher.forceActiveFocus(); root.navLater(changeButton) }', QML)
@@ -658,6 +659,8 @@ class KeyboardInPanel(unittest.TestCase):
     def test_the_field_hands_the_keys_on(self):
         field = next(o for o in self.OBJECTS if o['type'] == 'TextField')
         self.assertIn('onActiveFocusChanged: if (activeFocus) { root.navOn = true; root.navItem = locationField }', self.own(field))
+        self.assertIn('Keys.onTabPressed: root.navDo("next", false)', self.own(field))
+        self.assertIn('Keys.onBacktabPressed: root.navDo("previous", false)', self.own(field))
         self.assertIn('if (item === locationField) { if (!locationField.activeFocus) locationField.forceActiveFocus() }\n'
                       '    else if (!keyCatcher.activeFocus) keyCatcher.forceActiveFocus()', QML)
 
