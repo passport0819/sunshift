@@ -2867,6 +2867,24 @@ class Asleep(TempCase):
         # Fewer rounds than sends would be impossible; a round every second (3600 in the fade's hour) would be wasteful.
         self.assertLess(len(record.wakeups), 2 * len(sent) + 30)
 
+    def test_it_sleeps_until_the_bedtime_and_follows_its_fade(self):
+        start = self.local(2026, 6, 1, 22, 30)
+        record = self.live(start, seconds=4200, bedtime=True, bedtime_start='23:00', bedtime_night=2500, bedtime_brightness=60)
+        c = sunshift.load_config()
+        bedtime = self.local(2026, 6, 1, 23, 0) - start
+        self.assertLessEqual(len([w for w, _ in record.wakeups if w < bedtime]), 1800 // sunshift.REASSERT_EVERY + 1)
+        self.assertIn(bedtime, [w + s for w, s in record.wakeups])  # woken when the late fade begins
+        sent = self.sent(record, after=bedtime)
+        self.assertGreater(len(sent), 50)  # small steps, as in the evening
+        for when, kelvin in sent:
+            self.assertLessEqual(abs(kelvin - sunshift.schedule_temperature(c, start + when)), 8, when)
+        self.assertEqual(self.screen['temperature'], 2500)
+        self.assertEqual(self.screen['gamma'], 60)
+        dims = [when for when, args in record.hyprctl if args[0] == 'gamma' and len(args) == 2]
+        self.assertGreater(len(dims), 20)  # darker step by step with the colour, not at once
+        self.assertGreaterEqual(min(dims), bedtime)
+        self.assertLess(len(record.wakeups), 2 * (len(sent) + len(dims)) + 30)
+
     def test_a_preview_shows_at_once_and_ends_on_time_while_it_sleeps(self):
         start = self.local(2026, 6, 1, 12, 30)
 
@@ -3882,6 +3900,15 @@ class DaemonPreview(TempCase):
             sunshift.STATE / 'profile.json', dict(key='reading', until=clock[0] + 3600, started=clock[0])))
         self.assertEqual((status['wheel'], status['held']), ('evening', None))
 
+    def test_status_names_the_late_stage_unless_a_pause_or_hold_rules(self):
+        def late(clock):
+            clock[0] = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        rounds = self.run_daemon([lambda clock: sunshift.hold_action(3300, 60, now=clock[0]),
+                                  lambda clock: sunshift.pause_action('pause', 30)], prepare=late,
+                                 bedtime=True, bedtime_start='23:00', bedtime_night=2500)
+        self.assertEqual([(status['late'], status['target']) for status, _ in rounds],
+                         [(True, 2500), (False, 3300), (False, 6500)])
+
     def test_a_pause_during_it_wins_at_once(self):
         rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000),
                                   lambda clock: sunshift.pause_action('pause', 30)])
@@ -4207,3 +4234,181 @@ class EachScreen(TempCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Bedtime(TempCase):
+    """The late stage of the evening: from a bedtime on, warmer still and, if wanted, darker, until the morning."""
+
+    @staticmethod
+    def local(*when):
+        return dt.datetime(*when).timestamp()
+
+    def c(self, **changes):
+        return config(**dict(dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60, bedtime=True,
+                                  bedtime_start='23:00', bedtime_night=2500), **changes))
+
+    def kelvin(self, c, *when):
+        return round(sunshift.schedule_temperature(c, self.local(*when)))
+
+    def test_off_by_default_and_old_files_stay_valid(self):
+        self.assertEqual((sunshift.DEFAULT['bedtime'], sunshift.DEFAULT['bedtime_start'], sunshift.DEFAULT['bedtime_night'],
+                          sunshift.DEFAULT['bedtime_brightness']), (False, '23:00', 2700, 100))
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(morning='06:30', evening='21:00', night=3000))
+        self.assertFalse(sunshift.load_config()['bedtime'])
+        c = config()
+        for hour in range(24):
+            now = self.local(2026, 6, 1, hour, 17)
+            self.assertEqual(sunshift.late_share(c, now), 0)
+            self.assertEqual(sunshift.schedule_temperature(c, now), 6500 + (4000 - 6500) * sunshift.schedule_night(c, now))
+            self.assertEqual(sunshift.schedule_gamma(c, now), 100)
+
+    def test_settings_are_checked(self):
+        for changes, valid in ((dict(bedtime=True), True), (dict(bedtime='yes'), False), (dict(bedtime_start='00:30'), True),
+                               (dict(bedtime_start='24:00'), False), (dict(bedtime_start=2300), False),
+                               (dict(bedtime_night=1000), True), (dict(bedtime_night=999), False), (dict(bedtime_night=6500), True),
+                               (dict(bedtime_night=6501), False), (dict(bedtime_night='2700'), False),
+                               (dict(bedtime_brightness=40), True), (dict(bedtime_brightness=39), False),
+                               (dict(bedtime_brightness=101), False), (dict(bedtime_brightness=100), True)):
+            with self.subTest(**changes):
+                if valid:
+                    config(**changes)
+                else:
+                    with self.assertRaises(ValueError):
+                        config(**changes)
+        # A later colour cooler than the evening is no error (the evening slider may move below it): it counts as the
+        # evening colour.
+        c = self.c(bedtime_night=5000)
+        self.assertEqual(sunshift.late_kelvin(c), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 2, 0), 4000)
+        saved = sunshift.set_config(dict(bedtime=True, bedtime_start='00:30', bedtime_night=2200, bedtime_brightness=70))
+        self.assertEqual((saved['bedtime'], saved['bedtime_start'], saved['bedtime_night'], saved['bedtime_brightness']),
+                         (True, '00:30', 2200, 70))
+
+    def test_from_the_bedtime_warmer_still_until_the_morning(self):
+        c = self.c()
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 22, 59), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 0), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 15), 3250)  # half way after 15 of its 30 minutes
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 30), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 6, 59), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 7, 30), 4500)  # the morning fades from the late colour
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 8, 0), 6500)
+        kelvins = [self.kelvin(c, 2026, 6, 1, 20, 0) - 1] + [self.kelvin(c, 2026, 6, 1, 23, m) for m in range(31)]
+        self.assertTrue(all(a >= b for a, b in itertools.pairwise(kelvins)))  # never cooler again on the way
+
+    def test_a_bedtime_after_midnight(self):
+        c = self.c(bedtime_start='01:00')
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 0, 59), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 1, 30), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 6, 0), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 0), 4000)  # the evening before is the evening's colour
+
+    def test_a_bedtime_before_the_evening_has_fully_begun(self):
+        # In the evening's fade: from the bedtime on the fade leads to the late colour instead.
+        c = self.c(bedtime_start='20:30')
+        plain = self.c(bedtime=False)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 20, 30), self.kelvin(plain, 2026, 6, 1, 20, 30))
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 21, 0), 2500)
+        kelvins = [self.kelvin(c, 2026, 6, 1, 20, m) for m in range(60)] + [self.kelvin(c, 2026, 6, 1, 21, 0)]
+        self.assertTrue(all(a >= b for a, b in itertools.pairwise(kelvins)))
+        # Before the evening (19:00, or 15:00): the evening fades straight to the late colour.
+        for start in ('19:00', '15:00', '07:30'):
+            with self.subTest(start=start):
+                c = self.c(bedtime_start=start)
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 19, 0), 6500)
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 20, 30), 4500)  # half way from the day to the late colour
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 21, 0), 2500)
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 12, 0), 6500)
+
+    def test_a_bedtime_in_the_morning_fade(self):
+        c = self.c(bedtime_start='06:50')
+        kelvins = [self.kelvin(c, 2026, 6, 2, 6, m) for m in range(50, 60)] + [self.kelvin(c, 2026, 6, 2, 7, m) for m in range(60)] + [self.kelvin(c, 2026, 6, 2, 8, 0)]
+        self.assertTrue(all(2500 <= k <= 6500 for k in kelvins))
+        self.assertEqual(kelvins[-1], 6500)
+
+    def test_brightness_the_darker_of_the_two(self):
+        c = self.c(bedtime_brightness=60, brightness=80)
+        gamma = [sunshift.schedule_gamma(c, self.local(2026, 6, 1, 23, m)) for m in range(0, 31, 5)]
+        self.assertEqual(gamma[0], 80)  # the slider's, until the late brightness is darker
+        self.assertEqual(gamma[-1], 60)
+        self.assertTrue(all(a >= b for a, b in itertools.pairwise(gamma)))
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 12, 0)), 80)
+        self.assertEqual(sunshift.schedule_gamma(self.c(bedtime_brightness=90, brightness=70), self.local(2026, 6, 2, 2, 0)), 70)
+        self.assertEqual(sunshift.schedule_gamma(self.c(brightness=70), self.local(2026, 6, 2, 2, 0)), 70)  # 100 %: unchanged
+
+    def test_pause_profile_and_hold_still_win(self):
+        c = self.c(bedtime_brightness=50)
+        late = self.local(2026, 6, 2, 2, 0)
+        hold = dict(key='hold', temperature=3300, brightness=None)
+        candle = dict(key='candlelight', temperature=2300, brightness=60)
+        self.assertEqual(sunshift.target_temperature(c, True, late), 6500)
+        self.assertEqual(sunshift.target_temperature(c, False, late, hold), 3300)
+        self.assertEqual(sunshift.target_temperature(c, False, late), 2500)
+        self.assertEqual(sunshift.target_gamma(c, True, late), 100)
+        self.assertEqual(sunshift.target_gamma(c, False, late, hold), 100)
+        self.assertEqual(sunshift.target_gamma(c, False, late, candle), 60)
+        self.assertEqual(sunshift.target_gamma(c, False, late), 50)
+
+    def test_pause_until_the_evening_is_the_same_evening(self):
+        c = self.c(bedtime_start='15:00')
+        noon = self.local(2026, 6, 1, 12, 0)
+        self.assertEqual(sunshift.next_evening(noon, c), self.local(2026, 6, 1, 20, 0))
+        self.assertEqual(sunshift.tomorrow_evening(noon, c), self.local(2026, 6, 2, 20, 0))
+
+    def test_the_clocks_changing(self):
+        # Sun times: the bedtime is on the place's clock. In the hour skipped in spring it starts when the clocks jump;
+        # in autumn the first 02:30, and the late stage comes only once.
+        for day, start in (((2026, 3, 28), '02:30'), ((2026, 10, 24), '02:30'), ((2026, 3, 28), '23:30'), ((2026, 10, 24), '01:30')):
+            with self.subTest(day=day, start=start):
+                c = self.c(mode='solar', location=ZURICH, bedtime_start=start)
+                evening = sunshift.dated_schedule(c, dt.date(*day))['sunset']
+                morning = sunshift.next_morning(evening, c)
+                begin = sunshift.bedtime_before(c, morning)
+                self.assertTrue(evening < begin < morning)
+                self.assertEqual(dt.datetime.fromtimestamp(begin, ZoneInfo('Europe/Zurich')).strftime('%H:%M'),
+                                 '03:00' if day == (2026, 3, 28) and start == '02:30' else start)
+                shares = [sunshift.late_share(c, t) for t in range(int(evening), int(morning), 300)]
+                rising = [a < b for a, b in itertools.pairwise(shares) if a != b]
+                self.assertTrue(all(rising), shares)
+                self.assertEqual(sunshift.late_share(c, begin + sunshift.BEDTIME_FADE), 1)
+
+    def test_polar_days_and_nights_and_twilight_all_year(self):
+        # Whatever the sun does, the colour stays between the late colour and the day, the late stage never comes by
+        # day, and it is there half an hour after the bedtime whenever the night itself has fully come.
+        for location in (ZURICH, TROMSO, INUVIK, SUN_PLACES[4]):
+            tz = ZoneInfo(location['timezone'])
+            for changes in (dict(), dict(twilight=True), dict(bedtime_start='01:30'), dict(bedtime_start='18:00')):
+                c = self.c(mode='solar', location=location, **changes)
+                with self.subTest(place=location['name'], **changes):
+                    for hours in range(0, 366 * 24, 7):
+                        now = dt.datetime(2026, 1, 1, tzinfo=tz).timestamp() + hours * 3600 + 1
+                        events = sunshift.schedule_events(c, now)
+                        share = sunshift.schedule_night(c, now, events)
+                        late = sunshift.late_share(c, now, events)
+                        self.assertTrue(0 <= late <= share, (now, late, share))
+                        self.assertTrue(2500 - 1e-6 <= sunshift.schedule_temperature(c, now, events) <= 6500 + 1e-6)
+
+    def test_the_daemon_wakes_for_the_late_fade(self):
+        c = self.c(bedtime_brightness=60)
+        before = self.local(2026, 6, 1, 22, 0)
+        self.assertEqual(sunshift.schedule_wait(c, before), self.local(2026, 6, 1, 23, 0) - before)
+        self.assertLessEqual(sunshift.schedule_wait(c, self.local(2026, 6, 1, 23, 15)), 8)
+        # Darker only, the colour the same: still woken for each step of the brightness.
+        same = self.c(bedtime_night=4000, bedtime_brightness=40)
+        self.assertEqual(sunshift.schedule_wait(same, before), self.local(2026, 6, 1, 23, 0) - before)
+        self.assertLessEqual(sunshift.schedule_wait(same, self.local(2026, 6, 1, 23, 15)), 30)
+        after = self.local(2026, 6, 2, 1, 0)
+        self.assertEqual(sunshift.schedule_wait(c, after), self.local(2026, 6, 2, 7, 0) - after)
+
+    def test_status_and_panel_name_it(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=70))
+        self.assertEqual(sunshift.status_text(dict(late=True)), 'Bedtime · until the morning')
+        self.assertEqual(sunshift.status_text(dict(late=True, paused=True, until=-1)), 'Paused · until you resume')
+        with mock.patch.object(sunshift.time, 'time', return_value=self.local(2026, 6, 1, 12, 0)):
+            data = sunshift.panel_data()
+        self.assertEqual(data['bedtime'], dict(start='23:00', kelvin=2500, evening=4000, brightness=70))
+        self.assertEqual(min(data['curve']), 2500)  # the curve shows the late stage
+        self.assertEqual(data['curve'][23 * 12 + 6], 2500)  # 23:30
+        sunshift.set_config(dict(bedtime=False))
+        with mock.patch.object(sunshift.time, 'time', return_value=self.local(2026, 6, 1, 12, 0)):
+            self.assertIsNone(sunshift.panel_data()['bedtime'])

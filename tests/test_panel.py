@@ -53,11 +53,13 @@ class Functions(unittest.TestCase):
         fade = [max(0., min(1., (m - 420) / 60, (1260 - m) / 60)) for m in range(0, 1441, 5)]
         close = [round(6400 + 100 * f) for f in fade]
         late = [6500] * 13 + [5250] + [4000] * 82 + [5250] + [6500] * 192  # a day from 08:00 to 01:00
+        bed = [2500] * 84 + [4500] + [6500] * 155 + [5250] + [4000] * 35 + [3250] + [2500] * 12  # bedtime 23:00
         script = 'const root = {pad: n => (n < 10 ? "0" : "") + n}\n' + function('curveText') + \
                  f'\nconsole.log(JSON.stringify([curveText({day}, 720, 6500, false), curveText({day}, 720, 3400, false), ' \
                  f'curveText({day}, 720, 3400, true), curveText({late}, 60, 6500, false), curveText([], 0, 0, false), ' \
                  f'curveText({close}, 720, 6500, false), ' \
-                 'curveText(Array(289).fill(6500), 0, 6500, false)]))'
+                 'curveText(Array(289).fill(6500), 0, 6500, false), ' \
+                 f'curveText({bed}, 1410, 2500, false, {{start: "23:00", kelvin: 2500, evening: 4000}})]))'
         self.assertEqual(self.node(script), [
             'Day colour 6500 K from 07:05 to 19:55, night 4000 K. Planned now 6500 K.',
             'Day colour 6500 K from 07:05 to 19:55, night 4000 K. Planned now 6500 K, the screen shows 3400 K.',
@@ -65,9 +67,10 @@ class Functions(unittest.TestCase):
             'Day colour 6500 K from 08:05 to 01:00, night 4000 K. Planned now 6500 K.',
             "Today's colour curve is not read yet.",
             'Day colour 6500 K from 08:00 to 20:00, night 6400 K. Planned now 6500 K.',
-            'Day colour 6500 K all day. Planned now 6500 K.'])
+            'Day colour 6500 K all day. Planned now 6500 K.',
+            'Day colour 6500 K from 07:05 to 19:55, night 4000 K. Bedtime 2500 K from 23:00. Planned now 2500 K.'])
         self.assertIn('Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, '
-                      'root.stopped)', QML)
+                      'root.stopped, root.info.bedtime || null)', QML)
 
     def test_a_read_in_between_keeps_the_changes_still_to_be_saved(self):
         # Review of 1.9.2: OpenStreetMap turned off while another command ran; a read in between brought back the
@@ -219,9 +222,9 @@ class Functions(unittest.TestCase):
         script = function('statusKey') + """
 const a = {paused: false, phase: "day", temperature: 6500, target: 6500, updated: 1}
 const keys = [a, {...a, temperature: 6400, target: 6000, updated: 2}, {...a, paused: true, app: "mpv"}, {...a, phase: "sunset"},
-              {...a, profile: "Candlelight"}, {...a, error: "x"}, {...a, stopped: true}].map(s => statusKey(s, true))
+              {...a, profile: "Candlelight"}, {...a, error: "x"}, {...a, stopped: true}, {...a, late: true}].map(s => statusKey(s, true))
 console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, statusKey(a, false) === statusKey({}, false)]))"""
-        self.assertEqual(self.node(script), [True, 6, True])
+        self.assertEqual(self.node(script), [True, 7, True])
 
     def test_the_brightness_header_names_a_profile_that_rules_it(self):
         script = 'const root = {}\n' + function('profileLabel') + '\nroot.profileLabel = profileLabel\n' + function('brightnessOverride') + '\nconsole.log(JSON.stringify([["Candlelight", 60, 100], ' \
@@ -468,7 +471,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 11)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons and Screens
+        self.assertEqual(len(uses), 12)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons, Screens and Bedtime
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)
@@ -749,6 +752,25 @@ class Text(unittest.TestCase):
         self.assertEqual((self.number('night', 'minimum'), self.number('night', 'maximum')), (sunshift.HOLD['minimum'], 6500))
         self.assertIn('root.info.hold || ({ minimum: 1000, maximum: 6500, step: 100 })', QML)
         self.assertIn('function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }', QML)
+
+    def test_bedtime_has_a_block_of_its_own_in_the_settings(self):
+        # The late stage: on and off, its start in 15-minute steps, its colour (never cooler than the evening's, with a
+        # preview) and its brightness; every control a stop of the keyboard (KeyboardInPanel checks them all).
+        settings = QML[QML.index('id: settingsBlock'):]
+        block = settings[settings.index('id: bedtimeBlock'):settings.index('// ---------- Screens ----------')]
+        for line in ('root.change({ bedtime: false }, root.tr("Bedtime off"))', 'root.change({ bedtime: true }, root.tr("Bedtime on"))',
+                     'root.change({ bedtime_start: root.shiftTime(root.cfg.bedtime_start, delta) }, root.tr("Bedtime saved"))',
+                     'key: "bedtime_night"', 'preview: true', 'maximum: Math.max(1100, Number(root.cfg.night) || 4000)',
+                     'value: Math.min(Number(root.cfg.bedtime_night) || 2700, Number(root.cfg.night) || 4000)',
+                     'key: "bedtime_brightness"', 'visible: bedtimeBlock.on'):
+            self.assertIn(line, block)
+        self.assertEqual((self.number('bedtime_brightness', 'minimum'), self.number('bedtime_brightness', 'maximum'),
+                          self.number('bedtime_brightness', 'step')), (40, 100, 5))
+        self.assertEqual(self.number('bedtime_night', 'minimum'), 1000)
+        # The bar's tooltip names the stage while it is on.
+        self.assertIn('root.barLate = fresh && s.late === true', QML)
+        self.assertIn('root.phaseName(root.barLate ? "late" : root.barPhase)', QML)
+        self.assertIn('late: root.tr("bedtime")', QML)
 
     def test_brightness_slider(self):
         self.assertEqual((self.number('brightness', 'minimum'), self.number('brightness', 'maximum')), (40, 100))

@@ -10,7 +10,7 @@ own panels, and takes the place of Omarchy's own night light.
 ## Why Sunshift
 
 - **Warm evenings without thinking about it**: at fixed times or by the sun at your place, fading over minutes or
-  through twilight.
+  through twilight, and if you like warmer and darker still from your bedtime.
 - **True colours when you need them**: pause for a while or until the next sunset, or let Sunshift step aside by
   itself while a photo editor or a film is in front, or in full screen.
 - **The colour you want, right now**: quick profiles (Reading, Movie, Candlelight, Late night), a colour you hold for

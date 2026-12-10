@@ -67,6 +67,7 @@ Panel {
   property int barDay: 0              // the day colour, the evening colour's upper limit
   property string barWheel: "evening" // what the wheel over the icon changes now: "hold" by day, else "evening"
   property int barHeld: 0             // the colour held now (0: none)
+  property bool barLate: false        // the late stage of the evening (bedtime) rules the screen now
   property int barPreview: 0          // a colour shown for a moment (a slider moved, the wheel turned), 0: none
   property real wheelRest: 0          // the wheel over the icon: what is left short of a whole notch
   property int wheelNight: 0          // the colour the wheel chose (evening or held), shown beside the icon (0: none)
@@ -166,7 +167,7 @@ Panel {
   function brightnessTip(percent: int): string { return percent > 0 && percent < 100 ? " · " + root.tr("%1 % brightness", percent) : "" }
   function profileTip(p) { return p.brightness ? root.tr("%1 K · %2 % brightness until the morning", p.temperature, p.brightness) : root.tr("%1 K until the morning", p.temperature) }
   function phaseName(phase) {
-    return ({ day: root.tr("day"), sunset: root.tr("evening fade"), night: root.tr("night"), sunrise: root.tr("morning fade") })[phase] || ""
+    return ({ day: root.tr("day"), sunset: root.tr("evening fade"), night: root.tr("night"), sunrise: root.tr("morning fade"), late: root.tr("bedtime") })[phase] || ""
   }
   function css(c, alpha) {
     return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + alpha + ")"
@@ -199,6 +200,7 @@ Panel {
     root.barDay = fresh && Number(s.day) > 0 ? Number(s.day) : 0
     root.barWheel = fresh && s.wheel === "hold" ? "hold" : "evening"
     root.barHeld = fresh && Number(s.held) > 0 ? Number(s.held) : 0
+    root.barLate = fresh && s.late === true
     root.barPreview = fresh && s.preview && Number(s.preview.temperature) > 0 ? Number(s.preview.temperature) : 0
     // A pause, an app in front, a profile, a new phase or an error: the open panel reads its data at once instead
     // of at the next 30-second read (IMP-03).
@@ -206,7 +208,7 @@ Panel {
     if (seen !== root.lastStatus) { root.lastStatus = seen; if (root.opened) root.refresh() }
   }
   property string lastStatus: ""
-  function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0] : [!!s.stopped, "old"]) }
+  function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late] : [!!s.stopped, "old"]) }
 
   function refresh() {
     if (infoProc.running) { root.refreshAgain = true; return }
@@ -315,7 +317,8 @@ Panel {
   function profileLabel(p: string): string { return /^Hold \d+ K$/.test(p) ? root.tr("Hold") : root.loc(p) }
   // The curve for screen readers: the day, the night, the colour planned now and, in a pause or a profile, the screen's (Codex on 1.9.2, F-005).
   // The day's times are where the curve holds the day colour itself, not where it comes close (Codex on 1.9.2, F-006).
-  function curveText(pts, now, shown, stopped) { if (!pts || pts.length < 2) return root.tr("Today's colour curve is not read yet."); var n = pts.length, step = 1440 / (n - 1), hi = Math.max.apply(null, pts), lo = Math.min.apply(null, pts), from = -1, to = -1; for (var j = 0; j < n - 1; j++) { if (pts[j] < hi) continue; if (pts[j === 0 ? n - 2 : j - 1] < hi) from = j; if (pts[j + 1] < hi) to = j } function at(j) { var t = Math.round(j * step) % 1440; return root.pad(Math.floor(t / 60)) + ":" + root.pad(t % 60) } var m = Math.max(0, Math.min(1440, Number(now) || 0)), i = Math.min(n - 1, Math.floor(m / step)), k = Math.round(i + 1 < n ? pts[i] + (pts[i + 1] - pts[i]) * (m / step - i) : pts[i]); return (from >= 0 && to >= 0 ? root.tr("Day colour %1 K from %2 to %3, night %4 K.", hi, at(from), at(to), lo) : hi > lo + 50 ? root.tr("Day colour %1 K, night %2 K.", hi, lo) : root.tr("Day colour %1 K all day.", hi)) + " " + (!stopped && shown > 0 && Math.abs(shown - k) > 50 ? root.tr("Planned now %1 K, the screen shows %2 K.", k, shown) : root.tr("Planned now %1 K.", k)) }
+  // With the late stage (bedtime): the night is the evening colour, and a sentence names the late colour and its start.
+  function curveText(pts, now, shown, stopped, late) { if (!pts || pts.length < 2) return root.tr("Today's colour curve is not read yet."); var n = pts.length, step = 1440 / (n - 1), hi = Math.max.apply(null, pts), lo = late ? Math.max(Math.min.apply(null, pts), Number(late.evening) || 0) : Math.min.apply(null, pts), from = -1, to = -1; for (var j = 0; j < n - 1; j++) { if (pts[j] < hi) continue; if (pts[j === 0 ? n - 2 : j - 1] < hi) from = j; if (pts[j + 1] < hi) to = j } function at(j) { var t = Math.round(j * step) % 1440; return root.pad(Math.floor(t / 60)) + ":" + root.pad(t % 60) } var m = Math.max(0, Math.min(1440, Number(now) || 0)), i = Math.min(n - 1, Math.floor(m / step)), k = Math.round(i + 1 < n ? pts[i] + (pts[i + 1] - pts[i]) * (m / step - i) : pts[i]); return (from >= 0 && to >= 0 ? root.tr("Day colour %1 K from %2 to %3, night %4 K.", hi, at(from), at(to), lo) : hi > lo + 50 ? root.tr("Day colour %1 K, night %2 K.", hi, lo) : root.tr("Day colour %1 K all day.", hi)) + (late ? " " + root.tr("Bedtime %1 K from %2.", late.kelvin, late.start) : "") + " " + (!stopped && shown > 0 && Math.abs(shown - k) > 50 ? root.tr("Planned now %1 K, the screen shows %2 K.", k, shown) : root.tr("Planned now %1 K.", k)) }
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
   function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), root.tr("Holding %1 K", k)) }
@@ -743,7 +746,7 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
-    tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + "\n" + root.tr("Right-click: start") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + "\n" + root.tr("Right-click: start") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + root.tr("Right-click: pause 1 hour / resume")
     onPressed: function(b) {
       // The right-click also starts Sunshift again after it was quit or died.
@@ -928,7 +931,7 @@ Panel {
             height: Style.space(76)
             Accessible.role: Accessible.Graphic
             Accessible.name: root.tr("Today's colour curve")
-            Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped)
+            Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped, root.info.bedtime || null)
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
 
@@ -1572,6 +1575,86 @@ Panel {
             Note {
               visible: root.hints && indicatorButton.visible
               brief: root.tr("Sunshift's icon shows the night light, so Omarchy's own icon can go; this changes the bar's list of indicators.")
+            }
+
+            // ---------- Bedtime: the late stage of the evening ----------
+            // Off by default. From a bedtime of the user's own the screen gets warmer still and, if wanted, darker, until
+            // the morning fade; the panel's curve shows it.
+            PanelSeparator { foreground: root.fg }
+
+            Column {
+              id: bedtimeBlock
+              width: parent.width
+              spacing: Style.space(10)
+              readonly property bool on: !!root.cfg.bedtime
+
+              SectionHead {
+                title: root.tr("BEDTIME")
+                value: bedtimeBlock.on ? root.tr("FROM %1", root.cfg.bedtime_start || "23:00") : root.tr("OFF")
+              }
+
+              Row {
+                id: bedtimeRow
+                width: parent.width
+                spacing: Style.space(6)
+                readonly property real cellWidth: (width - spacing) / 2
+
+                PanelButton {
+                  width: bedtimeRow.cellWidth
+                  text: root.tr("Off")
+                  active: root.loaded && !bedtimeBlock.on
+                  onClicked: if (bedtimeBlock.on) root.change({ bedtime: false }, root.tr("Bedtime off"))
+                }
+                PanelButton {
+                  width: bedtimeRow.cellWidth
+                  text: root.tr("On")
+                  active: bedtimeBlock.on
+                  tooltipText: root.tr("From your bedtime warmer still, and darker if you like, until the morning")
+                  onClicked: if (!bedtimeBlock.on) root.change({ bedtime: true }, root.tr("Bedtime on"))
+                }
+              }
+
+              TimeRow {
+                visible: bedtimeBlock.on
+                label: root.tr("Bedtime")
+                value: root.cfg.bedtime_start || "—"
+                detail: root.tr("then %1 min to the late colour", 30)
+                step: 15
+                canDown: root.loaded
+                canUp: root.loaded
+                onMoved: function(delta) { root.change({ bedtime_start: root.shiftTime(root.cfg.bedtime_start, delta) }, root.tr("Bedtime saved")) }
+              }
+
+              // Never cooler than the evening colour: the slider ends there.
+              SliderBlock {
+                visible: bedtimeBlock.on
+                title: root.tr("LATE COLOUR")
+                saved: root.tr("Late colour saved")
+                unit: "K"
+                key: "bedtime_night"
+                preview: true
+                minimum: 1000
+                maximum: Math.max(1100, Number(root.cfg.night) || 4000)
+                step: 100
+                value: Math.min(Number(root.cfg.bedtime_night) || 2700, Number(root.cfg.night) || 4000)
+              }
+
+              SliderBlock {
+                visible: bedtimeBlock.on
+                title: root.tr("LATE BRIGHTNESS")
+                saved: root.tr("Late brightness saved")
+                unit: "%"
+                key: "bedtime_brightness"
+                minimum: 40
+                maximum: 100
+                step: 5
+                value: Number(root.cfg.bedtime_brightness) || 100
+              }
+
+              Note {
+                brief: root.tr("From the bedtime the screen fades over 30 minutes to the late colour and brightness, until the morning fade.")
+                more: root.tr("A bedtime before the evening starts it with the evening. The darker of Brightness and Late brightness counts. A pause, a profile or a held colour still wins.")
+              }
             }
 
             // ---------- Screens ----------

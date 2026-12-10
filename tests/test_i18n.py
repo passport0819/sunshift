@@ -26,7 +26,7 @@ KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
 NOT_WORDS = {
     '', ' ', ' K', ' · ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '–', '—', '…', '−', 'K', 'Sunshift',
     'Sunshift · ', 'Sunshift ', 'hh:mm', 'px \\"', 'rgba(', '00', '06', '12', '18', '24', '0', '5', '15', '60', '180', '2d',
-    '00:00', '07:00', '20:00',
+    '00:00', '07:00', '20:00', '23:00',
     # The name the program gives a held colour in its status file, read back by profileLabel().
     'Hold ',
     # The keys and words of the panel's own test commands (key, locationKey), for scripts.
@@ -471,11 +471,13 @@ class Fits(unittest.TestCase):
         # in it (an app, a place) is long.
         room = self.chars(self.WIDTH - 6 - 10, 10)
         heads = [('PAUSE', 'UNTIL YOU RESUME'), ('PAUSE', 'SUNSHIFT IS OFF'), ('PAUSE', 'FILTER ON'), ('PROFILE', 'OFF'),
-                 ('SCHEDULE', 'SAME TIMES EVERY DAY'), ('SCREENS', 'ALL ALIKE · SEE BELOW'), ('SCREENS', 'EACH ON ITS OWN')]
+                 ('SCHEDULE', 'SAME TIMES EVERY DAY'), ('SCREENS', 'ALL ALIKE · SEE BELOW'), ('SCREENS', 'EACH ON ITS OWN'),
+                 ('BEDTIME', 'OFF')]
+        self.assertLessEqual(len(self.de('BEDTIME')) + len(self.de('FROM %1', '23:00')), room)
         for title, value in heads:
             self.assertLessEqual(len(self.de(title)) + len(self.de(value)), room, (self.de(title), self.de(value)))
         self.assertLessEqual(len(self.de('PAUSE')) + len('01:00:00 · ') + len(self.de('until %1', self.de('tomorrow %1', '20:00'))), room)
-        for title in ('HOLD', 'DAYTIME', 'EVENING', 'FADE', 'BRIGHTNESS'):
+        for title in ('HOLD', 'DAYTIME', 'EVENING', 'FADE', 'BRIGHTNESS', 'LATE COLOUR', 'LATE BRIGHTNESS'):
             value = '6500 K · ' + self.de('twilight · %1 min today', 41)
             self.assertLessEqual(len(self.de(title)) + len(value), room, self.de(title))
 
@@ -483,7 +485,7 @@ class Fits(unittest.TestCase):
         # Caption bold with 1.2 px between letters, beside the moon and the Kelvin: about 34 characters.
         room = int((self.WIDTH - 28 - 12 - 10 - 28 * 0.6 * 5) / (10 * 0.6 + 1.2))
         for key, args in (('Following your schedule', ()), ('Paused · until you resume', ()), ('Paused · until %1', ('morgen 18:30',)),
-                          ('Off · all screens neutral', ()), ('Reading …', ())):
+                          ('Off · all screens neutral', ()), ('Reading …', ()), ('Bedtime · until the morning', ())):
             self.assertLessEqual(len(self.de(key, *args)), room, self.de(key, *args))
 
     def test_the_times_under_day_and_evening(self):
@@ -491,7 +493,8 @@ class Fits(unittest.TestCase):
         # is held to the English length where that is longer than the room.
         room = self.chars(self.WIDTH - 8 - 5 * 14 * 0.6 - 10 - 48 - 6 - 48, 10)
         for key, args in (('sunrise %1 · %2', ('06:12', self.de('%1 min later', 30))), ('sunset %1 · %2', ('16:12', self.de('no offset'))),
-                          ('no sunrise today · fixed time used', ()), ('no sunset today · fixed time used', ())):
+                          ('no sunrise today · fixed time used', ()), ('no sunset today · fixed time used', ()),
+                          ('then %1 min to the late colour', (30,))):
             self.assertLessEqual(len(self.de(key, *args)), room, self.de(key, *args))
         for key, times in (('from dawn %1 · sunrise %2 · %3', ('05:30', '06:12')), ('sunset %1 until dusk %2 · %3', ('16:12', '16:55'))):
             english = i18n.translate(i18n.catalogue('en'), key, (*times, '30 min later'))

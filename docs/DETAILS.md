@@ -80,6 +80,19 @@ place.
   sunrise, so the fade is longer in summer and further north. Offsets move both ends. On days without civil twilight
   (white nights in the far north) the minutes you chose apply. The Fade slider then says how long today's evening
   fade lasts.
+- **A bedtime, if you like.** Off by default. Under **Bedtime** in the panel's settings, switch it on and set a time
+  (15-minute steps), a late colour and a late brightness: from that time the screen fades over 30 minutes (a fixed
+  half hour, whatever Fade says) to the late colour, warmer still than the evening's, and to the late brightness, and
+  keeps them until the morning fade, which fades from them back to the day. The bedtime is a time on the clock also
+  with sun times (the place's clock, as the other times in the panel). One after midnight belongs to the night
+  before; one that comes before the evening has fully begun leads the evening's fade to the late colour, and one
+  between the morning and the evening starts the late stage with the evening. The late colour is never cooler than
+  the evening colour: set cooler, or with the evening colour moved below it, the evening colour counts. Of Brightness
+  and the late brightness the darker one counts (100 % leaves Brightness alone): neither makes the screen brighter
+  than you set it, and the late brightness fades in with the late colour. A pause, a pause for an app, a profile, a
+  held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
+  the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
+  "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.
 - **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until the next
   sunset, or until tomorrow's sunset. A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
@@ -232,6 +245,9 @@ omarchy-shell passport0819.sunshift appRemove mpv                            # t
 omarchy-shell passport0819.sunshift appList                                  # the apps that pause Sunshift (see result)
 omarchy-shell passport0819.sunshift set '{"pause_fullscreen": true}'         # true colours while a window fills the screen
 omarchy-shell passport0819.sunshift set '{"twilight": true}'                 # with sun times: fade through dawn and dusk
+omarchy-shell passport0819.sunshift set '{"bedtime": true, "bedtime_start": "23:30"}'   # the late stage from 23:30
+omarchy-shell passport0819.sunshift set '{"bedtime_night": 2500, "bedtime_brightness": 70}'  # its colour (1000-6500 K)
+                                                                             # and brightness (40-100 %)
 omarchy-shell passport0819.sunshift set '{"hints": false}'                   # as "Hide hints": no grey notes, except what is sent
                                                                              # while you search for a place or Wi-Fi location is on
 omarchy-shell passport0819.sunshift locate 'Springfield, Illinois'           # search the place list on this computer only
@@ -375,6 +391,8 @@ Like any web request, these services see your IP address. Their own privacy poli
   own settings, which Sunshift changes only on that click.
 - After `omarchy plugin update`, the panel is new only after a restart of the bar.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
+- During the late stage (Bedtime) the `Super` + brightness keys and the Brightness slider can make the screen darker,
+  but not brighter than the late brightness; set Late brightness to 100 % for none.
 - Single screens need `python-pywayland`; without it every screen gets the same colour.
 - hyprsunset older than 0.4.0 works, but the first fade after a start begins from neutral instead of the colour the
   screen had.

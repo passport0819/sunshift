@@ -60,7 +60,7 @@ RUNTIME = runtime_dir(os.environ)
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False,
-               neutral_screens=[])
+               neutral_screens=[], bedtime=False, bedtime_start='23:00', bedtime_night=2700, bedtime_brightness=100)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 NOT_NEUTRAL = 'colours not reset; run: omarchy-restart-hyprsunset'  # kept while off (review of 1.9.2, F-009)
@@ -97,6 +97,10 @@ HOLD = dict(minimum=1000, maximum=6500, step=100)
 PREVIEW = 'preview.json'
 PREVIEW_SECONDS = 10
 MAX_NIGHT_STEPS = (HOLD['maximum'] - HOLD['minimum']) // HOLD['step']
+# The late stage of the evening ("bedtime"): from the bedtime on, the screen fades over this many seconds to the late
+# colour and brightness, and keeps them until the morning fade. A fixed half hour, not the Fade setting: that can be
+# three hours, or follow the twilight, and the late stage is meant to have arrived soon after the bedtime.
+BEDTIME_FADE = 30 * 60
 
 
 def fade_speed():
@@ -175,7 +179,9 @@ def minutes(value):
 def validate(config):
     c = DEFAULT | config
     morning, evening = minutes(c['morning']), minutes(c['evening'])
-    for key, lo, hi in [('day', 2500, 6500), ('night', HOLD['minimum'], 6500), ('transition', 5, 180)]:
+    minutes(c['bedtime_start'])
+    for key, lo, hi in [('day', 2500, 6500), ('night', HOLD['minimum'], 6500), ('transition', 5, 180),
+                        ('bedtime_night', HOLD['minimum'], 6500), ('bedtime_brightness', 40, 100)]:
         if type(c[key]) is not int or not lo <= c[key] <= hi:
             raise ValueError(f'{key}: Value must be between {lo} and {hi}.')
     if type(c['brightness']) is not int or not 40 <= c['brightness'] <= 100:
@@ -184,7 +190,7 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
-    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight'):  # hints: the panel's grey notes
+    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight', 'bedtime'):  # hints: the panel's grey notes
         if type(c[key]) is not bool:
             raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:
@@ -304,8 +310,64 @@ def schedule_night(c, now, events=None):
     return 1 - eased if previous[1] == 'sunrise' else eased
 
 
+def bedtime_before(c, morning):
+    """The bedtime of the night that ends with the morning fade starting at morning: the last time the schedule's
+    clock (the place's with sun times) shows the bedtime before then. One after midnight belongs to the night before
+    it; one between the morning and the evening (19:00 with an evening at 20:00) comes before the evening, so the late
+    stage starts with the evening. In the hour the clocks skip in spring, the moment they jump (wall_stamp)."""
+    tz = schedule_zone(c)
+    hour, minute = map(int, c['bedtime_start'].split(':'))
+    date = dt.datetime.fromtimestamp(morning, tz).date()
+    return max(stamp for days in (0, 1, 2) if (stamp := wall_stamp(date - dt.timedelta(days=days), hour, minute, tz)) < morning)
+
+
+def late_kelvin(c):
+    """The late stage's colour: never cooler than the evening colour, also after the evening colour moved below it."""
+    return min(c['bedtime_night'], c['night'])
+
+
+def late_share(c, now, events=None):
+    """0 until the late stage, 1 once it has arrived; a smoothstep over BEDTIME_FADE seconds from the bedtime, and never
+    ahead of the evening's own fade (schedule_night): a bedtime before the evening has fully begun makes the evening
+    fade to the late colour, and the morning fades from it. 0 while the late stage is off."""
+    if not c.get('bedtime'):
+        return 0.
+    events = events or schedule_events(c, now)
+    share = schedule_night(c, now, events)
+    if share <= 0:
+        return 0.
+    # The night now belongs to: the first morning after the last evening that has begun.
+    evenings = [stamp for stamp, kind, _ in events if kind == 'sunset' and stamp <= now]
+    mornings = [stamp for stamp, kind, _ in events if kind == 'sunrise' and evenings and stamp > max(evenings)]
+    if not mornings:
+        return 0.
+    progress = min(1., max(0., (now - bedtime_before(c, min(mornings))) / BEDTIME_FADE))
+    return min(share, progress * progress * (3 - 2 * progress))
+
+
+def bedtime_starts(c, now, events=None):
+    """When the late fades still to come in these events begin, for the sleeping daemon to wake."""
+    if not c.get('bedtime'):
+        return []
+    events = events or schedule_events(c, now)
+    return [start for stamp, kind, _ in events if kind == 'sunrise' and (start := bedtime_before(c, stamp)) > now]
+
+
 def schedule_temperature(c, now, events=None):
-    return c['day'] + (c['night'] - c['day']) * schedule_night(c, now, events)
+    events = events or schedule_events(c, now)
+    share = schedule_night(c, now, events)
+    kelvin = c['day'] + (c['night'] - c['day']) * share
+    if c.get('bedtime'):
+        kelvin += (late_kelvin(c) - c['night']) * late_share(c, now, events)
+    return kelvin
+
+
+def schedule_gamma(c, now, events=None):
+    """Brightness in percent by the schedule: the slider's, and in the late stage the darker of it and the late
+    brightness, which fades in with the late colour (the user's slider is never made brighter)."""
+    if not c.get('bedtime') or c['bedtime_brightness'] >= 100:
+        return c['brightness']
+    return min(c['brightness'], 100 + (c['bedtime_brightness'] - 100) * late_share(c, now, events))
 
 
 def phase(c, now, events=None):
@@ -346,11 +408,14 @@ def target_temperature(c, is_paused, now, profile=None, events=None):
     return profile['temperature'] if profile else schedule_temperature(c, now, events)
 
 
-def target_gamma(c, is_paused, now, profile=None):
-    """Brightness in percent: the chosen one day and night, full while paused, or the profile's own."""
+def target_gamma(c, is_paused, now, profile=None, events=None):
+    """Brightness in percent: the chosen one day and night (in the late stage the darker of it and the late
+    brightness), full while paused, or the profile's own; a profile or hold without one keeps the slider's."""
     if is_paused:
         return 100
-    return profile['brightness'] if profile and profile['brightness'] is not None else c['brightness']
+    if profile:
+        return profile['brightness'] if profile['brightness'] is not None else c['brightness']
+    return schedule_gamma(c, now, events)
 
 
 def step_brightness(direction):
@@ -563,7 +628,7 @@ def transition_state(is_paused, profile):
 
 def chosen_values(c):
     """What the user sets with the panel's sliders or the keys. A change there is followed at once."""
-    return c['brightness'], c['day'], c['night']
+    return c['brightness'], c['day'], c['night'], c['bedtime'], c['bedtime_start'], c['bedtime_night'], c['bedtime_brightness']
 
 
 def asleep_so_far():
@@ -1471,14 +1536,16 @@ def schedule_wait(c, now, events=None):
     """Seconds until the scheduled colour has moved by the 4 K the daemon sends at a time while it fades, a minute at
     most; while it stays, until the next morning or evening starts."""
     events = events or schedule_events(c, now)
-    here, last = schedule_temperature(c, now, events), None
+    here, light, last = schedule_temperature(c, now, events), schedule_gamma(c, now, events), None
     for step in (1, 2, 4, 8, 15, 30, 60):
-        if abs(schedule_temperature(c, now + step, events) - here) >= 4:
+        # The late stage may darken without warming (a late colour the same as the evening's): 1 % counts as well.
+        if abs(schedule_temperature(c, now + step, events) - here) >= 4 or abs(schedule_gamma(c, now + step, events) - light) >= 1:
             return last or step
         last = step
-    if schedule_temperature(c, now + 60, events) != here:
+    if schedule_temperature(c, now + 60, events) != here or schedule_gamma(c, now + 60, events) != light:
         return 60  # the slow start or end of a fade
-    return max(1., min((event[0] for event in events if event[0] > now), default=now + 3600) - now)
+    coming = [event[0] for event in events if event[0] > now] + bedtime_starts(c, now, events)
+    return max(1., min(coming, default=now + 3600) - now)
 
 
 def profile_wait(times, now):
@@ -1837,7 +1904,7 @@ def daemon(resume=False, child=False):
                     days = schedule_events(c, now)
                     days_for = key
                 goal = target_temperature(c, is_paused, now, profile, days)
-                gamma_goal = target_gamma(c, is_paused, now, profile)
+                gamma_goal = target_gamma(c, is_paused, now, profile, days)
                 # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
                 preview = active_preview(now)
                 if preview:
@@ -1909,6 +1976,7 @@ def daemon(resume=False, child=False):
                               until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None,
                               preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error,
                               wheel=wheel_mode(c, now, timed, app, profile, days),
+                              late=not is_paused and not profile and late_share(c, now, days) >= .0005,
                               held=profile['temperature'] if profile and profile['key'] == 'hold' else None)
                 failing = False
                 each.answered()
@@ -2062,6 +2130,8 @@ def status_text(s, tz=None):
         return tr('Paused · %1 is in front', s['app'])
     if s.get('profile'):
         return f"{localize(s['profile'])} · {localize(s.get('profile_until')) or tr('until the morning')}"
+    if s.get('late'):
+        return tr('Bedtime · until the morning')
     return tr('Following your schedule')
 
 
@@ -2160,6 +2230,9 @@ def panel_data():
                                  remaining=-1 if profile['until'] == -1 else max(0, math.ceil(profile['until'] - now))),
         hold=HOLD,
         twilight=twilight_minutes(c, effective),
+        # The late stage, for the curve's words: its start on the schedule's clock, its colour, the evening colour.
+        bedtime=dict(start=c['bedtime_start'], kelvin=late_kelvin(c), evening=c['night'],
+                     brightness=c['bedtime_brightness']) if c['bedtime'] else None,
         profiles=[dict(key=key, name=tr(p['name']), temperature=p['temperature'], brightness=p['brightness'])
                   for key, p in PROFILES.items()],
         config=c,
