@@ -2,10 +2,11 @@
 # The panel's "Finish the update" button, after an update from Sunshift 1.9.x: undo what the install.sh of that
 # version changed outside the plugin's folder, so that Sunshift runs from the bar alone.
 #
-# This is the uninstall.sh of 1.9.3 with three differences: your settings (~/.config/sunshift), Sunshift's state
+# This is the uninstall.sh of 1.9.3 with four differences: your settings (~/.config/sunshift), Sunshift's state
 # (~/.local/state/sunshift, but not the install backup in it) and the index of the place list (~/.cache/sunshift)
-# stay, because the plugin goes on using them; the plugin's own folder and its place in the bar stay; and at the end
-# the plugin is enabled once more, which lets it take the place of Omarchy's own night light.
+# stay, because the plugin goes on using them; the plugin's own folder and its place in the bar stay; Quattro's
+# night-light indicator stays hidden, with its place remembered for the panel's button; and at the end the plugin is
+# enabled once more, which lets it take the place of Omarchy's own night light.
 #
 # It can be run again: what is already undone is left alone.
 
@@ -160,18 +161,25 @@ if [[ -e $PLUGIN ]] || placed sunshift.panel; then
   omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 fi
 
-# Bring Quattro's night-light indicator back to where it was: Sunshift 1.9 hid it, Sunshift 2 leaves the bar's
-# indicators alone. Not into a list the user made later, when the bar had no indicators at the install and Sunshift hid
-# nothing since (Neon on 1.9.2, F-007).
+# Quattro's night-light indicator, which Sunshift 1.9 hid, stays hidden: Sunshift's own icon shows the state, and
+# Sunshift 2 changes the bar's indicators only when asked. Its entry and place are remembered as the panel's button
+# "Hide Omarchy's night-light icon" remembers them (share/indicator.py), so "Show Omarchy's night-light icon" puts it
+# back where it was. The same condition under which the uninstall.sh of 1.9.3 put it back: not for a list the user
+# made later, when the bar had no indicators at the install and Sunshift hid nothing since (Neon on 1.9.2, F-007).
 if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]] && [[ ! -e $BACKUP/indicators.absent || -e $BACKUP/nightlight-hidden ]]; then
   saved=$(cat "$BACKUP/indicator-items.json")
   [[ $saved == null || -z $saved ]] && saved=$(indicator_defaults)
-  current=$(indicator_items "$SHELL_JSON" 2>/dev/null) ||
-    { current=null; echo "Note: $SHELL_JSON could not be read, so the night-light indicator was not put back. Add \"NightLight\" under omarchy.indicators there."; }
-  if [[ $current != null ]] && jq -e --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) != null and (map(name) | index("NightLight")) == null' <<<"$current" >/dev/null; then
-    # The saved entry itself, with its own settings if it had any.
-    items=$(jq -c --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) as $at | .[:$at] + [$saved[$at]] + .[$at:]' <<<"$current")
-    patiently omarchy bar set omarchy.indicators items "$items" --json || echo "Could not restore the night-light indicator; add it back under omarchy.indicators in $SHELL_JSON."
+  current=$(indicator_items "$SHELL_JSON" "$(indicator_defaults)" 2>/dev/null) || current=null
+  memory=$STATE_ROOT/indicator.json
+  if [[ $current != null && ! -e $memory ]] && jq -e --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) != null and (map(name) | index("NightLight")) == null' <<<"$current" >/dev/null; then
+    # The saved entry itself, with its own settings if it had any, and its place in the list of that time.
+    if mkdir -p -- "$STATE_ROOT" && tmp=$(mktemp "$STATE_ROOT/.tmp-XXXXXX") &&
+      jq -n --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) as $at | {entry: $saved[$at], index: $at}' > "$tmp" &&
+      mv -f -- "$tmp" "$memory"; then :
+    else
+      rm -f -- "${tmp:-}"
+      echo "Note: could not remember where Omarchy's night-light icon was; Show Omarchy's night-light icon in the panel puts it after the indicators that come before it in Omarchy's own order."
+    fi
   fi
 fi
 

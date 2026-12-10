@@ -269,11 +269,14 @@ class Finish(MigrationCase):
                 self.assertEqual(self.check(), '')
                 after = self.outside_the_plugin()
                 bar = after.pop('.config/omarchy/shell.json')
+                after.pop('.local/state/sunshift/indicator.json')  # where Omarchy's night-light icon was, below
                 self.assertEqual(after, {k: v for k, v in before.items() if k != '.config/omarchy/shell.json'}, out)
                 self.assertNotEqual(bar, None)
-                # In the bar: this plugin, not the panel of 1.9; Omarchy's own indicators as they were.
+                # In the bar: this plugin, not the panel of 1.9. Omarchy's night-light icon stays hidden, and its
+                # place is remembered, so the panel's button puts it back there.
                 self.assertEqual(self.bar(), ['omarchy.indicators', 'omarchy.clock', 'passport0819.sunshift'])
-                self.assertEqual(self.indicators(), DEFAULTS)
+                self.assertEqual(self.indicators(), [n for n in DEFAULTS if n != 'NightLight'])
+                self.assertEqual(self.remembered(), dict(entry='NightLight', index=4))
                 # The plugin's own folder is untouched.
                 self.assertEqual(self.files(self.plugin), shipped)
                 # The service was stopped and disabled, and the plugin enabled once more at the end: that is what
@@ -282,6 +285,61 @@ class Finish(MigrationCase):
                 self.assertIn('--user stop sunshift.service', calls)
                 self.assertFalse((self.home / 'service-active').exists())
                 self.assertEqual(self.log('omarchy.log')[-1], 'plugin enable passport0819.sunshift')
+                # The panel's button brings the icon back to where it was.
+                self.show_icon()
+                self.assertEqual(self.indicators(), DEFAULTS)
+                self.assertIsNone(self.remembered())
+
+    def remembered(self):
+        try:
+            return json.loads((self.home / '.local/state/sunshift/indicator.json').read_text())
+        except FileNotFoundError:
+            return None
+
+    def show_icon(self):
+        """The panel's button "Show Omarchy's night-light icon": the plugin's own program, as the panel runs it."""
+        done = subprocess.run(['/usr/bin/python3', '-P', str(self.plugin / 'share/run.py'), 'indicator', 'show'],
+                              env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(done.stdout)['indicator'], 'shown', done.stdout + done.stderr)
+
+    def test_an_indicator_with_settings_of_its_own_is_remembered_with_them(self):
+        entry = dict(id='NightLight', size=2)
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0]['items'] = ['Dnd', entry, 'StayAwake']
+        self.shell.write_text(json.dumps(layout))
+        self.install_1_9()
+        self.assertEqual(self.indicators(), ['Dnd', 'StayAwake'])
+        self.update()
+        self.finished()
+        self.assertEqual(self.indicators(), ['Dnd', 'StayAwake'])
+        self.assertEqual(self.remembered(), dict(entry=entry, index=1))
+        # Run again: nothing left to undo, and the memory stays as it was.
+        self.finished()
+        self.assertEqual(self.remembered(), dict(entry=entry, index=1))
+        self.show_icon()
+        self.assertEqual(self.indicators(), ['Dnd', entry, 'StayAwake'])
+
+    def test_nothing_is_remembered_when_the_icon_is_already_back_or_was_never_hidden(self):
+        # Put back by hand before the update was finished: nothing left to bring back.
+        self.install_1_9()
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0]['items'] = ['NightLight', 'Dnd']
+        self.shell.write_text(json.dumps(layout))
+        self.update()
+        self.finished()
+        self.assertEqual(self.indicators(), ['NightLight', 'Dnd'])
+        self.assertIsNone(self.remembered())
+        # No indicators in the bar at the install, so 1.9 hid nothing; a list made since is the user's.
+        self.setUp()
+        self.shell.write_text(json.dumps(dict(bar=dict(center=[dict(id='omarchy.clock')]))))
+        self.install_1_9()
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'].insert(0, dict(id='omarchy.indicators', items=['Dnd']))
+        self.shell.write_text(json.dumps(layout))
+        self.update()
+        self.finished()
+        self.assertEqual(self.indicators(), ['Dnd'])
+        self.assertIsNone(self.remembered())
 
     def test_settings_state_and_cache_stay(self):
         # Unlike the uninstall.sh of 1.9.3, which removed the state: the plugin goes on using all three.
