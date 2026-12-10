@@ -88,8 +88,9 @@ place.
   before; one that comes before the evening has fully begun leads the evening's fade to the late colour, and one
   between the morning and the evening starts the late stage with the evening. The late colour is never cooler than
   the evening colour: set cooler, or with the evening colour moved below it, the evening colour counts. Of Brightness
-  and the late brightness the darker one counts (100 % leaves Brightness alone): neither makes the screen brighter
-  than you set it, and the late brightness fades in with the late colour. A pause, a pause for an app, a profile, a
+  and the late brightness the darker one counts (100 % leaves Brightness alone), and the late brightness fades in with
+  the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys, which step from
+  what the screen shows) and it counts alone until the morning, brighter too. A pause, a pause for an app, a profile, a
   held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
   the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
   "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.
@@ -119,7 +120,7 @@ place.
   at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
   three hours, until the next sunset, until tomorrow's sunset, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
-  goes back to your schedule. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
+  goes back to your schedule, gliding there over about a minute. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
   the profile. Brightness stays with its slider. A new colour for a running hold (the slider let go, the wheel over
   the bar icon by day, `holdColour`) shows at once; a new hold fades in within seconds. The bar icon shows a light bulb and its tooltip says "Hold" while a
   colour is held; a timed hold counts down in the panel like a pause.
@@ -391,8 +392,6 @@ Like any web request, these services see your IP address. Their own privacy poli
   own settings, which Sunshift changes only on that click.
 - After `omarchy plugin update`, the panel is new only after a restart of the bar.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
-- During the late stage (Bedtime) the `Super` + brightness keys and the Brightness slider can make the screen darker,
-  but not brighter than the late brightness; set Late brightness to 100 % for none.
 - Single screens need `python-pywayland`; without it every screen gets the same colour.
 - hyprsunset older than 0.4.0 works, but the first fade after a start begins from neutral instead of the colour the
   screen had.

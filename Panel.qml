@@ -1653,7 +1653,7 @@ Panel {
 
               Note {
                 brief: root.tr("From the bedtime the screen fades over 30 minutes to the late colour and brightness, until the morning fade.")
-                more: root.tr("A bedtime before the evening starts it with the evening. The darker of Brightness and Late brightness counts. A pause, a profile or a held colour still wins.")
+                more: root.tr("A bedtime before the evening starts it with the evening. The late brightness dims the screen unless Brightness is darker; set Brightness during the late stage and it counts until the morning. A pause, a profile or a held colour still wins.")
               }
             }
 

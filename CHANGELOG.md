@@ -47,10 +47,12 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   screen shows it at once for 10 seconds. The new value stands beside the icon while the wheel turns, and the icon's
   tooltip names it. A touchpad's small movements add up to whole notches. Also as commands: `warmer` and `cooler`,
   whose answer says which of the two happened (`step`: `hold`, `day` or `evening`) and the colour (`kelvin`).
-- A new colour for a running hold shows on the screen at once instead of fading.
+- A new colour for a running hold shows on the screen at once instead of fading; when a hold ends, the screen glides
+  back to the schedule over about a minute.
 - Bedtime, a late stage of the evening (off by default): from a time you set, the screen fades over 30 minutes to a
   late colour, warmer still than the evening's, and if you like to a late brightness (the darker of it and
-  Brightness counts), and keeps them until the morning fade. A block of its own under the panel's settings; also as
+  Brightness counts; Brightness set during the late stage counts alone until the morning), and keeps them until the
+  morning fade. A block of its own under the panel's settings; also as
   settings `bedtime`, `bedtime_start`, `bedtime_night` and `bedtime_brightness`. Pause, hold, profiles, a pause for an
   app and the preview still win; today's curve shows it, and the tooltip and the state line name it. Existing
   settings files stay valid.

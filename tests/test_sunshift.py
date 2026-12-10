@@ -3851,6 +3851,30 @@ class DaemonPreview(TempCase):
             clock[0] += seconds
         return step
 
+    def test_a_hold_that_ends_glides_back_over_a_minute(self):
+        # The user's choice (10.12.): the end of a hold, which comes unasked at its time, is a glide of about a minute
+        # back to the schedule, not the quick fade of a pause (350 K a second) or a jump.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        def let_go(clock):
+            sunshift.hold_action(None)
+            second(clock)
+        rounds = self.run_daemon([lambda clock: sunshift.hold_action(3500, wheel=True), *[second] * 3, let_go,
+                                  *[second] * 70])
+        shown = [r['temperature'] for r, _ in rounds]
+        start = shown.index(3500, 1)
+        self.assertEqual(shown[start:start + 4], [3500] * 4)  # held, shown at once (wheel)
+        after = shown[start + 4:]
+        steps = [b - a for a, b in itertools.pairwise(after)]
+        self.assertTrue(all(0 <= s <= 60 for s in steps), steps)  # 3000 K over 60 s: 50 K a second
+        self.assertEqual(after[-1], 6500)
+        self.assertGreater(len([v for v in after if v < 6500]), 50)  # about a minute on the way
+
     def test_by_day_the_colour_shows_at_once_and_ten_seconds_later_the_schedule_again(self):
         rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000), self.later(4), self.later(5.5),
                                   self.later(.6)])
@@ -4352,6 +4376,33 @@ class Bedtime(TempCase):
         self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 12, 0)), 80)
         self.assertEqual(sunshift.schedule_gamma(self.c(bedtime_brightness=90, brightness=70), self.local(2026, 6, 2, 2, 0)), 70)
         self.assertEqual(sunshift.schedule_gamma(self.c(brightness=70), self.local(2026, 6, 2, 2, 0)), 70)  # 100 %: unchanged
+
+    def test_brightness_set_in_the_late_stage_counts_until_the_morning(self):
+        # The user's choice (10.12.): set during the late stage, the slider counts, also brighter than the late one.
+        c = self.c(bedtime_brightness=60, brightness=80)
+        night = self.local(2026, 6, 1, 23, 45)
+        self.assertEqual(sunshift.schedule_gamma(c, night), 60)
+        self.assertEqual(sunshift.late_gamma(c, night), 60)
+        self.assertFalse(sunshift.note_late_brightness(c, self.local(2026, 6, 1, 12, 0)))  # by day: nothing noted
+        self.assertFalse((sunshift.STATE / sunshift.LATE_BRIGHTNESS).exists())
+        self.assertTrue(sunshift.note_late_brightness(c, night))
+        self.assertEqual(sunshift.schedule_gamma(c, night), 80)
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 3, 0)), 80)
+        self.assertIsNone(sunshift.late_gamma(c, night))
+        # The next night the late brightness counts again.
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)
+
+    def test_the_keys_step_from_the_late_brightness_and_it_then_counts(self):
+        for direction, slider in (('up', 100), ('down', 55)):
+            with self.subTest(direction):
+                (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink(missing_ok=True)
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=100))
+                night = self.local(2026, 6, 1, 23, 45)
+                with mock.patch.object(sunshift.time, 'time', lambda: night):  # noqa: B023
+                    sunshift.step_brightness(direction)
+                c = sunshift.load_config()
+                self.assertEqual(c['brightness'], slider)
+                self.assertEqual(sunshift.schedule_gamma(c, night), slider)
 
     def test_pause_profile_and_hold_still_win(self):
         c = self.c(bedtime_brightness=50)

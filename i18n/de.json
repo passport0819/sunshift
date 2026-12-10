@@ -30,7 +30,7 @@
   "1 hour": "1 Stunde",
   "15 min": "15 min",
   "3 hours": "3 Stunden",
-  "A bedtime before the evening starts it with the evening. The darker of Brightness and Late brightness counts. A pause, a profile or a held colour still wins.": "Liegt die Schlafenszeit vor dem Abend, beginnt sie mit dem Abend. Es zählt die dunklere von Helligkeit und später Helligkeit. Eine Pause, ein Profil oder eine gehaltene Farbe geht weiterhin vor.",
+  "A bedtime before the evening starts it with the evening. The late brightness dims the screen unless Brightness is darker; set Brightness during the late stage and it counts until the morning. A pause, a profile or a held colour still wins.": "Liegt die Schlafenszeit vor dem Abend, beginnt sie mit dem Abend. Die späte Helligkeit dunkelt ab, außer die Helligkeit ist dunkler; stellst du die Helligkeit in der Schlafenszeit, gilt sie bis zum Morgen. Eine Pause, ein Profil oder eine gehaltene Farbe geht weiterhin vor.",
   "A colour can be held for at most %1 days, or until you let go.": "Eine Farbe lässt sich höchstens %1 Tage halten, oder bis du loslässt.",
   "A neutral screen keeps true colours, for photo work or a TV.": "Ein neutraler Bildschirm behält echte Farben, für Fotoarbeit oder einen Fernseher.",
   "A pause can last at most %1 days. Use 0 minutes for until you resume.": "Eine Pause dauert höchstens %1 Tage. Nimm 0 Minuten für „bis du fortsetzt“.",

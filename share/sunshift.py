@@ -101,6 +101,8 @@ MAX_NIGHT_STEPS = (HOLD['maximum'] - HOLD['minimum']) // HOLD['step']
 # colour and brightness, and keeps them until the morning fade. A fixed half hour, not the Fade setting: that can be
 # three hours, or follow the twilight, and the late stage is meant to have arrived soon after the bedtime.
 BEDTIME_FADE = 30 * 60
+HOLD_GLIDE = 60  # seconds from a held colour back to the schedule when the hold ends (the user's choice)
+LATE_BRIGHTNESS = 'late-brightness.json'  # the user set the brightness in the late stage: it counts until morning
 
 
 def fade_speed():
@@ -337,12 +339,47 @@ def late_share(c, now, events=None):
     if share <= 0:
         return 0.
     # The night now belongs to: the first morning after the last evening that has begun.
+    morning = night_morning(now, events)
+    if morning is None:
+        return 0.
+    progress = min(1., max(0., (now - bedtime_before(c, morning)) / BEDTIME_FADE))
+    return min(share, progress * progress * (3 - 2 * progress))
+
+
+def night_morning(now, events):
+    """The morning the night now belongs to: the first after the last evening that has begun; None by day before it."""
     evenings = [stamp for stamp, kind, _ in events if kind == 'sunset' and stamp <= now]
     mornings = [stamp for stamp, kind, _ in events if kind == 'sunrise' and evenings and stamp > max(evenings)]
-    if not mornings:
-        return 0.
-    progress = min(1., max(0., (now - bedtime_before(c, min(mornings))) / BEDTIME_FADE))
-    return min(share, progress * progress * (3 - 2 * progress))
+    return min(mornings) if mornings else None
+
+
+def late_brightness_set(now):
+    """Whether the user set the brightness during this night's late stage: then it counts, also when brighter than the
+    late brightness, until the morning (the user's choice, 10.12.)."""
+    until = read_json(STATE / LATE_BRIGHTNESS, {}).get('until')
+    return isinstance(until, (int, float)) and now < until
+
+
+def late_gamma(saved, now):
+    """The brightness the late stage shows now, rounded to the slider's 5 % steps, or None outside it, after the user
+    set one, or with settings that do not validate."""
+    try:
+        c = validate(saved)
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now) or late_share(c, now) <= 0:
+        return None
+    return round(schedule_gamma(c, now) / 5) * 5
+
+
+def note_late_brightness(c, now, events=None):
+    """The brightness was set by the user: in the late stage it now counts until this night's morning."""
+    events = events or schedule_events(c, now)
+    if late_share(c, now, events) <= 0:
+        return False
+    morning = night_morning(now, events)
+    atomic_json(STATE / LATE_BRIGHTNESS, dict(until=morning))
+    return True
 
 
 def bedtime_starts(c, now, events=None):
@@ -364,8 +401,9 @@ def schedule_temperature(c, now, events=None):
 
 def schedule_gamma(c, now, events=None):
     """Brightness in percent by the schedule: the slider's, and in the late stage the darker of it and the late
-    brightness, which fades in with the late colour (the user's slider is never made brighter)."""
-    if not c.get('bedtime') or c['bedtime_brightness'] >= 100:
+    brightness, which fades in with the late colour (the user's slider is never made brighter). Set by the user
+    during the late stage, the slider's counts alone until the morning."""
+    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now):
         return c['brightness']
     return min(c['brightness'], 100 + (c['bedtime_brightness'] - 100) * late_share(c, now, events))
 
@@ -439,9 +477,10 @@ def step_brightness(direction):
         level = saved.get('brightness', 100)
         if type(level) is not int or not 40 <= level <= 100:
             level = 100  # a broken value counts as full brightness, the default
-        if ended is not None:
+        shown = ended if ended is not None else late_gamma(saved, time.time())
+        if shown is not None:
             # From what the screen shows: brighter never gets darker, darker never brighter.
-            level = max(level, ended) if direction == 'up' else min(level, ended)
+            level = max(level, shown) if direction == 'up' else min(level, shown)
         level = min(100, level // 5 * 5 + 5) if direction == 'up' else max(40, -(-level // 5) * 5 - 5)
         try:
             c = validate(saved | dict(brightness=level))
@@ -449,6 +488,9 @@ def step_brightness(direction):
             # Another value is broken: keep it as it is, for the panel to report, and change only this one.
             c = saved | dict(brightness=level)
         atomic_json(CONFIG / 'config.json', c)
+        if ended is None and not profile:
+            with contextlib.suppress(ValueError, KeyError, TypeError):
+                note_late_brightness(validate(c), time.time())  # the key's brightness counts until the morning
     if ended is not None:
         end_profile_brightness(time.time(), seen=profile)
     osd = shutil.which('omarchy-osd')
@@ -584,7 +626,7 @@ def config_stamp():
 def watched_files():
     """What the daemon wakes up for at once: the settings, a pause, a profile and a preview, from the panel or a key."""
     return (config_stamp(), file_stamp(STATE / 'pause.json'), file_stamp(STATE / 'profile.json'),
-            file_stamp(RUNTIME / PREVIEW))
+            file_stamp(RUNTIME / PREVIEW), file_stamp(STATE / LATE_BRIGHTNESS))
 
 
 def solar_settings(c):
@@ -1773,6 +1815,7 @@ def daemon(resume=False, child=False):
     current, previous, last_sent, neutral = 6500., time.monotonic(), float('-inf'), False
     sent_value = None
     was_paused, quick_transition, warm_sent = transition_state(False, None), False, False
+    glide = False  # True for the round a hold ended; then the speed of its glide, in K a second
     gamma, gamma_sent = 100., 100
     speed = fade_speed()
     slept = asleep_so_far()
@@ -1868,6 +1911,8 @@ def daemon(resume=False, child=False):
                 matters = dimming_to_end(c, profile)
                 if chosen is not None and chosen_values(c) != chosen:
                     quick_transition = True  # the user moved a slider or pressed a key: follow at once
+                    if c['brightness'] != chosen[0] and c['bedtime'] == chosen[3]:
+                        note_late_brightness(c, now)  # set in the late stage: counts until the morning
                 chosen = chosen_values(c)
                 if now >= tidy_due:
                     forget_old_searches()
@@ -1903,7 +1948,12 @@ def daemon(resume=False, child=False):
                 app = pausing_app(c, watch.window) or fullscreen_app(c, watch.window, watch.mode)
                 is_paused = timed or app is not None
                 if transition_state(is_paused, profile) != was_paused:
-                    quick_transition = True  # a pause or profile began or ended
+                    # A pause or profile began or ended: a quick fade. A hold that ended glides back to the schedule
+                    # over a minute instead (the user's choice, 10.12.): it ends unasked, at its time.
+                    if was_paused[1] == 'hold' and not profile and not is_paused:
+                        glide = True
+                    else:
+                        quick_transition = True
                 was_paused = transition_state(is_paused, profile)
                 # The same seven days of mornings and evenings every second, three times over, were two thirds of an
                 # idle round: worked out again only when the settings, the date or the time zone changed (Neon I-005,
@@ -1932,9 +1982,13 @@ def daemon(resume=False, child=False):
                 # (IMP-07).
                 if woke and abs(goal - current) > 150:
                     quick_transition = True
+                if glide is True:
+                    glide = max(abs(goal - current) / HOLD_GLIDE, 1.)
+                if quick_transition or preview:
+                    glide = False
                 tick = time.monotonic()
                 next_value = goal if preview or jump else ramp(current, goal, tick - previous,
-                                                       (2500 if returning else 350 if quick_transition else 150) * speed)
+                                                       (2500 if returning else 350 if quick_transition else glide or 150) * speed)
                 next_gamma = ramp(gamma, gamma_goal, tick - previous, (14 if quick_transition else 6) * speed)
                 if undimmed:
                     next_gamma = gamma_goal  # the user wants it bright now, not after a fade
@@ -1977,7 +2031,7 @@ def daemon(resume=False, child=False):
                         restart_colors()
                     warm_sent = False
                 if current == goal:
-                    returning = False
+                    returning = glide = False
                 if current == goal and gamma == gamma_goal:
                     quick_transition = False
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
