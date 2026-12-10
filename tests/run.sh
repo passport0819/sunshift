@@ -3,6 +3,9 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PYTHONDONTWRITEBYTECODE=1
+# Run from a git hook (a pre-push check in a linked work tree), git's own variables would point the tests' throwaway
+# repositories at this one.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
 # One index of the place list for this run, shared by its processes, removed at the end.
 places=$(mktemp -d -t sunshift-places-XXXXXX) || exit 1
 trap 'rm -rf -- "$places"' EXIT
