@@ -41,9 +41,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   or a held colour; pausing, resuming, a profile, a hold, the night-light key and Quit end it at once, and so does a
   restart of the bar.
 - The mouse wheel over the bar icon makes the evening colour 100 K warmer (up) or cooler (down) a notch, within the
-  slider's range and never cooler than the day, without opening the panel. At night the screen follows at once; by
-  day it shows the new colour for 10 seconds. A touchpad's small movements add up to whole notches. The icon's tooltip
-  names the evening colour. Also as commands: `warmer` and `cooler`.
+  slider's range and never cooler than the day, without opening the panel. The screen shows the new colour at once for
+  10 seconds, by day and at night, and the new value stands beside the icon while the wheel turns. A touchpad's small
+  movements add up to whole notches. The icon's tooltip names the evening colour. Also as commands: `warmer` and `cooler`.
 - Single screens can stay neutral (optional, needs `python-pywayland`): **Screens** in the panel's settings lists
   the connected screens with **Follows schedule** or **Stays neutral**, kept by the screen's name, so a monitor
   plugged in again keeps its choice. While a screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes

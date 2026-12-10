@@ -188,6 +188,9 @@ class Functions(unittest.TestCase):
         self.assertEqual(self.node(script), ['\nWheel: evening colour 3800 K', '\nWheel: evening colour 3800 K · preview on screen', ''])
         self.assertIn('+ root.wheelTip(root.wheelNight || root.barNight, root.barPreview > 0) + "\\n" + root.tr("Right-click', QML)
         self.assertIn('root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0', QML)
+        # While the wheel turns, the value stands beside the icon, in a slot wide enough for it.
+        self.assertIn('labelText: root.wheelNight > 0 && !vertical ? root.wheelNight + " K" : ""', QML)
+        self.assertIn('slotSize: Style.bar.iconSlot * (labelText !== "" ? 3 : 1)', QML)
 
     def test_the_colour_sliders_preview_their_colour(self):
         # N5: the Evening and Hold sliders show their colour while they move; the other sliders do not.

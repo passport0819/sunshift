@@ -147,8 +147,8 @@ power sign after you quit Sunshift. Right-click the icon to pause for an hour or
 after quitting it.
 
 Turn the mouse wheel over the icon to make the evening colour warmer (up) or cooler (down) by 100 K a notch, without
-opening the panel; the icon's tooltip names the value. At night the screen follows at once; by day, or while a pause,
-profile or hold rules the screen, it shows the new colour for 10 seconds (see the preview above). A touchpad's small
+opening the panel; while the wheel turns, the new value stands beside the icon, and the tooltip names it too. The
+screen shows the new colour at once for 10 seconds, by day and at night (see the preview above). A touchpad's small
 movements add up to whole notches.
 
 The panel works with the keyboard alone, with the keys of Omarchy's own panels. The first key shows a cursor (the

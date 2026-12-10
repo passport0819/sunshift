@@ -837,17 +837,10 @@ def active_preview(now):
     return dict(temperature=temperature, until=until)
 
 
-def needs_preview(state):
-    """Whether a new evening colour needs a preview to be seen: unless it is night and the screen shows the schedule,
-    which then follows the new colour at once."""
-    return not (sunshift_runs(state) and state.get('phase') == 'night' and not state.get('paused')
-                and not state.get('app') and not state.get('profile') and not state.get('preview'))
-
-
 def night_step(steps, now=None):
     """The evening colour so many 100 K steps warmer (negative: cooler), within the slider's range and never cooler
-    than the day: the wheel over the bar icon. By day, or while a pause, profile or hold rules the screen, it shows for
-    PREVIEW_SECONDS; at night the screen follows it at once. While Sunshift is off it is only saved."""
+    than the day: the wheel over the bar icon. The screen shows it at once for PREVIEW_SECONDS, also at night: left to
+    the schedule, the screen would fade to it and trail behind the wheel. While Sunshift is off it is only saved."""
     if type(steps) is not int or not 0 < abs(steps) <= MAX_NIGHT_STEPS:
         raise ValueError(f'Steps must be a whole number from 1 to {MAX_NIGHT_STEPS}.')
     with config_lock():
@@ -856,8 +849,7 @@ def night_step(steps, now=None):
         if night != c['night']:
             c = c | dict(night=night)
             atomic_json(CONFIG / 'config.json', c)
-    state = snapshot()
-    shown = sunshift_runs(state) and needs_preview(state)
+    shown = sunshift_runs(snapshot())
     if shown:
         preview_action(night, now)
     return dict(night=night, preview=shown, config=c)

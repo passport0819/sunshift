@@ -367,7 +367,7 @@ Panel {
   function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
 
   // The wheel over the bar icon: the evening colour 100 K warmer (up) or cooler (down) a notch, while Sunshift runs.
-  // The service runs the steps one at a time; the tooltip shows the new value at once.
+  // The service runs the steps one at a time; the new value shows beside the icon at once, and in the tooltip.
   function iconWheel(delta: real) {
     var w = Logic.wheelSteps(root.wheelRest, delta)
     root.wheelRest = w.remainder
@@ -742,6 +742,9 @@ Panel {
       else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")
       else root.toggle()
     }
+    // While the wheel turns, the new evening colour stands beside the icon (as the battery's percentage does).
+    labelText: root.wheelNight > 0 && !vertical ? root.wheelNight + " K" : ""
+    slotSize: Style.bar.iconSlot * (labelText !== "" ? 3 : 1)
     onWheelMoved: function(delta) { root.iconWheel(delta) }
   }
 

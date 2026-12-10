@@ -3583,22 +3583,21 @@ class EveningSteps(TempCase):
         self.assertTrue(answer['preview'])
         self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3800)
 
-    def test_at_night_the_screen_follows_without_a_preview(self):
+    def test_at_night_the_screen_shows_it_at_once_too(self):
+        # Left to the schedule, the screen fades to the new colour and trails behind the wheel.
         running(phase='night', temperature=4000, target=4000)
         answer = sunshift.night_step(2)
-        self.assertFalse(answer['preview'])
-        self.assertIsNone(sunshift.active_preview(time.time()))
-        self.assertEqual(self.night(), 3800)  # the daemon follows the setting at once
+        self.assertTrue(answer['preview'])
+        self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3800)
+        self.assertEqual(self.night(), 3800)
 
-    def test_when_the_screen_does_not_show_the_evening_colour_it_previews(self):
+    def test_whatever_the_screen_shows_it_previews(self):
         for status in (dict(phase='night', paused=True), dict(phase='night', app='mpv'), dict(phase='night', profile='Reading'),
-                       dict(phase='sunset'), dict(phase='sunrise'),
+                       dict(phase='sunset'), dict(phase='sunrise'), dict(phase='day'),
                        dict(phase='night', preview=dict(temperature=3000, until=time.time() + 5))):
             with self.subTest(status=status):
                 running(**status)
-                self.assertTrue(sunshift.needs_preview(sunshift.snapshot()), status)
-        running(phase='night')
-        self.assertFalse(sunshift.needs_preview(sunshift.snapshot()))
+                self.assertTrue(sunshift.night_step(1)['preview'], status)
 
     def test_while_sunshift_is_off_it_is_only_saved(self):
         sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(stopped=True, updated=time.time()))
