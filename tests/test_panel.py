@@ -128,7 +128,7 @@ class Functions(unittest.TestCase):
     def test_long_slider_values_are_cut_short(self):
         # Reaudit 05.12. (F-013): "3500 K · 25:23:45 · until tomorrow 20:00" could run over the slider's title.
         block = QML[QML.index('component SliderBlock: Column {'):]
-        value = block[block.index('id: blockValue'):block.index('Item {', block.index('id: blockValue'))]
+        value = block[block.index('id: blockValue'):block.index('CursorSurface {', block.index('id: blockValue'))]
         for line in ('anchors.left: blockHeader.right', 'horizontalAlignment: Text.AlignRight', 'elide: Text.ElideRight'):
             self.assertIn(line, value)
 
@@ -274,8 +274,9 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
                  '\nconsole.log(JSON.stringify(seen))'
         self.assertEqual(self.node(script), ['B', 'search y', 'search z'])
         self.assertIn('onAccepted: root.accept(text)', QML)
-        self.assertIn('Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)', QML)
-        self.assertIn('Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)', QML)
+        # Without results Down, and Up from the text, leave the field like any other control (gate N8).
+        self.assertIn('Keys.onDownPressed: if (root.results.length) root.picked = root.stepPick(root.picked, root.results.length, 1); else root.navDo("down", false)', QML)
+        self.assertIn('Keys.onUpPressed: if (root.picked >= 0) root.picked = root.stepPick(root.picked, root.results.length, -1); else root.navDo("up", false)', QML)
         self.assertIn('onResultsChanged: root.picked = -1', QML)
         # Typing on makes the pick stale: Enter then searches for the new text (CodeRabbit, 27.11.).
         typed = re.search(r'function typed\(\) \{(.*?)\n  \}', QML, re.S)[1]
@@ -523,6 +524,148 @@ class Keyboard(unittest.TestCase):
                                    'N.nudge(6450, 1800, 6500, 100, 1, true), N.nudge(1830, 1800, 6500, 100, -1, false), '
                                    'N.nudge(62, 5, 180, 5, 1, false), N.nudge(100, 40, 100, 5, 1, false)]'),
                          [4100, 3500, 6500, 1800, 65, 100])
+
+
+def qml_objects(text):
+    """The QML objects in text: (type, start, end, parent) for each `Type {` ... `}`, with strings and comments skipped.
+    A `component Name: Type {` counts as an object of type Type; other braces (JavaScript) are not objects."""
+    objects, stack, i = [], [], 0
+    while i < len(text):
+        c = text[i]
+        if c in '"\'':
+            i += 1
+            while text[i] != c:
+                i += 2 if text[i] == '\\' else 1
+        elif text.startswith('//', i):
+            i = text.index('\n', i)
+            continue
+        elif c == '{':
+            kind = re.search(r'([A-Z][\w.]*)\s*$', text[text.rfind('\n', 0, i) + 1:i])
+            stack.append((kind[1] if kind else None, i, next((k for k in reversed(stack) if k[0]), None)))
+        elif c == '}':
+            kind, start, parent = stack.pop()
+            if kind:
+                objects.append(dict(type=kind, start=start, end=i, parent=parent and parent[1]))
+        i += 1
+    if stack:
+        raise ValueError(f"unclosed braces in Panel.qml at {[s[1] for s in stack]}")
+    return sorted(objects, key=lambda o: o['start'])
+
+
+class KeyboardInPanel(unittest.TestCase):
+    """Gate N8, read from Panel.qml: every control that takes a click is a stop of the keyboard cursor."""
+
+    OBJECTS = qml_objects(QML)
+    BY_START = {o['start']: o for o in OBJECTS}
+
+    def own(self, o):
+        """The text of an object without the objects inside it."""
+        text, cut = QML[o['start']:o['end']], []
+        for inner in self.OBJECTS:
+            if inner['parent'] == o['start']:
+                cut.append((inner['start'] - o['start'], inner['end'] - o['start']))
+        for a, b in reversed(cut):
+            text = text[:a] + text[b:]
+        return text
+
+    def ancestors(self, o):
+        while o:
+            yield o
+            o = self.BY_START.get(o['parent'])
+
+    def stop_of(self, o):
+        return next((a for a in self.ancestors(o) if 'readonly property bool navStop: true' in self.own(a)), None)
+
+    def in_panel(self, o):
+        # The bar icon is the bar's, not the panel's: the bar handles its clicks.
+        return not any(a['type'] == 'BarIconButton' for a in self.ancestors(o))
+
+    def test_the_parser_sees_the_panel(self):
+        types = [o['type'] for o in self.OBJECTS]
+        self.assertGreater(types.count('PanelButton'), 40)
+        self.assertEqual(types.count('KeyboardPanel'), 1)
+        self.assertEqual(types.count('TextField'), 1)
+
+    def test_every_clickable_control_is_a_stop(self):
+        clickable = {'MouseArea', 'TapHandler', 'Button', 'PanelButton', 'TextField', 'TextInput', 'TextEdit',
+                     'PanelSlider', 'Slider', 'Switch', 'Toggle', 'CheckBox', 'ComboBox', 'Dropdown'}
+        seen = 0
+        for o in self.OBJECTS:
+            if o['type'] not in clickable or not self.in_panel(o):
+                continue
+            own = self.own(o)
+            if o['type'] == 'MouseArea' and not re.search(r'\bon(Clicked|Pressed|Released|DoubleClicked)\s*:', own):
+                self.assertIn('acceptedButtons: Qt.NoButton', own)  # only the wheel, which scrolls the panel
+                continue
+            if o['type'] == 'Button':
+                # The one Button is the base of PanelButton, which every button of the panel is.
+                self.assertTrue(QML[:o['start']].rstrip().endswith('component PanelButton: Button'), own[:80])
+            stop = o if o['type'] == 'Button' else self.stop_of(o)
+            if o['type'] == 'PanelButton':
+                stop = self.stop_of(o) or next(c for c in self.OBJECTS if c['type'] == 'Button')
+            self.assertIsNotNone(stop, f'{o["type"]} at {QML[:o["start"]].count(chr(10)) + 1} has no keyboard stop')
+            body = self.own(stop)
+            self.assertIn('readonly property string navName:', body)
+            if o['type'] == 'PanelSlider':
+                self.assertIn('function navAdjust(delta: int, big: bool)', body)
+            elif o['type'] != 'TextField':
+                self.assertIn('function navActivate()', body)
+            # The cursor is seen on it: the stock hover-cursor mark, or the picked row, or the field's own focus mark.
+            self.assertTrue(re.search(r'hasCursor: (root\.navShows\(\w+\)|resultRow\.index === root\.picked)', body)
+                            or o['type'] == 'TextField', body[:200])
+            self.assertNotIn('navStop: false', own)
+            seen += 1
+        self.assertGreater(seen, 45)
+
+    def test_keys_reach_the_cursor(self):
+        self.assertIn('import "PanelNav.js" as Nav', QML)
+        self.assertIn('focusTarget: keyCatcher', QML)
+        catcher = next(o for o in self.OBJECTS if 'id: keyCatcher' in self.own(o))
+        self.assertIn('focus: true', self.own(catcher))
+        self.assertIn('Keys.onPressed: function(event) { root.navKey(event) }', self.own(catcher))
+        self.assertIn('var a = Nav.action(event.key, event.text, event.modifiers,', QML)
+
+    def test_esc_leaves_the_search_before_it_closes_the_panel(self):
+        self.assertIn('if (act === "close") { if (root.editingLocation) root.editingLocation = false; else root.close(); return }', QML)
+        self.assertIn('Keys.onEscapePressed: root.editingLocation = false\n', QML)
+
+    def test_tab_goes_on_to_the_next_panel_only_at_the_ends(self):
+        self.assertIn('if (t.leave && root.switchPanel(back ? -1 : 1)) return', QML)
+        # No other panel: round again.
+        self.assertIn('root.navGo(list, t.leave ? Nav.tab(list.geo, -1, back ? -1 : 1).to : t.to)', QML)
+
+    def test_the_cursor_never_rests_on_a_hidden_control(self):
+        # Hidden controls (and those in hidden rows) are no stops; one that hides under the cursor hands it on.
+        self.assertIn('function walk(item) { if (!item || !item.visible) return;', QML)
+        self.assertIn('function navShows(item): bool { return root.navOn && root.navItem === item && !!item && item.visible }', QML)
+        watch = QML[QML.index('function onInfoChanged() { root.navLater() }') - 200:QML.index('// ------------------------------------------------------------ ipc')]
+        for name in ('Info', 'Results', 'SettingsShown', 'Stopped', 'Setup', 'CanStart', 'CanSearchOnline', 'CanForget'):
+            self.assertIn(f'function on{name}Changed() {{ root.navLater() }}', watch)
+        # Closing the search puts the cursor back on Change.
+        self.assertIn('if (root.opened) keyCatcher.forceActiveFocus(); root.navLater(changeButton) }', QML)
+
+    def test_the_cursor_starts_afresh_when_the_panel_opens(self):
+        self.assertIn('root.checkSetup(); root.navReset();', QML.split('onOpenedChanged: if (opened) {')[1].split('\n')[0])
+        # With no place yet it starts at the suggested place, else at the first control.
+        self.assertIn('if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(useButton.visible && useButton.enabled ? useButton : changeButton)', QML)
+
+    def test_sliders_save_once_the_keys_rest(self):
+        block = QML[QML.index('component SliderBlock: Column {'):]
+        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: slider.released(slider.liveValue) }', block)
+        self.assertIn('slider.dragging || keyed.running ? slider.liveValue : block.value', block)
+        self.assertIn('slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, block.maximum, block.step, delta, big); keyed.restart()', block)
+
+    def test_the_field_hands_the_keys_on(self):
+        field = next(o for o in self.OBJECTS if o['type'] == 'TextField')
+        self.assertIn('onActiveFocusChanged: if (activeFocus) { root.navOn = true; root.navItem = locationField }', self.own(field))
+        self.assertIn('if (item === locationField) { if (!locationField.activeFocus) locationField.forceActiveFocus() }\n'
+                      '    else if (!keyCatcher.activeFocus) keyCatcher.forceActiveFocus()', QML)
+
+    def test_a_script_can_press_keys_and_read_the_cursor(self):
+        # For checks on the desktop without a screenshot: `omarchy-shell sunshift key tab`, and state() says where.
+        self.assertIn('function key(name: string): string {', QML)
+        self.assertIn('cursor: root.navOn && root.navItem ? String(root.navItem.navName) : ""', QML)
+        self.assertIn('omarchy-shell sunshift key', README)
 
 
 class Text(unittest.TestCase):

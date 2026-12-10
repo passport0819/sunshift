@@ -104,6 +104,24 @@ Click the icon in the bar to open the panel. The icon shows the time of day: sun
 sunrise, a pause sign while paused, a light bulb during a profile or a held colour and a power sign after you quit Sunshift. Right-click the icon to
 pause or resume, or to start Sunshift again after quitting it.
 
+The panel works with the keyboard alone, with the keys of Omarchy's own panels. The first key shows a cursor (the
+same highlight as in the stock panels); then:
+
+| Key | What it does |
+|---|---|
+| `Tab`, `Shift + Tab` | the next or previous control, one by one; past the last one, on to the next panel of the bar |
+| Arrow keys or `h` `j` `k` `l` | up and down between rows, left and right along a row |
+| `Left`, `Right` on a slider | move it one step, with `Shift` five steps; saved once you stop pressing |
+| `Enter` or `Space` | press the button, or choose the place under the cursor |
+| `Home`, `End` | the first or last control |
+| `Delete` or `x` | on an app's **Remove**: take the app off the list |
+| `Esc` | close the location search, then the panel |
+
+In the location search, typing goes into the field; `Up` and `Down` pick a result, `Enter` takes it, `Tab` goes on to
+the buttons. Scripts can press the keys too, for checks without a screenshot: `omarchy-shell sunshift key tab` (also
+`shift+tab`, `down`, `up`, `left`, `right`, `shift+left`, `shift+right`, `home`, `end`, `enter`, `delete`, `esc`)
+answers with the name of the control under the cursor.
+
 From a terminal or a key binding, through the bar:
 
 ```bash

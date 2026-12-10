@@ -25,6 +25,13 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   `uninstall.sh` did) and keeps your settings, a running pause and your saved searches. Until then the old service
   stays in charge and Sunshift 2 does not start beside it.
 - The manifest names the license, the repository and the category (Appearance).
+- The panel works with the keyboard alone. Every control (pause, profiles, hold, apps, Quit and Start, the settings,
+  the location search and its results, Finish the update) is reached with `Tab` and `Shift + Tab` or the arrow keys
+  and `h` `j` `k` `l`, and pressed with `Enter` or `Space`, as in Omarchy's own panels. Sliders move with `Left` and
+  `Right` (`Shift`: five steps), `Delete` removes the app under the cursor, and `Esc` closes the location search and
+  then the panel. The cursor shows from the first key, uses the stock highlight, and never rests on a hidden
+  control. `Tab` past the last control goes on to the next panel of the bar, as `Tab` does in the stock panels.
+  `omarchy-shell sunshift key tab` presses a key from a script and names the control under the cursor.
 
 ## 1.9.3 (2026-12-08)
 

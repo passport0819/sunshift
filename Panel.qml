@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Registry.js" as Registry
+import "PanelNav.js" as Nav
 
 // Sunshift in the bar: the night-light icon, and under it a panel in the look of
 // Omarchy's own display and battery panels with everything
@@ -493,6 +494,93 @@ Panel {
     onRunningChanged: if (!running && root.live && root.liveQuery !== root.clean(locationField.text)) liveTimer.restart()
   }
 
+  // ------------------------------------------------------------ keyboard (gate N8)
+  // A cursor as in Omarchy's own panels: the arrows and h j k l move it, Tab and Shift+Tab walk every control that is
+  // shown (and go on to the next panel at either end), Enter or Space presses, Left and Right move a slider (with
+  // Shift five steps), Delete removes an app, Esc closes the location search and then the panel. Like the display
+  // panel, the cursor shows from the first key after opening. What each key means and where the cursor goes is
+  // decided in PanelNav.js; a control the cursor can rest on says so with `navStop` and gives its `navName`.
+  property bool navOn: false
+  property var navItem: null       // the control under the cursor
+  property int navIndex: -1        // its place among the controls, for when it goes away
+  function navShows(item): bool { return root.navOn && root.navItem === item && !!item && item.visible }
+  function navReset() { root.navOn = false; root.navItem = null; root.navIndex = -1 }
+  // The controls shown now, in the order Tab walks them, with where they are.
+  function navStops() {
+    var found = []
+    function walk(item) { if (!item || !item.visible) return; if (item.navStop === true) { found.push(item); return } for (var i = 0; i < item.children.length; i++) walk(item.children[i]) }
+    walk(panelColumn)
+    var geo = found.map(function(s) { var p = s.mapToItem(panelColumn, 0, 0); return { x: p.x, y: p.y, w: s.width, h: s.height, on: s.enabled } })
+    var at = Nav.order(geo)
+    return { items: at.map(function(i) { return found[i] }), geo: at.map(function(i) { return geo[i] }) }
+  }
+  // Where the cursor starts: the first control, or with no place yet the suggested place (or the search for one).
+  function navStart(list, delta: int): int {
+    if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(useButton.visible && useButton.enabled ? useButton : changeButton); if (first >= 0) return first }
+    return Nav.tab(list.geo, -1, delta).to
+  }
+  function navGo(list, i: int) {
+    if (i < 0 || i >= list.items.length) return
+    var item = list.items[i]
+    root.navOn = true; root.navItem = item; root.navIndex = i
+    // The text field takes the keys while the cursor is on it; every other control leaves them with the panel.
+    if (item === locationField) { if (!locationField.activeFocus) locationField.forceActiveFocus() }
+    else if (!keyCatcher.activeFocus) keyCatcher.forceActiveFocus()
+    // A result under the cursor is the picked one: one row lit, and Enter in the field takes the same.
+    if (typeof item.navResult === "number") root.picked = item.navResult
+    else if (item !== locationField) root.picked = -1
+    var f = scrollArea.contentItem, g = list.geo[i]
+    f.contentY = root.scrollFor(g.y, g.h, f.contentY, f.height)
+  }
+  // The control under the cursor was hidden or removed: the one at its place (or prefer, when shown) takes over.
+  function navCheck(prefer) {
+    if (!root.navOn) return
+    var list = root.navStops(), at = list.items.indexOf(root.navItem)
+    if (at >= 0) { root.navIndex = at; return }
+    var other = prefer ? list.items.indexOf(prefer) : -1
+    var to = other >= 0 ? other : Nav.relocate(list.geo, root.navIndex)
+    if (to < 0) { root.navItem = null; return }
+    root.navGo(list, to)
+  }
+  function navLater(prefer) { Qt.callLater(root.navCheck, prefer || null) }
+  function navKey(event) {
+    var a = Nav.action(event.key, event.text, event.modifiers, Qt.application.layoutDirection === Qt.RightToLeft)
+    if (!a.act) return
+    event.accepted = true
+    root.navDo(a.act, a.big)
+  }
+  function navDo(act: string, big: bool) {
+    if (act === "close") { if (root.editingLocation) root.editingLocation = false; else root.close(); return }
+    var list = root.navStops(), at = list.items.indexOf(root.navItem)
+    var back = act === "previous" || act === "up" || act === "last"
+    // The first key shows the cursor where it starts; a control that went away hands it to its neighbour.
+    if (!root.navOn || (at < 0 && root.navIndex < 0)) { root.navGo(list, root.navStart(list, back ? -1 : 1)); return }
+    if (at < 0) { root.navGo(list, Nav.relocate(list.geo, root.navIndex)); return }
+    var item = list.items[at]
+    if (act === "next" || act === "previous") {
+      var t = Nav.tab(list.geo, at, back ? -1 : 1)
+      if (t.leave && root.switchPanel(back ? -1 : 1)) return
+      root.navGo(list, t.leave ? Nav.tab(list.geo, -1, back ? -1 : 1).to : t.to)
+    }
+    else if (act === "down" || act === "up") root.navGo(list, Nav.vertical(list.geo, at, back ? -1 : 1))
+    else if (act === "left" || act === "right") { if (typeof item.navAdjust === "function") { if (item.enabled) item.navAdjust(act === "right" ? 1 : -1, big) } else root.navGo(list, Nav.horizontal(list.geo, at, act === "right" ? 1 : -1)) }
+    else if (act === "first" || act === "last") root.navGo(list, Nav.tab(list.geo, -1, back ? -1 : 1).to)
+    else if ((act === "activate" || (act === "delete" && item.navDeletes === true)) && item.enabled && typeof item.navActivate === "function") item.navActivate()
+  }
+  // What shows or hides controls: the cursor is checked once the panel has settled.
+  Connections {
+    target: root
+    function onInfoChanged() { root.navLater() }
+    function onResultsChanged() { root.navLater() }
+    function onSettingsShownChanged() { root.navLater() }
+    function onStoppedChanged() { root.navLater() }
+    function onSetupChanged() { root.navLater() }
+    function onCanStartChanged() { root.navLater() }
+    function onCanSearchOnlineChanged() { root.navLater() }
+    function onCanForgetChanged() { root.navLater() }
+    function onHintsChanged() { root.navLater() }
+  }
+
   // ------------------------------------------------------------ ipc
   ShellIpc {
     target: "sunshift"
@@ -538,7 +626,8 @@ Panel {
         forgetSearches: root.editingLocation && root.canForget,
         osmOn: !!root.cfg.osm_search,
         results: root.results.map(function(r) { return r.name }),
-        picked: root.picked
+        picked: root.picked,
+        cursor: root.navOn && root.navItem ? String(root.navItem.navName) : ""
       })
     }
     function pause(minutes: string): string { var m = parseInt(minutes, 10); root.pause(isNaN(m) || m < 0 ? 60 : m); return "ok" }
@@ -557,6 +646,14 @@ Panel {
       if (name === "online") { root.search(locationField.text, true); return "ok" }
       return "Use: down, up, enter or online"
     }
+    // Presses a key in the panel, for checks without a screenshot: tab, shift+tab, down, up, left, right, shift+left,
+    // shift+right, home, end, enter, delete or esc. Says which control the cursor is on then.
+    function key(name: string): string {
+      var acts = { "tab": "next", "shift+tab": "previous", down: "down", up: "up", left: "left", right: "right", "shift+left": "left", "shift+right": "right", home: "first", end: "last", enter: "activate", "delete": "delete", esc: "close" }
+      if (!(name in acts)) return "Use: " + Object.keys(acts).join(", ")
+      root.navDo(acts[name], name.indexOf("shift+") === 0)
+      return root.navOn && root.navItem ? String(root.navItem.navName) : ""
+    }
     // Turns the wheel over a slider by so many pixels, for checks without a screenshot.
     function wheel(pixels: string): string { root.wheelOverSlider({ pixelDelta: { y: parseInt(pixels, 10) || 0 }, angleDelta: { y: 0 } }); return "ok" }
     // Starts the list's own animated scrolling, as the wheel beside a slider does, for the same checks.
@@ -571,7 +668,7 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false
+  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   onLoadedChanged: root.prepareFirstPlace()
@@ -579,7 +676,7 @@ Panel {
   function prepareFirstPlace() { if (root.opened && root.loaded && !root.cfg.location && !prepareProc.running) prepareProc.running = true }
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
-  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.missedOffline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus() }
+  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.missedOffline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus(); root.navLater(changeButton) }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
   onAccentChanged: curve.requestPaint()
@@ -614,11 +711,13 @@ Panel {
     readonly property real wantedHeight: panelColumn.implicitHeight + (noteText.visible ? noteText.implicitHeight + Style.space(8) : 0)
     contentHeight: panel.fittedContentHeight(panel.wantedHeight)
 
-    PanelKeyCatcher {
+    // The keys of Omarchy's PanelKeyCatcher, read in PanelNav.js: its signals carry neither Shift (bigger slider
+    // steps) nor a Tab that walks the controls before it goes on to the next panel.
+    Item {
       id: keyCatcher
       anchors.fill: parent
-      onCloseRequested: root.close()
-      onTabRequested: function(direction) { root.switchPanel(direction) }
+      focus: true
+      Keys.onPressed: function(event) { root.navKey(event) }
 
       // ---------- What just happened ----------
       // Below the scrolling part, so a message is seen however far down the panel reaches (seen 28.11.: at the
@@ -1137,6 +1236,7 @@ Panel {
 
                 PanelButton {
                   id: removeButton
+                  readonly property bool navDeletes: true  // Delete or x on it removes the app, as in Omarchy's lists
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Remove"
@@ -1475,6 +1575,10 @@ Panel {
 
                 TextField {
                   id: locationField
+                  readonly property bool navStop: true
+                  readonly property string navName: "Location search"
+                  // Clicked or opened by Change: the cursor is here, so Tab goes on from the field.
+                  onActiveFocusChanged: if (activeFocus) { root.navOn = true; root.navItem = locationField }
                   anchors.left: parent.left
                   anchors.right: searchButton.left
                   anchors.rightMargin: Style.space(6)
@@ -1487,8 +1591,8 @@ Panel {
                   verticalPadding: Style.spacing.controlPaddingY
                   onAccepted: root.accept(text)
                   onTextEdited: root.typed()
-                  Keys.onDownPressed: root.picked = root.stepPick(root.picked, root.results.length, 1)
-                  Keys.onUpPressed: root.picked = root.stepPick(root.picked, root.results.length, -1)
+                  Keys.onDownPressed: if (root.results.length) root.picked = root.stepPick(root.picked, root.results.length, 1); else root.navDo("down", false)
+                  Keys.onUpPressed: if (root.picked >= 0) root.picked = root.stepPick(root.picked, root.results.length, -1); else root.navDo("up", false)
                   Keys.onEscapePressed: root.editingLocation = false
                   // The text of the search before is selected: typing replaces it.
                   onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })
@@ -1518,6 +1622,11 @@ Panel {
                   required property var modelData
                   required property int index
                   readonly property bool isPicked: index === root.picked
+                  // A result is a control too: the cursor picks it, Enter or Space chooses it (gate N8).
+                  readonly property bool navStop: true
+                  readonly property string navName: String(resultRow.modelData.name)
+                  readonly property int navResult: resultRow.index
+                  function navActivate() { root.choose(resultRow.modelData) }
                   onIsPickedChanged: if (isPicked) { var f = scrollArea.contentItem; f.contentY = root.scrollFor(resultRow.mapToItem(panelColumn, 0, 0).y, height, f.contentY, f.height) }
                   width: panelColumn.width
                   implicitHeight: resultText.implicitHeight + Style.spacing.lg
@@ -1733,7 +1842,14 @@ Panel {
     wrapMode: Text.WordWrap
   }
 
+  // Every button of the panel: reached with the keyboard and pressed with Enter or Space (gate N8); the cursor
+  // paints the stock hover-cursor fill and border, the same mark as in Omarchy's own panels.
   component PanelButton: Button {
+    id: panelButton
+    readonly property bool navStop: true
+    readonly property string navName: panelButton.text
+    function navActivate() { panelButton.clicked() }
+    hasCursor: root.navShows(panelButton)
     fontSize: Style.font.bodySmall
     foreground: root.fg
     fontFamily: root.fontFamily
@@ -1858,7 +1974,7 @@ Panel {
       Text {
         id: blockValue
         textFormat: Text.PlainText
-        text: Math.round((slider.dragging ? slider.liveValue : block.value) / block.step) * block.step + " " + block.unit + (block.override ? " · " + block.override : "")
+        text: Math.round((slider.dragging || keyed.running ? slider.liveValue : block.value) / block.step) * block.step + " " + block.unit + (block.override ? " · " + block.override : "")
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -1874,9 +1990,20 @@ Panel {
       }
     }
 
-    Item {
+    // The slider is a control of its own: Left and Right move it (Shift: five steps), saved once the keys rest.
+    CursorSurface {
+      id: sliderStop
+      readonly property bool navStop: true
+      readonly property string navName: block.title
+      function navAdjust(delta: int, big: bool) { slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, block.maximum, block.step, delta, big); keyed.restart() }
       width: parent.width
       height: slider.implicitHeight + Style.spacing.controlGap
+      hasCursor: root.navShows(sliderStop)
+      foreground: root.fg
+      outline: true
+
+      // One save for a run of key presses, not a command for each.
+      Timer { id: keyed; interval: 600; onTriggered: slider.released(slider.liveValue) }
 
       PanelSlider {
         id: slider
