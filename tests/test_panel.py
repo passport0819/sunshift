@@ -427,7 +427,7 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         # Beside a slider the list scrolls with its own animation. One still running would write over the place
         # set here and the panel would jerk back and forth (seen 29.11.): it is stopped first.
         # A wheel event that moves nothing (a touchpad's begin and end) must not stop it (Antigravity F-003).
-        self.assertIn('function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = ', QML)
+        self.assertIn('function wheelOverSlider(wheel) { if (root.sliderHeld || (!wheel.pixelDelta.y && !wheel.angleDelta.y)) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = ', QML)
         # The wheel never reaches the slider under it; buttons and dragging do.
         block = QML[QML.index('component SliderBlock'):]
         self.assertRegex(block, r'(?s)PanelSlider \{.*?\n      \}\n\s*(//[^\n]*\n\s*)*MouseArea \{\s*anchors\.fill: slider\s*'
@@ -715,7 +715,7 @@ class KeyboardInPanel(unittest.TestCase):
 
     def test_sliders_save_once_the_keys_rest(self):
         block = QML[QML.index('component SliderBlock: Column {'):]
-        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: slider.released(slider.liveValue) }', block)
+        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: { sliderStop.lost = false; slider.released(slider.liveValue) } }', block)
         self.assertIn('slider.dragging || keyed.running ? slider.liveValue : block.value', block)
         self.assertIn('slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, block.maximum, block.step, delta, big); keyed.restart()', block)
 
@@ -884,14 +884,17 @@ class Text(unittest.TestCase):
         self.assertGreater(len(sliders), 0)
         for o in sliders:
             body = KeyboardInPanel.own(KeyboardInPanel, o)
-            self.assertIn('onDraggingChanged: root.sliderHeld = slider.dragging', body)
+            self.assertIn('onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) sliderStop.lost = false }', body)
             self.assertIn('Component.onDestruction: if (slider.dragging) root.sliderHeld = false', body)
         self.assertIn('property bool sliderHeld: false', QML)
         binding = re.search(r'Binding \{\s*target: scrollArea\.contentItem\s*property: "interactive"\s*value: ([^\n]*)', QML)
         self.assertEqual(binding[1], 'panelColumn.implicitHeight > scrollArea.height && !root.sliderHeld')
         # A pointer lost another way ends the drag without saving: when the list moves, and when the panel closes.
         block = QML[QML.index('component SliderBlock: Column {'):]
-        self.assertIn('function letGo() { if (!slider.dragging) return; slider.dragging = false; slider.liveValue = slider.value }', block)
+        self.assertIn('function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value }', block)
+        # The button's release after a lost drag saves nothing; the keys' save still saves (it clears the mark).
+        self.assertIn('if (sliderStop.lost) { sliderStop.lost = false; return }\n          if (block.pick)', block)
+        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: { sliderStop.lost = false; slider.released(slider.liveValue) } }', block)
         self.assertIn('function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() }', block)
         self.assertIn('function onOpenedChanged() { if (!root.opened) sliderStop.letGo() }', block)
         self.assertNotIn('released', block[block.index('function letGo()'):block.index('function letGo()') + 120])

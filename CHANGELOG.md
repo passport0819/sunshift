@@ -105,7 +105,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   at once, keeping the colour on the screen; the panel itself is new after a restart of the bar.
 - Quit turns Sunshift off until you start it or log in again, also across a restart of the bar.
 - A slider dragged with the pointer no longer keeps following it after the button is let go: the panel's list does
-  not scroll while a slider is dragged, and a drag that loses the pointer ends without saving.
+  not scroll while a slider is dragged, the wheel does not scroll it under a drag, and a drag that loses the pointer
+  ends without saving, also when the button is let go later.
 
 ### Documentation
 
