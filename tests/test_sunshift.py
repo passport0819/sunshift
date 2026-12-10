@@ -1843,6 +1843,18 @@ class Sleeping(TempCase):
         os.kill(os.getpid(), signal.SIGUSR1)
         self.assertEqual(sleeper.wait(None, 30, sunshift.Watch())[2], 'signal')
 
+    @unittest.skipUnless(hasattr(os, 'timerfd_create'), 'no timerfd in this Python')
+    def test_the_timer_runs_on_the_wall_clock_through_a_suspend(self):
+        # The monotonic clock stands still while the computer sleeps; the timer is set on the wall clock, absolute,
+        # and is cancelled when the clock is set, so a resume or a clock change wakes the daemon at once.
+        sleeper = self.sleeper()
+        self.assertIsNotNone(sleeper.timer)
+        with mock.patch.object(os, 'timerfd_settime', wraps=os.timerfd_settime) as settime:
+            sleeper.arm(100)
+        self.assertEqual(settime.call_args.kwargs['flags'], os.TFD_TIMER_ABSTIME | os.TFD_TIMER_CANCEL_ON_SET)
+        self.assertAlmostEqual(settime.call_args.kwargs['initial'], time.time() + 100, delta=5)
+        self.assertAlmostEqual(os.timerfd_gettime(sleeper.timer)[0], 100, delta=5)
+
     def test_the_end_of_the_bar_or_a_lookup_ends_the_wait(self):
         for role in ('parent', 'child'):
             with self.subTest(role):
@@ -2779,6 +2791,20 @@ class Asleep(TempCase):
         self.assertEqual(self.screen['temperature'], 4000)
         # Fewer rounds than sends would be impossible; a round every second (3600 in the fade's hour) would be wasteful.
         self.assertLess(len(record.wakeups), 2 * len(sent) + 30)
+
+    def test_what_the_schedule_and_hyprsunset_make_due(self):
+        c = config()
+        noon, evening = self.local(2026, 6, 1, 12, 0), self.local(2026, 6, 1, 20, 0)
+        self.assertEqual(sunshift.schedule_wait(c, noon), evening - noon)  # nothing moves until the evening
+        # Mid-fade 2500 K in an hour move about 1 K a second: of the steps tried (1, 2, 4 ... seconds), the last below 4 K.
+        self.assertEqual(sunshift.schedule_wait(c, evening + 1800), 2)
+        self.assertEqual(sunshift.schedule_wait(c, evening), 60)  # the fade's slow start
+        self.assertEqual(sunshift.profile_wait([7 * 60], self.local(2026, 6, 1, 6, 0)), 3600.5)
+        self.assertEqual(sunshift.profile_wait([7 * 60], self.local(2026, 6, 1, 7, 0, 2)), 1)
+        self.assertEqual(sunshift.profile_wait([7 * 60], self.local(2026, 6, 1, 7, 1)), 86340.5)
+        self.assertIsNone(sunshift.profile_wait([], noon))
+        self.assertEqual(sunshift.next_wait(a=300, b=None, c=12.5), 12.5)
+        self.assertEqual(sunshift.next_wait(a=-3), .05)  # overdue: at once, but never a busy loop
 
     def test_a_foreign_colour_is_corrected(self):
         # Someone sets a colour without telling Sunshift (hyprctl by hand): it is put right at the next reassertion.

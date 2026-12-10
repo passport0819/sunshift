@@ -1735,7 +1735,7 @@ def status_due(written, status, written_at, now):
 def send_temperature(sent, value, quick):
     """Whether to tell hyprsunset this colour. A slow scheduled fade moves about a Kelvin a second, one hyprctl process
     each: it waits for 4 K, imperceptible. Not for the goal either, which moves with the fade, so the colour reaches it
-    every round; the reassertion every 10 seconds brings the exact value (D-1). Quick changes send every step
+    every round; the next reassertion brings the exact value (D-1). Quick changes send every step
     (Fable R-008)."""
     return sent is None or value != sent and (quick or abs(value - sent) >= 4)
 
