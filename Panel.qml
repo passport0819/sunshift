@@ -44,6 +44,10 @@ Panel {
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir
 
   property var info: ({})            // what `sunshift panel` said
+  // A slider is being dragged with the pointer. The list does not scroll meanwhile: Omarchy's slider ends a drag only
+  // on its release, so a list that took the pointer over (a drag that strays up or down) left the knob following the
+  // pointer until the next click.
+  property bool sliderHeld: false
   readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0
   readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
   property int remaining: 0          // seconds of pause left, counted down here between reads
@@ -791,7 +795,7 @@ Panel {
         Binding {
           target: scrollArea.contentItem
           property: "interactive"
-          value: panelColumn.implicitHeight > scrollArea.height
+          value: panelColumn.implicitHeight > scrollArea.height && !root.sliderHeld
         }
         // When the message goes and the list grows (or the list shrinks), a scrolled list could stay cut off at the
         // top with no scroll bar left to fix it: bring it back into bounds (Antigravity WIP F-002).
@@ -2125,6 +2129,13 @@ Panel {
       // One save for a run of key presses, not a command for each.
       Timer { id: keyed; interval: 600; onTriggered: slider.released(slider.liveValue) }
 
+      // Should the pointer be lost another way while a drag runs, the drag ends without saving, so the knob stops
+      // following the pointer: when the list moves (it cannot be moved by the pointer while a slider holds it) and
+      // when the panel closes. Omarchy's slider has no handler for a lost pointer of its own.
+      function letGo() { if (!slider.dragging) return; slider.dragging = false; slider.liveValue = slider.value }
+      Connections { target: scrollArea.contentItem; function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() } }
+      Connections { target: root; function onOpenedChanged() { if (!root.opened) sliderStop.letGo() } }
+
       PanelSlider {
         id: slider
         bar: root.bar
@@ -2136,6 +2147,8 @@ Panel {
         step: block.step
         integer: true
         value: block.value
+        onDraggingChanged: root.sliderHeld = slider.dragging
+        Component.onDestruction: if (slider.dragging) root.sliderHeld = false
         onMoved: function(v) { if (block.preview) root.previewColour(Math.round(v / block.step) * block.step) }
         onReleased: function(v) {
           if (block.pick) { block.pick(Math.round(v / block.step) * block.step); return }

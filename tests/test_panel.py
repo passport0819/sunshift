@@ -817,6 +817,26 @@ class Text(unittest.TestCase):
         settings = QML[QML.index('// ---------- Colors and fade ----------'):QML.index('// ---------- Location ----------')]
         self.assertIn('id: keysButton', settings)
 
+    def test_a_slider_drag_keeps_the_list_still(self):
+        # Seen on the desktop: a drag that strayed up or down let the list take the pointer, Omarchy's slider never
+        # heard its release, and the knob followed the pointer until the next click. Every slider says when it is
+        # dragged, and the list does not scroll meanwhile.
+        sliders = [o for o in KeyboardInPanel.OBJECTS if o['type'] == 'PanelSlider']
+        self.assertGreater(len(sliders), 0)
+        for o in sliders:
+            body = KeyboardInPanel.own(KeyboardInPanel, o)
+            self.assertIn('onDraggingChanged: root.sliderHeld = slider.dragging', body)
+            self.assertIn('Component.onDestruction: if (slider.dragging) root.sliderHeld = false', body)
+        self.assertIn('property bool sliderHeld: false', QML)
+        binding = re.search(r'Binding \{\s*target: scrollArea\.contentItem\s*property: "interactive"\s*value: ([^\n]*)', QML)
+        self.assertEqual(binding[1], 'panelColumn.implicitHeight > scrollArea.height && !root.sliderHeld')
+        # A pointer lost another way ends the drag without saving: when the list moves, and when the panel closes.
+        block = QML[QML.index('component SliderBlock: Column {'):]
+        self.assertIn('function letGo() { if (!slider.dragging) return; slider.dragging = false; slider.liveValue = slider.value }', block)
+        self.assertIn('function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() }', block)
+        self.assertIn('function onOpenedChanged() { if (!root.opened) sliderStop.letGo() }', block)
+        self.assertNotIn('released', block[block.index('function letGo()'):block.index('function letGo()') + 120])
+
     def test_screens_have_a_part_in_the_settings(self):
         # N4: each screen follows the schedule or stays neutral; offered only with python-pywayland, else one line
         # names the package, also with the hints hidden.
