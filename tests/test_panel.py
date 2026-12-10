@@ -10,7 +10,8 @@ from common import ROOT
 import test_solar
 
 QML = (ROOT / 'Panel.qml').read_text()
-README = (ROOT / 'README.md').read_text()
+# What the documents say: the short README and the details it links to.
+README = (ROOT / 'README.md').read_text() + (ROOT / 'docs/DETAILS.md').read_text()
 
 
 def function(name):
@@ -871,7 +872,7 @@ class Text(unittest.TestCase):
         # Postal codes are searched within the time zone's country, and the note must say so (F-003).
         self.assertNotIn('Only the typed text is sent', QML)
         self.assertIn('country code', QML)
-        self.assertIn('country code', (ROOT / 'README.md').read_text())
+        self.assertIn('country code', README)
 
     def test_queue_goes_on_when_the_process_ends_after_its_message(self):
         # Output, error and exit code can all be in before `running` turns false: next() then found the process

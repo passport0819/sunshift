@@ -13,7 +13,7 @@ from common import ROOT, TempCase, sunshift
 
 LOGIC = (ROOT / 'ServiceLogic.js').read_text()
 SERVICE = (ROOT / 'Service.qml').read_text()
-README = (ROOT / 'README.md').read_text()
+DETAILS = (ROOT / 'docs/DETAILS.md').read_text()  # the full list of commands
 NOW = 1_800_000_000
 
 COMMANDS = [
@@ -279,9 +279,9 @@ class Text(unittest.TestCase):
         for name in set(handlers) - set(own):
             self.assertRegex(SERVICE, rf'function {name}\([^)]*\): string \{{ return root\.send\("{name}", \[')
 
-    def test_the_readme_lists_every_command(self):
+    def test_the_details_list_every_command(self):
         for name in self.handlers('root.pluginId'):
-            self.assertRegex(README, rf'omarchy-shell passport0819\.sunshift {name}\b', name)
+            self.assertRegex(DETAILS, rf'omarchy-shell passport0819\.sunshift {name}\b', name)
 
     def test_the_daemon_is_a_child_of_the_bar_and_ends_with_it(self):
         self.assertIn('command: root.program.concat(["daemon", "--child"], daemon.resume ? ["--resume"] : [])', SERVICE)

@@ -63,7 +63,7 @@ exit 0
         # Removing the plugin without pressing the button leaves the line: pcall keeps Hyprland's settings loading.
         self.assertRegex(keys.LINE, r'^pcall\(require, "hypr\.sunshift_keys"\)')
         self.assertIn('omarchy-shell -q ', keys.COMMAND)
-        readme = (ROOT / 'README.md').read_text()
+        readme = (ROOT / 'docs/DETAILS.md').read_text()
         self.assertIn("sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua", readme)
 
     def test_remove_leaves_the_settings_as_they_were(self):

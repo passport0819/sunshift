@@ -5,37 +5,35 @@
 Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://github.com/passport0819/sunshift.git
 --enable` installs all of it, and `omarchy plugin remove passport0819.sunshift` removes all of it.
 
-- The bar runs Sunshift's program from the plugin's folder (`Service.qml`), for as long as the plugin is on, and
-  starts it again should it end by accident. There is no systemd service, no `sunshift` command in `~/.local/bin`
-  and no program in `~/.local/share/sunshift` any more. `install.sh`, `uninstall.sh` and the panel's Set up button
-  are gone.
-- Omarchy hands its own night light over to the plugin (`clonedFrom` in the manifest): `Super + Alt + N` and the
-  menu's night-light entries pause and resume Sunshift, and `omarchy-shell nightlight status`, `toggle`, `enable` and
-  `disable` are answered by Sunshift. Omarchy's night-light command, its menu file, `hyprland.lua` and the bar's
-  indicator list are no longer changed. When the key is pressed, the screen may show Omarchy's own colour for a
-  moment before Sunshift's.
-- `~/.config/hypr/hyprsunset.conf` is left alone and hyprsunset runs as Omarchy starts it. Sunshift starts it when
-  it does not run, and sets its colour again within seconds of a time at which that file sets one of its own.
+### Breaking changes
+
+- `install.sh`, `uninstall.sh` and the panel's Set up button are gone. There is no systemd service, no `sunshift`
+  command in `~/.local/bin` and no program in `~/.local/share/sunshift` any more: the bar runs Sunshift's program
+  from the plugin's folder (`Service.qml`) for as long as the plugin is on, and starts it again should it end by
+  accident.
 - The commands go through the bar: `omarchy-shell passport0819.sunshift pause 30`, `toggle`, `hold 3500 60`,
-  `profile reading` and the others (see the README). `result` gives the last command's answer.
-- `Super` + brightness keys are optional: a button in the panel's settings adds and removes them (one file and one
-  line in Hyprland's settings, harmless without Sunshift).
-- Quit turns Sunshift off until you start it or log in again, also across a restart of the bar.
-- Updating from 1.9.x: the panel shows **Finish the update**, which removes what `install.sh` had set up (as
-  `uninstall.sh` did) and keeps your settings, a running pause and your saved searches. Until then the old service
-  stays in charge and Sunshift 2 does not start beside it.
-- The manifest names the license, the repository and the category (Appearance).
-- The background process sleeps until something is due instead of waking five times a second: the next step of a
-  fade, the end of a pause, hold or profile, the next morning or evening, hyprsunset's own profile time, a Wi-Fi
-  retry. A click, a key, a setting saved by hand, a screen plugged in, `nightlight refresh`, a resume from suspend
-  and a change of the clock or time zone wake it at once. It sets the colour again every 5 minutes (was every 10
-  seconds), so a colour someone else set without saying so is put right within 5 minutes. In a simulated idle hour:
-  12 wakeups instead of 20551, 39 programs instead of 1083 by day (27 instead of 723 at night), one status write
-  instead of 720.
-- The status file is written only when it changes. Whether Sunshift runs is told by the bar's own process and by the
-  program's lock, not by the age of that file.
-- After `omarchy plugin update` the background process notices the new version on disk and is started again from it
-  at once, keeping the colour on the screen; the panel itself is new after a restart of the bar.
+  `profile reading` and the others. Each takes a fixed number of words, so `sunshift pause --minutes 30` is now
+  `pause 30` and `sunshift hold extend` is `holdExtend`. A command answers `ok` once it is on its way; `result`
+  gives its answer. The program itself still takes the 1.9 words (`python3 -P <plugin folder>/share/run.py`).
+- `Super` + brightness keys are no longer set up with Sunshift: a button in the panel's settings adds and removes
+  them (one file and one line in Hyprland's settings, harmless without Sunshift).
+- Omarchy's night-light command, its menu file, `hyprland.lua`, `hyprsunset.conf` and the bar's indicator list are
+  no longer changed (see Changed below for how the night-light key reaches Sunshift now).
+- A colour set by another program without telling Sunshift is put right within 5 minutes instead of 10 seconds.
+
+### Updating from 1.9.x
+
+- Update the plugin (`omarchy plugin update passport0819.sunshift`, or `omarchy plugin add … --enable` after an
+  install with `install.sh`), restart the bar, open the panel and click **Finish the update**. It runs
+  `migration/finish-update.sh`, which removes what `install.sh` had set up, as `uninstall.sh` of 1.9.3 did, and puts
+  your earlier `hyprsunset.conf`, menu file and night-light indicator back. Your settings, a running pause and your
+  saved searches stay. It can be run again, also as `omarchy-shell passport0819.sunshift finishUpdate`.
+- Until then the old service stays in charge and Sunshift 2 does not start beside it. If Omarchy's own night light
+  still answers the key, the panel says so and the same button lets Sunshift take its place.
+- Add the `Super` + brightness keys again with the button in the panel's settings, if you used them.
+
+### New
+
 - Preview: moving the Evening or the Hold slider shows its colour on the screen at once, also by day, until 10 seconds
   after the slider last moved; then the screen goes back to the schedule. Also as a command:
   `omarchy-shell passport0819.sunshift preview 3000` (`preview off` ends it). A preview shows over a pause, a profile
@@ -54,17 +52,49 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   `screen <name> follow|neutral`; new setting `neutral_screens`. Without `python-pywayland` the panel names the
   package and nothing changes.
 - The panel works with the keyboard alone. Every control (pause, profiles, hold, apps, Quit and Start, the settings,
-  the screens, the location search and its results, Finish the update) is reached with `Tab` and `Shift + Tab` or the arrow keys
-  and `h` `j` `k` `l`, and pressed with `Enter` or `Space`, as in Omarchy's own panels. Sliders move with `Left` and
-  `Right` (`Shift`: five steps; the Evening and Hold sliders preview their colour at each press), `Delete` removes the app under the cursor, and `Esc` closes the location search and
-  then the panel. The cursor shows from the first key, uses the stock highlight, and never rests on a hidden
-  control. `Tab` past the last control goes on to the next panel of the bar, as `Tab` does in the stock panels.
-  `omarchy-shell sunshift key tab` presses a key from a script and names the control under the cursor.
-- The panel, its tooltips and notes, and every message for people speak the language picked in Omarchy (Setup >
-  Language, `omarchy language`): German or English, and English for any other language and for any text without a
-  translation. The words lie in `i18n/en.json` and `i18n/de.json`, read through the shell's own translations; a
-  shell without them keeps English. The command line and the bar's commands answer in that language too; what a
-  program reads (`status --json`, the status file, command names, setting names) stays English.
+  the screens, the location search and its results, Finish the update) is reached with `Tab` and `Shift + Tab` or the
+  arrow keys and `h` `j` `k` `l`, and pressed with `Enter` or `Space`, as in Omarchy's own panels. Sliders move with
+  `Left` and `Right` (`Shift`: five steps; the Evening and Hold sliders preview their colour at each press), `Delete`
+  removes the app under the cursor, and `Esc` closes the location search and then the panel. The cursor shows from
+  the first key, uses the stock highlight, and never rests on a hidden control. `Tab` past the last control goes on
+  to the next panel of the bar, as `Tab` does in the stock panels. `omarchy-shell sunshift key tab` presses a key from
+  a script and names the control under the cursor.
+- German: the panel, its tooltips and notes, and every message for people speak the language picked in Omarchy
+  (Setup > Language, `omarchy language`): German or English, and English for any other language and for any text
+  without a translation. The words lie in `i18n/en.json` and `i18n/de.json`, read through the shell's own
+  translations; a shell without them keeps English. The command line and the bar's commands answer in that language
+  too; what a program reads (`status --json`, the status file, command names, setting names) stays English.
+- The manifest names the license (MIT), the repository and the category (Appearance).
+
+### Changed
+
+- Omarchy hands its own night light over to the plugin (`clonedFrom` in the manifest): `Super + Alt + N` and the
+  menu's night-light entries pause and resume Sunshift, and start it again after Quit; `omarchy-shell nightlight
+  status`, `toggle`, `enable` and `disable` are answered by Sunshift. When the key is pressed, the screen may show
+  Omarchy's own colour for a moment before Sunshift's. The bar's night-light indicator stays in its quiet form.
+- `~/.config/hypr/hyprsunset.conf` is left alone and hyprsunset runs as Omarchy starts it. Sunshift starts it when
+  it does not run, and sets its colour again within seconds of a time at which that file sets one of its own
+  (Omarchy's sets neutral at 07:00).
+- The background process sleeps until something is due instead of waking five times a second: the next step of a
+  fade, the end of a pause, hold or profile, the next morning or evening, hyprsunset's own profile time, a Wi-Fi
+  retry. A click, a key, a setting saved by hand, a screen plugged in, `nightlight refresh`, a resume from suspend
+  and a change of the clock or time zone wake it at once. It sets the colour again every 5 minutes (was every 10
+  seconds). In a simulated idle hour (`tests/test_sunshift.py`, `Asleep`): 13 wakeups instead of 20551, 42 programs
+  started by day (all of them `hyprctl`) instead of 1083 (29 instead of 723 at night), one status write instead of
+  720.
+- The status file is written only when it changes. Whether Sunshift runs is told by the bar's own process and by the
+  program's lock, not by the age of that file.
+- After `omarchy plugin update` the background process notices the new version on disk and is started again from it
+  at once, keeping the colour on the screen; the panel itself is new after a restart of the bar.
+- Quit turns Sunshift off until you start it or log in again, also across a restart of the bar.
+
+### Documentation
+
+- The README is short: what Sunshift does, install, update, the update from 1.9.x, removal, the main commands and
+  privacy. Everything else (each feature, the full command list, how the night light is taken over, the optional
+  keys, single screens, the translations, privacy in full, known limits, tests) is in `docs/DETAILS.md`;
+  `docs/PICTURES.md` lists the pictures still to be taken. The versions 2.0 was tested with are left open until the
+  live test.
 
 ## 1.9.3 (2026-12-08)
 
