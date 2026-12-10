@@ -89,6 +89,11 @@ PROFILES = {
 }
 # A colour of the user's own, held as long as a pause can last or until the user lets go; the slider's range.
 HOLD = dict(minimum=1800, maximum=6500, step=100)
+# A colour shown for a moment while a colour slider moves or the wheel turns over the bar icon, in the runtime folder:
+# a restart of the bar or the session never leaves it on the screen.
+PREVIEW = 'preview.json'
+PREVIEW_SECONDS = 10
+MAX_NIGHT_STEPS = (HOLD['maximum'] - HOLD['minimum']) // HOLD['step']
 
 
 def fade_speed():
@@ -483,8 +488,9 @@ def config_stamp():
 
 
 def watched_files():
-    """What the daemon wakes up for at once: the settings, a pause and a profile, from the panel or a key."""
-    return config_stamp(), file_stamp(STATE / 'pause.json'), file_stamp(STATE / 'profile.json')
+    """What the daemon wakes up for at once: the settings, a pause, a profile and a preview, from the panel or a key."""
+    return (config_stamp(), file_stamp(STATE / 'pause.json'), file_stamp(STATE / 'profile.json'),
+            file_stamp(RUNTIME / PREVIEW))
 
 
 def solar_settings(c):
@@ -717,6 +723,7 @@ def hold_action(kelvin, minutes=60, until=None, now=None):
             # Only a hold lets go: a profile chosen meanwhile, while this waited in the panel's queue, stays (F-012).
             if read_json(STATE / 'profile.json', {}).get('key') == 'hold':
                 atomic_json(STATE / 'profile.json', {})
+                end_preview()
             return {}
         if until:
             end = (next_evening if until == 'evening' else tomorrow_evening)(now)
@@ -730,6 +737,7 @@ def hold_action(kelvin, minutes=60, until=None, now=None):
         else:
             state = dict(key='hold', temperature=kelvin, started=now, until=-1 if minutes == 0 else now + minutes * 60)
         atomic_json(STATE / 'profile.json', state)
+        end_preview()
     return state
 
 
@@ -745,6 +753,7 @@ def _change_hold(now, change):
                 state['day'] = hold['day']
         state = change(state)
         atomic_json(STATE / 'profile.json', state)
+        end_preview()
         return state
 
 
@@ -770,6 +779,81 @@ def hold_colour(kelvin, now=None):
     """Another colour for the hold in use, which ends when it would have ended."""
     hold_kelvin(kelvin)
     return _change_hold(time.time() if now is None else now, lambda state: state | dict(temperature=kelvin))
+
+
+def preview_kelvin(value):
+    """A colour to preview: any whole Kelvin within the sliders' range."""
+    if type(value) is not int or not HOLD['minimum'] <= value <= HOLD['maximum']:
+        raise ValueError(f"Preview a colour between {HOLD['minimum']} and {HOLD['maximum']} K.")
+    return value
+
+
+def sunshift_runs(state=None):
+    """Whether the daemon runs, as its status says."""
+    state = snapshot() if state is None else state
+    return not state.get('stopped') and state.get('error') != NOT_RUNNING
+
+
+def end_preview():
+    """A preview ends at once: the user paused, chose a profile or a hold, quit, or the daemon started anew."""
+    (RUNTIME / PREVIEW).unlink(missing_ok=True)
+
+
+def preview_action(kelvin, now=None):
+    """Show a colour for PREVIEW_SECONDS, then what the schedule says again; each call starts the time anew, so a
+    slider shows its colour until ten seconds after it last moved. 'off' ends it. Over everything that was there
+    before: the schedule, a pause, a profile or a hold. What the user does next (a pause, a profile, a hold, Quit)
+    ends it."""
+    now = time.time() if now is None else now
+    if kelvin == 'off':
+        end_preview()
+        return {}
+    preview_kelvin(kelvin)
+    if not sunshift_runs():
+        raise ValueError(f'{NOT_RUNNING[:-1]}, so there is no screen colour to preview.')
+    state = dict(temperature=kelvin, until=now + PREVIEW_SECONDS)
+    atomic_json(RUNTIME / PREVIEW, state)
+    return state
+
+
+def active_preview(now):
+    """The colour previewed now, or None. One that would end later than a fresh preview could (a wall clock set back)
+    counts as over."""
+    state = read_json(RUNTIME / PREVIEW, {})
+    try:
+        temperature = preview_kelvin(state.get('temperature'))
+    except ValueError:
+        return None
+    until = state.get('until')
+    if type(until) not in (int, float) or not now < until <= now + PREVIEW_SECONDS:
+        return None
+    return dict(temperature=temperature, until=until)
+
+
+def needs_preview(state):
+    """Whether a new evening colour needs a preview to be seen: unless it is night and the screen shows the schedule,
+    which then follows the new colour at once."""
+    return not (sunshift_runs(state) and state.get('phase') == 'night' and not state.get('paused')
+                and not state.get('app') and not state.get('profile') and not state.get('preview'))
+
+
+def night_step(steps, now=None):
+    """The evening colour so many 100 K steps warmer (negative: cooler), within the slider's range and never cooler
+    than the day: the wheel over the bar icon. By day, or while a pause, profile or hold rules the screen, it shows for
+    PREVIEW_SECONDS; at night the screen follows it at once. While Sunshift is off it is only saved."""
+    if type(steps) is not int or not 0 < abs(steps) <= MAX_NIGHT_STEPS:
+        raise ValueError(f'Steps must be a whole number from 1 to {MAX_NIGHT_STEPS}.')
+    with config_lock():
+        c = load_config()  # a broken file is reported, not overwritten
+        night = max(HOLD['minimum'], min(c['day'], c['night'] - steps * HOLD['step']))
+        if night != c['night']:
+            c = c | dict(night=night)
+            atomic_json(CONFIG / 'config.json', c)
+    state = snapshot()
+    shown = sunshift_runs(state) and needs_preview(state)
+    if shown:
+        preview_action(night, now)
+    return dict(night=night, preview=shown, config=c)
 
 
 def active_profile(now):
@@ -871,6 +955,7 @@ def profile_action(key, now=None):
     with config_lock():  # the morning is read under the lock, so one saved meanwhile is not missed
         state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
         atomic_json(STATE / 'profile.json', state)
+        end_preview()
     return state
 
 
@@ -934,6 +1019,7 @@ def pause_action(action, duration=60):
             if day:
                 state['day'] = day
         atomic_json(STATE / 'pause.json', state)
+        end_preview()
 
 
 def stop_process(process):
@@ -1096,12 +1182,12 @@ POLL_FILES = .5  # seconds: without inotify the files are compared this often in
 
 
 def watched_names():
-    """The files whose change wakes the daemon at once, by folder: the settings, a pause and a profile (the panel, the
-    keys and the commands save them), the requests of the night-light key, the brightness key and Quit, hyprsunset's
+    """The files whose change wakes the daemon at once, by folder: the settings, a pause, a profile and a preview (the
+    panel, the keys and the commands save them), the requests of the night-light key, the brightness key and Quit, hyprsunset's
     own settings, the system's time zone, and the program's version (an update)."""
     folders = {}
     for folder, name in ((CONFIG, 'config.json'), (STATE, 'pause.json'), (STATE, 'profile.json'),
-                         (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT),
+                         (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT), (RUNTIME, PREVIEW),
                          (hyprsunset_conf().parent, hyprsunset_conf().name), (LOCALTIME.parent, LOCALTIME.name),
                          (SHARE, 'VERSION')):
         folders.setdefault(str(folder), set()).add(name)
@@ -1458,6 +1544,8 @@ def daemon(resume=False, child=False):
     slept = asleep_so_far()
     screens, chosen, stamp = backlight(), None, None
     (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
+    end_preview()  # left by the bar before it restarted: the screen goes back to the schedule
+    preview, previewed, returning = None, None, False
     if RUNTIME != STATE:
         (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
     locator, locate_due = None, 0.
@@ -1583,12 +1671,20 @@ def daemon(resume=False, child=False):
                     days_for = key
                 goal = target_temperature(c, is_paused, now, profile, days)
                 gamma_goal = target_gamma(c, is_paused, now, profile)
+                # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
+                preview = active_preview(now)
+                if preview:
+                    goal = preview['temperature']
+                elif previewed is not None:
+                    returning = quick_transition = True
+                previewed = preview and preview['temperature']
                 # Opened in the evening after a day closed: the quick fade, not 150 K a second for half a minute
                 # (IMP-07).
                 if woke and abs(goal - current) > 150:
                     quick_transition = True
                 tick = time.monotonic()
-                next_value = ramp(current, goal, tick - previous, (350 if quick_transition else 150) * speed)
+                next_value = goal if preview else ramp(current, goal, tick - previous,
+                                                       (2500 if returning else 350 if quick_transition else 150) * speed)
                 next_gamma = ramp(gamma, gamma_goal, tick - previous, (14 if quick_transition else 6) * speed)
                 if undimmed:
                     next_gamma = gamma_goal  # the user wants it bright now, not after a fade
@@ -1626,11 +1722,14 @@ def daemon(resume=False, child=False):
                     # bright), and not for a listed app, which comes and goes: the screens are the same.
                     restart_colors()
                     warm_sent = False
+                if current == goal:
+                    returning = False
                 if current == goal and gamma == gamma_goal:
                     quick_transition = False
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
-                              until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None)
+                              until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None,
+                              preview=preview, night=c['night'], day=c['day'])
                 failing = False
                 # Asleep until the next thing is due (next_wait); a step of a fade is due soon.
                 if quick_transition:
@@ -1646,7 +1745,8 @@ def daemon(resume=False, child=False):
                         hyprsunset_profile=profile_wait(profiles, now),
                         wifi=(locate_due - now if c['auto_locate'] and not locator else
                               LOOK_AGAIN if locator and child_fd is None else None),
-                        backlight=LOOK_AGAIN if matters else None)
+                        backlight=LOOK_AGAIN if matters else None,
+                        preview=preview['until'] - now if preview else None)  # back to the schedule on time
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
                 failing, seconds = True, 1.
@@ -2047,6 +2147,7 @@ def quit_sunshift(patience=12):
     import subprocess
     asked = time.time()
     atomic_json(RUNTIME / QUIT, dict(time=asked))
+    end_preview()
     deadline = time.monotonic() + patience
     while daemon_runs() is not False:
         if time.monotonic() >= deadline:
@@ -2123,8 +2224,8 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'nightlight'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · pause, extend: minutes, as with --minutes')
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'nightlight', 'preview', 'warmer', 'cooler'])
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps for the evening colour, 1 if not given')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')
@@ -2169,6 +2270,17 @@ def main():
         if args.value != 'refresh' or args.name is not None:
             parser.error('Use: sunshift nightlight refresh')
         answer(nightlight_refresh)
+    elif args.command == 'preview':
+        if (args.name is not None or args.minutes is not None or args.until is not None or args.value is None
+                or not re.fullmatch(r'[0-9]{1,5}|off', args.value)):
+            parser.error('Use: sunshift preview <Kelvin> or sunshift preview off')
+        answer(lambda: preview_action(args.value if args.value == 'off' else int(args.value)))
+    elif args.command in ('warmer', 'cooler'):
+        if (args.name is not None or args.minutes is not None or args.until is not None
+                or args.value is not None and not re.fullmatch(r'[0-9]{1,3}', args.value)):
+            parser.error(f'Use: sunshift {args.command} [steps of 100 K]')
+        steps = 1 if args.value is None else int(args.value)
+        answer(lambda: night_step(steps if args.command == 'warmer' else -steps))
     elif args.command == 'keys':
         import keys
         if args.name is not None or args.value not in ('add', 'remove', 'status'):

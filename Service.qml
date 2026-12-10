@@ -166,6 +166,28 @@ Item {
     return "ok"
   }
 
+  // ------------------------------------------------------------ preview and the wheel
+  // A dragged colour slider asks for a preview many times a second, and the wheel over the bar icon turns in quick
+  // steps: one process at a time, then the latest colour (or the steps added up) that came meanwhile. The program
+  // shows a preview for 10 seconds and ends it itself, also when the panel closes or the bar restarts.
+  property var previewQueue: Logic.idle()
+  property var stepQueue: Logic.idle()
+
+  function showPreview(kelvin) { root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
+  function previewNext(step) {
+    root.previewQueue = step.q
+    if (step.send !== null) root.run("preview", ["preview", String(step.send)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })
+  }
+
+  // steps: up is warmer. By day the program previews the new evening colour; at night the screen follows it.
+  function stepEvening(steps) { if (steps) root.stepNext(Logic.enqueue(root.stepQueue, steps, true)) }
+  function stepNext(step) {
+    root.stepQueue = step.q
+    if (step.send === null) return
+    var args = step.send > 0 ? ["warmer", String(step.send)] : ["cooler", String(-step.send)]
+    root.run(args[0], args, function() { root.stepNext(Logic.dequeue(root.stepQueue)) })
+  }
+
   // ------------------------------------------------------------ Omarchy's night light
   function nightlight(action) {
     var step = Logic.nightlightAction(action, root.freshView(), !Logic.mayStart(root.check))
@@ -228,6 +250,9 @@ Item {
     function locateOnline(text: string): string { return root.send("locateOnline", [text]) }
     function forgetSearches(): string { return root.send("forgetSearches", []) }
     function keys(what: string): string { return root.send("keys", [what]) }
+    function preview(kelvin: string): string { return root.send("preview", [kelvin]) }
+    function warmer(): string { return root.send("warmer", []) }
+    function cooler(): string { return root.send("cooler", []) }
     function finishUpdate(): string { return root.finishUpdate() ? "ok" : "Nothing to finish." }
   }
 

@@ -36,12 +36,15 @@ COMMANDS = [
     ('locate', ['Zürich'], ['locate', '--offline', '--', 'Zürich']), ('locate', ['--online'], ['locate', '--offline', '--', '--online']),
     ('locateOnline', ['8001'], ['locate', '--online', '--', '8001']), ('forgetSearches', [], ['locate', '--forget']),
     ('keys', ['add'], ['keys', 'add']), ('keys', ['remove'], ['keys', 'remove']), ('keys', ['status'], ['keys', 'status']),
+    ('preview', ['3400'], ['preview', '3400']), ('preview', ['off'], ['preview', 'off']),
+    ('warmer', [], ['warmer']), ('cooler', [], ['cooler']),
 ]
 REFUSED = [('pause', ['']), ('pause', ['-5']), ('pause', ['1.5']), ('pause', ['x']), ('extend', ['--minutes']),
            ('brightness', ['left']), ('profile', ['--help']), ('profile', ['']), ('hold', ['warm', '30']), ('hold', ['3400', 'never']),
            ('hold', ['3400', '']), ('holdExtend', ['x']), ('holdColour', ['']), ('set', ['night=3000']), ('set', ['3000']),
            ('appRemove', [' ']), ('locate', ['']), ('locateOnline', [' ']), ('keys', ['press']), ('daemon', []), ('panel', []),
-           ('relocate', []), ('nightlight', ['refresh'])]
+           ('relocate', []), ('nightlight', ['refresh']), ('preview', ['']), ('preview', ['warm']), ('preview', ['-300']),
+           ('preview', ['3400 K'])]
 
 
 def status(**values):
@@ -186,6 +189,37 @@ class Logic(unittest.TestCase):
             with self.subTest(name=name, given=given):
                 self.assertEqual(list(answer), ['error'])
                 self.assertTrue(answer['error'].startswith('Use: omarchy-shell passport0819.sunshift '), answer)
+
+    def test_the_wheel_counts_whole_notches(self):
+        # As Omarchy's own bar widgets do (Util.wheelSteps): a notch is 120; a touchpad's small deltas add up instead of
+        # racing through a step each, a turn the other way starts afresh, and a mouse that reports more than 120 for a
+        # notch still makes one step.
+        def turn(deltas):
+            return self.node(f'(() => {{ let rest = 0, steps = []; for (const d of {json.dumps(deltas)}) '
+                             '{ const w = L.wheelSteps(rest, d); rest = w.remainder; steps.push(w.steps) } return steps })()')
+        self.assertEqual(turn([120, 120, -120]), [1, 1, -1])
+        self.assertEqual(turn([15] * 16), [0] * 7 + [1] + [0] * 7 + [1])
+        self.assertEqual(turn([100, -40, -100]), [0, 0, -1])
+        self.assertEqual(turn([480, -960]), [1, -1])
+        self.assertEqual(turn([0, 0]), [0, 0])
+
+    def test_the_evening_colour_in_steps_within_its_range(self):
+        # Up is warmer (fewer Kelvin), as on Omarchy's own panels up is more; never cooler than the day.
+        self.assertEqual(self.node('[[4000, 1, 6500], [4000, -2, 6500], [1900, 3, 6500], [6400, -3, 6500], [4000, -30, 5000], '
+                                   '[4050, 1, 6500], [4000, 1, 0]].map(a => L.stepNight(...a))'),
+                         [3900, 4200, 1800, 6500, 5000, 3950, 3900])
+
+    def test_commands_that_come_fast_run_one_at_a_time(self):
+        # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,
+        # wheel steps waiting are added up, and steps that cancel out send nothing.
+        latest = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                           'go(L.enqueue(q, 3000, false)); go(L.enqueue(q, 3100, false)); go(L.enqueue(q, 3200, false));'
+                           'go(L.dequeue(q)); go(L.dequeue(q)); go(L.enqueue(q, 3300, false)); return [sent, q] })()')
+        self.assertEqual(latest, [[3000, 3200, 3300], dict(busy=True, waiting=None)])
+        summed = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                           'go(L.enqueue(q, 1, true)); go(L.enqueue(q, 1, true)); go(L.enqueue(q, 2, true)); go(L.dequeue(q));'
+                           'go(L.enqueue(q, 1, true)); go(L.enqueue(q, -1, true)); go(L.dequeue(q)); go(L.dequeue(q)); return [sent, q] })()')
+        self.assertEqual(summed, [[1, 3], dict(busy=False, waiting=None)])
 
     def test_what_a_command_leaves_for_result(self):
         results = self.node('[L.result("pause", "", "", 0), L.result("set", JSON.stringify({ok: true, night: 3000}), "", 0), '

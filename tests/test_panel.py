@@ -159,6 +159,34 @@ class Functions(unittest.TestCase):
         self.assertEqual(self.node(script), ['', ' · 75 % brightness', ' · 40 % brightness', ''])
         self.assertIn('+ root.brightnessTip(root.barBrightness)', QML)
 
+    def test_the_wheel_over_the_icon_steps_the_evening_colour(self):
+        # N6: without opening the panel; the steps are counted as Omarchy's own bar widgets count them, and the
+        # tooltip names the value at once.
+        self.assertIn('onWheelMoved: function(delta) { root.iconWheel(delta) }', QML)
+        wheel = QML[QML.index('  function iconWheel('):]
+        wheel = wheel[:wheel.index('\n  }\n')]
+        for line in ('var w = Logic.wheelSteps(root.wheelRest, delta)', 'root.wheelRest = w.remainder',
+                     'if (!w.steps || !root.svc || root.barNight <= 0) return',
+                     'root.wheelNight = Logic.stepNight(root.wheelNight || root.barNight, w.steps, root.barDay)',
+                     'root.svc.stepEvening(w.steps)'):
+            self.assertIn(line, wheel)
+        script = function('wheelTip') + '\nconsole.log(JSON.stringify([[3800, false], [3800, true], [0, false]].map(a => wheelTip(...a))))'
+        self.assertEqual(self.node(script), ['\nWheel: evening colour 3800 K', '\nWheel: evening colour 3800 K · preview on screen', ''])
+        self.assertIn('+ root.wheelTip(root.wheelNight || root.barNight, root.barPreview > 0) + "\\nRight-click', QML)
+        self.assertIn('root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0', QML)
+
+    def test_the_colour_sliders_preview_their_colour(self):
+        # N5: the Evening and Hold sliders show their colour while they move; the other sliders do not.
+        def block(title):
+            start = QML.index(f'title: "{title}"')
+            return QML[start:QML.index('\n            }\n', start)]
+        for title in ('EVENING', 'HOLD'):
+            self.assertIn('preview: true', block(title), title)
+        for title in ('DAYTIME', 'FADE', 'BRIGHTNESS'):
+            self.assertNotIn('preview:', block(title), title)
+        self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Math.round(v / block.step) * block.step) }', QML)
+        self.assertIn('function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }', QML)
+
     def test_only_a_change_the_panel_shows_reads_it_again(self):
         script = function('statusKey') + """
 const a = {paused: false, phase: "day", temperature: 6500, target: 6500, updated: 1}
@@ -377,15 +405,17 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
         # 1.7.3: `toggle` starts a crashed service too; the tooltip must say so and the start must be reported.
         tip = re.search(r'tooltipText: (.*?)\n    onPressed', QML, re.S)[1]
         script = 'const root = { phaseName: p => p, brightnessTip: b => "" }\n' \
+                 f'{function("wheelTip")}\nroot.wheelTip = wheelTip\n' \
                  f'function tip(o) {{ Object.assign(root, o); return {tip} }}\n' \
                  'const base = { opened: false, stopped: false, canStart: false, barError: "", barPaused: false, ' \
-                 'barProfile: "", barTemperature: 4000, barPhase: "" }\n' \
+                 'barProfile: "", barTemperature: 4000, barPhase: "", barNight: 0, wheelNight: 0, barPreview: 0 }\n' \
                  'console.log(JSON.stringify([{}, { stopped: true, canStart: true }, ' \
-                 '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }]' \
+                 '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }, { barNight: 4000, wheelNight: 3800 }]' \
                  '.map(o => tip(Object.assign({}, base, o)))))'
         self.assertEqual(self.node(script), ['Sunshift · 4000 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · off\nRight-click: start',
-                                             'Sunshift · not running\nRight-click: start', ''])
+                                             'Sunshift · not running\nRight-click: start', '',
+                                             'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume'])
         # The bar's service starts it; the program's own `toggle` only pauses and resumes.
         self.assertIn('if (b === Qt.RightButton && root.canStart) root.start()\n      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")', QML)
         self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say("Sunshift is on again", false);', QML)

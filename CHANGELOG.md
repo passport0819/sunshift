@@ -36,6 +36,15 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   program's lock, not by the age of that file.
 - After `omarchy plugin update` the background process notices the new version on disk and is started again from it
   at once, keeping the colour on the screen; the panel itself is new after a restart of the bar.
+- Preview: moving the Evening or the Hold slider shows its colour on the screen at once, also by day, until 10 seconds
+  after the slider last moved; then the screen goes back to the schedule. Also as a command:
+  `omarchy-shell passport0819.sunshift preview 3000` (`preview off` ends it). A preview shows over a pause, a profile
+  or a held colour; pausing, resuming, a profile, a hold, the night-light key and Quit end it at once, and so does a
+  restart of the bar.
+- The mouse wheel over the bar icon makes the evening colour 100 K warmer (up) or cooler (down) a notch, within the
+  slider's range and never cooler than the day, without opening the panel. At night the screen follows at once; by
+  day it shows the new colour for 10 seconds. A touchpad's small movements add up to whole notches. The icon's tooltip
+  names the evening colour. Also as commands: `warmer` and `cooler`.
 
 ## 1.9.3 (2026-12-08)
 

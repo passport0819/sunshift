@@ -106,7 +106,10 @@ rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift
 
 Click the icon in the bar to open the panel. The icon shows the time of day: sun, sunset, moon or
 sunrise, a pause sign while paused, a light bulb during a profile or a held colour and a power sign after you quit Sunshift. Right-click the icon to
-pause or resume, or to start Sunshift again after quitting it.
+pause or resume, or to start Sunshift again after quitting it. Turn the mouse wheel over the icon to make the evening
+colour warmer (up) or cooler (down) by 100 K a notch, without opening the panel; the icon's tooltip names the value.
+At night the screen follows at once; by day, or while a pause, profile or hold rules the screen, it shows the new
+colour for 10 seconds (see [Preview](#in-detail)). A touchpad's small movements add up to whole notches.
 
 From a terminal or a key binding, through the bar:
 
@@ -126,6 +129,9 @@ omarchy-shell passport0819.sunshift hold 3500 evening   # or tomorrow: until tha
 omarchy-shell passport0819.sunshift holdExtend 5        # a held colour lasts longer
 omarchy-shell passport0819.sunshift holdColour 3000     # another colour, same end
 omarchy-shell passport0819.sunshift holdOff             # back to your schedule
+omarchy-shell passport0819.sunshift preview 3000        # show 3000 K for 10 seconds, then the schedule again; off ends it
+omarchy-shell passport0819.sunshift warmer              # the evening colour 100 K warmer, as the wheel up over the icon
+omarchy-shell passport0819.sunshift cooler              # the evening colour 100 K cooler
 omarchy-shell passport0819.sunshift status          # current temperature and pause state as JSON
 omarchy-shell passport0819.sunshift quit            # turn Sunshift off until you start it or log in again
 omarchy-shell passport0819.sunshift start           # turn it back on
@@ -213,6 +219,11 @@ are dropped as soon as Hyprland hands them over, never stored or sent.
   goes back to your schedule. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
   the profile. Brightness stays with its slider. The bar icon shows a light bulb and its tooltip says "Hold" while a
   colour is held; a timed hold counts down in the panel like a pause.
+- **See a colour before the evening.** Moving the Evening slider or the Hold slider shows its colour on the screen
+  at once, also by day, until 10 seconds after the slider last moved; then the screen goes back to what the schedule
+  says. The wheel over the bar icon does the same for the evening colour. A preview shows over a pause, a profile or
+  a held colour. Pausing, resuming, choosing a profile, holding or letting go of a colour, the night-light key and
+  Quit end it at once, as does a restart of the bar. Saving a setting or the brightness keys do not.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys change it in 5 % steps; turning a laptop's own screen up past half
   brightness, or pressing the brightness-up key when it is already at full, sets it back to 100 % at once
