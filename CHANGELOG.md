@@ -40,10 +40,14 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   `omarchy-shell passport0819.sunshift preview 3000` (`preview off` ends it). A preview shows over a pause, a profile
   or a held colour; pausing, resuming, a profile, a hold, the night-light key and Quit end it at once, and so does a
   restart of the bar.
-- The mouse wheel over the bar icon makes the evening colour 100 K warmer (up) or cooler (down) a notch, within the
-  slider's range and never cooler than the day, without opening the panel. The screen shows the new colour at once for
-  10 seconds, by day and at night, and the new value stands beside the icon while the wheel turns. A touchpad's small
-  movements add up to whole notches. The icon's tooltip names the evening colour. Also as commands: `warmer` and `cooler`.
+- The mouse wheel over the bar icon makes the screen 100 K warmer (up) or cooler (down) a notch, without opening the
+  panel. By day it holds the colour on the screen at once until the evening starts, as **Hold** does (a running hold
+  gets the new colour and keeps its end; back at the day colour the hold ends). From the evening fade on, and during a
+  pause or a profile, it changes the evening colour, within the slider's range and never cooler than the day, and the
+  screen shows it at once for 10 seconds. The new value stands beside the icon while the wheel turns, and the icon's
+  tooltip names it. A touchpad's small movements add up to whole notches. Also as commands: `warmer` and `cooler`,
+  whose answer says which of the two happened (`step`: `hold`, `day` or `evening`) and the colour (`kelvin`).
+- A new colour for a running hold shows on the screen at once instead of fading.
 - Single screens can stay neutral (optional, needs `python-pywayland`): **Screens** in the panel's settings lists
   the connected screens with **Follows schedule** or **Stays neutral**, kept by the screen's name, so a monitor
   plugged in again keeps its choice. While a screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes

@@ -173,21 +173,29 @@ class Functions(unittest.TestCase):
         self.assertEqual(self.node(script), ['', ' · 75 % brightness', ' · 40 % brightness', ''])
         self.assertIn('+ root.brightnessTip(root.barBrightness)', QML)
 
-    def test_the_wheel_over_the_icon_steps_the_evening_colour(self):
+    def test_the_wheel_over_the_icon_steps_the_colour(self):
         # N6: without opening the panel; the steps are counted as Omarchy's own bar widgets count them, and the
-        # tooltip names the value at once.
+        # value they lead to shows at once: by day a held colour, from the evening on the evening colour.
         self.assertIn('onWheelMoved: function(delta) { root.iconWheel(delta) }', QML)
         wheel = QML[QML.index('  function iconWheel('):]
         wheel = wheel[:wheel.index('\n  }\n')]
         for line in ('var w = Logic.wheelSteps(root.wheelRest, delta)', 'root.wheelRest = w.remainder',
                      'if (!w.steps || !root.svc || root.barNight <= 0) return',
-                     'root.wheelNight = Logic.stepNight(root.wheelNight || root.barNight, w.steps, root.barDay)',
-                     'root.svc.stepEvening(w.steps)'):
+                     'if (root.wheelMode !== root.barWheel) { root.wheelMode = root.barWheel; root.wheelNight = 0 }',
+                     'root.wheelNight = Logic.stepWheel(root.wheelMode, root.wheelNight, w.steps, root.barNight, root.barDay, root.barHeld)',
+                     'root.svc.stepWheel(w.steps)'):
             self.assertIn(line, wheel)
-        script = function('wheelTip') + '\nconsole.log(JSON.stringify([[3800, false], [3800, true], [0, false]].map(a => wheelTip(...a))))'
-        self.assertEqual(self.node(script), ['\nWheel: evening colour 3800 K', '\nWheel: evening colour 3800 K · preview on screen', ''])
-        self.assertIn('+ root.wheelTip(root.wheelNight || root.barNight, root.barPreview > 0) + "\\n" + root.tr("Right-click', QML)
+        script = function('wheelTip') + '\nconsole.log(JSON.stringify([["evening", 3800, 6500, false], ["evening", 3800, 6500, true], ' \
+                 '["evening", 0, 6500, false], ["hold", 5800, 6500, false], ["hold", 0, 6500, false], ["hold", 6500, 6500, false]]' \
+                 '.map(a => wheelTip(...a))))'
+        self.assertEqual(self.node(script), ['\nWheel: evening colour 3800 K', '\nWheel: evening colour 3800 K · preview on screen', '',
+                                             '\nWheel: holds 5800 K', '\nWheel: warmer until the evening',
+                                             '\nWheel: warmer until the evening'])
+        self.assertIn('+ root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), '
+                      'root.barDay, root.barPreview > 0) + "\\n" + root.tr("Right-click', QML)
         self.assertIn('root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0', QML)
+        self.assertIn('root.barWheel = fresh && s.wheel === "hold" ? "hold" : "evening"', QML)
+        self.assertIn('root.barHeld = fresh && Number(s.held) > 0 ? Number(s.held) : 0', QML)
         # While the wheel turns, the value stands beside the icon, in a slot wide enough for it.
         self.assertIn('labelText: root.wheelNight > 0 && !vertical ? root.wheelNight + " K" : ""', QML)
         self.assertIn('slotSize: Style.bar.iconSlot * (labelText !== "" ? 3 : 1)', QML)
@@ -429,14 +437,17 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
                  f'{function("wheelTip")}\nroot.wheelTip = wheelTip\n' \
                  f'function tip(o) {{ Object.assign(root, o); return {tip} }}\n' \
                  'const base = { opened: false, stopped: false, canStart: false, barError: "", barPaused: false, ' \
-                 'barProfile: "", barTemperature: 4000, barPhase: "", barNight: 0, wheelNight: 0, barPreview: 0 }\n' \
+                 'barProfile: "", barTemperature: 4000, barPhase: "", barNight: 0, wheelNight: 0, barPreview: 0, barWheel: "evening", ' \
+                 'barHeld: 0, barDay: 6500 }\n' \
                  'console.log(JSON.stringify([{}, { stopped: true, canStart: true }, ' \
-                 '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }, { barNight: 4000, wheelNight: 3800 }]' \
+                 '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }, { barNight: 4000, wheelNight: 3800 }, ' \
+                 '{ barWheel: "hold", barNight: 4000, barHeld: 5500, barTemperature: 5500 }]' \
                  '.map(o => tip(Object.assign({}, base, o)))))'
         self.assertEqual(self.node(script), ['Sunshift · 4000 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · off\nRight-click: start',
                                              'Sunshift · not running\nRight-click: start', '',
-                                             'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume'])
+                                             'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume',
+                                             'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume'])
         # The bar's service starts it; the program's own `toggle` only pauses and resumes.
         self.assertIn('if (b === Qt.RightButton && root.canStart) root.start()\n      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")', QML)
         self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false);', QML)

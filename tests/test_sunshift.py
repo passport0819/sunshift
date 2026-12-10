@@ -3554,88 +3554,218 @@ class Preview(TempCase):
 
 
 class EveningSteps(TempCase):
-    """The wheel over the bar icon: the evening colour 100 K warmer or cooler a step (N6)."""
+    """The wheel over the bar icon from the evening on: the evening colour 100 K warmer or cooler a step (N6)."""
 
     def setUp(self):
         super().setUp()
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6000))
-        running()
+        running(phase='night')
+        self.now = dt.datetime(2026, 6, 1, 23, 30).timestamp()  # at night: the evening colour
 
     def night(self):
         return sunshift.load_config()['night']
 
+    def step(self, steps):
+        return sunshift.night_step(steps, now=self.now)
+
     def test_warmer_and_cooler_in_steps_of_100_kelvin(self):
-        self.assertEqual(sunshift.night_step(1)['night'], 3900)
-        self.assertEqual(sunshift.night_step(3)['night'], 3600)
-        self.assertEqual(sunshift.night_step(-5)['night'], 4100)
+        self.assertEqual(self.step(1)['night'], 3900)
+        self.assertEqual(self.step(3)['night'], 3600)
+        self.assertEqual(self.step(-5)['night'], 4100)
         self.assertEqual(self.night(), 4100)
+        answer = self.step(1)
+        self.assertEqual((answer['step'], answer['kelvin'], answer['note']), ('evening', 4000, 'Evening colour 4000 K'))
 
     def test_kept_within_the_sliders_range_and_below_the_day(self):
-        self.assertEqual(sunshift.night_step(40)['night'], 1800)
-        self.assertEqual(sunshift.night_step(1)['night'], 1800)
-        self.assertEqual(sunshift.night_step(-47)['night'], 6000)  # the evening is never cooler than the day
+        self.assertEqual(self.step(sunshift.MAX_NIGHT_STEPS)['night'], sunshift.HOLD['minimum'])
+        self.assertEqual(self.step(1)['night'], sunshift.HOLD['minimum'])
+        self.assertEqual(self.step(-sunshift.MAX_NIGHT_STEPS)['night'], 6000)  # the evening is never cooler than the day
         self.assertEqual(self.night(), 6000)
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4050, day=6500))
-        self.assertEqual(sunshift.night_step(-1)['night'], 4150)  # a value set by hand steps on from where it is
+        self.assertEqual(self.step(-1)['night'], 4150)  # a value set by hand steps on from where it is
 
-    def test_by_day_the_screen_shows_it_for_ten_seconds(self):
-        answer = sunshift.night_step(2)
-        self.assertTrue(answer['preview'])
-        self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3800)
-
-    def test_at_night_the_screen_shows_it_at_once_too(self):
+    def test_at_night_the_screen_shows_it_at_once(self):
         # Left to the schedule, the screen fades to the new colour and trails behind the wheel.
         running(phase='night', temperature=4000, target=4000)
-        answer = sunshift.night_step(2)
+        answer = self.step(2)
         self.assertTrue(answer['preview'])
-        self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3800)
+        self.assertEqual(sunshift.active_preview(self.now)['temperature'], 3800)
         self.assertEqual(self.night(), 3800)
+        self.assertEqual(sunshift.read_json(sunshift.STATE / 'profile.json', {}), {})  # nothing held
 
-    def test_whatever_the_screen_shows_it_previews(self):
-        for status in (dict(phase='night', paused=True), dict(phase='night', app='mpv'), dict(phase='night', profile='Reading'),
-                       dict(phase='sunset'), dict(phase='sunrise'), dict(phase='day'),
-                       dict(phase='night', preview=dict(temperature=3000, until=time.time() + 5))):
-            with self.subTest(status=status):
-                running(**status)
-                self.assertTrue(sunshift.night_step(1)['preview'], status)
+    def test_from_the_evening_fade_on_and_in_the_morning_fade_it_is_the_evening_colour(self):
+        for when in ((2026, 6, 1, 20, 0, 30), (2026, 6, 1, 20, 30), (2026, 6, 2, 3, 0), (2026, 6, 2, 7, 30),
+                     (2026, 6, 2, 7, 59)):
+            with self.subTest(when=when):
+                self.now = dt.datetime(*when).timestamp()
+                self.assertEqual(self.step(1)['step'], 'evening')
+                self.assertEqual(sunshift.read_json(sunshift.STATE / 'profile.json', {}), {})
+
+    def test_a_pause_an_app_or_a_profile_keeps_the_evening_colour_by_day_too(self):
+        self.now = dt.datetime(2026, 6, 1, 12, 0).timestamp()
+        cases = (('pause', lambda: sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1)), {}),
+                 ('app', lambda: None, dict(app='mpv', paused=True)),
+                 ('profile', lambda: sunshift.atomic_json(sunshift.STATE / 'profile.json',
+                                                          dict(key='reading', until=self.now + 3600, started=self.now)), {}))
+        for name, prepare, status in cases:
+            with self.subTest(name):
+                sunshift.atomic_json(sunshift.STATE / 'pause.json', {})
+                sunshift.atomic_json(sunshift.STATE / 'profile.json', {})
+                prepare()
+                running(phase='day', **status)
+                answer = self.step(1)
+                self.assertEqual((answer['step'], answer['preview']), ('evening', True))
+                self.assertNotEqual(sunshift.read_json(sunshift.STATE / 'profile.json', {}).get('key'), 'hold')
 
     def test_while_sunshift_is_off_it_is_only_saved(self):
-        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(stopped=True, updated=time.time()))
-        answer = sunshift.night_step(1)
-        self.assertEqual((answer['night'], answer['preview']), (3900, False))
-        self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
+        for when in ((2026, 6, 1, 12, 0), (2026, 6, 1, 23, 30)):  # by day too: no hold while it is off
+            with self.subTest(when=when):
+                self.now = dt.datetime(*when).timestamp()
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6000))
+                sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(stopped=True, updated=time.time()))
+                answer = self.step(1)
+                self.assertEqual((answer['step'], answer['night'], answer['preview']), ('evening', 3900, False))
+                self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
+                self.assertFalse((sunshift.STATE / 'profile.json').exists())
 
     def test_steps_that_make_no_sense_are_refused(self):
-        for steps in (0, 48, -48, '1', True, 1.0):
+        for steps in (0, sunshift.MAX_NIGHT_STEPS + 1, -sunshift.MAX_NIGHT_STEPS - 1, '1', True, 1.0):
             with self.subTest(steps=steps), self.assertRaises(ValueError):
-                sunshift.night_step(steps)
+                self.step(steps)
         self.assertEqual(self.night(), 4000)
 
     def test_a_broken_settings_file_is_not_overwritten(self):
         path = sunshift.CONFIG / 'config.json'
         path.write_text('{"night": 7000}')
-        with self.assertRaisesRegex(ValueError, 'night'):
-            sunshift.night_step(1)
+        for when in ((2026, 6, 1, 12, 0), (2026, 6, 1, 23, 30)):
+            with self.subTest(when=when), self.assertRaisesRegex(ValueError, 'night'):
+                self.now = dt.datetime(*when).timestamp()
+                self.step(1)
         self.assertEqual(path.read_text(), '{"night": 7000}')
 
+    def command(self, *args):
+        with mock.patch.object(sys, 'argv', ['sunshift', *args]), contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()), mock.patch.object(sunshift.time, 'time', lambda: self.now):
+            running(phase='night')
+            try:
+                sunshift.main()
+                code = 0
+            except SystemExit as done:
+                code = done.code
+        return code, out.getvalue()
+
     def test_command(self):
-        def command(*args):
-            with mock.patch.object(sys, 'argv', ['sunshift', *args]), contextlib.redirect_stdout(io.StringIO()) as out, \
-                    contextlib.redirect_stderr(io.StringIO()):
-                try:
-                    sunshift.main()
-                    code = 0
-                except SystemExit as done:
-                    code = done.code
-            return code, out.getvalue()
-        code, out = command('warmer')
-        self.assertEqual((code, json.loads(out)['night']), (0, 3900))
-        code, out = command('cooler', '3')
+        code, out = self.command('warmer')
+        self.assertEqual((code, json.loads(out)['night'], json.loads(out)['step']), (0, 3900, 'evening'))
+        code, out = self.command('cooler', '3')
         self.assertEqual((code, json.loads(out)['night']), (0, 4200))
-        self.assertEqual(command('warmer', 'x')[0], 2)
-        code, out = command('cooler', '0')
+        self.assertEqual(self.command('warmer', 'x')[0], 2)
+        code, out = self.command('cooler', '0')
         self.assertEqual((code, json.loads(out)['ok']), (1, False))
         self.assertEqual(self.night(), 4200)
+
+
+class WheelByDay(TempCase):
+    """The wheel over the bar icon by day: a colour of its own on the screen at once, held until the evening starts."""
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6000))
+        running(phase='day', day=6000)
+        self.now = dt.datetime(2026, 6, 1, 12, 0).timestamp()
+        self.evening = dt.datetime(2026, 6, 1, 20, 0).timestamp()
+
+    def step(self, steps, now=None):
+        return sunshift.night_step(steps, now=self.now if now is None else now)
+
+    def held(self):
+        return sunshift.read_json(sunshift.STATE / 'profile.json', {})
+
+    def test_holds_a_warmer_colour_until_the_evening(self):
+        answer = self.step(2)
+        self.assertEqual((answer['step'], answer['kelvin'], answer['until'], answer['preview']), ('hold', 5800, self.evening, False))
+        self.assertEqual(answer['note'], 'Holding 5800 K until the evening')
+        state = self.held()
+        self.assertEqual((state['key'], state['temperature'], state['mode'], state['until'], state['wheel']),
+                         ('hold', 5800, 'evening', self.evening, True))
+        self.assertEqual(sunshift.load_config()['night'], 4000)  # the evening colour stays
+        self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())  # held, not previewed
+        # Then the schedule again, with its evening.
+        self.assertEqual(sunshift.active_profile(self.evening - 1)['temperature'], 5800)
+        self.assertIsNone(sunshift.active_profile(self.evening))
+
+    def test_further_steps_change_the_held_colour_not_its_end(self):
+        self.step(2)
+        answer = self.step(3, now=self.now + 600)
+        self.assertEqual((answer['kelvin'], answer['until']), (5500, self.evening))
+        self.assertEqual((self.held()['temperature'], self.held()['started']), (5500, self.now))
+        self.assertEqual(self.step(-1, now=self.now + 700)['kelvin'], 5600)
+
+    def test_a_hold_from_the_panel_changes_its_colour_and_keeps_its_length(self):
+        sunshift.hold_action(3000, 60, now=self.now)
+        answer = self.step(-4, now=self.now + 60)  # cooler
+        self.assertEqual((answer['step'], answer['kelvin'], answer['until']), ('hold', 3400, self.now + 3600))
+        self.assertEqual(answer['note'], 'Holding 3400 K')
+        self.assertNotIn('mode', self.held())
+        self.assertNotIn('wheel', self.held())
+
+    def test_back_at_the_day_colour_it_lets_go(self):
+        self.step(2)
+        self.assertEqual(self.step(-1)['step'], 'hold')
+        answer = self.step(-1)
+        self.assertEqual((answer['step'], answer['kelvin'], answer['note']), ('day', 6000, 'Back to your schedule'))
+        self.assertEqual(self.held(), {})
+        self.assertEqual(self.step(-3)['step'], 'day')  # cooler than the day: nothing to hold
+        self.assertEqual(self.held(), {})
+        sunshift.hold_action(5000, 0, now=self.now)  # also one from the panel, turned past the day colour
+        self.assertEqual(self.step(-20)['step'], 'day')
+        self.assertEqual(self.held(), {})
+
+    def test_a_day_colour_between_the_steps_counts_as_the_step_above(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6450))
+        self.assertEqual(self.step(1)['kelvin'], 6400)
+        self.assertEqual(self.step(-1)['step'], 'day')
+
+    def test_kept_within_the_holds_range(self):
+        self.assertEqual(self.step(sunshift.MAX_NIGHT_STEPS)['kelvin'], sunshift.HOLD['minimum'])
+        self.assertEqual(self.step(1)['kelvin'], sunshift.HOLD['minimum'])
+
+    def test_only_once_the_morning_fade_is_over(self):
+        for when, kind in (((2026, 6, 1, 7, 59, 59), 'evening'), ((2026, 6, 1, 8, 0, 1), 'hold'),
+                           ((2026, 6, 1, 19, 59, 59), 'hold'), ((2026, 6, 1, 20, 0, 0), 'evening')):
+            with self.subTest(when=when):
+                sunshift.atomic_json(sunshift.STATE / 'profile.json', {})
+                self.assertEqual(self.step(1, now=dt.datetime(*when).timestamp())['step'], kind)
+
+    def test_with_sun_times_and_twilight(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH, twilight=True))
+        noon = at('Europe/Zurich', 2026, 6, 1, 13, 0)
+        answer = self.step(1, now=noon)
+        self.assertEqual(answer['step'], 'hold')
+        self.assertEqual(answer['until'], sunshift.next_evening(noon, sunshift.load_config()))
+        self.assertEqual(self.step(1, now=at('Europe/Zurich', 2026, 6, 1, 23, 0))['step'], 'evening')
+
+    def test_the_mode_rules(self):
+        c = config()
+        noon, night = self.now, self.evening + 3 * 3600
+        self.assertTrue(sunshift.full_day(c, noon))
+        self.assertFalse(sunshift.full_day(c, night))
+        self.assertFalse(sunshift.full_day(c, self.evening + 30))  # the phase still says "day" there
+        self.assertEqual(sunshift.phase(c, self.evening + 30), 'day')
+        hold = dict(key='hold', temperature=3000)
+        reading = dict(key='reading', temperature=3400)
+        self.assertEqual([sunshift.wheel_mode(c, noon, *case) for case in
+                          ((False, None, None), (False, None, hold), (True, None, None), (False, 'mpv', None),
+                           (False, None, reading))], ['hold', 'hold', 'evening', 'evening', 'evening'])
+        self.assertEqual(sunshift.wheel_mode(c, night, False, None, hold), 'evening')
+
+    def test_command(self):
+        with mock.patch.object(sys, 'argv', ['sunshift', 'warmer', '2']), contextlib.redirect_stdout(io.StringIO()) as out, \
+                mock.patch.object(sunshift.time, 'time', lambda: self.now):
+            running(phase='day')
+            sunshift.main()
+        answer = json.loads(out.getvalue())
+        self.assertEqual((answer['step'], answer['kelvin']), ('hold', 5800))
 
 
 class DaemonPreview(TempCase):
@@ -3728,6 +3858,29 @@ class DaemonPreview(TempCase):
             sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3300, until=-1))
         rounds = self.run_daemon([lambda clock: sunshift.preview_action(2500), self.later(11)], prepare=hold)
         self.assertEqual([status['target'] for status, _ in rounds], [3300, 2500, 3300])
+
+    def test_by_day_the_wheel_holds_its_colour_on_the_screen_at_once(self):
+        # A fade, even the quick one, would leave the screen trailing behind a turning wheel.
+        rounds = self.run_daemon([lambda clock: sunshift.night_step(3, now=clock[0]),
+                                  lambda clock: sunshift.night_step(2, now=clock[0]),
+                                  lambda clock: sunshift.night_step(5, now=clock[0])])
+        self.assertEqual([(status['temperature'], status['held'], status['wheel']) for status, _ in rounds],
+                         [(6500, None, 'hold'), (6200, 6200, 'hold'), (6000, 6000, 'hold'), (5500, 5500, 'hold')])
+        self.assertEqual(sunshift.load_config()['night'], 4000)
+        self.assertIn(('temperature', 6200), self.sent)
+
+    def test_a_held_colour_that_changes_shows_at_once_but_a_new_one_from_the_panel_fades_in(self):
+        rounds = self.run_daemon([lambda clock: sunshift.hold_action(3300, 60, now=clock[0]),
+                                  lambda clock: sunshift.hold_colour(3100, now=clock[0])])
+        (_, _), (fading, _), (changed, _) = rounds
+        self.assertEqual(fading['target'], 3300)
+        self.assertGreater(fading['temperature'], 3300)  # the quick fade, as before
+        self.assertEqual(changed['temperature'], 3100)
+
+    def test_status_says_what_the_wheel_changes(self):
+        (status, _), = self.run_daemon([], prepare=lambda clock: sunshift.atomic_json(
+            sunshift.STATE / 'profile.json', dict(key='reading', until=clock[0] + 3600, started=clock[0])))
+        self.assertEqual((status['wheel'], status['held']), ('evening', None))
 
     def test_a_pause_during_it_wins_at_once(self):
         rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000),

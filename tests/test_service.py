@@ -214,6 +214,15 @@ class Logic(unittest.TestCase):
                                    '[4050, 1, 6500], [4000, 1, 0]].map(a => L.stepNight(...a))'),
                          [3900, 4200, 1800, 6500, 5000, 3950, 3900])
 
+    def test_by_day_the_wheel_holds_a_colour_as_the_program_does(self):
+        # What the icon shows while the wheel turns, before the program has said it (sunshift.py, wheel_step): from the
+        # colour held now or the day colour, in 100 K steps; at the day colour the hold lets go and the day shows.
+        self.assertEqual(self.node('[["hold", 0, 2, 4000, 6000, 0], ["hold", 5800, 3, 4000, 6000, 0], ["hold", 0, 1, 4000, 6000, 3000], '
+                                   '["hold", 5900, -1, 4000, 6000, 0], ["hold", 0, -2, 4000, 6000, 0], ["hold", 0, 1, 4000, 6450, 0], '
+                                   '["hold", 6450, 1, 4000, 6450, 0], ["hold", 0, 99, 4000, 6500, 0], ["evening", 0, 1, 4000, 6500, 3000], '
+                                   '["evening", 3800, 2, 4000, 6500, 0]].map(a => L.stepWheel(...a))'),
+                         [5800, 5500, 2900, 6000, 6000, 6400, 6400, 1800, 3900, 3600])
+
     def test_commands_that_come_fast_run_one_at_a_time(self):
         # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,
         # wheel steps waiting are added up, and steps that cancel out send nothing.

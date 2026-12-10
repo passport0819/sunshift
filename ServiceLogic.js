@@ -209,6 +209,19 @@ function stepNight(night, steps, day) {
   return Math.max(NIGHT.minimum, Math.min(top, Number(night) - steps * NIGHT.step))
 }
 
+// What the wheel over the bar icon makes of so many steps, as the program decides it (sunshift.py, night_step), for the
+// value beside the icon until the program has: mode is what the status says the wheel changes ("hold" by day, else
+// "evening"); value what this turn of the wheel chose so far (0: nothing yet). By day it is a held colour, from the one
+// held now (held, 0: none) or the day colour, on the hold's 100 K steps; at the day colour or cooler the hold lets go,
+// and the day colour is what shows.
+function stepWheel(mode, value, steps, night, day, held) {
+  if (mode !== "hold") return stepNight(Number(value) || night, steps, day)
+  var top = Number(day) > 0 ? Number(day) : NIGHT.maximum
+  var start = Math.ceil((Number(value) || Number(held) || top) / NIGHT.step) * NIGHT.step
+  var next = Math.max(NIGHT.minimum, Math.min(NIGHT.maximum, start - steps * NIGHT.step))
+  return next >= top ? top : next
+}
+
 // Commands that may come many times a second (a dragged slider's preview, the wheel's steps) run one at a time.
 // What arrives while one runs waits: only the latest value (sum false) or the sum of all (sum true). send: what to
 // run now, null for nothing.
@@ -228,5 +241,5 @@ if (typeof module !== "undefined") {
   module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, LOCKED: LOCKED, UPDATED: UPDATED, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
-    wheelSteps: wheelSteps, stepNight: stepNight, idle: idle, enqueue: enqueue, dequeue: dequeue }
+    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, idle: idle, enqueue: enqueue, dequeue: dequeue }
 }

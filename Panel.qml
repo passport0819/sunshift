@@ -65,9 +65,12 @@ Panel {
   property string barApp: ""          // the app in front that pauses Sunshift
   property int barNight: 0            // the evening colour, as the running program says (0: not known)
   property int barDay: 0              // the day colour, the evening colour's upper limit
+  property string barWheel: "evening" // what the wheel over the icon changes now: "hold" by day, else "evening"
+  property int barHeld: 0             // the colour held now (0: none)
   property int barPreview: 0          // a colour shown for a moment (a slider moved, the wheel turned), 0: none
   property real wheelRest: 0          // the wheel over the icon: what is left short of a whole notch
-  property int wheelNight: 0          // the evening colour the wheel chose, shown until the program says it (0: none)
+  property int wheelNight: 0          // the colour the wheel chose (evening or held), shown beside the icon (0: none)
+  property string wheelMode: ""       // what the wheel changed in this turn
   property string note: ""
   property bool noteError: false
   property bool editingLocation: false
@@ -194,6 +197,8 @@ Panel {
     root.barApp = fresh && s.app ? String(s.app) : ""
     root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0
     root.barDay = fresh && Number(s.day) > 0 ? Number(s.day) : 0
+    root.barWheel = fresh && s.wheel === "hold" ? "hold" : "evening"
+    root.barHeld = fresh && Number(s.held) > 0 ? Number(s.held) : 0
     root.barPreview = fresh && s.preview && Number(s.preview.temperature) > 0 ? Number(s.preview.temperature) : 0
     // A pause, an app in front, a profile, a new phase or an error: the open panel reads its data at once instead
     // of at the next 30-second read (IMP-03).
@@ -366,18 +371,20 @@ Panel {
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
   function wheelOverSlider(wheel) { if (!wheel.pixelDelta.y && !wheel.angleDelta.y) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
 
-  // The wheel over the bar icon: the evening colour 100 K warmer (up) or cooler (down) a notch, while Sunshift runs.
-  // The service runs the steps one at a time; the new value shows beside the icon at once, and in the tooltip.
+  // The wheel over the bar icon, 100 K warmer (up) or cooler (down) a notch, while Sunshift runs: by day a colour held
+  // until the evening, from the evening on the evening colour (the program decides; the status says which). The
+  // service runs the steps one at a time; the value they lead to shows beside the icon at once, and in the tooltip.
   function iconWheel(delta: real) {
     var w = Logic.wheelSteps(root.wheelRest, delta)
     root.wheelRest = w.remainder
     if (!w.steps || !root.svc || root.barNight <= 0) return
-    root.wheelNight = Logic.stepNight(root.wheelNight || root.barNight, w.steps, root.barDay)
+    if (root.wheelMode !== root.barWheel) { root.wheelMode = root.barWheel; root.wheelNight = 0 }
+    root.wheelNight = Logic.stepWheel(root.wheelMode, root.wheelNight, w.steps, root.barNight, root.barDay, root.barHeld)
     wheelShown.restart()
-    root.svc.stepEvening(w.steps)
+    root.svc.stepWheel(w.steps)
   }
   Timer { id: wheelShown; interval: 3000; onTriggered: root.wheelNight = 0 }
-  function wheelTip(night: int, previewing: bool): string { return night > 0 ? "\n" + (previewing ? root.tr("Wheel: evening colour %1 K · preview on screen", night) : root.tr("Wheel: evening colour %1 K", night)) : "" }
+  function wheelTip(mode: string, value: int, day: int, previewing: bool): string { return mode === "hold" ? "\n" + (value > 0 && (day <= 0 || value < day) ? root.tr("Wheel: holds %1 K", value) : root.tr("Wheel: warmer until the evening")) : value > 0 ? "\n" + (previewing ? root.tr("Wheel: evening colour %1 K · preview on screen", value) : root.tr("Wheel: evening colour %1 K", value)) : "" }
   // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
   function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }
 
@@ -650,6 +657,8 @@ Panel {
         barNight: root.barNight,
         barPreview: root.barPreview,
         wheelNight: root.wheelNight,
+        barWheel: root.barWheel,
+        barHeld: root.barHeld,
         profileButtons: root.showProfiles ? profileRepeater.count : 0,
         barIcon: button.text.codePointAt(0).toString(16),
         suggestion: root.info.suggestion ? String(root.info.suggestion.name) : "",
@@ -735,14 +744,14 @@ Panel {
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
     tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + "\n" + root.tr("Right-click: start") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
-      + root.wheelTip(root.wheelNight || root.barNight, root.barPreview > 0) + "\n" + root.tr("Right-click: pause 1 hour / resume")
+      + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + root.tr("Right-click: pause 1 hour / resume")
     onPressed: function(b) {
       // The right-click also starts Sunshift again after it was quit or died.
       if (b === Qt.RightButton && root.canStart) root.start()
       else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")
       else root.toggle()
     }
-    // While the wheel turns, the new evening colour stands beside the icon (as the battery's percentage does).
+    // While the wheel turns, the colour it chose stands beside the icon (as the battery's percentage does).
     labelText: root.wheelNight > 0 && !vertical ? root.wheelNight + " K" : ""
     slotSize: Style.bar.iconSlot * (labelText !== "" ? 3 : 1)
     onWheelMoved: function(delta) { root.iconWheel(delta) }

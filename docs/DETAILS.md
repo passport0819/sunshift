@@ -107,11 +107,12 @@ place.
   three hours, until the next sunset, until tomorrow's sunset, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
   goes back to your schedule. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
-  the profile. Brightness stays with its slider. The bar icon shows a light bulb and its tooltip says "Hold" while a
+  the profile. Brightness stays with its slider. A new colour for a running hold (the slider let go, the wheel over
+  the bar icon by day, `holdColour`) shows at once; a new hold fades in within seconds. The bar icon shows a light bulb and its tooltip says "Hold" while a
   colour is held; a timed hold counts down in the panel like a pause.
 - **See a colour before the evening.** Moving the Evening slider or the Hold slider shows its colour on the screen
   at once, also by day, until 10 seconds after the slider last moved; then the screen goes back to what the schedule
-  says. The wheel over the bar icon does the same for the evening colour. A preview shows over a pause, a profile or
+  says. The wheel over the bar icon does the same for the evening colour from the evening on. A preview shows over a pause, a profile or
   a held colour. Pausing, resuming, choosing a profile, holding or letting go of a colour, the night-light key and
   Quit end it at once, as does a restart of the bar. Saving a setting or the brightness keys do not.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
@@ -146,10 +147,19 @@ sign while paused, a light bulb during a profile or a held colour, a warning sig
 power sign after you quit Sunshift. Right-click the icon to pause for an hour or resume, or to start Sunshift again
 after quitting it.
 
-Turn the mouse wheel over the icon to make the evening colour warmer (up) or cooler (down) by 100 K a notch, without
-opening the panel; while the wheel turns, the new value stands beside the icon, and the tooltip names it too. The
-screen shows the new colour at once for 10 seconds, by day and at night (see the preview above). A touchpad's small
-movements add up to whole notches.
+Turn the mouse wheel over the icon to make the screen warmer (up) or cooler (down) by 100 K a notch, without opening
+the panel; while the wheel turns, the new value stands beside the icon, and the tooltip names it too. A touchpad's
+small movements add up to whole notches. What the wheel changes depends on the time of day:
+
+- **By day** (the morning fade is over, the evening has not begun, and no pause, pause for an app or profile rules the
+  screen), it holds a colour, as **Hold** does with **Until next sunset**: the first notch up holds the colour 100 K
+  below the day colour, at once and until the evening starts; then the schedule goes on as after any hold. While a
+  colour is held (by the wheel or in the panel), the wheel changes that colour and leaves its end as it is. Turned
+  back to the day colour, or cooler, the hold ends at once.
+- **From the evening fade on** (the evening, the night and the morning fade), and during a pause, a pause for an app or
+  a profile, it changes the evening colour, within the slider's range and never cooler than the day, and the screen
+  shows the new colour at once for 10 seconds (see the preview above).
+- **After Quit** it only saves the evening colour.
 
 The panel works with the keyboard alone, with the keys of Omarchy's own panels. The first key shows a cursor (the
 same highlight as in the stock panels); then:
@@ -190,8 +200,9 @@ omarchy-shell passport0819.sunshift holdExtend 5        # a held colour lasts lo
 omarchy-shell passport0819.sunshift holdColour 3000     # another colour, same end
 omarchy-shell passport0819.sunshift holdOff             # back to your schedule
 omarchy-shell passport0819.sunshift preview 3000        # show 3000 K for 10 seconds, then the schedule again; off ends it
-omarchy-shell passport0819.sunshift warmer              # the evening colour 100 K warmer, as the wheel up over the icon
-omarchy-shell passport0819.sunshift cooler              # the evening colour 100 K cooler
+omarchy-shell passport0819.sunshift warmer              # 100 K warmer, as the wheel up over the icon: by day a held
+                                                        # colour, from the evening on the evening colour
+omarchy-shell passport0819.sunshift cooler              # 100 K cooler, the same way
 omarchy-shell passport0819.sunshift status          # current temperature and pause state as JSON
 omarchy-shell passport0819.sunshift quit            # turn Sunshift off until you start it or log in again
 omarchy-shell passport0819.sunshift start           # turn it back on

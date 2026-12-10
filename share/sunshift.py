@@ -318,6 +318,27 @@ def phase(c, now, events=None):
     return 'sunset' if schedule_night(c, now + 60, events) > share else 'sunrise'
 
 
+def full_day(c, now, events=None):
+    """Whether the screen shows the day colour by the schedule: the morning fade is over and the evening has not begun.
+    Not the phase's "day", which a fade's first minute still counts as day: a hold until the evening, started then,
+    would last until the next day's evening."""
+    events = events or schedule_events(c, now)
+    before = [event for event in events if event[0] <= now]
+    if not before:
+        return False
+    previous = max(reversed(before), key=lambda event: event[0])  # on a tie the later event, as schedule_night
+    return previous[1] == 'sunrise' and schedule_night(c, now, events) == 0
+
+
+def wheel_mode(c, now, is_paused, app, profile, events=None):
+    """What the wheel over the bar icon changes now: 'hold' by day while the schedule or a hold rules the screen (a
+    colour held until the evening, or the hold's colour), 'evening' otherwise (the evening colour, with a preview):
+    from the evening fade on, during a pause, a pause for an app, or a quick profile."""
+    if is_paused or app or (profile and profile['key'] != 'hold'):
+        return 'evening'
+    return 'hold' if full_day(c, now, events) else 'evening'
+
+
 def target_temperature(c, is_paused, now, profile=None, events=None):
     if is_paused:
         return 6500
@@ -640,7 +661,8 @@ def active_hold(state, now):
         return None
     return dict(key='hold', name=f'Hold {temperature} K', temperature=temperature, brightness=None, until=until,
                 started=started if type(started) in (int, float) else None, mode=mode,
-                day=state.get('day') if mode and isinstance(state.get('day'), str) else None)
+                day=state.get('day') if mode and isinstance(state.get('day'), str) else None,
+                wheel=state.get('wheel') is True)
 
 
 def evening_day(c, stamp):
@@ -714,10 +736,10 @@ def hold_follows_schedule(state, now, config, before=None):
         atomic_json(STATE / 'profile.json', state | dict(until=until))
 
 
-def hold_action(kelvin, minutes=60, until=None, now=None):
+def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
     """Hold a colour for some minutes (0: until the user lets go), until the evening starts or until tomorrow's
     evening, the lengths of a pause. None lets go. A held colour takes the place of a quick profile and the other
-    way round."""
+    way round. wheel: started by the wheel over the bar icon, so the screen shows it at once instead of fading."""
     now = time.time() if now is None else now
     if kelvin is not None:
         hold_kelvin(kelvin)
@@ -743,6 +765,8 @@ def hold_action(kelvin, minutes=60, until=None, now=None):
                 state['day'] = day
         else:
             state = dict(key='hold', temperature=kelvin, started=now, until=-1 if minutes == 0 else now + minutes * 60)
+        if wheel:
+            state['wheel'] = True
         atomic_json(STATE / 'profile.json', state)
         end_preview()
     return state
@@ -758,6 +782,8 @@ def _change_hold(now, change):
             state['mode'] = hold['mode']
             if isinstance(hold.get('day'), str):
                 state['day'] = hold['day']
+        if hold.get('wheel'):
+            state['wheel'] = True
         state = change(state)
         atomic_json(STATE / 'profile.json', state)
         end_preview()
@@ -838,21 +864,59 @@ def active_preview(now):
 
 
 def night_step(steps, now=None):
-    """The evening colour so many 100 K steps warmer (negative: cooler), within the slider's range and never cooler
-    than the day: the wheel over the bar icon. The screen shows it at once for PREVIEW_SECONDS, also at night: left to
-    the schedule, the screen would fade to it and trail behind the wheel. While Sunshift is off it is only saved."""
+    """The wheel over the bar icon, so many 100 K steps warmer (negative: cooler). By day (wheel_mode) it holds a colour
+    until the evening starts, from the day colour or the colour held now; one back at the day colour or cooler lets
+    go. Otherwise it changes the evening colour, within the slider's range and never cooler than the day, and the
+    screen shows that at once for PREVIEW_SECONDS, also at night: left to the schedule, the screen would fade to it and
+    trail behind the wheel. While Sunshift is off the evening colour is only saved. The answer says which happened
+    (step: hold, day or evening) and the colour (kelvin)."""
     if type(steps) is not int or not 0 < abs(steps) <= MAX_NIGHT_STEPS:
         raise ValueError(f'Steps must be a whole number from 1 to {MAX_NIGHT_STEPS}.')
-    with config_lock():
+    now = time.time() if now is None else now
+    state = snapshot()
+    shown = sunshift_runs(state)
+    if shown:
         c = load_config()  # a broken file is reported, not overwritten
+        app = state.get('app') if isinstance(state.get('app'), str) else None
+        if wheel_mode(c, now, paused(read_pause(c), now), app, active_profile(now)) == 'hold':
+            return wheel_hold(steps, c, now)
+    with config_lock():
+        c = load_config()
         night = max(HOLD['minimum'], min(c['day'], c['night'] - steps * HOLD['step']))
         if night != c['night']:
             c = c | dict(night=night)
             atomic_json(CONFIG / 'config.json', c)
-    shown = sunshift_runs(snapshot())
     if shown:
         preview_action(night, now)
-    return dict(night=night, preview=shown, config=c)
+    return dict(step='evening', kelvin=night, night=night, preview=shown, config=c, note=f'Evening colour {night} K')
+
+
+def wheel_step(start, steps):
+    """A held colour so many wheel steps warmer, from start on the hold's 100 K steps (a day colour between them counts
+    as the step above it, so one step is always warmer), within the hold's range."""
+    start = -(-start // HOLD['step']) * HOLD['step']
+    return max(HOLD['minimum'], min(HOLD['maximum'], start - steps * HOLD['step']))
+
+
+def wheel_hold(steps, c, now):
+    """By day: hold the colour the wheel chose until the evening starts, or let go once it is back at the day colour.
+    A hold already running (from the wheel or the panel) only changes its colour; its end stays."""
+    hold = active_profile(now)
+    held = hold['temperature'] if hold and hold['key'] == 'hold' else None
+    kelvin = wheel_step(c['day'] if held is None else held, steps)
+    if kelvin >= c['day']:
+        if held is not None:
+            hold_action(None)
+        return dict(step='day', kelvin=c['day'], night=c['night'], preview=False, config=c, note='Back to your schedule')
+    if held is not None:
+        try:
+            state = hold_colour(kelvin, now)
+        except ValueError:  # let go meanwhile: a new one
+            held, state = None, None
+    if held is None:
+        state = hold_action(kelvin, until='evening', now=now, wheel=True)
+    note = f'Holding {kelvin} K until the evening' if state.get('mode') == 'evening' else f'Holding {kelvin} K'
+    return dict(step='hold', kelvin=kelvin, until=state.get('until'), night=c['night'], preview=False, config=c, note=note)
 
 
 def active_profile(now):
@@ -1639,6 +1703,7 @@ def daemon(resume=False, child=False):
     (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     end_preview()  # left by the bar before it restarted: the screen goes back to the schedule
     preview, previewed, returning = None, None, False
+    ruled, seen = None, None  # the hold that ruled the screen last round (its start and colour); the last one seen
     if RUNTIME != STATE:
         (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
     locator, locate_due = None, 0.
@@ -1779,12 +1844,19 @@ def daemon(resume=False, child=False):
                 elif previewed is not None:
                     returning = quick_transition = True
                 previewed = preview and preview['temperature']
+                # A held colour that changed (the wheel turned, the slider was let go) or one the wheel just started
+                # shows at once: a fade, even a quick one, would trail behind the wheel.
+                hold_now = (profile['started'], profile['temperature']) if profile and profile['key'] == 'hold' else None
+                rules = hold_now is not None and not is_paused and not preview
+                jump = rules and (ruled is not None and ruled[0] == hold_now[0] and ruled[1] != hold_now[1]
+                                  or profile['wheel'] and seen != hold_now[0])
+                ruled, seen = hold_now if rules else None, hold_now and hold_now[0]
                 # Opened in the evening after a day closed: the quick fade, not 150 K a second for half a minute
                 # (IMP-07).
                 if woke and abs(goal - current) > 150:
                     quick_transition = True
                 tick = time.monotonic()
-                next_value = goal if preview else ramp(current, goal, tick - previous,
+                next_value = goal if preview or jump else ramp(current, goal, tick - previous,
                                                        (2500 if returning else 350 if quick_transition else 150) * speed)
                 next_gamma = ramp(gamma, gamma_goal, tick - previous, (14 if quick_transition else 6) * speed)
                 if undimmed:
@@ -1834,7 +1906,9 @@ def daemon(resume=False, child=False):
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
                               until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None,
-                              preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error)
+                              preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error,
+                              wheel=wheel_mode(c, now, timed, app, profile, days),
+                              held=profile['temperature'] if profile and profile['key'] == 'hold' else None)
                 failing = False
                 each.answered()
                 # Asleep until the next thing is due (next_wait); a step of a fade is due soon.
@@ -2423,7 +2497,7 @@ def open_panel():
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps for the evening colour, 1 if not given')
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1800-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1800-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps, 1 if not given (by day for a colour held until the evening, else for the evening colour)')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin · screen: follow or neutral')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')

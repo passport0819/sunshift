@@ -181,8 +181,9 @@ Item {
     if (step.send !== null) root.run("preview", ["preview", String(step.send)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })
   }
 
-  // steps: up is warmer. The program previews the new evening colour on the screen at once, by day and at night.
-  function stepEvening(steps) { if (steps) root.stepNext(Logic.enqueue(root.stepQueue, steps, true)) }
+  // steps: up is warmer. By day the program holds the new colour on the screen until the evening; from the evening on
+  // it changes the evening colour and previews it on the screen at once.
+  function stepWheel(steps) { if (steps) root.stepNext(Logic.enqueue(root.stepQueue, steps, true)) }
   function stepNext(step) {
     root.stepQueue = step.q
     if (step.send === null) return

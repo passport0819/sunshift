@@ -14,7 +14,8 @@ own panels, and takes the place of Omarchy's own night light.
 - **True colours when you need them**: pause for a while or until the next sunset, or let Sunshift step aside by
   itself while a photo editor or a film is in front, or in full screen.
 - **The colour you want, right now**: quick profiles (Reading, Movie, Candlelight, Late night), a colour you hold for
-  as long as you like, and the mouse wheel over the icon for a warmer or cooler evening, with a 10-second preview.
+  as long as you like, and the mouse wheel over the icon: by day a warmer screen until the evening, from the evening
+  on a warmer or cooler evening, with a 10-second preview.
 - **Darker than the screen allows**, with a slider or, if you add them, `Super` + the brightness keys.
 - **One key for everything**: `Super + Alt + N` and the menu's night-light entries pause and resume Sunshift; every
   screen follows, also ones plugged in later, and single screens can stay neutral if you like.
@@ -61,7 +62,8 @@ later install;
 ## Commands
 
 Click the icon for the panel, right-click it to pause for an hour or resume, turn the wheel over it for a warmer or
-cooler evening. From a terminal or a key binding, through the bar:
+cooler screen (by day held until the evening, from the evening on the evening colour). From a terminal or a key
+binding, through the bar:
 
 | Command | What it does |
 |---|---|
@@ -71,7 +73,7 @@ cooler evening. From a terminal or a key binding, through the bar:
 | `omarchy-shell passport0819.sunshift profile reading` | also `movie`, `candlelight`, `late-night`; `off` goes back to the schedule |
 | `omarchy-shell passport0819.sunshift hold 3500 60` | hold 3500 K for an hour (0: until you let go); `holdOff` lets go |
 | `omarchy-shell passport0819.sunshift preview 3000` | show 3000 K for 10 seconds |
-| `omarchy-shell passport0819.sunshift warmer` | the evening colour 100 K warmer; `cooler` for cooler |
+| `omarchy-shell passport0819.sunshift warmer` | 100 K warmer, as the wheel up: by day held until the evening, else the evening colour; `cooler` for cooler |
 | `omarchy-shell passport0819.sunshift status` | the current colour and state as JSON |
 | `omarchy-shell passport0819.sunshift result` | the last command's answer as JSON |
 | `omarchy-shell passport0819.sunshift quit` | off until you `start` it or log in again |
