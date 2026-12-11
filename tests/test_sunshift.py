@@ -4411,6 +4411,23 @@ class Bedtime(TempCase):
         self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 19, 59)), 100)
         self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 21, 0)), 60)
 
+    def test_choosing_the_brightness_already_set_ends_the_late_dimming(self):
+        # Codex on 2.0, F-003: the slider stands at 100 % while the late stage dims to 60 %. Choosing 100 % again
+        # saved nothing new, the daemon saw no change, and the screen stayed dark under "Brightness saved". The
+        # choice is noted where it is saved, so it also counts when the daemon restarts at that moment.
+        night, noon = self.local(2026, 6, 1, 23, 45), self.local(2026, 6, 1, 12, 0)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=100))
+        self.assertEqual(sunshift.schedule_gamma(sunshift.load_config(), night), 60)
+        sunshift.set_config(dict(night=3900), now=night)  # another setting is no choice of brightness
+        self.assertFalse(note.exists())
+        sunshift.set_config(dict(brightness=100), now=noon)  # by day there is nothing to end
+        self.assertFalse(note.exists())
+        c = sunshift.set_config(dict(brightness=100), now=night)
+        self.assertEqual(c['brightness'], 100)
+        self.assertEqual(sunshift.schedule_gamma(c, night), 100)
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)  # the next night dims again
+
     def test_the_keys_step_from_the_late_brightness_and_it_then_counts(self):
         for direction, slider in (('up', 100), ('down', 55)):
             with self.subTest(direction):

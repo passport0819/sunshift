@@ -2459,6 +2459,11 @@ def set_config(changes, now=None):
         atomic_json(CONFIG / 'config.json', c)
         profile_follows_morning(time.time() if now is None else now, c, before)
         pause_follows_schedule(time.time() if now is None else now, c, before)
+        if 'brightness' in changes:
+            # A brightness chosen in the late stage counts until the morning, also the value the slider already had:
+            # the daemon sees no change then, and noted here a daemon that restarts now cannot miss it (Codex on
+            # 2.0, F-003).
+            note_late_brightness(c, time.time() if now is None else now)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
         end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
