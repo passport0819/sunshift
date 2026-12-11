@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -326,6 +327,53 @@ class Teardown(unittest.TestCase):
         self.hyprctl(1)
         self.run_it()
         self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
+
+    def test_the_reset_holds_the_lock_so_a_new_process_cannot_start_under_it(self):
+        # Codex on 2.0, F-001: the lock was only looked at. A process starting after the last look set its colour and
+        # status, and the reset then wrote over both. Now the reset happens under the lock.
+        flock = shutil.which('flock')
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\n{flock} -n {self.lock} true; echo "$* free=$?" >> {self.log}\n')
+        self.assertEqual(self.run_it(), ['hyprsunset identity free=1', 'hyprsunset gamma 100 free=1'])
+        self.assertTrue(json.loads(self.status.read_text())['stopped'])
+        with open(self.lock, 'w') as free:
+            fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)  # and it is let go of afterwards
+
+    def test_without_the_locks_folder_the_screens_still_go_neutral(self):
+        (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+        (self.fake / 'sleep').chmod(0o755)
+        self.lock = self.tmp / 'gone' / 'daemon.lock'
+        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertTrue(json.loads(self.status.read_text())['stopped'])
+
+    def test_a_process_that_starts_after_the_last_look_keeps_its_colours(self):
+        # The next process takes the lock right after the fiftieth look found it free: nothing is reset, and the
+        # status stays the new process's. A stand-in flock says when that look is over and waits until the lock is
+        # taken; a stand-in sleep keeps the five seconds short.
+        flock, count = shutil.which('flock'), self.tmp / 'looks'
+        asked, taken = self.tmp / 'asked', self.tmp / 'taken'
+        os.mkfifo(asked)
+        os.mkfifo(taken)
+        (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+        (self.fake / 'flock').write_text(
+            f'#!/bin/sh\nn=$(($(cat {count} 2>/dev/null || echo 0) + 1)); echo "$n" > {count}\n{flock} "$@"; r=$?\n'
+            f'if [ "$n" -eq 50 ]; then echo now > {asked}; read -r _ < {taken}; fi\nexit "$r"\n')
+        for name in ('sleep', 'flock'):
+            (self.fake / name).chmod(0o755)
+        held = []
+
+        def take():
+            asked.read_text()  # waits for the fiftieth look
+            held.append(open(self.lock, 'a'))  # noqa: SIM115 - held until the test ends
+            fcntl.flock(held[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.status.write_text('{"updated": 2, "temperature": 3100}')
+            taken.write_text('ok\n')
+        starter = threading.Thread(target=take, daemon=True)
+        starter.start()
+        self.addCleanup(lambda: [each.close() for each in held])
+        self.assertEqual(self.run_it(), [])
+        starter.join(30)
+        self.assertGreaterEqual(int(count.read_text()), 50)
+        self.assertEqual(json.loads(self.status.read_text()), dict(updated=2, temperature=3100))
 
 
 class Text(unittest.TestCase):
