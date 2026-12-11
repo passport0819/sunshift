@@ -170,8 +170,9 @@ Item {
 
   // ------------------------------------------------------------ preview and the wheel
   // A dragged colour slider asks for a preview many times a second, and the wheel over the bar icon turns in quick
-  // steps: one process at a time, then the latest colour (or the steps added up) that came meanwhile. The program
-  // shows a preview for 10 seconds and ends it itself, also when the panel closes or the bar restarts.
+  // steps: one process at a time, then the latest colour (or the steps that came meanwhile, added up while they go
+  // the same way). The program shows a preview for 10 seconds and ends it itself, also when the panel closes or the
+  // bar restarts.
   property var previewQueue: Logic.idle()
   property var stepQueue: Logic.idle()
 

@@ -258,15 +258,27 @@ class Logic(unittest.TestCase):
 
     def test_commands_that_come_fast_run_one_at_a_time(self):
         # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,
-        # wheel steps waiting are added up, and steps that cancel out send nothing.
+        # wheel steps waiting are added up while they go the same way.
         latest = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
                            'go(L.enqueue(q, 3000, false)); go(L.enqueue(q, 3100, false)); go(L.enqueue(q, 3200, false));'
                            'go(L.dequeue(q)); go(L.dequeue(q)); go(L.enqueue(q, 3300, false)); return [sent, q] })()')
         self.assertEqual(latest, [[3000, 3200, 3300], dict(busy=True, waiting=None)])
         summed = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
                            'go(L.enqueue(q, 1, true)); go(L.enqueue(q, 1, true)); go(L.enqueue(q, 2, true)); go(L.dequeue(q));'
-                           'go(L.enqueue(q, 1, true)); go(L.enqueue(q, -1, true)); go(L.dequeue(q)); go(L.dequeue(q)); return [sent, q] })()')
-        self.assertEqual(summed, [[1, 3], dict(busy=False, waiting=None)])
+                           'go(L.enqueue(q, 1, true)); go(L.enqueue(q, -1, true)); go(L.enqueue(q, -2, true)); go(L.enqueue(q, 1, true));'
+                           'go(L.dequeue(q)); go(L.dequeue(q)); go(L.dequeue(q)); go(L.dequeue(q)); return [sent, q] })()')
+        self.assertEqual(summed, [[1, 3, 1, -3, 1], dict(busy=False, waiting=None)])
+
+    def test_a_quick_turn_back_at_the_warmest_colour_reaches_the_program(self):
+        # Codex on 2.0, F-006: holding 1100 K, the wheel goes warmer, warmer, cooler while the first step still runs.
+        # The icon counts each step within the range: 1000, 1000, 1100 K. The two steps waiting used to cancel out,
+        # so the program only got the first and the screen stayed at 1000 K under an icon saying 1100 K.
+        said = self.node('(() => { let q = L.idle(), sent = [], shown = 0; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                         'for (const step of [1, 1, -1]) { shown = L.stepWheel("hold", shown, step, 4000, 6500, 1100); go(L.enqueue(q, step, true)) }'
+                         'go(L.dequeue(q)); go(L.dequeue(q)); go(L.dequeue(q));'
+                         'const screen = sent.reduce((k, steps) => Math.max(1000, Math.min(6500, k - steps * 100)), 1100);'
+                         'return [shown, sent, screen, q] })()')
+        self.assertEqual(said, [1100, [1, 1, -1], 1100, dict(busy=False, waiting=None)])
 
     def test_what_a_command_leaves_for_result(self):
         results = self.node('[L.result("pause", "", "", 0), L.result("set", JSON.stringify({ok: true, night: 3000}), "", 0), '

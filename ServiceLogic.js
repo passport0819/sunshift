@@ -245,17 +245,24 @@ function wheelSettled(result, next) {
 }
 
 // Commands that may come many times a second (a dragged slider's preview, the wheel's steps) run one at a time.
-// What arrives while one runs waits: only the latest value (sum false) or the sum of all (sum true). send: what to
-// run now, null for nothing.
+// What arrives while one runs waits: only the latest value (sum false), or the steps added up (sum true) while they
+// go the same way. A turn back is a command of its own: at the end of the range the program stops where the icon's
+// value stopped, and steps that cancelled out before they reached it left the two apart (Codex on 2.0, F-006).
+// waiting: null, the latest value, or the runs of steps in their order. send: what to run now, null for nothing.
 function idle() { return { busy: false, waiting: null } }
 function enqueue(q, value, sum) {
   if (!q.busy) return { q: { busy: true, waiting: null }, send: value }
-  return { q: { busy: true, waiting: sum && q.waiting !== null ? q.waiting + value : value }, send: null }
+  if (!sum) return { q: { busy: true, waiting: value }, send: null }
+  var runs = Array.isArray(q.waiting) ? q.waiting.slice() : []
+  if (runs.length && runs[runs.length - 1] * value > 0) runs[runs.length - 1] += value
+  else runs.push(value)
+  return { q: { busy: true, waiting: runs }, send: null }
 }
 // The one running has ended: the next to run, if any.
 function dequeue(q) {
-  if (q.waiting === null || q.waiting === 0) return { q: idle(), send: null }
-  return { q: { busy: true, waiting: null }, send: q.waiting }
+  if (q.waiting === null) return { q: idle(), send: null }
+  if (!Array.isArray(q.waiting)) return { q: { busy: true, waiting: null }, send: q.waiting }
+  return { q: { busy: true, waiting: q.waiting.length > 1 ? q.waiting.slice(1) : null }, send: q.waiting[0] }
 }
 
 // For the tests, which load this file with node; QML ignores it.
