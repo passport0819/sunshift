@@ -182,12 +182,17 @@ class Functions(unittest.TestCase):
         self.assertIn('onWheelMoved: function(delta) { root.iconWheel(delta) }', QML)
         wheel = QML[QML.index('  function iconWheel('):]
         wheel = wheel[:wheel.index('\n  }\n')]
+        # What a turn does is decided in ServiceLogic.js (wheelTurn, tests/test_service.py): also after Quit, where
+        # the status names no colour and the value comes with the program's answer (Codex on 2.0, F-005).
         for line in ('var w = Logic.wheelSteps(root.wheelRest, delta)', 'root.wheelRest = w.remainder',
-                     'if (!w.steps || !root.svc || root.barNight <= 0) return',
-                     'if (root.wheelMode !== root.barWheel) { root.wheelMode = root.barWheel; root.wheelNight = 0 }',
-                     'root.wheelNight = Logic.stepWheel(root.wheelMode, root.wheelNight, w.steps, root.barNight, root.barDay, root.barHeld)',
+                     'var turn = Logic.wheelTurn({ steps: w.steps, service: !!root.svc, stopped: root.stopped, night: root.barNight, '
+                     'day: root.barDay, held: root.barHeld, wheel: root.barWheel, mode: root.wheelMode, value: root.wheelNight })',
+                     'if (!turn.send) return',
+                     'root.wheelMode = turn.mode', 'root.wheelNight = turn.value', 'if (turn.value > 0) wheelShown.restart()',
                      'root.svc.stepWheel(w.steps)'):
             self.assertIn(line, wheel)
+        self.assertIn('Connections { target: root.svc; ignoreUnknownSignals: true; function onWheelAnswersChanged() '
+                      '{ root.wheelNight = root.svc.wheelKelvin; wheelShown.restart() } }', QML)
         script = function('wheelTip') + '\nconsole.log(JSON.stringify([["evening", 3800, 6500, false], ["evening", 3800, 6500, true], ' \
                  '["evening", 0, 6500, false], ["hold", 5800, 6500, false], ["hold", 0, 6500, false], ["hold", 6500, 6500, false]]' \
                  '.map(a => wheelTip(...a))))'
@@ -442,12 +447,13 @@ console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c
                  'const base = { opened: false, stopped: false, canStart: false, barError: "", barPaused: false, ' \
                  'barProfile: "", barTemperature: 4000, barPhase: "", barNight: 0, wheelNight: 0, barPreview: 0, barWheel: "evening", ' \
                  'barHeld: 0, barDay: 6500 }\n' \
-                 'console.log(JSON.stringify([{}, { stopped: true, canStart: true }, ' \
+                 'console.log(JSON.stringify([{}, { stopped: true, canStart: true }, { stopped: true, canStart: true, wheelNight: 3900 }, ' \
                  '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }, { barNight: 4000, wheelNight: 3800 }, ' \
                  '{ barWheel: "hold", barNight: 4000, barHeld: 5500, barTemperature: 5500 }]' \
                  '.map(o => tip(Object.assign({}, base, o)))))'
         self.assertEqual(self.node(script), ['Sunshift · 4000 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · off\nRight-click: start',
+                                             'Sunshift · off\nWheel: evening colour 3900 K\nRight-click: start',  # saved after Quit
                                              'Sunshift · not running\nRight-click: start', '',
                                              'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume'])
@@ -1059,7 +1065,7 @@ class Text(unittest.TestCase):
         self.assertIn('color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim', QML)
         self.assertIn('wrapMode: root.stopped && root.stoppedError ? Text.WordWrap : Text.NoWrap', QML)
         self.assertIn('active: root.barError !== "" || root.stoppedError !== ""', QML)
-        self.assertIn('root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + "\\n" + root.tr("Right-click: start")', QML)
+        self.assertIn('root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + "\\n" + root.tr("Right-click: start")', QML)
 
     def test_switching_wifi_on_prepares_the_place_list_beside_the_queue(self):
         # Neon on 1.9.2 (F-005): the lookup no longer builds the index, so the panel starts it in the background.

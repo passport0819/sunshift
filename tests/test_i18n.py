@@ -35,7 +35,7 @@ NOT_WORDS = {
 MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/run\.py|'
                      r'migration/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
 # Shell code the service runs, and its own words for Omarchy's night-light commands.
-SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf) ')
+SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock) ')
 
 
 def qml_literals(path):

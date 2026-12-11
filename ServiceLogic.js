@@ -223,6 +223,27 @@ function stepWheel(mode, value, steps, night, day, held) {
   return next >= top ? top : next
 }
 
+// One turn of the wheel over the bar icon: whether it goes to the program (send), and what the panel then shows
+// beside the icon (mode and value, as stepWheel works them out). o: steps, service (there is one), stopped (quit on
+// purpose), night, day, held and wheel from the status, mode and value from the turns before.
+// After Quit the status names no evening colour: the turn still goes to the program, which saves the evening colour
+// then, and the value to show comes with its answer (wheelSettled; Codex on 2.0, F-005).
+function wheelTurn(o) {
+  var same = { send: false, mode: String(o.mode || ""), value: Number(o.value) || 0 }
+  if (!o.steps || !o.service) return same
+  if (!(Number(o.night) > 0)) { same.send = !!o.stopped; return same }
+  var value = o.mode !== o.wheel ? 0 : same.value
+  return { send: true, mode: String(o.wheel), value: stepWheel(o.wheel, value, o.steps, o.night, o.day, o.held) }
+}
+
+// The colour a wheel step led to, as the program answered it, once no more steps wait behind it (next: what dequeue
+// said after it); 0 for a step that failed or has others behind it.
+function wheelSettled(result, next) {
+  if (!next || next.send !== null || !result || !result.ok || !result.output) return 0
+  var kelvin = Number(result.output.kelvin)
+  return kelvin > 0 ? kelvin : 0
+}
+
 // Commands that may come many times a second (a dragged slider's preview, the wheel's steps) run one at a time.
 // What arrives while one runs waits: only the latest value (sum false) or the sum of all (sum true). send: what to
 // run now, null for nothing.
@@ -242,5 +263,5 @@ if (typeof module !== "undefined") {
   module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
-    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, idle: idle, enqueue: enqueue, dequeue: dequeue }
+    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue }
 }

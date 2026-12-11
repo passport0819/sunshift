@@ -374,19 +374,23 @@ Panel {
   function wheelScroll(view: real, pixels: real, angle: real, content: real, size: real): real { return Math.max(0, Math.min(Math.max(0, content - size), view - (pixels || angle * 0.6))) }
   function wheelOverSlider(wheel) { if (root.sliderHeld || (!wheel.pixelDelta.y && !wheel.angleDelta.y)) return; var f = scrollArea.contentItem; f.cancelFlick(); f.contentY = root.wheelScroll(f.contentY, wheel.pixelDelta.y, wheel.angleDelta.y, panelColumn.implicitHeight, scrollArea.height) }
 
-  // The wheel over the bar icon, 100 K warmer (up) or cooler (down) a notch, while Sunshift runs: by day a colour held
-  // until the evening, from the evening on the evening colour (the program decides; the status says which). The
-  // service runs the steps one at a time; the value they lead to shows beside the icon at once, and in the tooltip.
+  // The wheel over the bar icon, 100 K warmer (up) or cooler (down) a notch: by day a colour held until the evening,
+  // from the evening on the evening colour (the program decides; the status says which), and after Quit the evening
+  // colour, saved only. The service runs the steps one at a time; the value they lead to shows beside the icon at
+  // once, and in the tooltip. After Quit the status names no colour, so the value comes with the program's answer.
   function iconWheel(delta: real) {
     var w = Logic.wheelSteps(root.wheelRest, delta)
     root.wheelRest = w.remainder
-    if (!w.steps || !root.svc || root.barNight <= 0) return
-    if (root.wheelMode !== root.barWheel) { root.wheelMode = root.barWheel; root.wheelNight = 0 }
-    root.wheelNight = Logic.stepWheel(root.wheelMode, root.wheelNight, w.steps, root.barNight, root.barDay, root.barHeld)
-    wheelShown.restart()
+    var turn = Logic.wheelTurn({ steps: w.steps, service: !!root.svc, stopped: root.stopped, night: root.barNight, day: root.barDay, held: root.barHeld, wheel: root.barWheel, mode: root.wheelMode, value: root.wheelNight })
+    if (!turn.send) return
+    root.wheelMode = turn.mode
+    root.wheelNight = turn.value
+    if (turn.value > 0) wheelShown.restart()
     root.svc.stepWheel(w.steps)
   }
   Timer { id: wheelShown; interval: 3000; onTriggered: root.wheelNight = 0 }
+  // The colour the program said the last step led to: what shows from then on, for another 3 seconds.
+  Connections { target: root.svc; ignoreUnknownSignals: true; function onWheelAnswersChanged() { root.wheelNight = root.svc.wheelKelvin; wheelShown.restart() } }
   function wheelTip(mode: string, value: int, day: int, previewing: bool): string { return mode === "hold" ? "\n" + (value > 0 && (day <= 0 || value < day) ? root.tr("Wheel: holds %1 K", value) : root.tr("Wheel: warmer until the evening")) : value > 0 ? "\n" + (previewing ? root.tr("Wheel: evening colour %1 K · preview on screen", value) : root.tr("Wheel: evening colour %1 K", value)) : "" }
   // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
   function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }
@@ -746,7 +750,7 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
-    tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + "\n" + root.tr("Right-click: start") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + "\n" + root.tr("Right-click: start") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + root.tr("Right-click: pause 1 hour / resume")
     onPressed: function(b) {
       // The right-click also starts Sunshift again after it was quit or died.

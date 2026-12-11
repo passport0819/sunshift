@@ -230,6 +230,32 @@ class Logic(unittest.TestCase):
                                    '["evening", 3800, 2, 4000, 6500, 0]].map(a => L.stepWheel(...a))'),
                          [5800, 5500, 2900, 6000, 6000, 6400, 6400, 1000, 3900, 3600])
 
+    def test_after_quit_the_wheel_still_saves_the_evening_colour(self):
+        # Codex on 2.0, F-005: after Quit the status names no evening colour, and the panel dropped the turn before it
+        # reached the program, which saves the colour then (the details say so). Now it is passed on, and the value
+        # beside the icon comes from the program's answer.
+        base = dict(steps=1, service=True, stopped=False, night=4000, day=6500, held=0, wheel='evening', mode='', value=0)
+
+        def turn(**changes):
+            return self.node(f'L.wheelTurn({json.dumps(base | changes)})')
+        self.assertEqual(turn(), dict(send=True, mode='evening', value=3900))
+        self.assertEqual(turn(mode='evening', value=3900, steps=2), dict(send=True, mode='evening', value=3700))
+        self.assertEqual(turn(wheel='hold', mode='evening', value=3900), dict(send=True, mode='hold', value=6400))  # by day now
+        self.assertEqual(turn(stopped=True, night=0), dict(send=True, mode='', value=0))  # quit: sent, nothing to show yet
+        self.assertEqual(turn(night=0), dict(send=False, mode='', value=0))  # not running, not quit: nothing known
+        self.assertEqual(turn(steps=0)['send'], False)
+        self.assertEqual(turn(service=False, stopped=True, night=0)['send'], False)
+        # The program's answer to the last step waiting is what shows; one with more steps behind it is not.
+        answer = dict(command='warmer', ok=True, code=0, output=dict(ok=True, step='evening', kelvin=3700, night=3700), error='')
+        self.assertEqual(self.node(f'[L.wheelSettled({json.dumps(answer)}, L.dequeue(L.enqueue(L.idle(), 1, true).q)), '
+                                   f'L.wheelSettled({json.dumps(answer)}, {{ q: L.idle(), send: 1 }}), '
+                                   f'L.wheelSettled({json.dumps(answer | dict(ok=False))}, {{ q: L.idle(), send: null }}), '
+                                   f'L.wheelSettled({json.dumps(answer | dict(output=""))}, {{ q: L.idle(), send: null }})]'),
+                         [3700, 0, 0, 0])
+        self.assertIn('root.run(args[0], args, function(result) { var next = Logic.dequeue(root.stepQueue); '
+                      'var kelvin = Logic.wheelSettled(result, next); root.stepNext(next); '
+                      'if (kelvin > 0) { root.wheelKelvin = kelvin; root.wheelAnswers++ } })', SERVICE)
+
     def test_commands_that_come_fast_run_one_at_a_time(self):
         # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,
         # wheel steps waiting are added up, and steps that cancel out send nothing.

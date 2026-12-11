@@ -182,13 +182,16 @@ Item {
   }
 
   // steps: up is warmer. By day the program holds the new colour on the screen until the evening; from the evening on
-  // it changes the evening colour and previews it on the screen at once.
+  // it changes the evening colour and previews it on the screen at once. The colour the last step led to, as the
+  // program said it, is for the panel to show beside the icon (after Quit the status names none).
+  property int wheelKelvin: 0
+  property int wheelAnswers: 0  // counts the answers, so the same colour twice is still news
   function stepWheel(steps) { if (steps) root.stepNext(Logic.enqueue(root.stepQueue, steps, true)) }
   function stepNext(step) {
     root.stepQueue = step.q
     if (step.send === null) return
     var args = step.send > 0 ? ["warmer", String(step.send)] : ["cooler", String(-step.send)]
-    root.run(args[0], args, function() { root.stepNext(Logic.dequeue(root.stepQueue)) })
+    root.run(args[0], args, function(result) { var next = Logic.dequeue(root.stepQueue); var kelvin = Logic.wheelSettled(result, next); root.stepNext(next); if (kelvin > 0) { root.wheelKelvin = kelvin; root.wheelAnswers++ } })
   }
 
   // ------------------------------------------------------------ Omarchy's night light
