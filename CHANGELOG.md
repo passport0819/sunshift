@@ -45,14 +45,15 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   gets the new colour and keeps its end; back at the day colour the hold ends). From the evening fade on, and during a
   pause or a profile, it changes the evening colour, within the slider's range and never cooler than the day, and the
   screen shows it at once for 10 seconds. The new value stands beside the icon while the wheel turns, and the icon's
-  tooltip names it. A touchpad's small movements add up to whole notches. Also as commands: `warmer` and `cooler`,
+  tooltip names it. After Quit it only saves the evening colour. A touchpad's small movements add up to whole
+  notches. Also as commands: `warmer` and `cooler`,
   whose answer says which of the two happened (`step`: `hold`, `day` or `evening`) and the colour (`kelvin`).
 - A new colour for a running hold shows on the screen at once instead of fading; when a hold ends, the screen glides
   back to the schedule over about a minute.
 - Bedtime, a late stage of the evening (off by default): from a time you set, the screen fades over 30 minutes to a
   late colour, warmer still than the evening's, and if you like to a late brightness (the darker of it and
-  Brightness counts; Brightness set during the late stage counts alone until the morning), and keeps them until the
-  morning fade. A block of its own under the panel's settings; also as
+  Brightness counts; Brightness set during the late stage, also to the value it already has, counts alone through
+  that night and its morning fade), and keeps them until the morning fade. A block of its own under the panel's settings; also as
   settings `bedtime`, `bedtime_start`, `bedtime_night` and `bedtime_brightness`. Pause, hold, profiles, a pause for an
   app and the preview still win; today's curve shows it, and the tooltip and the state line name it. Existing
   settings files stay valid.
@@ -108,10 +109,12 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - Quit turns Sunshift off until you start it or log in again, also across a restart of the bar.
 - A reload of the bar's settings (another program saving them, for example) no longer shows the screen neutral and
   fading back for half a minute: the old process leaves the colours and the next one goes on from them. When none
-  takes over within 5 seconds (the plugin switched off or removed), the screens go neutral as before.
+  takes over within 5 seconds (the plugin switched off or removed), the screens go neutral as before. With screens
+  of their own the helper stays across the reload and the next process takes it over.
 - A slider dragged with the pointer no longer keeps following it after the button is let go: the panel's list does
   not scroll while a slider is dragged, the wheel does not scroll it under a drag, and a drag that loses the pointer
-  ends without saving, also when the button is let go later.
+  ends without saving, also when the button is let go later. Arrow keys still waiting to save do not save a drag
+  begun meanwhile.
 
 ### Documentation
 

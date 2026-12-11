@@ -90,7 +90,8 @@ place.
   the evening colour: set cooler, or with the evening colour moved below it, the evening colour counts. Of Brightness
   and the late brightness the darker one counts (100 % leaves Brightness alone), and the late brightness fades in with
   the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys, which step from
-  what the screen shows) and it counts alone until the morning, brighter too. A pause, a pause for an app, a profile, a
+  what the screen shows) and it counts alone through the rest of the night and its morning fade, brighter too, also
+  when you choose the value the slider already shows. A pause, a pause for an app, a profile, a
   held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
   the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
   "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.
@@ -310,7 +311,9 @@ over hyprsunset's colour, ends your hyprsunset (only your own), sets each screen
 hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no screen stays neutral, the helper ends
 and hyprsunset is back. Should the helper end by accident, Sunshift starts it again; after three failures within ten
 minutes, or at once when another program holds the screens' colours, every screen follows the schedule through
-hyprsunset and the panel says why (choose again to retry). Without `python-pywayland` the panel says which package to
+hyprsunset and the panel says why (choose again to retry). Across a reload of the bar's settings the helper stays and
+keeps the colours: the process that goes asks it to wait, and the next one takes it over; when none comes within 12
+seconds, it ends and the screens go neutral. Without `python-pywayland` the panel says which package to
 install, and nothing changes.
 
 ## Language
@@ -411,4 +414,5 @@ The Wayland part of the helper for single screens (`Wayland` and `load_protocol`
 **Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in
 again; press `Super + Alt + N` and the `Super` + brightness keys; run `hyprctl hyprsunset temperature`; end the helper
 (`pkill -f share/ctm.py`) and see it come back; choose **Follows schedule** again and see hyprsunset back
-(`pgrep -x hyprsunset`); Quit leaves every screen neutral.
+(`pgrep -x hyprsunset`); Quit leaves every screen neutral. With one screen neutral and another warm, have the bar's
+settings saved again (which reloads them) and see the warm screen stay warm.
