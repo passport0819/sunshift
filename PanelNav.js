@@ -107,8 +107,15 @@ function nudge(value, minimum, maximum, step, delta, big) {
   return Math.max(minimum, Math.min(maximum, v))
 }
 
+// The value a slider at this place stands for: on its steps, and never above its ceiling. A slider needs some length,
+// so one whose only value is its lowest still has room above it, which counts as that value (the late colour with
+// an evening colour of 1000 K; Codex on 2.0, F-008).
+function kept(value, step, ceiling) {
+  return Math.min(Math.round(value / step) * step, ceiling)
+}
+
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
   module.exports = { KEY: KEY, action: action, rows: rows, order: order, tab: tab, vertical: vertical,
-    horizontal: horizontal, relocate: relocate, nudge: nudge }
+    horizontal: horizontal, relocate: relocate, nudge: nudge, kept: kept }
 }

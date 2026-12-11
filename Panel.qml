@@ -1629,7 +1629,8 @@ Panel {
                 onMoved: function(delta) { root.change({ bedtime_start: root.shiftTime(root.cfg.bedtime_start, delta) }, root.tr("Bedtime saved")) }
               }
 
-              // Never cooler than the evening colour: the slider ends there.
+              // Never cooler than the evening colour: the slider ends there. With an evening colour of 1000 K there
+              // is nothing to choose: it shows 1000 K and rests (ceiling).
               SliderBlock {
                 visible: bedtimeBlock.on
                 title: root.tr("LATE COLOUR")
@@ -1639,6 +1640,7 @@ Panel {
                 preview: true
                 minimum: 1000
                 maximum: Math.max(1100, Number(root.cfg.night) || 4000)
+                ceiling: Number(root.cfg.night) || 4000
                 step: 100
                 value: Math.min(Number(root.cfg.bedtime_night) || 2700, Number(root.cfg.night) || 4000)
               }
@@ -2194,10 +2196,12 @@ Panel {
     property real maximum: 1
     property real step: 1
     property real value: 0
+    property real ceiling: maximum  // the highest value that counts, where the slider is longer than its choice (Nav.kept)
 
     width: parent ? parent.width : 0
     spacing: Style.space(6)
-    enabled: root.loaded  // until the first answer the sliders would save made-up values
+    // Until the first answer the sliders would save made-up values; one with nothing to choose rests.
+    enabled: root.loaded && block.ceiling > block.minimum
 
     Item {
       width: parent.width
@@ -2215,7 +2219,7 @@ Panel {
       Text {
         id: blockValue
         textFormat: Text.PlainText
-        text: Math.round((slider.dragging || keyed.running ? slider.liveValue : block.value) / block.step) * block.step + " " + block.unit + (block.override ? " · " + block.override : "")
+        text: Nav.kept(slider.dragging || keyed.running ? slider.liveValue : block.value, block.step, block.ceiling) + " " + block.unit + (block.override ? " · " + block.override : "")
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -2237,7 +2241,7 @@ Panel {
       id: sliderStop
       readonly property bool navStop: true
       readonly property string navName: block.title
-      function navAdjust(delta: int, big: bool) { slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, block.maximum, block.step, delta, big); keyed.restart(); if (block.preview) root.previewColour(Math.round(slider.liveValue / block.step) * block.step) }
+      function navAdjust(delta: int, big: bool) { slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); keyed.restart(); if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling)) }
       width: parent.width
       height: slider.implicitHeight + Style.spacing.controlGap
       hasCursor: root.navShows(sliderStop)
@@ -2270,12 +2274,12 @@ Panel {
         value: block.value
         onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) sliderStop.lost = false }
         Component.onDestruction: if (slider.dragging) root.sliderHeld = false
-        onMoved: function(v) { if (block.preview) root.previewColour(Math.round(v / block.step) * block.step) }
+        onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }
         onReleased: function(v) {
           if (sliderStop.lost) { sliderStop.lost = false; return }
-          if (block.pick) { block.pick(Math.round(v / block.step) * block.step); return }
+          if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }
           var changes = {}
-          changes[block.key] = Math.round(v / block.step) * block.step
+          changes[block.key] = Nav.kept(v, block.step, block.ceiling)
           root.change(changes, block.saved)
         }
       }

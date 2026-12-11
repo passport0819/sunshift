@@ -217,11 +217,11 @@ class Functions(unittest.TestCase):
             self.assertIn('preview: true', block(title), title)
         for title in ('DAYTIME', 'FADE', 'BRIGHTNESS'):
             self.assertNotIn('preview:', block(title), title)
-        self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Math.round(v / block.step) * block.step) }', QML)
+        self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }', QML)
         self.assertIn('function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }', QML)
         # The keyboard moves the slider as well (gate N8): each key press previews the colour as a drag does.
         adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML).group(1)
-        self.assertIn('if (block.preview) root.previewColour(Math.round(slider.liveValue / block.step) * block.step)', adjust)
+        self.assertIn('if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))', adjust)
 
     def test_only_a_change_the_panel_shows_reads_it_again(self):
         script = function('statusKey') + """
@@ -723,7 +723,7 @@ class KeyboardInPanel(unittest.TestCase):
         block = QML[QML.index('component SliderBlock: Column {'):]
         self.assertIn('Timer { id: keyed; interval: 600; onTriggered: { sliderStop.lost = false; slider.released(slider.liveValue) } }', block)
         self.assertIn('slider.dragging || keyed.running ? slider.liveValue : block.value', block)
-        self.assertIn('slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, block.maximum, block.step, delta, big); keyed.restart()', block)
+        self.assertIn('slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); keyed.restart()', block)
 
     def test_the_field_hands_the_keys_on(self):
         field = next(o for o in self.OBJECTS if o['type'] == 'TextField')
@@ -759,6 +759,24 @@ class Text(unittest.TestCase):
         self.assertIn('root.info.hold || ({ minimum: 1000, maximum: 6500, step: 100 })', QML)
         self.assertIn('function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }', QML)
 
+    def test_a_slider_never_offers_more_than_counts(self):
+        # Codex on 2.0, F-008: with an evening colour of 1000 K the late colour's slider still went to 1100 K (it needs
+        # some length), previewed that, and fell back to 1000 K. What counts ends at the slider's ceiling: shown,
+        # previewed and saved; with nothing to choose the slider rests.
+        block = QML[QML.index('component SliderBlock: Column {'):]
+        for line in ('property real ceiling: maximum',
+                     'enabled: root.loaded && block.ceiling > block.minimum',
+                     'text: Nav.kept(slider.dragging || keyed.running ? slider.liveValue : block.value, block.step, block.ceiling) + " " + block.unit',
+                     'if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))',
+                     'onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }',
+                     'if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }',
+                     'changes[block.key] = Nav.kept(v, block.step, block.ceiling)'):
+            self.assertIn(line, block)
+        self.assertNotIn('Math.round(v / block.step) * block.step', block)
+        self.assertEqual(Keyboard.node(Keyboard, '[N.kept(1100, 100, 1000), N.kept(1000, 100, 1000), N.kept(1040, 100, 1000), '
+                                                 'N.kept(2740, 100, 4000), N.kept(4000, 100, 4000), N.kept(62, 5, 180)]'),
+                         [1000, 1000, 1000, 2700, 4000, 60])
+
     def test_bedtime_has_a_block_of_its_own_in_the_settings(self):
         # The late stage: on and off, its start in 15-minute steps, its colour (never cooler than the evening's, with a
         # preview) and its brightness; every control a stop of the keyboard (KeyboardInPanel checks them all).
@@ -767,6 +785,7 @@ class Text(unittest.TestCase):
         for line in ('root.change({ bedtime: false }, root.tr("Bedtime off"))', 'root.change({ bedtime: true }, root.tr("Bedtime on"))',
                      'root.change({ bedtime_start: root.shiftTime(root.cfg.bedtime_start, delta) }, root.tr("Bedtime saved"))',
                      'key: "bedtime_night"', 'preview: true', 'maximum: Math.max(1100, Number(root.cfg.night) || 4000)',
+                     'ceiling: Number(root.cfg.night) || 4000',
                      'value: Math.min(Number(root.cfg.bedtime_night) || 2700, Number(root.cfg.night) || 4000)',
                      'key: "bedtime_brightness"', 'visible: bedtimeBlock.on'):
             self.assertIn(line, block)
