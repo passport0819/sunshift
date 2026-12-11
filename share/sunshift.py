@@ -355,7 +355,7 @@ def night_morning(now, events):
 
 def late_brightness_set(now):
     """Whether the user set the brightness during this night's late stage: then it counts, also when brighter than the
-    late brightness, until the morning (the user's choice, 10.12.)."""
+    late brightness, through the morning fade (the user's choice, 10.12.)."""
     until = read_json(STATE / LATE_BRIGHTNESS, {}).get('until')
     return isinstance(until, (int, float)) and now < until
 
@@ -373,12 +373,15 @@ def late_gamma(saved, now):
 
 
 def note_late_brightness(c, now, events=None):
-    """The brightness was set by the user: in the late stage it now counts until this night's morning."""
+    """The brightness was set by the user: in the late stage it now counts through this night and its morning fade,
+    until the next evening begins. Not only until the morning fade begins: there the late stage still counts in full,
+    and the screen would darken again before it brightens with the fade (Codex on 2.0, F-004)."""
     events = events or schedule_events(c, now)
     if late_share(c, now, events) <= 0:
         return False
     morning = night_morning(now, events)
-    atomic_json(STATE / LATE_BRIGHTNESS, dict(until=morning))
+    evenings = [stamp for stamp, kind, _ in events if kind == 'sunset' and stamp > morning]
+    atomic_json(STATE / LATE_BRIGHTNESS, dict(until=min(evenings) if evenings else morning))
     return True
 
 

@@ -4392,6 +4392,25 @@ class Bedtime(TempCase):
         # The next night the late brightness counts again.
         self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)
 
+    def test_brightness_set_in_the_late_stage_also_counts_through_the_morning_fade(self):
+        # Codex on 2.0, F-004: the note ended when the morning fade began, where the late stage still counts in full:
+        # the screen went from 100 % down to 60 % at 07:00 and only then brightened with the fade.
+        c = self.c(bedtime_brightness=60, brightness=100)
+        self.assertTrue(sunshift.note_late_brightness(c, self.local(2026, 6, 1, 23, 45)))
+        for when in ((2, 6, 59), (2, 7, 0), (2, 7, 1), (2, 7, 30), (2, 7, 59), (2, 8, 0), (2, 12, 0)):
+            with self.subTest(when=when):
+                self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, *when)), 100)
+        # Without the note the morning fades from the late brightness, as before; and the next night it counts again.
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)
+        (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink()
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 7, 0)), 60)
+        # A bedtime before the evening: the next late stage starts with the evening, and the note ends there.
+        early = self.c(bedtime_brightness=60, brightness=100, bedtime_start='19:00')
+        self.assertTrue(sunshift.note_late_brightness(early, self.local(2026, 6, 1, 23, 45)))
+        self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 7, 0)), 100)
+        self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 19, 59)), 100)
+        self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 21, 0)), 60)
+
     def test_the_keys_step_from_the_late_brightness_and_it_then_counts(self):
         for direction, slider in (('up', 100), ('down', 55)):
             with self.subTest(direction):
