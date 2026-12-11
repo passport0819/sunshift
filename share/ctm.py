@@ -6,7 +6,9 @@ for each screen, but only one program may hold it, so this helper takes hyprsuns
 is to stay neutral (`neutral_screens` in Sunshift's settings). It takes over the colour the user's own hyprsunset
 shows, ends that hyprsunset, and answers hyprsunset's socket as hyprsunset 0.4.0 does: `hyprctl hyprsunset ...`,
 Omarchy's night-light key and Sunshift's daemon work as before. Every screen gets hyprsunset's matrix, except the
-neutral ones, which get none. When the helper ends, Hyprland sets every screen back to neutral.
+neutral ones, which get none. When the helper ends, Hyprland sets every screen back to neutral. So across a reload of
+the bar, where one daemon ends and the next starts, the helper stays: the old daemon asks it to wait (`sunshift
+handover` on the socket), and the new one takes it over (`sunshift keeper <pid>`).
 
 Everything but the Wayland binding at the end is plain Python, tested without a desktop (tests/test_ctm.py)."""
 import importlib.util
@@ -29,6 +31,7 @@ EXIT_BUSY = 6          # the user's hyprsunset did not end
 IDENTITY = (1., 0., 0., 0., 1., 0., 0., 0., 1.)
 SCREEN_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,62}')  # how Hyprland names outputs: eDP-1, DP-2, HDMI-A-1
 NO_PROFILE = 'No profile is currently loaded'
+HANDOVER = 12  # seconds the helper waits for the next daemon once its own asked it to hand the colours over
 
 
 def available():
@@ -176,9 +179,10 @@ def ask_socket(path, request, timeout=1.):
         return None
 
 
-def serve(conn, sunset, changed):
+def serve(conn, sunset, changed, own=None):
     """Answer what arrived on one connection; changed(sunset) when the screens need new matrices. False once the
-    connection is done, so the caller closes and forgets it."""
+    connection is done, so the caller closes and forgets it. own(request): the helper's own requests, which
+    hyprsunset does not know; its answer, or None for a request that is hyprsunset's."""
     try:
         data = conn.recv(1024)
     except OSError:
@@ -186,7 +190,10 @@ def serve(conn, sunset, changed):
     if not data:
         conn.close()
         return False
-    reply, change = sunset.handle(data.decode(errors='replace'))
+    request = data.decode(errors='replace')
+    reply, change = own(request.rstrip('\r\n')) if own else None, False
+    if reply is None:
+        reply, change = sunset.handle(request)
     if change:
         changed(sunset)
     try:
@@ -362,6 +369,37 @@ class Guard:
         return self.error is None and now >= self.next_start
 
 
+class Keeper:
+    """Whose helper this is. It ends when its daemon is gone, so none is left holding the screens. Not across a reload
+    of the bar: ending sets every screen neutral, and the next daemon would start a helper only seconds later (Codex
+    on 2.0, F-002). The daemon that ends for a reload says `sunshift handover` first: the helper then waits HANDOVER
+    seconds for the next daemon, which says `sunshift keeper <its pid>` and is the one it ends with from then on.
+    When none comes, it ends, and the screens go neutral as they do without the helper."""
+
+    def __init__(self, parent, ppid=os.getppid, ended=None):
+        self.parent, self.taken, self.until = parent, False, None
+        self.ppid, self.ended = ppid, ended or _ended
+
+    def handle(self, request, now):
+        """The answer to one of the helper's own requests, None for any other."""
+        if request == 'sunshift handover':
+            self.until = now + HANDOVER
+            return 'ok'
+        found = re.fullmatch(r'sunshift keeper ([1-9]\d{0,9})', request)
+        if found and int(found[1]) > 1:
+            self.parent, self.taken, self.until = int(found[1]), True, None
+            return f'ok {os.getpid()}'  # the daemon ends the helper by this number
+        return None
+
+    def gone(self, now):
+        """Whether the helper is to end: its daemon is gone, and no next one is waited for any longer."""
+        if self.parent is None:
+            return False
+        if not (self.ended(self.parent) if self.taken else self.ppid() != self.parent):
+            return False
+        return self.until is None or now >= self.until
+
+
 # ------------------------------------------------------------------ Wayland (needs python-pywayland; untested here)
 
 def load_protocol(cache):
@@ -476,7 +514,7 @@ def main(argv=None):
     running = [True]
     signal.signal(signal.SIGTERM, lambda *_: running.__setitem__(0, False))
     signal.signal(signal.SIGINT, lambda *_: running.__setitem__(0, False))
-    listener, clients = Listener(path), []
+    listener, clients, keeper = Listener(path), [], Keeper(args.parent)
     neutral, stamp, checked = neutral_screens(args.config), None, 0.
     try:
         while running[0]:
@@ -495,13 +533,14 @@ def main(argv=None):
                 elif item is listener.sock:
                     conn, _ = listener.sock.accept()
                     clients.append(conn)
-                elif not serve(item, sunset, lambda _: dirty.__setitem__(0, True)):
+                elif not serve(item, sunset, lambda _: dirty.__setitem__(0, True),
+                               lambda request: keeper.handle(request, time.monotonic())):
                     clients.remove(item)
             if wayland.blocked:
                 return EXIT_BLOCKED
             if time.monotonic() - checked >= .5:
                 checked = time.monotonic()
-                if args.parent and os.getppid() != args.parent:
+                if keeper.gone(checked):
                     break
                 listener.reclaim()
                 try:

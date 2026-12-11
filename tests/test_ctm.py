@@ -231,6 +231,70 @@ class Connections(unittest.TestCase):
         theirs.close()
         self.assertFalse(ctm.serve(ours, ctm.Sunset(), lambda s: None))
 
+    def test_the_helpers_own_requests_come_before_hyprsunsets(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+        self.addCleanup(ours.close)
+        theirs.sendall(b'sunshift handover')
+        self.assertTrue(ctm.serve(ours, ctm.Sunset(), lambda s: None, lambda text: 'ok' if text == 'sunshift handover' else None))
+        self.assertEqual(theirs.recv(64), b'ok')
+        theirs.sendall(b'temperature')
+        self.assertTrue(ctm.serve(ours, ctm.Sunset(), lambda s: None, lambda text: None))
+        self.assertEqual(theirs.recv(64), b'6000')
+        # hyprsunset itself knows none of them: a daemon asking it gets no helper to take over.
+        self.assertEqual(ctm.Sunset().handle('sunshift keeper 5')[0], 'invalid command')
+
+
+class Keeper(unittest.TestCase):
+    """Whose helper it is (Codex on 2.0, F-002): it ends with its daemon, except across a reload of the bar, where the
+    old daemon asks it to keep the colours for the next one."""
+
+    def keeper(self, parent=100):
+        self.parent, self.ended = parent, set()
+        return ctm.Keeper(parent, ppid=lambda: self.parent, ended=lambda pid: pid in self.ended)
+
+    def test_it_ends_with_its_daemon(self):
+        keeper = self.keeper()
+        self.assertFalse(keeper.gone(0))
+        self.parent = 1  # the daemon is gone: the helper has another parent
+        self.assertTrue(keeper.gone(1))
+        self.assertFalse(ctm.Keeper(None).gone(0))  # started by hand, without a daemon
+
+    def test_asked_to_hand_over_it_waits_for_the_next_daemon(self):
+        keeper = self.keeper()
+        self.assertEqual(keeper.handle('sunshift handover', 50), 'ok')
+        self.assertFalse(keeper.gone(50))
+        self.parent = 1
+        self.assertFalse(keeper.gone(51))
+        self.assertFalse(keeper.gone(50 + ctm.HANDOVER - .1))
+        self.assertTrue(keeper.gone(50 + ctm.HANDOVER))  # none came: it ends, and the screens go neutral
+
+    def test_the_next_daemon_takes_it_over(self):
+        keeper = self.keeper()
+        keeper.handle('sunshift handover', 50)
+        self.parent = 1
+        self.assertEqual(keeper.handle('sunshift keeper 200', 52), f'ok {os.getpid()}')
+        self.assertFalse(keeper.gone(50 + ctm.HANDOVER + 100))  # it now ends with daemon 200, whenever that is
+        self.ended.add(200)
+        self.assertTrue(keeper.gone(50 + ctm.HANDOVER + 101))
+        # And that daemon can hand it over again.
+        keeper = self.keeper()
+        keeper.handle('sunshift keeper 200', 1)
+        keeper.handle('sunshift handover', 2)
+        self.ended.add(200)
+        self.assertFalse(keeper.gone(3))
+        keeper.handle('sunshift keeper 300', 4)
+        self.assertFalse(keeper.gone(2 + ctm.HANDOVER))
+
+    def test_other_requests_are_not_its_own(self):
+        keeper = self.keeper()
+        for request in ('temperature 3000', 'sunshift', 'sunshift keeper', 'sunshift keeper x', 'sunshift keeper 0',
+                        'sunshift keeper 1', 'sunshift keeper -5', 'sunshift handover now', 'identity'):
+            with self.subTest(request=request):
+                self.assertIsNone(keeper.handle(request, 0))
+        self.parent = 1
+        self.assertTrue(keeper.gone(1))  # none of them changed whose helper it is
+
 
 class Guard(unittest.TestCase):
     def test_a_helper_that_dies_is_started_again_later_each_time(self):

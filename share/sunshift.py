@@ -1688,17 +1688,67 @@ SCREENS_HINT = 'Install the package python-pywayland to keep single screens neut
 UNANSWERED = 3  # rounds in a row in which the helper did not answer: then it counts as failed
 
 
+class Adopted:
+    """A helper the daemon before this one started, taken over with the colours it holds (EachScreen). Not a child
+    of this process, so its end shows only by its number, and how it ended is not known: 1, an accident."""
+
+    def __init__(self, pid):
+        self.pid, self.returncode = pid, None
+
+    def poll(self):
+        import ctm
+        if self.returncode is None and ctm._ended(self.pid):
+            self.returncode = 1
+        return self.returncode
+
+    def wait(self, timeout=None):
+        import subprocess
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(['sunshift-ctm'], timeout)
+            time.sleep(.02)
+        return self.returncode
+
+    def _signal(self, number):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(self.pid, number)
+
+    def terminate(self):
+        self._signal(signal.SIGTERM)
+
+    def kill(self):
+        self._signal(signal.SIGKILL)
+
+
 class EachScreen:
     """Screens of their own (optional): while at least one screen is to stay neutral and python-pywayland is
     installed, the helper (ctm.py) holds the screens' colours in hyprsunset's place and answers its socket, so the
     daemon talks to it as to hyprsunset. Started again when it ends by accident; after repeated failures hyprsunset
-    is in charge again and error says why (ctm.Guard)."""
+    is in charge again and error says why (ctm.Guard).
+    Across a reload of the bar the helper stays, as ending it sets every screen neutral: the daemon that goes asks it
+    to wait (hand_over), and the next one takes it over instead of starting its own (Codex on 2.0, F-002).
+    ask(request): one of the helper's own requests on hyprsunset's socket, its answer or None. With a stand-in for
+    spawn and none for ask, nothing is asked: a test must not reach the helper of the desktop it runs on."""
 
-    def __init__(self, spawn=None):
+    def __init__(self, spawn=None, ask=None):
         import ctm
         self.guard, self.process, self.wish, self.missed = ctm.Guard(), None, (), 0
+        self.ask = ask or (self._ask if spawn is None else lambda request: None)
         self.spawn = spawn or self._spawn
         self.fd = None  # readable once the helper ended: its end wakes the sleeping daemon
+        self.looked = False  # whether a helper left waiting by the daemon before was looked for
+
+    @staticmethod
+    def _ask(request):
+        import ctm
+        return ctm.ask_socket(ctm.socket_path(os.environ), request)
+
+    def _waiting(self):
+        """The helper the daemon before this one left waiting, now this daemon's; None when there is none."""
+        self.looked = True
+        found = re.fullmatch(r'ok ([1-9]\d*)', self.ask(f'sunshift keeper {os.getpid()}') or '')
+        return Adopted(int(found[1])) if found else None
 
     def _forget(self):
         self.process, self.fd = None, close_fd(self.fd)
@@ -1737,9 +1787,15 @@ class EachScreen:
             self.guard.ended(self.process.returncode, now)
             self._forget()
             switched = True
-        if wish and not self.process and self.guard.may_start(now):
+        waiting = None if self.looked or self.process else self._waiting()
+        if waiting and not wish:
+            # Nobody needs it any more (the settings changed during the reload): ended now, with hyprsunset taking
+            # over at once, instead of on its own seconds later.
+            stop_process(waiting)
+            return True
+        if wish and not self.process and (waiting or self.guard.may_start(now)):
             try:
-                self.process, self.missed = self.spawn(), 0
+                self.process, self.missed = waiting or self.spawn(), 0
                 pid = getattr(self.process, 'pid', None)
                 self.fd = pidfd(pid) if pid else None
             except OSError:
@@ -1763,6 +1819,16 @@ class EachScreen:
         self.stop()
         self.guard.ended(1, now)
         return True
+
+    def hand_over(self):
+        """The daemon ends for a reload of the bar: the helper stays with the colours and waits for the next daemon.
+        One that does not take the request is ended instead. True if it ran."""
+        if not self.process:
+            return False
+        if self.process.poll() is None and self.ask('sunshift handover') == 'ok':
+            self._forget()
+            return True
+        return self.stop()
 
     def stop(self):
         """End the helper; Hyprland then sets every screen neutral. True if it ran."""
@@ -2117,8 +2183,9 @@ def daemon(resume=False, child=False):
         if locator:
             stop_process(locator)
         # Ending the helper set every screen neutral; a quit then hands them to a new hyprsunset, as without it.
-        # Also before an update: the new version starts it again and sends the colour anew.
-        handed = each.stop()
+        # Also before an update: the new version starts it again and sends the colour anew. For a reload of the bar
+        # the helper stays and keeps the colours for the next process.
+        handed = each.hand_over() if handing and not quitting and not updating else each.stop()
         if not updating and not (handing and not quitting):
             # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
             # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar

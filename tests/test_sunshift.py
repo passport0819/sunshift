@@ -2476,6 +2476,65 @@ with log.open('a') as f:
         self.assertIn('uwsm-app -- hyprsunset', calls[restart:])
         self.assertIn('hyprsunset identity', calls[restart:])
 
+    def real_helper(self):
+        """The helper itself (share/ctm.py: its socket, its requests, whose it is), with a stand-in for Wayland only,
+        which notes when the screens' colours are let go of."""
+        environment = self.each_screen()
+        helper = self.tmp / 'helper.py'
+        helper.write_text(f"""import os, sys
+from pathlib import Path
+sys.path.insert(0, {str(ROOT / 'share')!r})
+import ctm
+log = Path({str(self.tmp / 'calls')!r})
+def say(text):
+    with log.open('a') as f:
+        f.write(text + '\\n')
+class Screens:
+    manager, blocked = object(), False
+    def __init__(self, *_):
+        self.pipe = os.pipe()
+    def fileno(self):
+        return self.pipe[0]
+    def apply(self, plan):
+        pass
+    def pending(self):
+        pass
+    def read(self):
+        return True
+    def close(self):
+        say('helper end')
+ctm.load_protocol, ctm.Wayland, ctm.stop_hyprsunset = lambda cache: None, Screens, lambda: True
+say('helper ' + ' '.join(sys.argv[1:]))
+sys.exit(ctm.main())
+""")
+        return environment
+
+    def test_a_reload_of_the_bar_keeps_the_colours_of_screens_of_their_own(self):
+        # Codex on 2.0, F-002: with a screen that stays neutral the helper holds the colours, and ending it with the
+        # old daemon set every screen neutral until the next daemon had started its own.
+        environment = self.real_helper()
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=environment)
+
+        def helpers():
+            return [c for c in self.calls() if c.startswith('helper --config')]
+        # Until the helper answers its socket: asked to stay before that, it is ended as before.
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000 and helpers()
+                   and (self.tmp / 'run/hypr/test/.hyprsunset.sock').exists())
+        process.send_signal(signal.SIGUSR1)
+        self.assertEqual(process.wait(15), 0)
+        self.assertNotIn('helper end', self.calls())
+        (self.tmp / 'run/sunshift/status.json').unlink()
+        second = self.start(**self.night(), neutral_screens=['DP-1'], environment=environment)
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000)
+        self.assertNotIn('helper end', self.calls())
+        # It now ends with the second daemon, which started none of its own, and no hyprsunset beside it.
+        self.stop(second)
+        self.until(lambda: 'helper end' in self.calls())
+        self.assertEqual(len(helpers()), 1)
+        self.assertEqual(self.calls().count('helper end'), 1)
+        self.assertFalse([c for c in self.calls() if c.startswith('uwsm-app')])
+        self.assertTrue(self.status()['stopped'])
+
 class Runtime(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
 
@@ -4219,6 +4278,95 @@ class EachScreen(TempCase):
         each.step(['DP-1'], 0)
         self.assertTrue(each.stop())
         self.assertFalse(each.active)
+
+    def test_a_reload_of_the_bar_leaves_the_helper_to_the_next_daemon(self):
+        # Codex on 2.0, F-002: ending the helper sets every screen neutral, so across a reload of the bar it is asked
+        # to stay, and the next daemon takes it over instead of starting its own.
+        asked = []
+
+        def ask(request):
+            asked.append(request)
+            return 'ok'
+        each = sunshift.EachScreen(self.spawn, ask)
+        each.step(['DP-1'], 0)
+        asked.clear()
+        self.assertTrue(each.hand_over())
+        self.assertEqual(asked, ['sunshift handover'])
+        self.assertEqual(self.helpers[0].signals, [])  # not ended
+        self.assertFalse(each.active)
+        self.assertFalse(each.hand_over())  # none runs: nothing was handed over
+
+    def test_a_helper_that_does_not_take_the_handover_is_ended(self):
+        for answer in (None, 'invalid command'):
+            with self.subTest(answer=answer):
+                each = sunshift.EachScreen(self.spawn, lambda request: answer)  # noqa: B023
+                each.step(['DP-1'], 0)
+                self.assertTrue(each.hand_over())
+                self.assertEqual(self.helpers[-1].signals, ['TERM'])
+                self.assertFalse(each.active)
+
+    def test_the_next_daemon_takes_a_waiting_helper_over(self):
+        waiting = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE)
+        self.addCleanup(waiting.wait)
+        self.addCleanup(waiting.stdin.close)
+        asked = []
+
+        def ask(request):
+            asked.append(request)
+            return f'ok {waiting.pid}'
+        each = sunshift.EachScreen(self.spawn, ask)
+        self.assertTrue(each.step(['DP-1'], 0))  # the daemon sends its colour to it
+        self.assertEqual(asked, [f'sunshift keeper {os.getpid()}'])
+        self.assertEqual(self.helpers, [])  # none of its own was started
+        self.assertTrue(each.active)
+        self.assertEqual(each.process.pid, waiting.pid)
+        self.assertIsNotNone(each.fd)  # its end wakes the daemon
+        self.assertFalse(each.step(['DP-1'], 1))
+        self.assertEqual(asked, [f'sunshift keeper {os.getpid()}'])  # asked once, when it had none
+        # No screen stays neutral any more: it is ended like one of the daemon's own.
+        self.assertTrue(each.step([], 2))
+        self.assertFalse(each.active)
+        self.assertEqual(waiting.wait(10), -signal.SIGTERM)
+
+    def test_a_waiting_helper_nobody_needs_is_ended_at_the_start(self):
+        # The neutral screen was taken out of the settings during the reload: the helper left waiting would end on
+        # its own seconds later and leave the screens neutral without a hyprsunset.
+        waiting = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE)
+        self.addCleanup(waiting.wait)
+        self.addCleanup(waiting.stdin.close)
+        answers = [f'ok {waiting.pid}']
+        each = sunshift.EachScreen(self.spawn, lambda request: answers.pop() if answers else None)
+        self.assertTrue(each.step([], 0))  # the colours changed hands: hyprsunset is started and gets them
+        self.assertFalse(each.active)
+        self.assertEqual(waiting.wait(10), -signal.SIGTERM)
+        self.assertFalse(each.step([], 1))
+        # With pywayland gone the same.
+        self.assertEqual(sunshift.EachScreen(self.spawn, lambda request: None).step([], 0), False)
+
+    def test_a_helper_taken_over_that_ended_is_started_again(self):
+        gone = subprocess.Popen([sys.executable, '-c', 'pass'])
+        gone.wait()
+        taken = sunshift.Adopted(gone.pid)
+        self.assertEqual(taken.poll(), 1)  # how it ended is not known: it counts as an accident
+        self.assertEqual(taken.wait(1), 1)
+        taken.terminate()  # no error for one that is gone
+        taken.kill()
+        answers = [f'ok {gone.pid}']
+        each = sunshift.EachScreen(self.spawn, lambda request: answers.pop() if answers else None)
+        self.assertTrue(each.step(['DP-1'], 0))
+        self.assertTrue(each.step(['DP-1'], 1))  # noticed
+        self.assertFalse(each.active)
+        self.assertEqual(each.due(1), self.ctm.Guard.DELAYS[0] - 0)
+        self.assertTrue(each.step(['DP-1'], 1 + self.ctm.Guard.DELAYS[0]))
+        self.assertEqual(len(self.helpers), 1)  # its own now
+
+    def test_tests_never_ask_the_desktops_own_helper(self):
+        # With a stand-in for the helper's start and nothing said about asking, no socket is asked at all.
+        self.patch(self.ctm, 'ask_socket', mock.Mock(side_effect=AssertionError('asked')))
+        each = sunshift.EachScreen(self.spawn)
+        each.step(['DP-1'], 0)
+        self.assertTrue(each.hand_over())
+        self.assertEqual(self.helpers[0].signals, ['TERM'])
 
     def test_the_setting_holds_screen_names(self):
         self.assertEqual(sunshift.DEFAULT['neutral_screens'], [])
