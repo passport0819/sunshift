@@ -2241,16 +2241,25 @@ Panel {
       id: sliderStop
       readonly property bool navStop: true
       readonly property string navName: block.title
-      function navAdjust(delta: int, big: bool) { slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); keyed.restart(); if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling)) }
+      function navAdjust(delta: int, big: bool) { slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); sliderStop.keyValue = slider.liveValue; keyed.restart(); if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling)) }
       width: parent.width
       height: slider.implicitHeight + Style.spacing.controlGap
       hasCursor: root.navShows(sliderStop)
       foreground: root.fg
       outline: true
 
-      // One save for a run of key presses, not a command for each. It saves even after a lost drag, whose mark would
-      // otherwise stay until the next drag.
-      Timer { id: keyed; interval: 600; onTriggered: { sliderStop.lost = false; slider.released(slider.liveValue) } }
+      // One save for a run of key presses, not a command for each. The keys keep their own value and save it
+      // themselves, not through the pointer's release: a drag begun while they wait is not saved in its middle
+      // (Codex on 2.0, F-007) but saves the keys' value at once (keysDone), and the mark of a lost drag is not theirs.
+      property real keyValue: 0
+      Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }
+      function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue) }
+      function save(v) {
+        if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }
+        var changes = {}
+        changes[block.key] = Nav.kept(v, block.step, block.ceiling)
+        root.change(changes, block.saved)
+      }
 
       // Should the pointer be lost another way while a drag runs, the drag ends without saving, so the knob stops
       // following the pointer: when the list moves (it cannot be moved by the pointer while a slider holds it) and
@@ -2272,16 +2281,10 @@ Panel {
         step: block.step
         integer: true
         value: block.value
-        onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) sliderStop.lost = false }
+        onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) { sliderStop.lost = false; sliderStop.keysDone() } }
         Component.onDestruction: if (slider.dragging) root.sliderHeld = false
         onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }
-        onReleased: function(v) {
-          if (sliderStop.lost) { sliderStop.lost = false; return }
-          if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }
-          var changes = {}
-          changes[block.key] = Nav.kept(v, block.step, block.ceiling)
-          root.change(changes, block.saved)
-        }
+        onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }
       }
       // Omarchy's slider changes and saves on every wheel step, also in the middle of scrolling this panel:
       // the wheel never reaches it. Sliders move by dragging or clicking.

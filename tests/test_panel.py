@@ -721,9 +721,23 @@ class KeyboardInPanel(unittest.TestCase):
 
     def test_sliders_save_once_the_keys_rest(self):
         block = QML[QML.index('component SliderBlock: Column {'):]
-        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: { sliderStop.lost = false; slider.released(slider.liveValue) } }', block)
+        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }', block)
         self.assertIn('slider.dragging || keyed.running ? slider.liveValue : block.value', block)
-        self.assertIn('slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); keyed.restart()', block)
+        self.assertIn('slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); '
+                      'sliderStop.keyValue = slider.liveValue; keyed.restart()', block)
+
+    def test_keys_still_waiting_never_save_a_drag(self):
+        # Codex on 2.0, F-007: the keys' save, 600 ms after the last press, took whatever the slider showed and went
+        # through the pointer's release. A drag begun in that time was saved in its middle, before the button was
+        # let go, and stayed saved when Escape then ended the drag. The keys now keep their own value and save it
+        # themselves; a drag that begins while they wait saves it at once, and the drag is the pointer's alone.
+        block = QML[QML.index('component SliderBlock: Column {'):]
+        self.assertIn('property real keyValue: 0', block)
+        self.assertIn('function save(v) {\n        if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }', block)
+        self.assertIn('function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue) }', block)
+        self.assertIn('onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) { sliderStop.lost = false; sliderStop.keysDone() } }', block)
+        self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }', block)
+        self.assertNotIn('slider.released(', block)  # nothing but the pointer lets the slider go
 
     def test_the_field_hands_the_keys_on(self):
         field = next(o for o in self.OBJECTS if o['type'] == 'TextField')
@@ -770,6 +784,7 @@ class Text(unittest.TestCase):
                      'if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))',
                      'onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }',
                      'if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }',
+                     'onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }',
                      'changes[block.key] = Nav.kept(v, block.step, block.ceiling)'):
             self.assertIn(line, block)
         self.assertNotIn('Math.round(v / block.step) * block.step', block)
@@ -909,7 +924,7 @@ class Text(unittest.TestCase):
         self.assertGreater(len(sliders), 0)
         for o in sliders:
             body = KeyboardInPanel.own(KeyboardInPanel, o)
-            self.assertIn('onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) sliderStop.lost = false }', body)
+            self.assertIn('onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) { sliderStop.lost = false; sliderStop.keysDone() } }', body)
             self.assertIn('Component.onDestruction: if (slider.dragging) root.sliderHeld = false', body)
         self.assertIn('property bool sliderHeld: false', QML)
         binding = re.search(r'Binding \{\s*target: scrollArea\.contentItem\s*property: "interactive"\s*value: ([^\n]*)', QML)
@@ -917,9 +932,9 @@ class Text(unittest.TestCase):
         # A pointer lost another way ends the drag without saving: when the list moves, and when the panel closes.
         block = QML[QML.index('component SliderBlock: Column {'):]
         self.assertIn('function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value }', block)
-        # The button's release after a lost drag saves nothing; the keys' save still saves (it clears the mark).
-        self.assertIn('if (sliderStop.lost) { sliderStop.lost = false; return }\n          if (block.pick)', block)
-        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: { sliderStop.lost = false; slider.released(slider.liveValue) } }', block)
+        # The button's release after a lost drag saves nothing; the keys' save still saves (it does not pass the mark).
+        self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }', block)
+        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }', block)
         self.assertIn('function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() }', block)
         self.assertIn('function onOpenedChanged() { if (!root.opened) sliderStop.letGo() }', block)
         self.assertNotIn('released', block[block.index('function letGo()'):block.index('function letGo()') + 120])
