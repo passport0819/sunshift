@@ -952,6 +952,12 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
                                              'Sunshift · not running\nRight-click: start', '',
                                              'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume'])
+        # Off where this bar cannot start it (no service yet, or the old one in charge): the right click does nothing
+        # then, so the tooltip does not promise a start.
+        off = script.replace('console.log(JSON.stringify([{}, { stopped: true, canStart: true }, { stopped: true, canStart: true, wheelNight: 3900 }, ',
+                             'console.log(JSON.stringify([{ stopped: true }, ')
+        self.assertNotEqual(off, script)
+        self.assertEqual(self.node(off)[0], 'Sunshift · off')
         # The bar's service starts it; the program's own `toggle` only pauses and resumes.
         self.assertIn('if (b === Qt.RightButton && root.canStart) root.start()\n      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")', QML)
         self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false);', QML)
@@ -1814,6 +1820,13 @@ class Text(unittest.TestCase):
         for line in ('elide: Text.ElideRight', 'anchors.left: headTitle.right', 'horizontalAlignment: Text.AlignRight'):
             self.assertIn(line, block)
 
+    def test_a_wrapped_detail_line_does_not_start_with_the_dot(self):
+        # The parts are joined by " · ". Wrapped at that space, the second line began with the dot ("· no offset").
+        # The dot holds on to the word before it, so the break comes after it.
+        expr = re.search(r'visible: timeRow\.detail !== ""\n\s*textFormat: Text\.PlainText\n\s*text: (.*)\n', QML)[1]
+        script = f'const timeRow = {{ detail: "from dawn 07:26 · sunrise 08:08 · no offset" }}\nconsole.log(JSON.stringify({expr}))'
+        self.assertEqual(Functions.node(self, script), 'from dawn 07:26\u00a0· sunrise 08:08\u00a0· no offset')
+
     def test_sun_time_detail_wraps(self):
         # The dim line under "Day starts" / "Evening starts" ends with the offset ("30 min later"): it wraps
         # instead of being cut, so the offset stays readable (UX C5), and the row grows with the label column.
@@ -2023,7 +2036,7 @@ class Text(unittest.TestCase):
         self.assertIn('color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim', QML)
         self.assertIn('wrapMode: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.WordWrap : Text.NoWrap', QML)
         self.assertIn('active: root.barError !== "" || root.stoppedError !== ""', QML)
-        self.assertIn('root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + "\\n" + root.tr("Right-click: start")', QML)
+        self.assertIn('root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + (root.canStart ? "\\n" + root.tr("Right-click: start") : "")', QML)
 
     def test_every_error_in_the_state_line_is_shown_in_full(self):
         # UX K1: only colours that were not reset wrapped; any other error lost the part that says what to do.

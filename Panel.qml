@@ -865,7 +865,7 @@ Panel {
     bar: root.bar
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
-    tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + "\n" + root.tr("Right-click: start") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
+    tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + (root.canStart ? "\n" + root.tr("Right-click: start") : "") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
       + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + root.tr("Right-click: pause 1 hour / resume")
     onPressed: function(b) {
       // The right-click also starts Sunshift again after it was quit or died.
@@ -2424,10 +2424,11 @@ Panel {
 
       // Wraps instead of being cut: the offset ("30 min later") is the last part of the line, and it is
       // the only place that says how far the time has moved from the sun. The row grows with this column.
+      // The dot between the parts holds on to the word before it, so a wrapped line does not start with it.
       Text {
         visible: timeRow.detail !== ""
         textFormat: Text.PlainText
-        text: timeRow.detail
+        text: timeRow.detail.replace(/ · /g, "\u00a0· ")
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
