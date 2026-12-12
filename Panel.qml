@@ -620,7 +620,7 @@ Panel {
   }
   // A preparation that could not start leaves no exit code: after a moment it counts as failed.
   Timer { id: prepareSettle; interval: 2000; onTriggered: if (!prepareProc.exitSeen) root.prepareEnded(-1) }
-  function prepareEnded(code: int) { root.prepareFailed = code !== 0; if (code !== 0) return; root.prepared++; if (root.opened && !root.cfg.location) root.refresh() }
+  function prepareEnded(code: int) { root.prepareFailed = code !== 0; if (code !== 0) return; root.prepared++; if (root.opened && !root.cfg.location && !root.configUnreadable) root.refresh() }
   // The label of "Use": "…" while it waits for the place list, its own words (disabled) when the list failed.
   function useText(ready: bool, failed: bool, label: string): string { return ready || failed ? label : "…" }
   function prepareSaid(d) { if (d && d.ok === false && root.opened) root.say(root.tr("The place list on this computer could not be prepared: %1", root.loc(d.error)), true) }
@@ -827,7 +827,8 @@ Panel {
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   onLoadedChanged: root.prepareFirstPlace()
   // No place yet: the suggestion's time zone comes from the place list, whose index is built now (review F-003).
-  function prepareFirstPlace() { if (root.opened && root.loaded && !root.cfg.location && !prepareProc.running) prepareProc.running = true }
+  // Not with an unreadable settings file: no place is chosen then, so the list is not needed (UX review R5-4).
+  function prepareFirstPlace() { if (root.opened && root.settingsNeeded && !prepareProc.running) prepareProc.running = true }
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
   onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.missedOffline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus(); var back = root.searchBack(root.searchFrom, changeButton); root.searchFrom = null; root.navLater(back) }
@@ -1315,8 +1316,10 @@ Panel {
               }
             }
 
-            // Pause and Hold show the same length buttons; this line says what a pause does (UX A2).
+            // Pause and Hold show the same length buttons; this line says what a pause does (UX A2). Only beside
+            // those buttons: off or not running, there is nothing to pause (UX review R5-1).
             Note {
+              visible: root.hints && !root.notRunning
               brief: root.tr("True colours for a while: the filter is off, then fades back.")
             }
           }
@@ -1567,14 +1570,14 @@ Panel {
                 width: fullscreenButtons.cellWidth
                 text: root.tr("Off")
                 choice: true
-                active: !root.cfg.pause_fullscreen
+                active: root.loaded && !root.cfg.pause_fullscreen  // no mark before the settings are read (UX review R5-3)
                 onClicked: root.change({ pause_fullscreen: false }, root.tr("Full-screen pause off"))
               }
               PanelButton {
                 width: fullscreenButtons.cellWidth
                 text: root.tr("On")
                 choice: true
-                active: !!root.cfg.pause_fullscreen
+                active: root.loaded && !!root.cfg.pause_fullscreen
                 onClicked: root.change({ pause_fullscreen: true }, root.tr("Full-screen pause on · true colours in full screen"))
               }
             }
@@ -1624,7 +1627,7 @@ Panel {
 
           // Quit's note right under its button (review C4), not past the unfolded settings far below it.
           Note {
-            visible: root.hints && !root.stopped
+            visible: root.hints && !root.stopped && !root.oldService  // only with its button (UX review R5-2)
             brief: root.tr("Quit turns the filter off on every screen until you start Sunshift again or log in next time.")
           }
 

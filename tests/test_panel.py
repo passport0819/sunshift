@@ -272,7 +272,7 @@ class Functions(unittest.TestCase):
         note = re.search(r'\n +Note \{(.*?)\n +\}', pause, re.S)
         self.assertIsNotNone(note)
         self.assertIn('brief: root.tr("True colours for a while: the filter is off, then fades back.")', note[1])
-        self.assertNotIn('visible:', note[1])
+        self.assertIn('visible: root.hints && !root.notRunning', note[1])  # review R5-1: only beside pause buttons
         # The English heads stay as they are.
         self.assertIn('title: root.tr("PAUSE")', QML)
         self.assertIn('title: root.tr("HOLD")', QML)
@@ -534,7 +534,7 @@ console.log(JSON.stringify(out))
         # Only Quit's note between the buttons and the settings (review C4): it explains the button right under it,
         # not at the far end of the unfolded settings.
         self.assertEqual(between.count('Note {'), 1)
-        self.assertRegex(between, r'Note \{\s*visible: root\.hints && !root\.stopped\s*brief: root\.tr\("Quit turns')
+        self.assertRegex(between, r'Note \{\s*visible: root\.hints && !root\.stopped && !root\.oldService  // [^\n]*\s*brief: root\.tr\("Quit turns')
         self.assertEqual(order, sorted(order))
         rest = QML[QML.index('// ---------- End of the settings'):QML.index('component SectionHead')]
         self.assertNotIn('PanelButton', rest)  # only the bottom margin after them
@@ -663,7 +663,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         # FEAT-002 (H1): Off and On in the panel, saved like the other settings.
         self.assertIn('root.change({ pause_fullscreen: false }, root.tr("Full-screen pause off"))', QML)
         self.assertIn('root.change({ pause_fullscreen: true }, root.tr("Full-screen pause on · true colours in full screen"))', QML)
-        self.assertIn('active: !!root.cfg.pause_fullscreen', QML)
+        self.assertIn('active: root.loaded && !!root.cfg.pause_fullscreen', QML)
 
     def test_pause_apps_in_the_panel(self):
         # FEAT-001 (H2): the list, one Remove per app, and Add for the app in front.
@@ -805,7 +805,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertIn('hints: root.hints,', QML)
         # The button sits left of Quit and stays when Sunshift is off; Quit's own note goes with the hints.
         self.assertRegex(QML, r'(?s)layoutDirection: Qt\.RightToLeft.*?text: root\.tr\("Quit Sunshift"\).*?text: root\.hints \? root\.tr\("Hide hints"\)')
-        self.assertRegex(QML, r'Note \{\s*visible: root\.hints && !root\.stopped\s*brief: root\.tr\("Quit turns')
+        self.assertRegex(QML, r'Note \{\s*visible: root\.hints && !root\.stopped && !root\.oldService  // [^\n]*\s*brief: root\.tr\("Quit turns')
 
     def test_bar_names_the_profile(self):
         self.assertIn('root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : ""', QML)
@@ -911,6 +911,56 @@ infoProc.end('{"ok": true}'); out.push(state())            // that answer knows 
 ''')
         self.assertEqual([[s['canUse'], s['starts'], s['running']] for s in got],
                          [[False, 1, True], [False, 1, True], [False, 2, True], [True, 2, False]])
+
+    def bindings(self, block, prop, states):
+        """Each `prop:` binding in a QML block, worked out with node for every stand-in state of root."""
+        exprs = re.findall(rf'^\s*{prop}: (.+?)(?:\s+//.*)?$', block, re.M)
+        values = ', '.join(f'!!({e})' for e in exprs)
+        return self.node(f'console.log(JSON.stringify({json.dumps(states)}.map(root => [{values}])))')
+
+    def test_the_pause_hint_goes_with_the_pause_buttons(self):
+        # Review of U8 (R5-1): the pause note showed under PAUSE while Sunshift was off or not running, where there
+        # are no pause buttons. It follows the hints and Sunshift running.
+        pause = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
+        note = re.search(r'\n +Note \{(.*?)\n +\}', pause, re.S)[1]
+        states = [{'hints': True, 'notRunning': False}, {'hints': True, 'notRunning': True},
+                  {'hints': False, 'notRunning': False}]
+        self.assertEqual(self.bindings(note, 'visible', states), [[True], [False], [False]])
+
+    def test_the_quit_note_goes_with_the_quit_button(self):
+        # Review of U10 (R5-2): the note explained Quit also when the button was hidden for the old service.
+        between = QML[QML.index('id: bottomButtons'):QML.index('id: settingsBlock')]
+        quit = between[between.index('PanelButton {'):between.index('text: root.tr("Quit Sunshift")')]
+        note = between[between.rindex('Note {'):]
+        states = [{'hints': h, 'stopped': s, 'oldService': o} for h in (True, False) for s in (True, False)
+                  for o in (True, False)]
+        button = [v[0] for v in self.bindings(quit, 'visible', states)]
+        self.assertEqual([v[0] for v in self.bindings(note, 'visible', states)],
+                         [b and st['hints'] for b, st in zip(button, states, strict=True)])
+        self.assertIn(True, button)
+
+    def test_full_screen_pause_marks_no_half_before_the_settings_are_read(self):
+        # Review of U15 (R5-3): "Off" showed its check mark before the settings were read, though the saved
+        # setting may be On; the other pairs wait for root.loaded.
+        row = QML[QML.index('id: fullscreenButtons'):QML.index('On: true colours while a window fills the screen')]
+        states = [{'loaded': False, 'cfg': {}}, {'loaded': True, 'cfg': {}},
+                  {'loaded': True, 'cfg': {'pause_fullscreen': True}}, {'loaded': False, 'cfg': {'pause_fullscreen': True}}]
+        self.assertEqual(self.bindings(row, 'active', states), [[False, False], [True, False], [False, True], [False, False]])
+
+    def test_an_unreadable_settings_file_prepares_no_place_list(self):
+        # Review of U11 (R5-4): with a broken settings file there is no place to choose either (the settings
+        # stay closed), yet every opening ran locate --prepare and, after it, one more read.
+        script = 'const prepareProc = { running: false }\nlet reads = 0\n' \
+            'const root = { opened: true, loaded: true, cfg: {}, configUnreadable: false, prepareFailed: false, prepared: 0,\n' \
+            '  refresh() { reads++ },\n' \
+            '  get settingsNeeded() { return this.loaded && !this.cfg.location && !this.configUnreadable } }\n' + \
+            function('prepareFirstPlace') + '\n' + function('prepareEnded') + '\nconst out = []\n' \
+            'for (const broken of [false, true]) { root.configUnreadable = broken; prepareProc.running = false; reads = 0\n' \
+            '  prepareFirstPlace(); prepareEnded(0); out.push([prepareProc.running, reads]) }\n' \
+            'root.configUnreadable = false; root.cfg = { location: { name: "x" } }; prepareProc.running = false; reads = 0\n' \
+            'prepareFirstPlace(); prepareEnded(0); out.push([prepareProc.running, reads])\n' \
+            'console.log(JSON.stringify(out))'
+        self.assertEqual(self.node(script), [[True, 1], [False, 0], [False, 0]])
 
 
 KEYS = {'escape': 0x01000000, 'tab': 0x01000001, 'backtab': 0x01000002, 'return': 0x01000004, 'enter': 0x01000005,
@@ -1540,7 +1590,7 @@ class Text(unittest.TestCase):
         # opening while no place is set, and "Use" waits for it.
         self.assertIn('root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }', QML)
         self.assertIn('enabled: root.canUseSuggestion  // until a read after the place list names the suggestion\'s time zone', QML)
-        self.assertIn('if (root.opened && !root.cfg.location) root.refresh()', function('prepareEnded'))
+        self.assertIn('if (root.opened && !root.cfg.location && !root.configUnreadable) root.refresh()', function('prepareEnded'))
 
     def test_use_waits_for_the_suggestion_read_after_the_place_list(self):
         # Codex on 2.0 (F-001): between the end of the preparation and the answer of the read it starts, "Use" saved

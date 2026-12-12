@@ -136,15 +136,16 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - In German the colour curve's description for screen readers names the warm colour Abendfarbe, as the slider and
   the notes do, instead of nachts.
 - The PAUSE block has a grey note of its own, as the HOLD block has ("True colours for a while: the filter is off,
-  then fades back."); Hide hints hides it with the others. In German HOLD is FARBE HALTEN, and a hold's state reads
-  as a state, not a command: "3400 K gehalten" instead of "Halten 3400 K", "Farbe gehalten" in the bar's tooltip and
-  beside Brightness, "Haltezeit verlängert" after +5 min or +1 hour.
+  then fades back."), shown with the pause buttons, so not while Sunshift is off or not running; Hide hints hides it
+  with the others. In German HOLD is FARBE HALTEN, and a hold's state reads as a state, not a command: "3400 K
+  gehalten" instead of "Halten 3400 K", "Farbe gehalten" in the bar's tooltip and beside Brightness, "Haltezeit
+  verlängert" after +5 min or +1 hour.
 - Three notes say it in plain words, still shown whole: under Hold, "Picking a profile ends the held colour, and
   holding a colour ends the profile"; under Pause for apps, "Sunshift reads only the app's name, never what is in its
   window" instead of window class and title; under Screens, without the extra package, "To leave one screen without
   the filter, for example a TV, install the extra package python-pywayland."
 - **Quit Sunshift** has a tooltip, "Off on every screen until you start it again or log in next time", and its grey
-  note stands right under the bottom buttons instead of after the unfolded settings.
+  note stands right under the bottom buttons instead of after the unfolded settings, and only where the button is.
 - Every error in the state line at the top wraps onto more lines instead of being cut off, so the part that says
   what to do stays readable (before, only colours that were not reset did). A settings file that cannot be read no
   longer looks like a first start: the settings stay folded, no place is suggested, and the place line says "Your
@@ -154,7 +155,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   reported success while the screen did not change. Pause for apps and full screen stay, as they are saved settings.
 - The chosen half of every pair (Off or On, Fixed or Sun times, the two fades, Bedtime, Pause in full screen,
   OpenStreetMap, Wi-Fi) and a chosen profile show a small check mark beside their label. Before, only a slightly
-  lighter fill said which one was set, and the cursor's highlight covered even that.
+  lighter fill said which one was set, and the cursor's highlight covered even that. No half is marked before the
+  settings are read.
 - Today's curve names its ends: small dim "daylight" at the top left and "warm" at the bottom left, and "now" beside
   the dot wherever it fits without crossing the curve, a caption, the ring or the hours. The big Kelvin number has
   the tooltip "Lower Kelvin is warmer light."
