@@ -145,7 +145,9 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   After Quit, and when Sunshift has stopped unexpectedly (the PAUSE header then says NOT RUNNING), the panel hides
   pause, profiles and hold, which only a running Sunshift carries out, and offers **Start Sunshift** instead.
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
-  during a pause, a profile or a held colour a ring shows where the screen really is. Schedule, colours and location,
+  during a pause, a profile or a held colour a ring shows where the screen really is. High on the curve is daylight,
+  low is warm, as its two captions at the left say; "now" stands at the dot where there is room. Hovering over the
+  big Kelvin number says that lower Kelvin is warmer light. Schedule, colours and location,
   set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,
   profiles, hold, apps and Quit fit on a small screen.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,

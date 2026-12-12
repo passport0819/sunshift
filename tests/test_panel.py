@@ -72,6 +72,36 @@ class Functions(unittest.TestCase):
         self.assertIn('Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, '
                       'root.stopped, root.info.bedtime || null)', QML)
 
+    def test_now_is_written_at_the_dot_only_where_there_is_room(self):
+        # UX A6: the curve said nothing about its dot. "now" goes above the dot, else below it, and is left out when
+        # it would cross the curve, a caption or the ring, or would run into the hour labels under the curve.
+        flat = '[[0, 40], [300, 40]]'
+        caption = '[[10, 50, 30, 10]]'  # the "warm" caption at the bottom left
+        cases = [
+            f'nowLabelSpot(150, 40, 4, 20, 10, 6, 294, 0, 60, {caption}, {flat})',   # room above
+            f'nowLabelSpot(150, 8, 4, 20, 10, 6, 294, 0, 60, {caption}, [[0, 8], [300, 8]])',  # day at the top: below
+            f'nowLabelSpot(20, 54, 4, 20, 10, 6, 294, 0, 60, {caption}, [[0, 54], [300, 54]])',  # dot in the caption
+            # A step right at the dot crosses both places.
+            f'nowLabelSpot(150, 30, 4, 20, 10, 6, 294, 0, 60, [], [[0, 5], [150, 5], [151, 55], [300, 55]])',
+            f'nowLabelSpot(292, 40, 4, 20, 10, 6, 294, 0, 60, [], {flat})',  # kept inside the right edge
+            f'nowLabelSpot(150, 40, 4, 20, 10, 6, 294, 0, 60, [], {flat}, [146, 20, 8, 8])',  # a ring above: below
+            f'nowLabelSpot(150, 30, 4, 20, 10, 6, 294, 0, 44, [], [[0, 30], [300, 30]], [146, 10, 8, 8])',  # no room
+            f'nowLabelSpot(150, 40, 4, 20, 10, 6, 294, 0, 60, [], {flat}, [146, 37, 8, 8])',  # a ring on the dot
+        ]
+        script = function('nowLabelSpot') + f'\nconsole.log(JSON.stringify([{", ".join(cases)}]))'
+        self.assertEqual(self.node(script), [[140, 24], [140, 14], None, None, [274, 24], [140, 46], None, [140, 24]])
+
+    def test_the_curve_names_its_top_its_bottom_and_now(self):
+        # UX A6: the curve had only its hours; nothing said that high is daylight and low is warm.
+        paint = QML[QML.index('id: curve'):QML.index('// The place\'s clock is not this computer\'s')]
+        for word in ('daylight', 'warm', 'now'):
+            self.assertIn(f'root.tr("{word}")', paint, word)
+        self.assertIn('root.nowLabelSpot(', paint)
+        # The big number keeps its look; the sentence that explains it is its tooltip, not a word under it.
+        hero = QML[QML.index('id: heroKelvin'):QML.index('// ---------- Today\'s curve')]
+        self.assertIn('HoverHandler { id: kelvinHover }', hero)
+        self.assertIn('PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light.") }', hero)
+
     def test_a_read_in_between_keeps_the_changes_still_to_be_saved(self):
         # Review of 1.9.2: OpenStreetMap turned off while another command ran; a read in between brought back the
         # saved "on", and "Search online" asked OpenStreetMap after all.

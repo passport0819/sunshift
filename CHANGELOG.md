@@ -155,6 +155,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - The chosen half of every pair (Off or On, Fixed or Sun times, the two fades, Bedtime, Pause in full screen,
   OpenStreetMap, Wi-Fi) and a chosen profile show a small check mark beside their label. Before, only a slightly
   lighter fill said which one was set, and the cursor's highlight covered even that.
+- Today's curve names its ends: small dim "daylight" at the top left and "warm" at the bottom left, and "now" beside
+  the dot wherever it fits without crossing the curve, a caption, the ring or the hours. The big Kelvin number has
+  the tooltip "Lower Kelvin is warmer light."
 
 ### Documentation
 

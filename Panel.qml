@@ -323,6 +323,10 @@ Panel {
   // The day's times are where the curve holds the day colour itself, not where it comes close (Codex on 1.9.2, F-006).
   // With the late stage (bedtime): the night is the evening colour, and a sentence names the late colour and its start.
   function curveText(pts, now, shown, stopped, late) { if (!pts || pts.length < 2) return root.tr("Today's colour curve is not read yet."); var n = pts.length, step = 1440 / (n - 1), hi = Math.max.apply(null, pts), lo = late ? Math.max(Math.min.apply(null, pts), Number(late.evening) || 0) : Math.min.apply(null, pts), from = -1, to = -1; for (var j = 0; j < n - 1; j++) { if (pts[j] < hi) continue; if (pts[j === 0 ? n - 2 : j - 1] < hi) from = j; if (pts[j + 1] < hi) to = j } function at(j) { var t = Math.round(j * step) % 1440; return root.pad(Math.floor(t / 60)) + ":" + root.pad(t % 60) } var m = Math.max(0, Math.min(1440, Number(now) || 0)), i = Math.min(n - 1, Math.floor(m / step)), k = Math.round(i + 1 < n ? pts[i] + (pts[i + 1] - pts[i]) * (m / step - i) : pts[i]); return (from >= 0 && to >= 0 ? root.tr("Day colour %1 K from %2 to %3, night %4 K.", hi, at(from), at(to), lo) : hi > lo + 50 ? root.tr("Day colour %1 K, night %2 K.", hi, lo) : root.tr("Day colour %1 K all day.", hi)) + (late ? " " + root.tr("Bedtime %1 K from %2.", late.kelvin, late.start) : "") + " " + (!stopped && shown > 0 && Math.abs(shown - k) > 50 ? root.tr("Planned now %1 K, the screen shows %2 K.", k, shown) : root.tr("Planned now %1 K.", k)) }
+  // Where "now" goes at the curve's dot (UX A6): above it, else below it, as [x, y] of its top left, or null when it
+  // would cross the curve (line: its points), a caption or the ring ([x, y, w, h] each) or leave top..bottom. A dot
+  // within a caption gets no word at all; the ring sits on or near the dot, so only the word keeps clear of it.
+  function nowLabelSpot(cx, cy, r, tw, th, left, right, top, bottom, captions, line, ring) { var avoid = ring ? captions.concat([ring]) : captions; function hits(a, b) { return a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3] } function crosses(b) { for (var i = 0; i + 1 < line.length; i++) { var p = line[i], q = line[i + 1]; if (Math.max(p[0], q[0]) >= b[0] && Math.min(p[0], q[0]) <= b[0] + b[2] && Math.min(p[1], q[1]) <= b[1] + b[3] && Math.max(p[1], q[1]) >= b[1]) return true } return false } var dot = [cx - r, cy - r, 2 * r, 2 * r]; for (var a = 0; a < captions.length; a++) if (hits(dot, captions[a])) return null; var x = Math.max(left, Math.min(right - tw, cx - tw / 2)), tries = [cy - r - 2 - th, cy + r + 2]; for (var t = 0; t < tries.length; t++) { var box = [x, tries[t], tw, th]; if (box[1] < top || box[1] + th > bottom || crosses(box)) continue; var free = true; for (var k = 0; k < avoid.length; k++) if (hits(box, avoid[k])) free = false; if (free) return [x, box[1]] } return null }
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
   function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), root.tr("Holding %1 K", k)) }
@@ -942,6 +946,10 @@ Panel {
               font.bold: true
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
+
+              // No word under the number (the phase beside it says it already); the hint is a tooltip (UX A6).
+              HoverHandler { id: kelvinHover }
+              PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light.") }
             }
           }
 
@@ -977,6 +985,18 @@ Panel {
 
               if (pts.length > 1) {
                 var step = 1440 / (pts.length - 1)  // minutes between points: 5 since 1.8.4, 15 before
+                // What high and low mean (UX A6): two small, dim words at the left edge, drawn before the curve so its
+                // line stays on top where the two meet.
+                var th = Style.font.caption, inset = left + Style.space(4), high = root.tr("daylight"), low = root.tr("warm")
+                ctx.font = th + "px \"" + root.fontFamily + "\""
+                ctx.fillStyle = root.css(root.fg, 0.55)
+                ctx.textAlign = "left"
+                ctx.textBaseline = "top"
+                ctx.fillText(high, inset, top)
+                ctx.textBaseline = "bottom"
+                ctx.fillText(low, inset, bottom)
+                var captions = [[inset, top, ctx.measureText(high).width, th], [inset, bottom - th, ctx.measureText(low).width, th]]
+
                 ctx.beginPath()
                 for (var i = 0; i < pts.length; i++) {
                   if (i === 0) ctx.moveTo(x(0), y(pts[0]))
@@ -994,18 +1014,31 @@ Panel {
                 var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
                 var at = Math.min(pts.length - 1, Math.floor(now / step))
                 var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / step - at) : pts[at]
+                var dotR = Style.space(4)
                 ctx.fillStyle = root.css(root.fg, 1)
                 ctx.beginPath()
-                ctx.arc(x(now), y(kelvin), Style.space(4), 0, Math.PI * 2)
+                ctx.arc(x(now), y(kelvin), dotR, 0, Math.PI * 2)
                 ctx.fill()
                 // A pause or a profile: a ring where the screen really is (IMP-06).
-                var shown = root.temperature
+                var shown = root.temperature, ringBox = null
                 if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50) {
+                  var ringY = y(Math.max(1000, Math.min(6500, shown)))
                   ctx.lineWidth = 2
                   ctx.strokeStyle = root.css(root.fg, 1)
                   ctx.beginPath()
-                  ctx.arc(x(now), y(Math.max(1000, Math.min(6500, shown))), Style.space(4), 0, Math.PI * 2)
+                  ctx.arc(x(now), ringY, dotR, 0, Math.PI * 2)
                   ctx.stroke()
+                  ringBox = [x(now) - dotR - 1, ringY - dotR - 1, 2 * dotR + 2, 2 * dotR + 2]  // with half its line
+                }
+                // "now" at the dot, only where it crosses neither the curve, a caption, the ring nor the hours (UX A6).
+                var word = root.tr("now"), line = []
+                for (var p = 0; p < pts.length; p++) line.push([x(p * step), y(pts[p])])
+                var spot = root.nowLabelSpot(x(now), y(kelvin), dotR, ctx.measureText(word).width, th, left, right, 0, bottom, captions, line, ringBox)
+                if (spot) {
+                  ctx.fillStyle = root.css(root.fg, 0.55)
+                  ctx.textAlign = "left"
+                  ctx.textBaseline = "top"
+                  ctx.fillText(word, spot[0], spot[1])
                 }
               }
 

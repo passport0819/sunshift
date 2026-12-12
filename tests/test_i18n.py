@@ -219,6 +219,11 @@ class Catalogue(unittest.TestCase):
             self.assertNotIn('nachts', DE[key], key)
         self.assertEqual(DE['EVENING'], 'ABENDS')
 
+    def test_the_curve_captions_in_german(self):
+        # UX A6: the words written into the curve and the tooltip of the big Kelvin number.
+        self.assertEqual([DE['daylight'], DE['warm'], DE['now'], DE['Lower Kelvin is warmer light.']],
+                         ['Tageslicht', 'warm', 'jetzt', 'Weniger Kelvin ist wärmeres Licht.'])
+
     def test_the_hardest_notes_are_in_plain_words(self):
         # UX A8: three notes leaned on words a newcomer does not know ("takes the hold's place", "window class",
         # a bare package name). They stay whole (no More, the user's choice of 03.12.) and say it plainly instead.
@@ -260,7 +265,7 @@ class Catalogue(unittest.TestCase):
                          'Eine Weile echte Farben: Der Filter ist aus und blendet danach wieder ein.')
         # "nach Minuten" read as a delay; the button is a fixed length of fade.
         self.assertEqual(DE['Fade for set minutes'], 'Feste Übergangszeit')
-        fade = next(v for k, v in DE.items() if k.startswith('Lower Kelvin is warmer light.'))
+        fade = next(v for k, v in DE.items() if k.startswith('Lower Kelvin is warmer light. Fade'))
         self.assertNotIn('mit Übergang mit', fade)
         self.assertIn('„Übergang mit Dämmerung“', fade)
 
@@ -304,7 +309,8 @@ SERVICE_USAGE = (
 EXTRA = {'Reading', 'Movie', 'Candlelight', 'Late night', 'Hold %1 K', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
          'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'}
 # Units and a word German shares with English.
-SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE'}
+# 'warm': the caption at the bottom of the curve is the same word in German (UX A6).
+SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE', 'warm'}
 
 
 class Usage(unittest.TestCase):
