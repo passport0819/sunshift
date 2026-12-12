@@ -122,6 +122,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   shows LONDON).
 - Without a pause the PAUSE header says NOT PAUSED instead of FILTER ON, and without a profile the PROFILE header
   says NONE instead of OFF, which read as if Sunshift were off. BEDTIME keeps OFF, as it is a real switch.
+- The pause and hold buttons say **Until this evening** and **Until tomorrow evening** instead of Until next sunset
+  and Until tomorrow's sunset: they mean the evening's start on your schedule, which at fixed times is a clock time,
+  not the sunset. After the evening has begun, the one button left says Until tomorrow evening.
 
 ### Documentation
 

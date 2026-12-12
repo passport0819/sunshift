@@ -95,8 +95,9 @@ place.
   held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
   the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
   "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.
-- **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until the next
-  sunset, or until tomorrow's sunset. A running pause can be extended by 5 minutes or an hour.
+- **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until this
+  evening, or until tomorrow evening (the evening starts as your schedule says, at fixed times as
+  well). A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. In the panel, "Add the app in front" adds the app you used last
@@ -119,7 +120,7 @@ place.
   profile runs moves its end, too.
 - **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
   at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
-  three hours, until the next sunset, until tomorrow's sunset, or until you let go. It holds day and night. While it
+  three hours, until this evening, until tomorrow evening, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
   goes back to your schedule, gliding there over about a minute. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
   the profile. Brightness stays with its slider. A new colour for a running hold (the slider let go, the wheel over
@@ -167,7 +168,7 @@ the panel; while the wheel turns, the new value stands beside the icon, and the 
 small movements add up to whole notches. What the wheel changes depends on the time of day:
 
 - **By day** (the morning fade is over, the evening has not begun, and no pause, pause for an app or profile rules the
-  screen), it holds a colour, as **Hold** does with **Until next sunset**: the first notch up holds the colour 100 K
+  screen), it holds a colour, as **Hold** does with **Until this evening**: the first notch up holds the colour 100 K
   below the day colour, at once and until the evening starts; then the schedule goes on as after any hold. While a
   colour is held (by the wheel or in the panel), the wheel changes that colour and leaves its end as it is. Turned
   back to the day colour, or cooler, the hold ends at once.
@@ -203,8 +204,8 @@ omarchy-shell passport0819.sunshift open            # open the panel
 omarchy-shell passport0819.sunshift toggle          # pause for an hour, or resume
 omarchy-shell passport0819.sunshift pause 30        # pause for 30 minutes; 0: until you resume
 omarchy-shell passport0819.sunshift resume
-omarchy-shell passport0819.sunshift evening         # pause until the next sunset
-omarchy-shell passport0819.sunshift tomorrow        # pause until tomorrow's sunset
+omarchy-shell passport0819.sunshift evening         # pause until the evening starts
+omarchy-shell passport0819.sunshift tomorrow        # pause until tomorrow evening
 omarchy-shell passport0819.sunshift extend 5        # a pause lasts 5 minutes longer
 omarchy-shell passport0819.sunshift brightness down # 5 % darker; up for brighter
 omarchy-shell passport0819.sunshift profile reading # also movie, candlelight, late-night; until the morning

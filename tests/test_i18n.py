@@ -441,7 +441,7 @@ class Fits(unittest.TestCase):
 
     def test_buttons_in_rows_of_two(self):
         room = self.button(2)
-        for key in ('Until next sunset', "Until tomorrow's sunset", 'Off', 'On', 'Fixed times', 'Sun times', 'Fade for set minutes',
+        for key in ('Until this evening', 'Until tomorrow evening', 'Off', 'On', 'Fixed times', 'Sun times', 'Fade for set minutes',
                     'Fade through twilight', 'Search online', 'Forget searches', 'Finding …'):
             self.assertLessEqual(len(self.de(key)), room, self.de(key))
         for name in ('Reading', 'Movie', 'Candlelight', 'Late night'):

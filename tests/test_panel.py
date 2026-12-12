@@ -155,13 +155,24 @@ class Functions(unittest.TestCase):
             self.assertIn(f'root.hold(["--minutes", "{minutes}"]', block)
         for until in ('evening', 'tomorrow'):
             self.assertIn(f'root.hold(["--until", "{until}"]', block)
-        for text in ('root.tr("15 min")', 'root.tr("1 hour")', 'root.tr("3 hours")', 'root.tr("Until next sunset")', 'root.tr("Until tomorrow\'s sunset")',
+        for text in ('root.tr("15 min")', 'root.tr("1 hour")', 'root.tr("3 hours")', 'root.tr("Until this evening")', 'root.tr("Until tomorrow evening")',
                      'root.tr("Until you let go")', 'root.tr("+5 min")', 'root.tr("+1 hour")', 'root.tr("Let go")'):
             self.assertIn(text, block)
         self.assertIn('root.run(["hold", "extend", "--minutes", "5"]', block)
         self.assertIn('root.run(["hold", "extend", "--minutes", "60"]', block)
         self.assertIn('root.run(["hold", "off"]', block)
         self.assertIn('root.run(["hold", "colour", String(k)]', block)  # a held colour moved: same end
+
+    def test_until_buttons_say_evening_not_sunset(self):
+        # The evening start follows the schedule, at fixed times as well (20:00 by default), so the
+        # pause and hold buttons name the evening, as the German labels and the tooltips already do.
+        for block in (QML[QML.index('id: eveningRow'):QML.index('id: pausedRow')],
+                      QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]):
+            # When the evening has begun only the tomorrow button is left, and it says tomorrow.
+            self.assertEqual(block.count('root.tr("Until this evening")'), 1)
+            self.assertEqual(block.count('text: root.tr("Until tomorrow evening")'), 1)
+        self.assertNotIn('root.tr("Until next sunset")', QML)
+        self.assertNotIn('root.tr("Until tomorrow\'s sunset")', QML)
 
     def test_sun_times_can_fade_through_twilight(self):
         self.assertIn('root.change({ twilight: true }, root.tr("Fades follow the twilight"))', QML)

@@ -1052,7 +1052,8 @@ Panel {
             }
 
             // Until the evening starts today, and until it starts tomorrow. After
-            // today's evening has begun both mean tomorrow, so only one shows.
+            // today's evening has begun both mean tomorrow, so only one shows. The labels say
+            // "evening", not "sunset": with fixed times the evening starts at its clock time.
             Row {
               id: eveningRow
               visible: !root.stopped && !root.info.paused && !!root.info.tomorrow_sunset
@@ -1064,13 +1065,13 @@ Panel {
               PanelButton {
                 visible: eveningRow.today
                 width: eveningRow.cellWidth
-                text: root.tr("Until next sunset")
+                text: root.tr("Until this evening")
                 tooltipText: root.info.next_sunset ? root.tr("Pause until the evening starts today (%1)", root.info.next_sunset) : root.tr("Pause until the evening starts today")
                 onClicked: root.run(["evening"], root.tr("Paused until the evening starts"))
               }
               PanelButton {
                 width: eveningRow.cellWidth
-                text: eveningRow.today ? root.tr("Until tomorrow's sunset") : root.tr("Until next sunset")
+                text: root.tr("Until tomorrow evening")
                 tooltipText: root.info.tomorrow_sunset ? root.tr("Pause until the evening starts tomorrow (%1)", root.info.tomorrow_sunset) : root.tr("Pause until the evening starts tomorrow")
                 onClicked: root.run(["tomorrow"], root.tr("Paused until tomorrow evening"))
               }
@@ -1207,13 +1208,13 @@ Panel {
               PanelButton {
                 visible: holdEveningRow.today
                 width: holdEveningRow.cellWidth
-                text: root.tr("Until next sunset")
+                text: root.tr("Until this evening")
                 tooltipText: root.info.next_sunset ? root.tr("Hold until the evening starts today (%1)", root.info.next_sunset) : root.tr("Hold until the evening starts today")
                 onClicked: root.hold(["--until", "evening"])
               }
               PanelButton {
                 width: holdEveningRow.cellWidth
-                text: holdEveningRow.today ? root.tr("Until tomorrow's sunset") : root.tr("Until next sunset")
+                text: root.tr("Until tomorrow evening")
                 tooltipText: root.info.tomorrow_sunset ? root.tr("Hold until the evening starts tomorrow (%1)", root.info.tomorrow_sunset) : root.tr("Hold until the evening starts tomorrow")
                 onClicked: root.hold(["--until", "tomorrow"])
               }
