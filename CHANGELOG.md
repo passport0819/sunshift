@@ -131,6 +131,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   and ends the dimming. In German the bottom buttons say what a click does (Hinweise zeigen / Hinweise ausblenden,
   Optionen zeigen / Optionen ausblenden, still in one row), Fade for set minutes is Feste Übergangszeit, and the notes
   on Hold and on Fade read more plainly.
+- In German the colour curve's description for screen readers names the warm colour Abendfarbe, as the slider and
+  the notes do, instead of nachts.
 
 ### Documentation
 

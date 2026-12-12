@@ -211,6 +211,14 @@ class Catalogue(unittest.TestCase):
             self.assertTrue(DE[f'Show {thing}'].endswith(' zeigen'), DE[f'Show {thing}'])
             self.assertTrue(DE[f'Hide {thing}'].endswith(' ausblenden'), DE[f'Hide {thing}'])
 
+    def test_the_curve_description_names_the_evening_colour(self):
+        # The slider and the notes call the warm colour "Abendfarbe"; the curve's screen-reader sentence said
+        # "nachts", a word found nowhere in the settings. The slider title "ABENDS" stays as it is.
+        for key in ('Day colour %1 K, night %2 K.', 'Day colour %1 K from %2 to %3, night %4 K.'):
+            self.assertIn('Abendfarbe', DE[key], key)
+            self.assertNotIn('nachts', DE[key], key)
+        self.assertEqual(DE['EVENING'], 'ABENDS')
+
     def test_notes_say_whom_they_mean(self):
         # The brightness note: it is Sunshift's slider that goes back to 100 %, not the screen that turns bright.
         key = next(k for k in DE if k.startswith("Brightness dims below the screen's own minimum"))
