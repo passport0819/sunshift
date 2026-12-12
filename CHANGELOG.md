@@ -186,6 +186,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   keys, single screens, the translations, privacy in full, known limits, tests) is in `docs/DETAILS.md`;
   `docs/PICTURES.md` lists the pictures still to be taken. The versions 2.0 was tested with are left open until the
   live test.
+- The README's removal steps say that after an update from 1.9 Omarchy's night-light icon is out of the bar without
+  your doing, so to click **Show Omarchy's night-light icon** first if the button says so, and that the place index
+  (about 51 MB in `~/.cache/sunshift`) stays with the settings.
 
 ## 1.9.3 (2026-12-08)
 

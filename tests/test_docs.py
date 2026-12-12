@@ -36,6 +36,18 @@ class Readme(unittest.TestCase):
         # Install comes before anything long: within the first 40 lines.
         self.assertLess(README.index('omarchy plugin add'), len('\n'.join(README.splitlines()[:40])))
 
+    def test_remove_warns_about_the_icon_1_9_took_out_and_what_stays(self):
+        # UX C8: after an update from 1.9 Omarchy's night-light icon is out of the bar without the user having
+        # done it, so "if you hid it" misleads; the button is always there, only its label says what to do. The
+        # place index of about 51 MB stays as well, not only the settings.
+        part = ' '.join(README[README.index('## Remove'):README.index('## Commands')].split())
+        self.assertIn('1.9', part)
+        self.assertIn("button in the settings says **Show Omarchy's night-light icon**", part)
+        self.assertNotIn('hid Omarchy', part)
+        self.assertIn('about 51 MB', part)
+        self.assertIn('~/.cache/sunshift', part)
+        self.assertIn('](docs/DETAILS.md#removing)', part)
+
     def test_every_link_and_picture_is_there(self):
         for path, text in ((ROOT / 'README.md', README), (DETAILS_PATH, read(DETAILS_PATH)), (PICTURES_PATH, read(PICTURES_PATH))):
             for target in links(text):
