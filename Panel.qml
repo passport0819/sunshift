@@ -2133,6 +2133,8 @@ Panel {
         width: parent.width
       }
 
+      // Wraps instead of being cut: the offset ("30 min later") is the last part of the line, and it is
+      // the only place that says how far the time has moved from the sun. The row grows with this column.
       Text {
         visible: timeRow.detail !== ""
         textFormat: Text.PlainText
@@ -2140,7 +2142,7 @@ Panel {
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
-        elide: Text.ElideRight
+        wrapMode: Text.WordWrap
         width: parent.width
       }
     }

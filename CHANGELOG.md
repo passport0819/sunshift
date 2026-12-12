@@ -115,6 +115,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   not scroll while a slider is dragged, the wheel does not scroll it under a drag, and a drag that loses the pointer
   ends without saving, also when the button is let go later. Arrow keys still waiting to save do not save a drag
   begun meanwhile.
+- The dim line under Day starts and Evening starts wraps onto a second line instead of being cut off, so sunrise or
+  dusk and the offset at its end ("30 min later") stay readable; the row grows with it.
 
 ### Documentation
 

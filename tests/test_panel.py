@@ -990,6 +990,16 @@ class Text(unittest.TestCase):
         for line in ('elide: Text.ElideRight', 'anchors.left: headTitle.right', 'horizontalAlignment: Text.AlignRight'):
             self.assertIn(line, block)
 
+    def test_sun_time_detail_wraps(self):
+        # The dim line under "Day starts" / "Evening starts" ends with the offset ("30 min later"): it wraps
+        # instead of being cut, so the offset stays readable (UX C5), and the row grows with the label column.
+        row = re.search(r'component TimeRow:.*?\n  \}', QML, re.S)[0]
+        detail = re.search(r'Text \{\s*visible: timeRow\.detail !== ""(.*?)\n      \}', row, re.S)[1]
+        self.assertIn('wrapMode: Text.WordWrap', detail)
+        self.assertNotIn('elide:', detail)
+        self.assertIn('width: parent.width', detail)
+        self.assertIn('implicitHeight: Math.max(timeLabels.implicitHeight, upButton.implicitHeight)', row)
+
     def test_privacy_note_names_the_country_code(self):
         # Postal codes are searched within the time zone's country, and the note must say so (F-003).
         self.assertNotIn('Only the typed text is sent', QML)
