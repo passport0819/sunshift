@@ -510,6 +510,7 @@ class Fits(unittest.TestCase):
     def test_buttons_across_the_panel(self):
         room = self.button(1)
         for key in ('Start Sunshift', 'Until you let go', 'Add the app in front', 'Finish the update', 'Try again',
+                    'Let Sunshift take over', 'Restart the bar',
                     'Remove Super + brightness keys', 'Add Super + brightness keys', "Hide Omarchy's night-light icon",
                     "Show Omarchy's night-light icon"):
             self.assertLessEqual(len(self.de(key)), room, self.de(key))

@@ -24,13 +24,15 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 ### Updating from 1.9.x
 
 - Update the plugin (`omarchy plugin update passport0819.sunshift`, or `omarchy plugin add … --enable` after an
-  install with `install.sh`), restart the bar, open the panel and click **Finish the update**. It runs
+  install with `install.sh`), restart the bar (**Restart the bar** in the panel, when it offers it, runs
+  `omarchy restart shell`), open the panel and click **Finish the update**. It runs
   `migration/finish-update.sh`, which removes what `install.sh` had set up, as `uninstall.sh` of 1.9.3 did, and puts
   your earlier `hyprsunset.conf` and menu file back. Omarchy's night-light icon, which 1.9 took out of the bar, stays
   out; **Show Omarchy's night-light icon** in the panel's settings brings it back to its old place. Your settings, a
   running pause and your saved searches stay. It can be run again, also as `omarchy-shell passport0819.sunshift finishUpdate`.
 - Until then the old service stays in charge and Sunshift 2 does not start beside it. If Omarchy's own night light
-  still answers the key, the panel says so and the same button lets Sunshift take its place.
+  still answers the key (`Super + Alt + N`), the panel says so and **Let Sunshift take over** gives it to Sunshift; this
+  can also come on a first install without 1.9.
 - Add the `Super` + brightness keys again with the button in the panel's settings, if you used them.
 
 ### New

@@ -67,8 +67,8 @@ so while the plugin is on, the bar switches Omarchy's night light off and hands 
 - Omarchy's toggle script, its menu file and `hyprland.lua` are not changed. When you remove the plugin, the bar gives
   the night light back to Omarchy.
 
-If the panel says that Omarchy's own night light still answers the key, **Finish the update** lets Sunshift take its
-place.
+If the panel says that Omarchy's own night light still answers the key, **Let Sunshift take over** gives the key to
+Sunshift. This can also come on a first install, without Sunshift 1.9; it runs the same `migration/finish-update.sh`.
 
 ## In detail
 

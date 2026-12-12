@@ -261,7 +261,7 @@ Panel {
   readonly property string preparing: root.tr("Preparing the place list on this computer, once per version …")
   function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.say(root.tr("Location search took too long. Check your connection and try again. Your saved location is unchanged."), true) }
 
-  function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key. Finish the update lets Sunshift take its place.") : state === "failed" ? root.tr("The update did not finish: %1", root.loc(root.svc ? root.svc.updateError : "")) : state === "finishing" ? root.tr("Finishing the update …") : state === "restart" ? root.tr("Sunshift was updated. Restart the bar to load it: omarchy restart shell") : "" }
+  function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("The update did not finish: %1", root.loc(root.svc ? root.svc.updateError : "")) : state === "finishing" ? root.tr("Finishing the update …") : state === "restart" ? root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell") : "" }
 
   Process {
     id: infoProc
@@ -860,10 +860,23 @@ Panel {
             PanelButton {
               visible: root.setup !== "finishing" && root.setup !== "restart"
               width: parent.width
-              text: root.setup === "failed" ? root.tr("Try again") : root.tr("Finish the update")
+              // "takeover" also comes on a first install without 1.9, when nothing was updated: the button says what it does.
+              text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? root.tr("Let Sunshift take over") : root.tr("Finish the update")
               active: true
               tooltipText: root.tr("Runs migration/finish-update.sh from %1", root.here)
               onClicked: if (root.svc) root.svc.finishUpdate()
+            }
+
+            // The panel is newer than the running bar, which has no Sunshift service yet. The restart ends the bar and
+            // this panel with it, so the command runs detached (as Omarchy's own panels start theirs) and outlives it.
+            PanelButton {
+              id: restartButton
+              visible: root.setup === "restart"
+              width: parent.width
+              text: root.tr("Restart the bar")
+              active: true
+              tooltipText: root.tr("Runs omarchy restart shell")
+              onClicked: Quickshell.execDetached(["omarchy", "restart", "shell"])
             }
           }
 

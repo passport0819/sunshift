@@ -943,7 +943,8 @@ class Text(unittest.TestCase):
         # so the update goes on when the bar reloads the panel.
         self.assertIn('readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")', QML)
         self.assertIn('visible: root.setup !== ""', QML)
-        self.assertIn('text: root.setup === "failed" ? root.tr("Try again") : root.tr("Finish the update")', QML)
+        self.assertIn('text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? '
+                      'root.tr("Let Sunshift take over") : root.tr("Finish the update")', QML)
         self.assertIn('onClicked: if (root.svc) root.svc.finishUpdate()', QML)
         self.assertIn('onOpenedChanged: if (opened) { root.refresh(); root.checkSetup();', QML)
         self.assertIn('function checkSetup() { if (root.svc) root.svc.recheck() }', QML)
@@ -952,9 +953,27 @@ class Text(unittest.TestCase):
         texts = Functions.node(self, script)
         self.assertIn('Finish the update takes them away', texts[0])
         self.assertIn('your Sunshift settings stay', texts[0])
-        self.assertIn('night-light key', texts[1])
+        # A first install without 1.9 lands in "takeover" too: no word of an update, but the key it is about.
+        self.assertEqual(texts[1], "Omarchy's own night light still answers the night-light key (Super + Alt + N). "
+                                   'Sunshift can take it over.')
+        self.assertNotIn('update', texts[1])
         self.assertEqual(texts[2], 'The update did not finish: The bar did not answer.')
-        self.assertEqual(texts[4:], ['Sunshift was updated. Restart the bar to load it: omarchy restart shell', ''])
+        # The button restarts the bar; the command stays named for when the button does nothing.
+        self.assertEqual(texts[4:], ['Sunshift was updated. Restart the bar to finish loading it. If the button does '
+                                     'nothing, run: omarchy restart shell', ''])
+
+    def test_restart_the_bar_is_a_button(self):
+        # Without it, a newer panel than the running bar asked for a terminal. The bar ends on the click, and with it
+        # this panel, so the command runs detached and outlives it.
+        block = re.search(r'id: restartButton(.*?)\n {12}\}', QML, re.S)[1]
+        self.assertIn('visible: root.setup === "restart"', block)
+        self.assertIn('text: root.tr("Restart the bar")', block)
+        self.assertIn('onClicked: Quickshell.execDetached(["omarchy", "restart", "shell"])', block)
+        self.assertIn('tooltipText: root.tr("Runs omarchy restart shell")', block)
+        # Inside the setup block, beside the update's own button.
+        setup = QML[QML.index('// ---------- Finish the update'):QML.index('onClicked: if (root.svc) root.svc.finishUpdate()')]
+        self.assertNotIn('id: restartButton', setup)
+        self.assertLess(QML.index('id: restartButton') - QML.index('onClicked: if (root.svc) root.svc.finishUpdate()'), 1200)
 
     def test_the_service_of_1_9_is_left_alone_until_the_update_is_finished(self):
         # It would not hear Quit, and Start would put a second Sunshift beside it.
