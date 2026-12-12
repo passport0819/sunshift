@@ -20,6 +20,32 @@ def function(name):
     return f'function {name}({re.sub(r": *[a-z]+", "", line[1])}) {line[2]}'
 
 
+def binding(name):
+    """The expression of a one-line readonly property of the panel."""
+    return re.search(rf'^\s*readonly property \w+ {name}: (.*)$', QML, re.M)[1]
+
+
+def head_value(title):
+    """The value expression of the section head with this title, its lines joined."""
+    head = re.search(rf'SectionHead \{{\s*title: root\.tr\("{title}"\)\s*value: (.*?)\n\s*\}}', QML, re.S)[1]
+    return ' '.join(line.strip() for line in head.split('\n'))
+
+
+# A stand-in panel whose state words are worked out by the panel's own expressions: canStart, notRunning and
+# holding as bindings, the heads of PAUSE and PROFILE as values; state() sets the rest and reads them all.
+STATES = 'const Logic = (() => { ' + (ROOT / 'ServiceLogic.js').read_text().replace('.pragma library', '') + \
+    '\nreturn { NOT_RUNNING } })()\n' \
+    'const root = { stopped: false, barError: "", svc: null, info: {}, remaining: 0 }\n' + \
+    ''.join(f'Object.defineProperty(root, "{name}", {{ get: () => {binding(name)} }})\n'
+            for name in ('oldService', 'canStart', 'notRunning', 'holding')) + \
+    function('pad') + '\n' + re.search(r'^  function clock\(seconds\) \{\n.*?\n  \}$', QML, re.M | re.S)[0] + \
+    '\nroot.clock = clock\n' \
+    f'const pauseHead = () => {head_value("PAUSE")}\n' \
+    f'const profileHead = () => {head_value("PROFILE")}\n' \
+    'function state(s) { Object.assign(root, { stopped: false, barError: "", svc: null, info: {}, remaining: 0 }, s); ' \
+    'return { canStart: root.canStart, notRunning: root.notRunning, pause: pauseHead(), profile: profileHead() } }\n'
+
+
 # The panel's words, as they read without a catalogue: English, with %1 … filled in (I18n.js).
 WORDS = (ROOT / 'I18n.js').read_text().replace('.pragma library', '') + \
     '\nconst WORDS = { tr: (k, ...a) => translate({}, k, a), loc: t => String(t === undefined || t === null ? "" : t) }\n'
@@ -272,6 +298,30 @@ class Functions(unittest.TestCase):
         self.assertIn(': (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("NOT PAUSED"))', QML)
         self.assertNotIn('root.tr("FILTER ON")', QML)
         self.assertIn('value: bedtimeBlock.on ? root.tr("FROM %1", root.cfg.bedtime_start || "23:00") : root.tr("OFF")', QML)
+
+    def test_the_heads_name_each_state_in_words_of_their_own(self):
+        # Review of U3 (R7-1): the check above only finds the words in the file. Here the heads' own expressions run
+        # for each state: no word that reads as "off" while Sunshift runs, and OFF only after Quit.
+        service = '{ check: "" }'
+        script = STATES + 'console.log(JSON.stringify([' \
+            f'state({{ svc: {service} }}), ' \
+            f'state({{ svc: {service}, info: {{ app: "mpv" }} }}), ' \
+            f'state({{ svc: {service}, info: {{ paused: true, until: -1 }} }}), ' \
+            f'state({{ svc: {service}, info: {{ paused: true, until: 900, until_text: "until 20:00" }}, remaining: 905 }}), ' \
+            f'state({{ svc: {service}, info: {{ profile: {{ key: "hold", until_text: "until you let go" }} }} }}), ' \
+            f'state({{ svc: {service}, info: {{ profile: {{ key: "reading", until_text: "until 22:00" }} }} }}), ' \
+            f'state({{ svc: {service}, stopped: true }}), ' \
+            f'state({{ svc: {service}, barError: Logic.NOT_RUNNING }})' \
+            '].map(s => [s.pause, s.profile])))'
+        self.assertEqual(self.node(script), [
+            ['NOT PAUSED', 'NONE'],
+            ['WHILE MPV IS IN FRONT', 'NONE'],
+            ['UNTIL YOU RESUME', 'NONE'],
+            ['00:15:05 · UNTIL 20:00', 'NONE'],
+            ['NOT PAUSED', 'NONE'],  # a held colour is no profile
+            ['NOT PAUSED', 'UNTIL 22:00'],
+            ['SUNSHIFT IS OFF', 'NONE'],
+            ['NOT RUNNING', 'NONE']])
 
     def test_the_pause_has_a_hint_of_its_own(self):
         # UX A2: Pause and Hold show the same length buttons; only the hold said what it does. The pause's note sits
@@ -704,6 +754,27 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertIn('id: fullscreenRow\n            visible: !root.stopped\n', QML)
         # The head names the state: off after Quit, not running after a crash.
         self.assertIn('value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart ? root.tr("NOT RUNNING") : root.info.paused', QML)
+
+    def test_what_counts_as_not_running(self):
+        # Review of U12 (R7-2): the check above only finds the words in the file. Here canStart, notRunning and the
+        # PAUSE head run for each state. Without the bar's service nothing can start Sunshift, and while the service
+        # of Sunshift 1.9 is in charge the old one runs the screen: then nothing hides and no Start is offered.
+        died = 'barError: Logic.NOT_RUNNING'
+        script = STATES + 'console.log(JSON.stringify([' \
+            'state({ svc: { check: "" }, stopped: true }), ' \
+            f'state({{ svc: {{ check: "" }}, {died} }}), ' \
+            f'state({{ svc: null, {died} }}), ' \
+            f'state({{ svc: {{ check: "service" }}, {died} }}), ' \
+            'state({ svc: { check: "" } }), ' \
+            'state({ svc: { check: "" }, barError: "no colours: hyprsunset is missing" })' \
+            '].map(s => [s.canStart, s.notRunning, s.pause])))'
+        self.assertEqual(self.node(script), [
+            [True, True, 'SUNSHIFT IS OFF'],     # after Quit
+            [True, True, 'NOT RUNNING'],         # died, the service can start it again
+            [False, False, 'NOT PAUSED'],        # died, no service in this bar yet
+            [False, False, 'NOT PAUSED'],        # the old service is still in charge
+            [False, False, 'NOT PAUSED'],        # running
+            [False, False, 'NOT PAUSED']])       # running with an error of its own: not a dead Sunshift
 
     def test_profiles_are_not_hidden_by_their_own_grid(self):
         # 28.11.: the profile column showed only when its own grid was visible, and the grid only inside a visible
