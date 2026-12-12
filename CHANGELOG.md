@@ -152,8 +152,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - When Sunshift has stopped unexpectedly, the panel hides the pause buttons, the profiles and the hold block as after
   Quit, and the PAUSE header says NOT RUNNING; only **Start Sunshift** is left there. Before, those buttons stayed and
   reported success while the screen did not change. Pause for apps and full screen stay, as they are saved settings.
-- A chosen button (Off or On, Fixed or Sun times, a profile) keeps a small check mark while the keyboard cursor or
-  the mouse is on it. Before, the cursor's highlight covered its fill, so it looked like any other button.
+- The chosen half of every pair (Off or On, Fixed or Sun times, the two fades, Bedtime, Pause in full screen,
+  OpenStreetMap, Wi-Fi) and a chosen profile show a small check mark beside their label. Before, only a slightly
+  lighter fill said which one was set, and the cursor's highlight covered even that.
 
 ### Documentation
 

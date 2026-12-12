@@ -755,23 +755,30 @@ class KeyboardInPanel(unittest.TestCase):
             seen += 1
         self.assertGreater(seen, 45)
 
-    def test_a_chosen_button_stays_chosen_under_the_cursor(self):
+    def test_a_chosen_button_shows_a_check_mark(self):
         # UX A1: the stock Button paints the hover-cursor fill before the active fill, so a chosen button lost its mark
-        # while the keyboard cursor or the mouse was on it. The stock cursor mark stays; PanelButton adds its own small
-        # check mark for a chosen button under the cursor, outside the label row, so nothing moves and the keyboard
-        # name stays the label.
+        # while the keyboard cursor or the mouse was on it. UX A4: a light fill alone did not say which half of an
+        # Off / On pair is set, so the chosen half always shows a small check mark. It is its own element, not part of
+        # the text: the keyboard name and the translations stay keyed by the label.
         base = next(o for o in self.OBJECTS if o['type'] == 'Button')
         body = self.own(base)
         self.assertIn('property bool choice: false', body)
-        self.assertIn('readonly property bool showsChosen: panelButton.choice && panelButton.active && panelButton.hot', body)
+        self.assertIn('readonly property bool showsChosen: panelButton.choice && panelButton.active\n', body)
         self.assertIn('hasCursor: root.navShows(panelButton)', body)
         self.assertIn('readonly property string navName: panelButton.text', body)
+        # The label stays centred and keeps clear of the mark: a choice reserves the mark's room on both sides.
+        self.assertIn('readonly property real markLeft: Math.round(Style.spacing.controlPaddingX / 3)', body)
+        self.assertIn('horizontalPadding: panelButton.choice\n'
+                      '      ? 2 * (panelButton.markLeft + chosenMark.implicitWidth + Math.round(Style.spacing.controlGap / 4))\n'
+                      '      : Style.spacing.controlPaddingX', body)
         mark = [o for o in self.OBJECTS if o['parent'] == base['start'] and o['type'] == 'Text']
         self.assertEqual(len(mark), 1)
         mark = self.own(mark[0])
-        for line in ('visible: panelButton.showsChosen', 'text: "\\u2713"', 'textFormat: Text.PlainText',
-                     'anchors.left: parent.left', 'anchors.verticalCenter: parent.verticalCenter'):
+        for line in ('id: chosenMark', 'visible: panelButton.showsChosen', 'text: "\\u2713"', 'textFormat: Text.PlainText',
+                     'anchors.left: parent.left', 'anchors.leftMargin: panelButton.markLeft',
+                     'anchors.verticalCenter: parent.verticalCenter'):
             self.assertIn(line, mark)
+        self.assertNotIn('u2713', QML.replace(mark, ''))
         # Every button whose fill says "this is how it is set" is a choice; a fill that says "press here" is not.
         buttons = [self.own(o) for o in self.OBJECTS if o['type'] == 'PanelButton']
         choices = [b for b in buttons if re.search(r'^\s*active: (?!true\n)', b, re.M)]

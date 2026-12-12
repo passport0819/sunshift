@@ -507,6 +507,18 @@ class Fits(unittest.TestCase):
         for name in ('Reading', 'Movie', 'Candlelight', 'Late night'):
             self.assertLessEqual(len(self.de(name)), room, self.de(name))
 
+    def test_a_chosen_half_leaves_room_for_its_check_mark(self):
+        # UX A4: the chosen half of a pair shows a check mark (90 % of the button font) a third of the padding in, with
+        # a gap of 2 px; the label stays centred, so a choice reserves that room on both sides.
+        cell = (self.WIDTH - self.GAP) / 2
+        mark = round(self.PAD / 3) + round(11 * 0.9) * 0.6 + 2
+        room = self.chars(cell - 2 * mark - 2, 11)
+        self.assertLess(room, self.button(2))
+        for key in ('Off', 'On', 'Fixed times', 'Sun times', 'Fade for set minutes', 'Fade through twilight', 'Finding …',
+                    'Reading', 'Movie', 'Candlelight', 'Late night'):
+            self.assertLessEqual(len(self.de(key)), room, self.de(key))
+            self.assertLessEqual(len(key), room, key)
+
     def test_buttons_across_the_panel(self):
         room = self.button(1)
         for key in ('Start Sunshift', 'Until you let go', 'Add the app in front', 'Finish the update', 'Try again',
