@@ -50,7 +50,7 @@ Panel {
   // on its release, so a list that took the pointer over (a drag that strays up or down) left the knob following the
   // pointer until the next click.
   property bool sliderHeld: false
-  readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0
+  readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0
   readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
   property int remaining: 0          // seconds of pause left, counted down here between reads
   property int holdRemaining: 0      // seconds a held colour has left, the same way (FEAT-001)
@@ -125,6 +125,9 @@ Panel {
   readonly property bool loaded: info.ok === true
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: (root.stopped || root.barError === Logic.NOT_RUNNING) && !!root.svc && !root.oldService
+  // Off after Quit, or died and startable: pause, profiles and hold would report success with nothing to carry them
+  // out (UX K2), so they hide and "Start Sunshift" stays. Saved settings (apps, full screen) stay for the next start.
+  readonly property bool notRunning: root.stopped || root.canStart
   // Start after Quit, or after the background process died: the service starts it, and the status file says the rest.
   function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false); startedTimer.restart() }
   Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { statusFile.reload(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
@@ -1027,7 +1030,7 @@ Panel {
             // Without a pause the head says so: "FILTER ON" beside PAUSE read as "pause: filter on".
             SectionHead {
               title: root.tr("PAUSE")
-              value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.info.paused
+              value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart ? root.tr("NOT RUNNING") : root.info.paused
                 ? (Number(root.info.until) === -1 ? root.tr("UNTIL YOU RESUME") : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
                 : (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("NOT PAUSED"))
             }
@@ -1043,7 +1046,7 @@ Panel {
 
             Row {
               id: presetRow
-              visible: !root.stopped && !root.info.paused
+              visible: !root.notRunning && !root.info.paused
               width: parent.width
               spacing: Style.space(6)
               readonly property real cellWidth: (width - spacing * 2) / 3
@@ -1058,7 +1061,7 @@ Panel {
             // "evening", not "sunset": with fixed times the evening starts at its clock time.
             Row {
               id: eveningRow
-              visible: !root.stopped && !root.info.paused && !!root.info.tomorrow_sunset
+              visible: !root.notRunning && !root.info.paused && !!root.info.tomorrow_sunset
               width: parent.width
               spacing: Style.space(6)
               readonly property bool today: !!root.info.next_sunset_today
@@ -1081,7 +1084,7 @@ Panel {
 
             Row {
               id: pausedRow
-              visible: !root.stopped && !!root.info.paused
+              visible: !root.notRunning && !!root.info.paused
               width: parent.width
               spacing: Style.space(6)
               readonly property real cellWidth: (width - spacing * 2) / 3
@@ -1158,11 +1161,11 @@ Panel {
           // ---------- Hold a colour ----------
           // A colour of your own, day and night, for the lengths a pause has or until you let go (the user's choice,
           // 04.12.). Before a hold the slider only chooses; while one runs, moving it changes the held colour.
-          PanelSeparator { foreground: root.fg; visible: !root.stopped }
+          PanelSeparator { foreground: root.fg; visible: !root.notRunning }
 
           Column {
             id: holdBlock
-            visible: !root.stopped
+            visible: !root.notRunning
             width: parent.width
             spacing: Style.space(10)
             readonly property var range: root.info.hold || ({ minimum: 1000, maximum: 6500, step: 100 })

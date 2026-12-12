@@ -147,6 +147,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   what to do stays readable (before, only colours that were not reset did). A settings file that cannot be read no
   longer looks like a first start: the settings stay folded, no place is suggested, and the place line says "Your
   settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten."
+- When Sunshift has stopped unexpectedly, the panel hides the pause buttons, the profiles and the hold block as after
+  Quit, and the PAUSE header says NOT RUNNING; only **Start Sunshift** is left there. Before, those buttons stayed and
+  reported success while the screen did not change. Pause for apps and full screen stay, as they are saved settings.
 
 ### Documentation
 

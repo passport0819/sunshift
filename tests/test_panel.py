@@ -436,10 +436,29 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertIn('(d && typeof d.note === "string" && d.note) || okText', QML)
         self.assertNotIn('function(d)', QML)
 
+    def test_a_service_that_died_hides_what_needs_it_running(self):
+        # UX K2: a Sunshift that died (no Quit) still offered pause, profiles and hold, and each click reported
+        # success while nothing changed. Whatever only a running Sunshift carries out hides as after Quit; "Start
+        # Sunshift" stays. Saved settings (apps, full screen) stay, as they are kept for the next start.
+        self.assertIn('readonly property bool notRunning: root.stopped || root.canStart', QML)
+        self.assertIn('readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0', QML)
+        pause = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
+        self.assertIn('visible: !root.notRunning && !root.info.paused\n', pause)
+        self.assertIn('visible: !root.notRunning && !root.info.paused && !!root.info.tomorrow_sunset', pause)
+        self.assertIn('visible: !root.notRunning && !!root.info.paused', pause)
+        self.assertNotIn('!root.stopped', pause)
+        hold = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]
+        self.assertEqual(hold.count('visible: !root.notRunning'), 2)
+        self.assertNotIn('!root.stopped', hold)
+        self.assertIn('id: appsBlock\n            visible: !root.stopped\n', QML)
+        self.assertIn('id: fullscreenRow\n            visible: !root.stopped\n', QML)
+        # The head names the state: off after Quit, not running after a crash.
+        self.assertIn('value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart ? root.tr("NOT RUNNING") : root.info.paused', QML)
+
     def test_profiles_are_not_hidden_by_their_own_grid(self):
         # 28.11.: the profile column showed only when its own grid was visible, and the grid only inside a visible
         # column; one empty read hid both for good. Nothing may take its visibility from an item it contains.
-        self.assertIn('readonly property bool showProfiles: !root.stopped && (root.info.profiles || []).length > 0', QML)
+        self.assertIn('readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0', QML)
         self.assertNotRegex(QML, r'visible: \w+\.visible')
         self.assertEqual(QML.count('visible: root.showProfiles'), 2)
 

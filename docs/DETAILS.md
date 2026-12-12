@@ -142,6 +142,8 @@ place.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
   start it again (panel, right-click on the icon, `Super + Alt + N` or `omarchy-shell passport0819.sunshift start`)
   or log in next time, also across a restart of the bar. Its tooltip and the note right under the button say so.
+  After Quit, and when Sunshift has stopped unexpectedly (the PAUSE header then says NOT RUNNING), the panel hides
+  pause, profiles and hold, which only a running Sunshift carries out, and offers **Start Sunshift** instead.
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
   during a pause, a profile or a held colour a ring shows where the screen really is. Schedule, colours and location,
   set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,
