@@ -153,9 +153,11 @@ Panel {
   readonly property bool suggestionBlocked: root.prepareFailed && !root.canUseSuggestion && !!root.info.suggestion && !root.cfg.location
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: (root.stopped || root.barError === Logic.NOT_RUNNING) && !!root.svc && !root.oldService
-  // Off after Quit, or died and startable: pause, profiles and hold would report success with nothing to carry them
-  // out (UX K2), so they hide and "Start Sunshift" stays. Saved settings (apps, full screen) stay for the next start.
-  readonly property bool notRunning: root.stopped || root.canStart
+  // Off after Quit, or died: pause, profiles and hold would report success with nothing to carry them out (UX K2),
+  // so they hide; "Start Sunshift" stays where this bar can start it. Died counts also where it cannot (no service
+  // in this bar yet, or the old one in charge): the heads say NOT RUNNING there, and no button may claim otherwise.
+  // Saved settings (apps, full screen) stay for the next start.
+  readonly property bool notRunning: root.stopped || root.barError === Logic.NOT_RUNNING
   // Start after Quit, or after the background process died: the service starts it, and the status file says the rest.
   function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false); startedTimer.restart() }
   Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { statusFile.reload(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }

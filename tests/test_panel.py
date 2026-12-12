@@ -834,7 +834,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         # UX K2: a Sunshift that died (no Quit) still offered pause, profiles and hold, and each click reported
         # success while nothing changed. Whatever only a running Sunshift carries out hides as after Quit; "Start
         # Sunshift" stays. Saved settings (apps, full screen) stay, as they are kept for the next start.
-        self.assertIn('readonly property bool notRunning: root.stopped || root.canStart', QML)
+        self.assertIn('readonly property bool notRunning: root.stopped || root.barError === Logic.NOT_RUNNING', QML)
         self.assertIn('readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0', QML)
         pause = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
         self.assertIn('visible: !root.notRunning && !root.info.paused\n', pause)
@@ -852,8 +852,8 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
 
     def test_what_counts_as_not_running(self):
         # Review of U12 (R7-2): the check above only finds the words in the file. Here canStart, notRunning and the
-        # PAUSE head run for each state. Without the bar's service nothing can start Sunshift, and while the service
-        # of Sunshift 1.9 is in charge the old one runs the screen: then nothing hides and no Start is offered.
+        # PAUSE head run for each state. Without the bar's service, or while the service of Sunshift 1.9 is in charge,
+        # nothing here can start Sunshift: no Start is offered then, but what needs it running hides all the same.
         died = 'barError: Logic.NOT_RUNNING'
         script = STATES + 'console.log(JSON.stringify([' \
             'state({ svc: { check: "" }, stopped: true }), ' \
@@ -870,8 +870,10 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertEqual(self.node(script), [
             [True, True, 'SUNSHIFT IS OFF'],     # after Quit
             [True, True, 'NOT RUNNING'],         # died, the service can start it again
-            [False, False, 'NOT RUNNING'],       # died, no service in this bar yet
-            [False, False, 'NOT RUNNING'],       # the old service is still in charge
+            # Died where this bar cannot start it: the head says so, and the buttons under it hide as well, or they
+            # would report success with nothing to carry them out (second review of fix I).
+            [False, True, 'NOT RUNNING'],        # died, no service in this bar yet
+            [False, True, 'NOT RUNNING'],        # died while the old service is in charge
             [False, False, 'NOT PAUSED'],        # running
             [False, False, 'NOT PAUSED'],        # running with an error of its own: not a dead Sunshift
             # Off after Quit, with nothing in this bar that could start it: the buttons that need a running Sunshift
