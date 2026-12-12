@@ -127,6 +127,10 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   not the sunset. After the evening has begun, the one button left says Until tomorrow evening.
 - While the panel waits for its first data the state line says LOADING … (German WIRD GELADEN …) instead of
   READING …, which looked like the profile Reading. The profile keeps its name.
+- The note under Brightness says that turning a laptop screen up past half sets the Brightness slider back to 100 %
+  and ends the dimming. In German the bottom buttons say what a click does (Hinweise zeigen / Hinweise ausblenden,
+  Optionen zeigen / Optionen ausblenden, still in one row), Fade for set minutes is Feste Übergangszeit, and the notes
+  on Hold and on Fade read more plainly.
 
 ### Documentation
 

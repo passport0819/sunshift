@@ -204,6 +204,29 @@ class Catalogue(unittest.TestCase):
             self.assertIsInstance(DE.get(key), dict, key)
             self.assertEqual(set(DE[key]), {'one', 'other'}, key)
 
+    def test_the_bottom_toggles_say_what_a_click_does(self):
+        # "Hinweise an" read as a state (the notes are on), not as the action; both toggles say what the click does,
+        # the same way.
+        for thing in ('settings', 'hints'):
+            self.assertTrue(DE[f'Show {thing}'].endswith(' zeigen'), DE[f'Show {thing}'])
+            self.assertTrue(DE[f'Hide {thing}'].endswith(' ausblenden'), DE[f'Hide {thing}'])
+
+    def test_notes_say_whom_they_mean(self):
+        # The brightness note: it is Sunshift's slider that goes back to 100 %, not the screen that turns bright.
+        key = next(k for k in DE if k.startswith("Brightness dims below the screen's own minimum"))
+        self.assertIn('Brightness slider', key)
+        self.assertIn('Helligkeitsregler', DE[key])
+        # The hold note: a pause sets full brightness, so the sentence on brightness speaks of the hold alone.
+        hold = DE["A pause still shows true colours. A profile takes the hold's place, and a hold the profile's. "
+                  "Brightness stays with its slider."]
+        self.assertNotIn('beim Schieberegler', hold)
+        self.assertIn('Das Halten selbst ändert die Helligkeit nicht', hold)
+        # "nach Minuten" read as a delay; the button is a fixed length of fade.
+        self.assertEqual(DE['Fade for set minutes'], 'Feste Übergangszeit')
+        fade = next(v for k, v in DE.items() if k.startswith('Lower Kelvin is warmer light.'))
+        self.assertNotIn('mit Übergang mit', fade)
+        self.assertIn('„Übergang mit Dämmerung“', fade)
+
     def test_german_says_du_and_never_sie(self):
         formal = re.compile(r'\b(Sie|Ihnen|Ihr|Ihre|Ihren|Ihrem|Ihrer|Ihres)\b')
         for key, value in DE.items():
@@ -456,9 +479,12 @@ class Fits(unittest.TestCase):
 
     def test_the_bottom_buttons_fit_in_one_row(self):
         # Quit, the settings and the hints share a Flow; in English they fit in one row, and so must German.
-        labels = [self.de('Quit Sunshift'), self.de('Hide settings'), self.de('Hide hints')]
-        width = sum(len(label) * 11 * 0.6 + 2 * self.PAD + 2 for label in labels) + 2 * self.GAP
-        self.assertLessEqual(width, self.WIDTH)
+        # Each of the two toggles may show either of its labels, so every pairing has to fit.
+        for settings in ('Hide settings', 'Show settings'):
+            for hints in ('Hide hints', 'Show hints'):
+                labels = [self.de('Quit Sunshift'), self.de(settings), self.de(hints)]
+                width = sum(len(label) * 11 * 0.6 + 2 * self.PAD + 2 for label in labels) + 2 * self.GAP
+                self.assertLessEqual(width, self.WIDTH, labels)
 
     def test_buttons_beside_a_name_leave_it_room(self):
         # Remove beside an app, the screen's choice beside its name, Change and Use beside the location: at most a

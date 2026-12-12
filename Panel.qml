@@ -1548,7 +1548,7 @@ Panel {
 
             Note {
               brief: root.tr("Lower Kelvin is warmer light. Fade is how long the change takes; with Fade through twilight, dawn and dusk set it, and Fade counts only on days without them.")
-              more: root.tr("Brightness dims below the screen's own minimum, day and night. Turning a laptop screen above half brightness sets it back to 100 %.")
+              more: root.tr("Brightness dims below the screen's own minimum, day and night. Turning a laptop screen above half brightness sets the Brightness slider back to 100 % and ends the dimming.")
             }
 
             // The optional shortcuts: the one thing Sunshift writes into Hyprland's settings, and only on this click.
