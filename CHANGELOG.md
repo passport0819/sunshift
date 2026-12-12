@@ -184,8 +184,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - The README is short: what Sunshift does, install, update, the update from 1.9.x, removal, the main commands and
   privacy. Everything else (each feature, the full command list, how the night light is taken over, the optional
   keys, single screens, the translations, privacy in full, known limits, tests) is in `docs/DETAILS.md`;
-  `docs/PICTURES.md` lists the pictures still to be taken. The versions 2.0 was tested with are left open until the
-  live test.
+  `docs/PICTURES.md` lists the pictures still to be taken. `docs/DETAILS.md` names the versions 2.0 was
+  tested with (Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0, Python 3.14, on one laptop with one screen; single
+  screens only with a stand-in) and Omarchy 4.5 as the known-good version, without a minimum.
 - The README's removal steps say that after an update from 1.9 Omarchy's night-light icon is out of the bar without
   your doing, so to click **Show Omarchy's night-light icon** first if the button says so, and that the place index
   (about 51 MB in `~/.cache/sunshift`) stays with the settings.

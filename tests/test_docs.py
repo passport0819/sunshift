@@ -55,7 +55,7 @@ class Readme(unittest.TestCase):
 
     def test_nothing_of_1_9_is_described_as_now(self):
         for name, text in (('README', README), ('DETAILS', read(DETAILS_PATH))):
-            # No versions it was tested with before the live test of 2.0, no systemd, no command in ~/.local/bin,
+            # No "Tested with Omarchy" line of 1.9, no systemd, no command in ~/.local/bin,
             # no correction every ten seconds, no replaced toggle script or hidden indicator.
             for old in ('Tested with Omarchy', 'systemctl', 'within ten seconds', 'is hidden',
                         '`omarchy-toggle-nightlight` is\n  handed', 'handed to Sunshift (in programs'):
@@ -73,13 +73,24 @@ class Details(unittest.TestCase):
                         '## Single screens', '## Language', '## Known limits', '## Privacy', '## Tested with'):
             self.assertIn(heading, details)
 
-    def test_tested_with_is_left_for_the_live_test(self):
+    def test_tested_with_names_the_measured_versions(self):
         details = read(DETAILS_PATH)
         part = details[details.index('## Tested with'):]
         part = part[:part.index('\n## ', 1)] if '\n## ' in part[1:] else part
-        self.assertNotRegex(part, r'Omarchy \d|Hyprland \d|hyprsunset \d\.\d\.\d ')
-        self.assertIn('not yet', part)
+        for version in ('Omarchy 4.5.0', 'Hyprland 0.57.1', 'hyprsunset 0.4.0', 'Python 3.14'):
+            self.assertIn(version, part)
+        self.assertNotIn('not yet', part)
+        # Says how far the test went: one laptop, one screen, single screens only with a stand-in.
+        self.assertIn('one laptop with one screen', part)
+        self.assertIn('python-pywayland', part)
+        self.assertIn('stand-in', part)
 
+    def test_requirements_name_a_known_good_version_not_a_minimum(self):
+        details = read(DETAILS_PATH)
+        part = details[details.index('## Requirements'):details.index('## Tested with')]
+        self.assertIn('tested with Omarchy 4.5', part)
+        # No older version was measured, so no minimum is claimed.
+        self.assertNotRegex(part.lower(), r'minimum|at least|or newer|or later')
 
 class Pictures(unittest.TestCase):
     def test_lists_each_wanted_picture_with_name_and_size(self):

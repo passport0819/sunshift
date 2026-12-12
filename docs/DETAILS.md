@@ -6,7 +6,8 @@ full list of commands, the optional extras, privacy in full and the known limits
 ## Requirements
 
 - Omarchy with the Quattro shell (the bar Sunshift plugs into), in a version whose bar runs a plugin's service and
-  hands its own night light over to a plugin
+  hands its own night light over to a plugin; tested with Omarchy 4.5 (no older version was tried, so none is
+  ruled out or promised)
 - `hyprsunset` and `python3` (both part of Omarchy)
 - `hyprctl` and Omarchy's `omarchy`, `omarchy-shell` and `uwsm-app` commands (all part of Omarchy)
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
@@ -20,12 +21,14 @@ full list of commands, the optional extras, privacy in full and the known limits
 
 ## Tested with
 
-Sunshift 2.0 has not yet been tested on a live desktop. The versions it was tested with go here once it has:
+Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 
-- Omarchy: not yet
-- Hyprland: not yet
-- hyprsunset: not yet
-- Python: not yet
+- Omarchy 4.5.0
+- Hyprland 0.57.1
+- hyprsunset 0.4.0
+- Python 3.14
+
+Single screens (with `python-pywayland`) were tested with a stand-in for the screens only, not with a second screen.
 
 ## How it runs
 
