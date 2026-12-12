@@ -1823,8 +1823,8 @@ class Text(unittest.TestCase):
     def test_a_wrapped_detail_line_does_not_start_with_the_dot(self):
         # The parts are joined by " · ". Wrapped at that space, the second line began with the dot ("· no offset").
         # The dot holds on to the word before it, so the break comes after it.
-        expr = re.search(r'visible: timeRow\.detail !== ""\n\s*textFormat: Text\.PlainText\n\s*text: (.*)\n', QML)[1]
-        script = f'const timeRow = {{ detail: "from dawn 07:26 · sunrise 08:08 · no offset" }}\nconsole.log(JSON.stringify({expr}))'
+        self.assertIn('text: root.holdDots(timeRow.detail)', QML)
+        script = f'{function("holdDots")}\nconsole.log(JSON.stringify(holdDots("from dawn 07:26 · sunrise 08:08 · no offset")))'
         self.assertEqual(Functions.node(self, script), 'from dawn 07:26\u00a0· sunrise 08:08\u00a0· no offset')
 
     def test_sun_time_detail_wraps(self):

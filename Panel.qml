@@ -181,6 +181,8 @@ Panel {
     var t = ((parseInt(p[0], 10) * 60 + parseInt(p[1], 10) + minutes) % 1440 + 1440) % 1440
     return pad(Math.floor(t / 60)) + ":" + pad(t % 60)
   }
+  // The dot between the parts of a line holds on to the word before it (160 is the no-break space, 183 the dot).
+  function holdDots(text: string): string { return text.split(" · ").join(String.fromCharCode(160, 183, 32)) }
   function offsetText(value): string { var v = Number(value) || 0; return !v ? root.tr("no offset") : v > 0 ? root.tr("%1 min later", v) : root.tr("%1 min earlier", -v) }
   // A name found by postal code starts with the code ("80331, Munich, …"): show the first part without a digit, so
   // codes with letters ("SW1A 1AA", "VLT 1117") are skipped too; the first part stays when every part has digits (UX C7).
@@ -2428,7 +2430,7 @@ Panel {
       Text {
         visible: timeRow.detail !== ""
         textFormat: Text.PlainText
-        text: timeRow.detail.replace(/ · /g, "\u00a0· ")
+        text: root.holdDots(timeRow.detail)
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
