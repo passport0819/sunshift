@@ -755,6 +755,30 @@ class KeyboardInPanel(unittest.TestCase):
             seen += 1
         self.assertGreater(seen, 45)
 
+    def test_a_chosen_button_stays_chosen_under_the_cursor(self):
+        # UX A1: the stock Button paints the hover-cursor fill before the active fill, so a chosen button lost its mark
+        # while the keyboard cursor or the mouse was on it. The stock cursor mark stays; PanelButton adds its own small
+        # check mark for a chosen button under the cursor, outside the label row, so nothing moves and the keyboard
+        # name stays the label.
+        base = next(o for o in self.OBJECTS if o['type'] == 'Button')
+        body = self.own(base)
+        self.assertIn('property bool choice: false', body)
+        self.assertIn('readonly property bool showsChosen: panelButton.choice && panelButton.active && panelButton.hot', body)
+        self.assertIn('hasCursor: root.navShows(panelButton)', body)
+        self.assertIn('readonly property string navName: panelButton.text', body)
+        mark = [o for o in self.OBJECTS if o['parent'] == base['start'] and o['type'] == 'Text']
+        self.assertEqual(len(mark), 1)
+        mark = self.own(mark[0])
+        for line in ('visible: panelButton.showsChosen', 'text: "\\u2713"', 'textFormat: Text.PlainText',
+                     'anchors.left: parent.left', 'anchors.verticalCenter: parent.verticalCenter'):
+            self.assertIn(line, mark)
+        # Every button whose fill says "this is how it is set" is a choice; a fill that says "press here" is not.
+        buttons = [self.own(o) for o in self.OBJECTS if o['type'] == 'PanelButton']
+        choices = [b for b in buttons if re.search(r'^\s*active: (?!true\n)', b, re.M)]
+        self.assertGreaterEqual(len(choices), 13)
+        for b in buttons:
+            self.assertEqual('choice: true' in b, b in choices, b[:200])
+
     def test_keys_reach_the_cursor(self):
         self.assertIn('import "PanelNav.js" as Nav', QML)
         self.assertIn('focusTarget: keyCatcher', QML)

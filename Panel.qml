@@ -1162,6 +1162,7 @@ Panel {
                   readonly property bool chosen: !!root.info.profile && root.info.profile.key === modelData.key
                   width: profileGrid.cellWidth
                   text: modelData.name
+                  choice: true
                   active: chosen
                   tooltipText: chosen ? root.tr("Back to your schedule") : root.profileTip(modelData)
                   onClicked: chosen ? root.run(["profile", "off"], root.tr("Back to your schedule"))
@@ -1373,12 +1374,14 @@ Panel {
               PanelButton {
                 width: fullscreenButtons.cellWidth
                 text: root.tr("Off")
+                choice: true
                 active: !root.cfg.pause_fullscreen
                 onClicked: root.change({ pause_fullscreen: false }, root.tr("Full-screen pause off"))
               }
               PanelButton {
                 width: fullscreenButtons.cellWidth
                 text: root.tr("On")
+                choice: true
                 active: !!root.cfg.pause_fullscreen
                 onClicked: root.change({ pause_fullscreen: true }, root.tr("Full-screen pause on · true colours in full screen"))
               }
@@ -1464,12 +1467,14 @@ Panel {
                 PanelButton {
                   width: modeRow.cellWidth
                   text: root.tr("Fixed times")
+                  choice: true
                   active: root.loaded && !root.solar
                   onClicked: root.chooseMode("manual")
                 }
                 PanelButton {
                   width: modeRow.cellWidth
                   text: root.tr("Sun times")
+                  choice: true
                   active: root.solar
                   onClicked: root.chooseMode("solar")
                 }
@@ -1513,6 +1518,7 @@ Panel {
                 PanelButton {
                   width: twilightRow.cellWidth
                   text: root.tr("Fade for set minutes")
+                  choice: true
                   active: root.loaded && !root.cfg.twilight
                   tooltipText: root.tr("The evening fades from sunset for the minutes under Fade, the morning from sunrise")
                   onClicked: if (root.cfg.twilight) root.change({ twilight: false }, root.tr("Fades last the minutes under Fade"))
@@ -1520,6 +1526,7 @@ Panel {
                 PanelButton {
                   width: twilightRow.cellWidth
                   text: root.tr("Fade through twilight")
+                  choice: true
                   active: !!root.cfg.twilight
                   tooltipText: root.tr("The evening fades from sunset until dusk ends, the morning from dawn until sunrise")
                   onClicked: if (!root.cfg.twilight) root.change({ twilight: true }, root.tr("Fades follow the twilight"))
@@ -1639,12 +1646,14 @@ Panel {
                 PanelButton {
                   width: bedtimeRow.cellWidth
                   text: root.tr("Off")
+                  choice: true
                   active: root.loaded && !bedtimeBlock.on
                   onClicked: if (bedtimeBlock.on) root.change({ bedtime: false }, root.tr("Bedtime off"))
                 }
                 PanelButton {
                   width: bedtimeRow.cellWidth
                   text: root.tr("On")
+                  choice: true
                   active: bedtimeBlock.on
                   tooltipText: root.tr("From your bedtime warmer still, and darker if you like, until the morning")
                   onClicked: if (!bedtimeBlock.on) root.change({ bedtime: true }, root.tr("Bedtime on"))
@@ -1981,6 +1990,7 @@ Panel {
                   PanelButton {
                     width: osmButtons.cellWidth
                     text: root.tr("Off")
+                    choice: true
                     active: !root.cfg.osm_search
                     enabled: root.loaded
                     onClicked: if (root.cfg.osm_search) root.change({ osm_search: false }, root.tr("OpenStreetMap off · online search asks Open-Meteo only"))
@@ -1988,6 +1998,7 @@ Panel {
                   PanelButton {
                     width: osmButtons.cellWidth
                     text: root.tr("On")
+                    choice: true
                     active: !!root.cfg.osm_search
                     enabled: root.loaded
                     onClicked: if (!root.cfg.osm_search) root.change({ osm_search: true }, root.tr("OpenStreetMap on · it finds streets and districts"))
@@ -2025,6 +2036,7 @@ Panel {
                 PanelButton {
                   width: wifiButtons.cellWidth
                   text: root.tr("Off")
+                  choice: true
                   active: !root.cfg.auto_locate && !root.locating
                   enabled: root.loaded && !root.locating
                   onClicked: root.setAutoLocate(false)
@@ -2032,6 +2044,7 @@ Panel {
                 PanelButton {
                   width: wifiButtons.cellWidth
                   text: root.locating ? root.tr("Finding …") : root.tr("On")
+                  choice: true
                   active: !!root.cfg.auto_locate || root.locating
                   enabled: root.loaded && !root.locating
                   onClicked: root.setAutoLocate(true)
@@ -2115,6 +2128,11 @@ Panel {
   // paints the stock hover-cursor fill and border, the same mark as in Omarchy's own panels.
   component PanelButton: Button {
     id: panelButton
+    // A choice is a button whose fill says how something is set (Off / On, a profile), not "press here". The stock
+    // Button paints the hover-cursor fill before the active fill, so a chosen button under the cursor or the mouse
+    // looked like any other. Its own small check mark keeps it recognisable (UX A1).
+    property bool choice: false
+    readonly property bool showsChosen: panelButton.choice && panelButton.active && panelButton.hot
     readonly property bool navStop: true
     readonly property string navName: panelButton.text
     function navActivate() { panelButton.clicked() }
@@ -2126,6 +2144,20 @@ Panel {
     verticalPadding: Style.spacing.controlPaddingY
     bordered: true
     opacity: enabled ? 1 : 0.4
+
+    // In the left padding, outside the label row: nothing moves when the cursor arrives, and the keyboard name
+    // stays the label.
+    Text {
+      visible: panelButton.showsChosen
+      text: "\u2713"
+      textFormat: Text.PlainText
+      color: panelButton.foreground
+      font.family: panelButton.fontFamily
+      font.pixelSize: Math.round(panelButton.fontSize * 0.9)
+      anchors.left: parent.left
+      anchors.leftMargin: Math.round(panelButton.horizontalPadding / 3)
+      anchors.verticalCenter: parent.verticalCenter
+    }
   }
 
   // A start time with − / + buttons: 15-minute steps for fixed times, 30-minute
