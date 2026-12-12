@@ -109,7 +109,7 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - Quit turns Sunshift off until you start it or log in again, also across a restart of the bar.
 - A reload of the bar's settings (another program saving them, for example) no longer shows the screen neutral and
   fading back for half a minute: the old process leaves the colours and the next one goes on from them. When none
-  takes over within 5 seconds (the plugin switched off or removed), the screens go neutral as before. With screens
+  takes over within 15 seconds (the plugin switched off or removed), the screens go neutral as before. With screens
   of their own the helper stays across the reload and the next process takes it over.
 - A slider dragged with the pointer no longer keeps following it after the button is let go: the panel's list does
   not scroll while a slider is dragged, the wheel does not scroll it under a drag, and a drag that loses the pointer

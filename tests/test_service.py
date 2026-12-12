@@ -384,9 +384,10 @@ class Teardown(unittest.TestCase):
         self.assertTrue(json.loads(self.status.read_text())['stopped'])
 
     def test_a_process_that_starts_after_the_last_look_keeps_its_colours(self):
-        # The next process takes the lock right after the fiftieth look found it free: nothing is reset, and the
+        # The next process takes the lock right after the last (150th) look found it free: nothing is reset, and the
         # status stays the new process's. A stand-in flock says when that look is over and waits until the lock is
-        # taken; a stand-in sleep keeps the five seconds short.
+        # taken; a stand-in sleep keeps the 15 seconds short.
+        # On 12.12. a restart of the bar took about 10 seconds before the next process ran; 5 seconds were too short.
         flock, count = shutil.which('flock'), self.tmp / 'looks'
         asked, taken = self.tmp / 'asked', self.tmp / 'taken'
         os.mkfifo(asked)
@@ -394,13 +395,13 @@ class Teardown(unittest.TestCase):
         (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
         (self.fake / 'flock').write_text(
             f'#!/bin/sh\nn=$(($(cat {count} 2>/dev/null || echo 0) + 1)); echo "$n" > {count}\n{flock} "$@"; r=$?\n'
-            f'if [ "$n" -eq 50 ]; then echo now > {asked}; read -r _ < {taken}; fi\nexit "$r"\n')
+            f'if [ "$n" -eq 150 ]; then echo now > {asked}; read -r _ < {taken}; fi\nexit "$r"\n')
         for name in ('sleep', 'flock'):
             (self.fake / name).chmod(0o755)
         held = []
 
         def take():
-            asked.read_text()  # waits for the fiftieth look
+            asked.read_text()  # waits for the last look
             held.append(open(self.lock, 'a'))  # noqa: SIM115 - held until the test ends
             fcntl.flock(held[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.status.write_text('{"updated": 2, "temperature": 3100}')
@@ -410,7 +411,7 @@ class Teardown(unittest.TestCase):
         self.addCleanup(lambda: [each.close() for each in held])
         self.assertEqual(self.run_it(), [])
         starter.join(30)
-        self.assertGreaterEqual(int(count.read_text()), 50)
+        self.assertGreaterEqual(int(count.read_text()), 150)
         self.assertEqual(json.loads(self.status.read_text()), dict(updated=2, temperature=3100))
 
 

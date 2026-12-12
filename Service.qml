@@ -330,18 +330,19 @@ Item {
   // The plugin is switched off or removed, a reload of the bar's settings makes a new service, or the bar ends: the
   // background process ends with this service. Done by a command of its own that outlives it; the plugin's folder
   // may be gone by the time it runs, so it uses nothing from there. The process is asked to end and leave the colours
-  // (SIGUSR1). When the next service's process holds the lock within 5 seconds, it goes on from them, so a reload
-  // does not show the screen neutral and fading back. Otherwise the colours are reset from here and the status says
-  // so. A reset sent late would undo the colour of the next bar's Sunshift, hence the check of the lock first; and the
-  // reset itself runs under the lock, so a process that starts after the last look either holds it (nothing is reset)
-  // or starts once the reset is over (Codex on 2.0, F-001). Without the lock's file the reset runs as it is.
+  // (SIGUSR1). When the next service's process holds the lock within 15 seconds, it goes on from them, so a reload
+  // does not show the screen neutral and fading back (a restart of the bar once took about 10 seconds). Otherwise
+  // the colours are reset from here and the status says so. A reset sent late would undo the colour of the next
+  // bar's Sunshift, hence the check of the lock first; and the reset itself runs under the lock, so a process that
+  // starts after the last look either holds it (nothing is reset) or starts once the reset is over (Codex on 2.0,
+  // F-001). Without the lock's file the reset runs as it is.
   Component.onDestruction: {
     root.wanted = false
     if (Registry.service === root) Registry.service = null
     if (!daemon.running) return
     Quickshell.execDetached(["sh", "-c",
       'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
-      'kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 50 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
+      'kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
       'reset() { e=null; hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; [ "$e" = null ] || e="\\"$4\\""; ' +
       'printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$2.tmp" && mv -f "$2.tmp" "$2"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',
