@@ -1022,11 +1022,12 @@ Panel {
             width: parent.width
             spacing: Style.space(10)
 
+            // Without a pause the head says so: "FILTER ON" beside PAUSE read as "pause: filter on".
             SectionHead {
               title: root.tr("PAUSE")
               value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.info.paused
                 ? (Number(root.info.until) === -1 ? root.tr("UNTIL YOU RESUME") : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
-                : (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("FILTER ON"))
+                : (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("NOT PAUSED"))
             }
 
             PanelButton {
@@ -1115,9 +1116,10 @@ Panel {
             spacing: Style.space(10)
             visible: root.showProfiles
 
+            // NONE, not OFF: OFF beside PROFILE read as "Sunshift is off" while the screen was warm.
             SectionHead {
               title: root.tr("PROFILE")
-              value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("OFF")
+              value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("NONE")
             }
 
             Grid {

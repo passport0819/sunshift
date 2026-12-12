@@ -120,6 +120,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - The SCHEDULE header and the Show settings tooltip name the place instead of a postal code: a place found by its
   code shows the first part of its name without a digit ("80331, Munich, …" shows MUNICH, "SW1A 1AA, London, …"
   shows LONDON).
+- Without a pause the PAUSE header says NOT PAUSED instead of FILTER ON, and without a profile the PROFILE header
+  says NONE instead of OFF, which read as if Sunshift were off. BEDTIME keeps OFF, as it is a real switch.
 
 ### Documentation
 

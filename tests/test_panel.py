@@ -169,7 +169,14 @@ class Functions(unittest.TestCase):
 
     def test_the_profile_head_does_not_claim_a_held_colour(self):
         self.assertIn('readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"', QML)
-        self.assertIn('value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("OFF")', QML)
+        self.assertIn('value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("NONE")', QML)
+
+    def test_heads_without_a_pause_or_profile_do_not_read_as_off(self):
+        # UX A5: "PROFILE · OFF" read as "Sunshift is off" and "PAUSE · FILTER ON" as "pause: filter on"; the heads say
+        # what is missing instead. Bedtime keeps OFF, as it is a real switch.
+        self.assertIn(': (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("NOT PAUSED"))', QML)
+        self.assertNotIn('root.tr("FILTER ON")', QML)
+        self.assertIn('value: bedtimeBlock.on ? root.tr("FROM %1", root.cfg.bedtime_start || "23:00") : root.tr("OFF")', QML)
 
     def test_tooltip_names_the_brightness_when_dimmed(self):
         script = function('brightnessTip') + '\nconsole.log(JSON.stringify([100, 75, 40, 0].map(brightnessTip)))'
