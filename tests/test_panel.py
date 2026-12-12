@@ -1149,6 +1149,16 @@ class Text(unittest.TestCase):
         self.assertIn('root.stoppedError = s.stopped && s.error ? String(s.error) : ""', QML)
         self.assertIn('root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral"))', QML)
 
+    def test_the_first_load_says_loading_not_reading(self):
+        # Review of 2.0 (UX B3): "Reading …" in the state line looked like the profile Reading (German "Lese …" beside
+        # "Lesen"). The panel says it is loading; the profile name stays.
+        self.assertIn('(root.loaded ? root.info.status : root.tr("Loading …"))', QML)
+        self.assertNotIn('root.tr("Reading …")', QML)
+        de = json.loads((ROOT / 'i18n/de.json').read_text())
+        self.assertEqual(de.get('Loading …'), 'Wird geladen …')
+        self.assertNotIn('Reading …', de)
+        self.assertEqual(de['Reading'], 'Lesen')
+
     def test_suggestions_never_go_online(self):
         # Review of 1.9.2 (F-001): suggestions while typing say --offline, like Enter.
         self.assertIn('liveProc.command = root.cmd.concat(["locate", "--live", "--offline", "--", query])', QML)

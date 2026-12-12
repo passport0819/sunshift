@@ -125,6 +125,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - The pause and hold buttons say **Until this evening** and **Until tomorrow evening** instead of Until next sunset
   and Until tomorrow's sunset: they mean the evening's start on your schedule, which at fixed times is a clock time,
   not the sunset. After the evening has begun, the one button left says Until tomorrow evening.
+- While the panel waits for its first data the state line says LOADING … (German WIRD GELADEN …) instead of
+  READING …, which looked like the profile Reading. The profile keeps its name.
 
 ### Documentation
 

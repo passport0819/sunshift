@@ -901,7 +901,7 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: String(root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral")) : (root.info.error || root.loc(root.barError) || (root.loaded ? root.info.status : root.tr("Reading …")))).toUpperCase()
+                text: String(root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral")) : (root.info.error || root.loc(root.barError) || (root.loaded ? root.info.status : root.tr("Loading …")))).toUpperCase()
                 color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
