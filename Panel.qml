@@ -825,7 +825,9 @@ Panel {
   function panelOpened() { root.loadError = ""; root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
-  onLoadedChanged: root.prepareFirstPlace()
+  // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
+  // start without a change of loaded (UX review fix 2, A).
+  onSettingsNeededChanged: root.prepareFirstPlace()
   // No place yet: the suggestion's time zone comes from the place list, whose index is built now (review F-003).
   // Not with an unreadable settings file: no place is chosen then, so the list is not needed (UX review R5-4).
   function prepareFirstPlace() { if (root.opened && root.settingsNeeded && !prepareProc.running) prepareProc.running = true }

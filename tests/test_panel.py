@@ -1041,6 +1041,34 @@ infoProc.end('{"ok": true}'); out.push(state())            // that answer knows 
             'console.log(JSON.stringify(out))'
         self.assertEqual(self.node(script), [[True, 1], [False, 0], [False, 0]])
 
+    def test_a_settings_file_repaired_while_loaded_prepares_the_place_list(self):
+        # Review of R5-4 (A): the preparation waited for a change of `loaded` only. A broken settings file repaired or
+        # removed while the panel was loaded turned settingsNeeded on with `loaded` staying true: the first-start line
+        # showed, but "Use" kept waiting with "…". The stand-in works out loaded, cfg, configUnreadable and
+        # settingsNeeded with the panel's own expressions and runs the panel's own on…Changed handlers of the root
+        # when one of them changes, as QML does.
+        watched = ('loaded', 'cfg', 'configUnreadable', 'settingsNeeded')
+        handlers = {name: re.search(rf'^  on{name[0].upper() + name[1:]}Changed: (.*)$', QML, re.M) for name in watched}
+        script = 'const prepareProc = { running: false }\nconst root = { opened: true, info: {} }\n' + \
+            ''.join(f'Object.defineProperty(root, "{name}", {{ get: new Function("root", '
+                    f'{json.dumps("with (root) return (" + binding(name) + ")")}).bind(null, root) }})\n'
+                    for name in watched) + \
+            'const handlers = {' + ', '.join(f'{name}: new Function("root", {json.dumps("with (root) { " + h[1] + " }")})'
+                                            for name, h in handlers.items() if h) + '}\n' + \
+            function('prepareFirstPlace') + '\nroot.prepareFirstPlace = prepareFirstPlace\n' \
+            f'const WATCHED = {json.dumps(watched)}\n' \
+            'function read(d) { const before = WATCHED.map(n => JSON.stringify(root[n])); root.info = d\n' \
+            '  WATCHED.forEach((n, i) => { if (JSON.stringify(root[n]) !== before[i] && handlers[n]) handlers[n](root) }) }\n' \
+            'const out = []\n' \
+            'read({ ok: true, config: {}, config_unreadable: true }); out.push(prepareProc.running)  // broken: nothing\n' \
+            'read({ ok: true, config: {} }); out.push(prepareProc.running)   // repaired or removed: a first start now\n' \
+            'prepareProc.running = false; root.info = {}\n' \
+            'read({ ok: true, config: {} }); out.push(prepareProc.running)   // the first read of a first start\n' \
+            'prepareProc.running = false; root.info = {}\n' \
+            'read({ ok: true, config: { location: { name: "x" } } }); out.push(prepareProc.running)  // a place: none\n' \
+            'console.log(JSON.stringify(out))'
+        self.assertEqual(self.node(script), [False, True, True, False])
+
 
 KEYS = {'escape': 0x01000000, 'tab': 0x01000001, 'backtab': 0x01000002, 'return': 0x01000004, 'enter': 0x01000005,
         'delete': 0x01000007, 'home': 0x01000010, 'end': 0x01000011, 'left': 0x01000012, 'up': 0x01000013,
