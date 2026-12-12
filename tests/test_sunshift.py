@@ -3133,8 +3133,13 @@ class Robustness(TempCase):
             sunshift.add_front_app()
         self.assertEqual(path.read_text(), broken)
         sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time(), error=None))
-        self.assertIn('config.json', sunshift.panel_data()['error'])
+        data = sunshift.panel_data()
+        self.assertIn('config.json', data['error'])
+        # UX K1: the panel must not take the defaults for a first start, nor suggest a place over the user's.
+        self.assertTrue(data['config_unreadable'])
+        self.assertIsNone(data['suggestion'])
         path.unlink()  # no file at all is the first start: the defaults
+        self.assertFalse(sunshift.panel_data()['config_unreadable'])
         self.assertEqual(sunshift.load_config(), sunshift.DEFAULT)
 
     def test_odd_web_answers_give_a_clean_error(self):

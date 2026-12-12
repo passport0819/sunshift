@@ -143,6 +143,10 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   the filter, for example a TV, install the extra package python-pywayland."
 - **Quit Sunshift** has a tooltip, "Off on every screen until you start it again or log in next time", and its grey
   note stands right under the bottom buttons instead of after the unfolded settings.
+- Every error in the state line at the top wraps onto more lines instead of being cut off, so the part that says
+  what to do stays readable (before, only colours that were not reset did). A settings file that cannot be read no
+  longer looks like a first start: the settings stay folded, no place is suggested, and the place line says "Your
+  settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten."
 
 ### Documentation
 

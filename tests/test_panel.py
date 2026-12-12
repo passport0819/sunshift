@@ -282,7 +282,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         # IMP-08 (the user's choice, 02.12.: always folded when the panel opens).
         self.assertIn('root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false', QML)
         self.assertIn('readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation', QML)
-        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location', QML)  # review F-002
+        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable', QML)  # review F-002
         self.assertIn('onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true', QML)
         fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- End of the settings')]
         for part in ('title: root.tr("SCHEDULE")', 'key: "day"', 'key: "brightness"', 'id: locationField'):
@@ -1157,9 +1157,22 @@ class Text(unittest.TestCase):
     def test_colours_that_were_not_reset_are_said_in_red_and_in_full(self):
         # Neon on 1.9.2 (F-008): grey, cut off before the command that mends it, and the bar said plain "off".
         self.assertIn('color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim', QML)
-        self.assertIn('wrapMode: root.stopped && root.stoppedError ? Text.WordWrap : Text.NoWrap', QML)
+        self.assertIn('wrapMode: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.WordWrap : Text.NoWrap', QML)
         self.assertIn('active: root.barError !== "" || root.stoppedError !== ""', QML)
         self.assertIn('root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + "\\n" + root.tr("Right-click: start")', QML)
+
+    def test_every_error_in_the_state_line_is_shown_in_full(self):
+        # UX K1: only colours that were not reset wrapped; any other error lost the part that says what to do.
+        self.assertIn('wrapMode: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.WordWrap : Text.NoWrap', QML)
+        self.assertIn('elide: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.ElideNone : Text.ElideRight', QML)
+        self.assertNotIn('wrapMode: root.stopped && root.stoppedError ?', QML)
+
+    def test_an_unreadable_settings_file_is_not_a_first_start(self):
+        # UX K1: with config.json broken the service reports the defaults, without a place; the panel opened its
+        # settings with "No location chosen" and a suggestion, as if nothing had ever been set.
+        self.assertIn('readonly property bool configUnreadable: !!root.info.config_unreadable', QML)
+        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable', QML)
+        self.assertIn('root.configUnreadable ? root.tr("Your settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")', QML)
 
     def test_switching_wifi_on_prepares_the_place_list_beside_the_queue(self):
         # Neon on 1.9.2 (F-005): the lookup no longer builds the index, so the panel starts it in the background.

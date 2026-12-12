@@ -78,7 +78,9 @@ Panel {
   property bool settingsOpen: false   // the folded settings, closed whenever the panel opens (IMP-08)
   // No place yet (a first start): the settings, with the suggested place, are open (review F-002; sun times without a
   // place are refused, so the mode alone never asked for it).
-  readonly property bool settingsNeeded: root.loaded && !root.cfg.location
+  // A settings file that cannot be read gives the defaults, without a place: that is not a first start (UX K1).
+  readonly property bool configUnreadable: !!root.info.config_unreadable
+  readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
   // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight.
   onSettingsOpenChanged: if (settingsOpen) Qt.callLater(function() { var f = scrollArea.contentItem; f.contentY = Math.max(0, Math.min(panelColumn.implicitHeight - scrollArea.height, bottomButtons.mapToItem(panelColumn, 0, 0).y)) })
@@ -907,9 +909,9 @@ Panel {
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 font.letterSpacing: 1.2
-                // Colours that were not reset: in full, with the command that mends it (Neon on 1.9.2, F-008).
-                wrapMode: root.stopped && root.stoppedError ? Text.WordWrap : Text.NoWrap
-                elide: root.stopped && root.stoppedError ? Text.ElideNone : Text.ElideRight
+                // Every error in full, with the part that says what to do (Neon on 1.9.2, F-008; UX K1).
+                wrapMode: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.WordWrap : Text.NoWrap
+                elide: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.ElideNone : Text.ElideRight
                 width: parent.width
               }
             }
@@ -1780,7 +1782,7 @@ Panel {
               Text {
                 width: parent.width
                 textFormat: Text.PlainText
-                text: root.cfg.location ? root.loc(root.cfg.location.name) + " · " + root.cfg.location.timezone : root.tr("No location chosen. Sun times need one.")
+                text: root.cfg.location ? root.loc(root.cfg.location.name) + " · " + root.cfg.location.timezone : root.configUnreadable ? root.tr("Your settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")
                 color: root.fg
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body

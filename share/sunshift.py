@@ -2371,7 +2371,9 @@ def panel_data():
         config=c,
         schedule=dict(morning=hm(effective['sunrise']), evening=hm(effective['sunset']), fallback=effective['fallback']),
         sun=sun,
-        suggestion=None if c['location'] else solar.suggestion(),
+        # A broken settings file is not a first start: no place is suggested over the user's own (UX K1).
+        config_unreadable=config_error is not None,
+        suggestion=None if c['location'] or config_error else solar.suggestion(),
         located=located,
         search_history=solar.has_searches(STATE),  # shows "Forget searches" (F-023)
         curve=curve,
