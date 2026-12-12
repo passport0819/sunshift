@@ -501,6 +501,14 @@ class Schedule(TempCase):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH, twilight=True))
         self.assertEqual(set(sunshift.panel_data()['sun']), {'sunrise', 'sunset', 'dawn', 'dusk'})
 
+    def test_saving_a_place_answers_with_the_evening_start(self):
+        # UX C2: after the first place the panel names the new evening time; it is the one "Evening starts" shows.
+        done = sunshift.set_answer(dict(location=ZURICH, mode='solar'))
+        self.assertEqual(done['config']['location'], ZURICH)
+        self.assertRegex(done['evening'], r'^\d\d:\d\d$')
+        self.assertEqual(done['evening'], sunshift.panel_data()['schedule']['evening'])
+        self.assertNotIn('evening', sunshift.set_answer(dict(night=3400)))  # other changes answer as before
+
     def test_the_panel_says_how_long_twilight_lasts_today(self):
         # FEAT-001 (review 04.12., chosen by the user): "twilight · 41 min today", or none in white nights.
         c, _ = self.twilight_day(ZURICH, dt.date(2026, 6, 21))

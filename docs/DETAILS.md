@@ -158,6 +158,9 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that
   comes with Sunshift: suggestions appear as you type, pick one with the arrow keys and Enter. Add a region or
   country after a comma when a name is common ("Springfield, Illinois"). Or turn on Wi-Fi location (off by default).
+  Once the first place is chosen, the settings stay open at SCHEDULE, so its sun times can be checked, and the
+  message says "Location saved · sun times on · evening from 17:12" (today's evening start). A later change of place
+  leaves the settings as they were.
   See [Privacy](#privacy). Sun times follow the place's own clock: on a trip with the laptop still on home time, the
   panel says how far the two clocks are apart.
 - **Runs offline.** Sunrise and sunset are calculated on your computer for this year and the next, and places are

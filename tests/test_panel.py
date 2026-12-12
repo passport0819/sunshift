@@ -329,6 +329,16 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         for part in ('title: root.tr("PAUSE")', 'title: root.tr("PROFILE")', 'Quit Sunshift'):
             self.assertNotIn(part, fold)
 
+    def test_the_first_place_keeps_the_settings_open_at_the_schedule(self):
+        # UX C2: choosing the first place took away the reason the settings were open, and they folded at once.
+        # Now they stay open at SCHEDULE; a later change of place behaves as before.
+        choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
+        self.assertIn('var first = !root.cfg.location', choose)
+        self.assertIn('if (first) { root.settingsOpen = true; Qt.callLater(root.scrollToTop, scheduleHead) }', choose)
+        self.assertIn('first ? root.placeSavedText : root.tr("Location saved · sun times on")', choose)
+        self.assertIn('onSettingsOpenChanged: if (settingsOpen) Qt.callLater(root.scrollToTop, bottomButtons)', QML)
+        self.assertRegex(QML, r'title: root\.tr\("SCHEDULE"\)\s*id: scheduleHead')
+
     def test_the_settings_are_the_last_part_of_the_panel(self):
         # The user's choice, 02.12.: at the very bottom, folded or not; pause, profiles, apps and Quit above them.
         # Since 02.12. late: a "Show settings" button between Quit and the hints button; the settings unfold
@@ -413,6 +423,18 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertNotIn('root.say(actionProc.okText', block)
         self.assertIn('onExited', block)
 
+    def test_the_first_place_names_the_evening(self):
+        # UX C2: the message after the first place names the new evening time when Sunshift's answer carries it.
+        script = function('placeSavedText') + '\nconsole.log(JSON.stringify([{evening: "17:12"}, {}, {evening: ""}, ' \
+                 '{evening: 5}].map(placeSavedText)))'
+        self.assertEqual(self.node(script), ['Location saved · sun times on · evening from 17:12'] +
+                         ['Location saved · sun times on'] * 3)
+        # A message can be made from the answer; Sunshift's own note still wins.
+        script = function('parse') + '\nconst root = { parse: parse }\n' + function('outcome') + \
+                 '\nconsole.log(JSON.stringify([\'{"ok": true, "evening": "17:12"}\', \'{"ok": true, "note": "x"}\']' \
+                 '.map(out => outcome({out: out, err: "", code: 0}, d => "evening " + d.evening))))'
+        self.assertEqual(self.node(script), [dict(text='evening 17:12', error=False), dict(text='x', error=False)])
+
     def test_arrow_keys_pick_a_result(self):
         # FEAT-001 (G2): down from the text field picks the first result, up from the first goes back to the text.
         script = function('stepPick') + '\nconsole.log(JSON.stringify([[-1, 3, 1], [0, 3, 1], [2, 3, 1], [0, 3, -1], ' \
@@ -472,7 +494,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         # 1.7.1: the message names the app that was added, or says it was there already.
         # Sunshift words the message ("note"); the panel shows it instead of its own text.
         self.assertIn('root.run(["app", "add"], root.tr("App added · true colours while it is in front"))', QML)
-        self.assertIn('(d && typeof d.note === "string" && d.note) || okText', QML)
+        self.assertIn('(d && typeof d.note === "string" && d.note) || (typeof okText === "function" ? okText(d || {}) : okText)', QML)
         self.assertNotIn('function(d)', QML)
 
     def test_a_service_that_died_hides_what_needs_it_running(self):

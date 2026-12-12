@@ -2538,6 +2538,21 @@ def set_config(changes, now=None):
     return c
 
 
+def set_answer(changes, now=None):
+    """The `set` command's answer: the saved settings, and after a place is saved the evening's start today as the
+    panel's "Evening starts" shows it, so the panel can name it at once (UX C2)."""
+    c = set_config(changes, now)
+    done = dict(config=c)
+    if 'location' in changes and c['location']:
+        try:
+            tz = schedule_zone(c)
+            date = dt.datetime.fromtimestamp(time.time() if now is None else now, tz).date()
+            done['evening'] = dt.datetime.fromtimestamp(dated_schedule(c, date)['sunset'], tz).strftime('%H:%M')
+        except (ValueError, TypeError, KeyError, OSError):
+            pass  # the place is saved; the panel then says so without the time
+    return done
+
+
 def next_wifi_lookup(now, located):
     """When the daemon looks the place up via Wi-Fi next: now, unless a lookup found it within the last 12 hours,
     as the panel's switch does when it is turned on. Then 12 hours after that one, so the place is asked once."""
@@ -2738,7 +2753,7 @@ def main():
     if args.command == 'panel':
         answer(panel_data)
     elif args.command == 'set':
-        answer(lambda: dict(config=set_config(json.loads(args.value or 'null'))))
+        answer(lambda: set_answer(json.loads(args.value or 'null')))
     elif args.command == 'locate':
         if args.offline and args.online:
             refuse('Use --online or --offline, not both.')

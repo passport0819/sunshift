@@ -83,7 +83,10 @@ Panel {
   readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
   // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight.
-  onSettingsOpenChanged: if (settingsOpen) Qt.callLater(function() { var f = scrollArea.contentItem; f.contentY = Math.max(0, Math.min(panelColumn.implicitHeight - scrollArea.height, bottomButtons.mapToItem(panelColumn, 0, 0).y)) })
+  onSettingsOpenChanged: if (settingsOpen) Qt.callLater(root.scrollToTop, bottomButtons)
+  // Scrolls the list so the item is at its top, as far as the list goes. Called later, once: a later call in the same
+  // turn wins, so the first place's jump to SCHEDULE replaces the jump to the buttons (UX C2).
+  function scrollToTop(item) { settingsBlock.forceLayout(); panelColumn.forceLayout(); var f = scrollArea.contentItem; f.contentY = Math.max(0, Math.min(panelColumn.implicitHeight - scrollArea.height, item.mapToItem(panelColumn, 0, 0).y)) }
   property bool searching: false
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
   property var results: []
@@ -137,7 +140,10 @@ Panel {
   // ------------------------------------------------------------ helpers
   function parse(text) { try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null } }
   // What to say once a command's output, error text and exit code are all in; null while one is missing.
-  function outcome(o, okText) { if (!("out" in o && "err" in o && "code" in o)) return null; var d = root.parse(o.out); var lines = String(o.err || "").trim().split("\n"); var last = lines[lines.length - 1].replace(/^\w+Error: /, ""); if (d && d.ok === false) return { text: String(d.error), error: true }; if (last || o.code !== 0) return { text: last || root.tr("Sunshift could not do that."), error: true }; return { text: (d && typeof d.note === "string" && d.note) || okText || "", error: false } }
+  // Sunshift's answer to saving the first place carries the evening's start today (UX C2).
+  function placeSavedText(d) { return d && typeof d.evening === "string" && d.evening ? root.tr("Location saved · sun times on · evening from %1", d.evening) : root.tr("Location saved · sun times on") }
+  // okText: the success message, or a function making it from the command's answer.
+  function outcome(o, okText) { if (!("out" in o && "err" in o && "code" in o)) return null; var d = root.parse(o.out); var lines = String(o.err || "").trim().split("\n"); var last = lines[lines.length - 1].replace(/^\w+Error: /, ""); if (d && d.ok === false) return { text: String(d.error), error: true }; if (last || o.code !== 0) return { text: last || root.tr("Sunshift could not do that."), error: true }; return { text: (d && typeof d.note === "string" && d.note) || (typeof okText === "function" ? okText(d || {}) : okText) || "", error: false } }
   function pad(n) { return (n < 10 ? "0" : "") + n }
   function clock(seconds) {
     var s = Math.max(0, Math.round(seconds))
@@ -473,14 +479,19 @@ Panel {
       : root.tr("On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB when you log in and every 12 hours, after a failed try every 15 minutes. Network names are not sent.")
   }
 
+  // The first place took away the reason the settings were open, and they folded before its sun times could be
+  // seen (UX C2): they stay open at SCHEDULE then, and the message names the new evening. A later change of place
+  // folds them as before.
   function choose(location) {
+    var first = !root.cfg.location
     root.editingLocation = false  // closing the search clears its results
-    root.change({ location: location, mode: "solar" }, root.tr("Location saved · sun times on"))
+    if (first) { root.settingsOpen = true; Qt.callLater(root.scrollToTop, scheduleHead) }
+    root.change({ location: location, mode: "solar" }, first ? root.placeSavedText : root.tr("Location saved · sun times on"))
   }
 
   Process {
     id: actionProc
-    property string okText: ""  // shown on success, unless the command's answer brings its own "note"
+    property var okText: ""  // shown on success, unless the command's answer brings its own "note"; or a function making it
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
     property var changes: null  // the settings this command saves, until its answer is in
     // The command's output, error text and exit code come in any order: the message waits for all three, so a
@@ -1536,6 +1547,7 @@ Panel {
 
               SectionHead {
                 title: root.tr("SCHEDULE")
+                id: scheduleHead
                 value: root.solar ? root.placeName().toUpperCase() : root.tr("SAME TIMES EVERY DAY")
               }
 

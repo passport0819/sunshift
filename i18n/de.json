@@ -149,6 +149,7 @@
   "Let go": "Loslassen",
   "Loading …": "Wird geladen …",
   "Location saved · sun times on": "Standort gespeichert · Sonnenzeiten an",
+  "Location saved · sun times on · evening from %1": "Standort gespeichert · Sonnenzeiten an · Abend ab %1",
   "Location search": "Standortsuche",
   "Location search failed.": "Die Standortsuche ist fehlgeschlagen.",
   "Location search is unavailable. Check your connection and try again. Your saved location is unchanged.": "Die Standortsuche ist nicht erreichbar. Prüfe deine Verbindung und versuch es noch mal. Dein gespeicherter Standort bleibt, wie er ist.",
