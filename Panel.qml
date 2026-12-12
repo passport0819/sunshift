@@ -129,13 +129,15 @@ Panel {
   readonly property bool loaded: info.ok === true
   // The first read failed or did not answer: why, said at the top until a read works (Codex on 2.0, F-003).
   property string loadError: ""
-  function loadFailed(why) { if (!root.loaded) root.loadError = String(why || "") }
+  // A failed read brings no first place either: the view no longer waits for one (UX review fix 2, B).
+  function loadFailed(why) { root.landing = ""; if (!root.loaded) root.loadError = String(why || "") }
   // A read that hangs keeps infoProc running, and refresh() would only wait for it (UX review R2-1): Try again, the
-  // time limit and the 30-second read while the panel is not loaded end it and start a fresh one.
+  // time limit and the 30-second read while the panel is not loaded end it and start a fresh one. The 30-second read
+  // ends only a read that is overdue itself, not one the limit or Try again started a moment ago (UX review fix 2, D).
   function retryLoad() { root.loadError = ""; root.readAgain() }
-  function readAgain() { root.refreshAgain = false; if (infoProc.running) { infoProc.dropped = true; infoProc.running = false }; root.refresh() }
+  function readAgain() { root.refreshAgain = false; if (infoProc.running) { infoProc.endedRead = infoProc.reads; infoProc.running = false }; root.refresh() }
   function loadOverdue() { root.loadFailed(root.tr("No answer after %1 seconds.", 15)); root.readAgain() }
-  function readTick() { if (!root.loaded && root.loadError) root.readAgain(); else root.refresh() }
+  function readTick() { if (!root.loaded && root.loadError && Date.now() - infoProc.since >= loadLimit.interval) root.readAgain(); else root.refresh() }
   // A first read answers in well under a second; one that takes this long is stuck, and the panel says so.
   Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; onTriggered: root.loadOverdue() }
   // The suggested place's time zone comes from the place list's index (review F-003). The suggestion read before the
@@ -243,10 +245,14 @@ Panel {
   property string lastStatus: ""
   function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late] : [!!s.stopped, "old"]) }
 
-  function refresh() { if (infoProc.running) { root.refreshAgain = true; return }; infoProc.command = root.cmd.concat(["panel"]); infoProc.prepared = root.prepared; infoProc.running = true }
-  function infoEnded() { if (root.refreshAgain) { root.refreshAgain = false; root.refresh() } }
-  // The answer of a read; the empty end of one that was ended for hanging is dropped, so it brings back no error.
-  function infoRead(text) { if (infoProc.dropped) { infoProc.dropped = false; return }; var d = root.parse(text); if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }; if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }; if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue); root.info = d; root.placeSettled(); root.loadError = ""; root.suggestionSeen = infoProc.prepared; root.remaining = Number(d.remaining) || 0; root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0 }
+  function refresh() { if (infoProc.running) { root.refreshAgain = true; return }; infoProc.command = root.cmd.concat(["panel"]); infoProc.prepared = root.prepared; infoProc.reads++; infoProc.since = Date.now(); infoProc.running = true }
+  // The next read starts once the turn is over: an answer that comes after its process's end still finds the read
+  // number of its own read.
+  function infoEnded() { if (root.refreshAgain) { root.refreshAgain = false; Qt.callLater(root.refresh) } }
+  // The answer of a read. The empty end of one that was ended for hanging is dropped, so it brings back no error: it
+  // comes before the next read starts, while the read number is still the ended one's. An ended read that answers
+  // nothing at all leaves nothing behind that could drop a later answer (UX review fix 2, E).
+  function infoRead(text) { if (infoProc.endedRead === infoProc.reads) return; var d = root.parse(text); if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }; if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }; if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue); root.info = d; root.placeSettled(); root.loadError = ""; root.suggestionSeen = infoProc.prepared; root.remaining = Number(d.remaining) || 0; root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0 }
 
   FileView {
     id: statusFile
@@ -294,7 +300,9 @@ Panel {
   Process {
     id: infoProc
     property int prepared: 0  // the preparations of the place list done when this read started
-    property bool dropped: false  // ended for hanging: its answer is not read
+    property int reads: 0  // the number of the read under way, or of the last one
+    property int endedRead: -1  // the read that was ended for hanging: its answer is not read
+    property real since: 0  // when the read under way started (Date.now())
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.infoRead(text) }
     onRunningChanged: if (!running) root.infoEnded()
   }
@@ -349,11 +357,11 @@ Panel {
   function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
   function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), root.tr("Holding %1 K", k)) }
-  function chooseMode(mode) {
+  function chooseMode(mode, from) {
     if (!root.loaded) return
     if (mode === root.cfg.mode) return
     if (mode === "solar" && !root.cfg.location) {
-      root.showSearch()
+      root.showSearch(from)
       root.say(root.tr("Choose your location first, then sun times switch on."), false)
       return
     }
@@ -365,9 +373,11 @@ Panel {
   function firstPlaceText(): string { return root.stopped || !!root.barError ? root.tr("No place yet. Choose your place for sun times.") : root.tr("No place yet: the screen is warm from %1 to %2. Choose your place for sun times.", root.cfg.evening || "20:00", root.cfg.morning || "07:00") }
   // Search under the curve and Sun times without a place (UX C1): the search opens in the last section, far below,
   // so it is scrolled into sight. The columns are laid out first, or the search would still sit at its old place.
-  // The keyboard cursor goes back to the control the search was opened from (review of U17, R3-3).
-  function showSearch() {
-    if (!root.editingLocation) root.searchFrom = root.navOn ? root.navItem : null
+  // The keyboard cursor goes back to the control the search was opened from (review of U17, R3-3): `from`, the button
+  // that opened it, when the cursor was on that button. Opened with the pointer while the cursor sat elsewhere, Esc
+  // goes to Choose/Change (UX review fix 2, G).
+  function showSearch(from) {
+    if (!root.editingLocation) root.searchFrom = root.navOn && !!from && root.navItem === from ? from : null
     root.editingLocation = true
     Qt.callLater(function() { locationColumn.forceLayout(); settingsBlock.forceLayout(); panelColumn.forceLayout(); var f = scrollArea.contentItem, r = searchRow.mapToItem(panelColumn, 0, 0); f.contentY = root.scrollFor(r.y, searchRow.height, f.contentY, f.height); locationField.forceActiveFocus() })
   }
@@ -520,7 +530,8 @@ Panel {
   // wait for the answer, so a second click does not queue a second save.
   function choose(location) {
     if (root.placeSaving) return
-    var first = !root.cfg.location, open = root.editingLocation, seq = root.searchSeq
+    // Before the first read change() saves nothing: no first place on its way then (UX review fix 2, B).
+    var first = root.loaded && !root.cfg.location, open = root.editingLocation, seq = root.searchSeq
     if (first) { root.landing = "saving"; root.settingsOpen = true }
     root.change({ location: location, mode: "solar" }, function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; if (open && !went) root.editingLocation = false; if (first) { root.landing = went ? "" : "saved"; if (!went) Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
     root.placeSaving = root.loaded  // change() saves nothing before the first read
@@ -531,7 +542,8 @@ Panel {
   property string landing: ""
   // SCHEDULE at the top of the view. With the keyboard in use the cursor goes to the first control under it, so
   // closing the search does not send it (and the view) down to the Change button (review of U19).
-  function landAtSchedule() { if (root.navOn) { var list = root.navStops(), head = scheduleHead.mapToItem(panelColumn, 0, 0).y, i = list.geo.findIndex(function(g) { return g.y >= head }); if (i >= 0) root.navGo(list, i) } root.scrollToTop(scheduleHead) }
+  // Settings folded meanwhile: SCHEDULE is hidden, and the view stays (UX review fix 2, C).
+  function landAtSchedule() { if (!root.settingsShown) return; if (root.navOn) { var list = root.navStops(), head = scheduleHead.mapToItem(panelColumn, 0, 0).y, i = list.geo.findIndex(function(g) { return g.y >= head }); if (i >= 0) root.navGo(list, i) } root.scrollToTop(scheduleHead) }
   // After each read: the one that brings the saved first place moves the view a last time, once the panel settled.
   function placeSettled() { if (root.landing === "saved" && root.cfg.location) { root.landing = ""; Qt.callLater(root.landAtSchedule) } }
 
@@ -838,6 +850,12 @@ Panel {
   onFgChanged: curve.requestPaint()
   onAccentChanged: curve.requestPaint()
   onTemperatureChanged: curve.requestPaint()
+  // The curve's words ("daylight", "warm", "now") are put into the language when it is painted: a new language
+  // paints it again (UX review fix 2, H).
+  Connections {
+    target: words
+    function onCatalogueChanged() { curve.requestPaint() }
+  }
 
   BarIconButton {
     id: button
@@ -1209,7 +1227,7 @@ Panel {
               PanelButton {
                 id: firstSearchButton
                 text: root.tr("Search")
-                onClicked: root.showSearch()
+                onClicked: root.showSearch(firstSearchButton)
               }
             }
 
@@ -1238,7 +1256,7 @@ Panel {
             // Without a pause the head says so: "FILTER ON" beside PAUSE read as "pause: filter on".
             SectionHead {
               title: root.tr("PAUSE")
-              value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart ? root.tr("NOT RUNNING") : root.info.paused
+              value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart || root.barError === Logic.NOT_RUNNING ? root.tr("NOT RUNNING") : root.info.paused
                 ? (Number(root.info.until) === -1 ? root.tr("UNTIL YOU RESUME") : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
                 : (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("NOT PAUSED"))
             }
@@ -1340,7 +1358,7 @@ Panel {
             // NONE, not OFF: OFF beside PROFILE read as "Sunshift is off" while the screen was warm.
             SectionHead {
               title: root.tr("PROFILE")
-              value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("NONE")
+              value: root.barError === Logic.NOT_RUNNING ? root.tr("NOT RUNNING") : root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("NONE")
             }
 
             Grid {
@@ -1670,11 +1688,12 @@ Panel {
                   onClicked: root.chooseMode("manual")
                 }
                 PanelButton {
+                  id: sunTimesButton
                   width: modeRow.cellWidth
                   text: root.tr("Sun times")
                   choice: true
                   active: root.solar
-                  onClicked: root.chooseMode("solar")
+                  onClicked: root.chooseMode("solar", sunTimesButton)
                 }
               }
 

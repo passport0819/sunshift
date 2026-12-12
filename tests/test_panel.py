@@ -97,11 +97,66 @@ class Functions(unittest.TestCase):
             'console.log(JSON.stringify([searchBack(first, change), searchBack(gone, change), searchBack(null, change)]' \
             '.map(x => x.name)))'
         self.assertEqual(self.node(script), ['first', 'change', 'change'])
-        # Text checks (handlers are not functions): the opener is kept on opening and used on closing.
-        show = QML.split('function showSearch() {')[1].split('\n  }')[0]
-        self.assertIn('if (!root.editingLocation) root.searchFrom = root.navOn ? root.navItem : null', show)
+        # Text checks (handlers are not functions): the opener is kept on opening and used on closing. The whole way
+        # runs in node in test_esc_returns_the_cursor_only_to_the_button_the_keyboard_opened_the_search_from.
+        show = QML.split('function showSearch(from) {')[1].split('\n  }')[0]
+        self.assertIn('if (!root.editingLocation) root.searchFrom = root.navOn && !!from && root.navItem === from ? from : null', show)
         self.assertLess(show.index('root.searchFrom = '), show.index('root.editingLocation = true'))
         self.assertIn('var back = root.searchBack(root.searchFrom, changeButton); root.searchFrom = null; root.navLater(back) }', QML)
+
+    def test_esc_returns_the_cursor_only_to_the_button_the_keyboard_opened_the_search_from(self):
+        # UX review fix 2 (G): Search clicked with the pointer while the keyboard cursor sat on another button took
+        # that other button as the opener, and Esc sent the cursor there. Only the button that opened the search
+        # counts, and only when the cursor was on it; otherwise Esc goes to Choose/Change as before.
+        parts = []
+        for name in ('showSearch', 'navCheck', 'navGo'):
+            found = re.search(rf'\n  function {name}\(([^)\n]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
+            parts.append(f'function {name}({re.sub(r": *[a-z]+", "", found[1])}) {{\n{found[2]}\n}}')
+        parts += [function('searchBack'), function('scrollFor')]
+        closed = re.search(r'^  onEditingLocationChanged: (.*)$', QML, re.M)[1]
+        field = QML[QML.index('id: locationField'):QML.index('onAccepted: root.accept(text)')]
+        focused = re.search(r'onActiveFocusChanged: (.*)$', field, re.M)[1]
+        script = '''
+const later = [], Qt = { callLater: (f, ...a) => later.push(() => f(...a)) }
+function flush() { while (later.length) later.shift()() }
+const button = name => ({ name, visible: true, mapToItem: () => ({ y: 0 }) })
+const firstSearchButton = button("Search"), otherButton = button("Use"), changeButton = button("Choose")
+const sunTimesButton = button("Sun times")
+const keyCatcher = { activeFocus: true, forceActiveFocus() { this.activeFocus = true; locationField.activeFocus = false } }
+const locationField = { name: "field", visible: true, activeFocus: false,
+  forceActiveFocus() { keyCatcher.activeFocus = false; this.activeFocus = true; with (locationField) { FOCUSED } } }
+const layout = { forceLayout() {} }, locationColumn = layout, settingsBlock = layout, panelColumn = layout
+const searchRow = { height: 30, mapToItem: () => ({ y: 900 }) }, scrollArea = { contentItem: { contentY: 0, height: 400 } }
+const off = { running: false, stop() {} }, searchProc = off, liveProc = off, searchLimit = off, liveTimer = off
+const Nav = { relocate: () => 0 }
+const root = { opened: true, navOn: false, navItem: null, navIndex: -1, picked: -1, searchFrom: null, searchSeq: 0,
+  results: [], _editing: false,
+  get editingLocation() { return this._editing },
+  set editingLocation(v) { const was = this._editing; this._editing = v; if (was !== v) with (root) { CLOSED } },
+  navStops() { const items = [firstSearchButton, otherButton, sunTimesButton, changeButton].concat(root._editing ? [locationField] : []);
+    return { items, geo: items.map(() => ({ y: 0, h: 30 })) } },
+  navLater: prefer => Qt.callLater(root.navCheck, prefer || null) }
+PARTS
+for (const f of ["showSearch", "navCheck", "navGo", "searchBack", "scrollFor"]) root[f] = eval(f)
+const out = []
+function round(cursor, opener) {
+  root.navOn = !!cursor; root.navItem = cursor; root.searchFrom = null
+  root.showSearch(opener); flush()                    // the search opens, its field takes the keys
+  const inField = root.navItem === locationField
+  root.editingLocation = false; flush()               // Esc in the field
+  out.push([inField, root.navItem ? root.navItem.name : null])
+}
+round(firstSearchButton, firstSearchButton)           // Enter on Search
+round(otherButton, firstSearchButton)                 // Search clicked while the cursor was on Use
+round(sunTimesButton, sunTimesButton)                 // Enter on Sun times without a place
+round(null, firstSearchButton)                        // no keyboard at all
+console.log(JSON.stringify(out))
+'''.replace('FOCUSED', focused).replace('CLOSED', closed).replace('PARTS', '\n'.join(parts))
+        self.assertEqual(self.node(script), [[True, 'Search'], [True, 'Choose'], [True, 'Sun times'], [True, 'Choose']])
+        # Both openers say which button they are.
+        self.assertIn('onClicked: root.showSearch(firstSearchButton)', QML)
+        self.assertIn('onClicked: root.chooseMode("solar", sunTimesButton)', QML)
+        self.assertIn('root.showSearch(from)', QML[QML.index('function chooseMode(mode, from) {'):QML.index('function firstPlaceText')])
 
     def test_the_suggestion_waits_for_a_read_after_the_place_list(self):
         # Codex on 2.0 (F-001): "Use" was enabled once the place list was prepared, while the panel still held the
@@ -174,6 +229,18 @@ class Functions(unittest.TestCase):
         self.assertIn('HoverHandler { id: kelvinHover }', hero)
         self.assertIn('PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light.");'
                       ' fontFamily: root.fontFamily }', hero)
+
+    def test_the_curve_words_follow_a_change_of_language(self):
+        # UX review fix 2 (H): "daylight", "warm" and "now" are translated in onPaint only, so after a change of
+        # language they kept the old words until the curve was painted again for another reason. A text check (a
+        # QML signal cannot run in node): the panel's words object and its catalogue, and a repaint on its change.
+        self.assertIn('Strings { id: words }', QML)
+        self.assertRegex((ROOT / 'Strings.qml').read_text(), r'readonly property var catalogue: ')
+        watch = re.search(r'Connections \{\s*target: words\s*function onCatalogueChanged\(\) \{ (.*?) \}\s*\}', QML)
+        self.assertIsNotNone(watch)
+        script = f'const painted = []\nconst curve = {{ requestPaint() {{ painted.push(1) }} }}\n{watch[1]}\n' \
+            'console.log(JSON.stringify(painted.length))'
+        self.assertEqual(self.node(script), 1)
 
     def test_every_tooltip_of_its_own_uses_the_panels_font(self):
         # Review of U16: the big number's tooltip took the shell's font, while the buttons' tooltips take the panel's.
@@ -290,7 +357,8 @@ class Functions(unittest.TestCase):
 
     def test_the_profile_head_does_not_claim_a_held_colour(self):
         self.assertIn('readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"', QML)
-        self.assertIn('value: root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("NONE")', QML)
+        self.assertIn('value: root.barError === Logic.NOT_RUNNING ? root.tr("NOT RUNNING") : root.info.profile && !root.holding '
+                      '? String(root.info.profile.until_text).toUpperCase() : root.tr("NONE")', QML)
 
     def test_heads_without_a_pause_or_profile_do_not_read_as_off(self):
         # UX A5: "PROFILE · OFF" read as "Sunshift is off" and "PAUSE · FILTER ON" as "pause: filter on"; the heads say
@@ -311,7 +379,8 @@ class Functions(unittest.TestCase):
             f'state({{ svc: {service}, info: {{ profile: {{ key: "hold", until_text: "until you let go" }} }} }}), ' \
             f'state({{ svc: {service}, info: {{ profile: {{ key: "reading", until_text: "until 22:00" }} }} }}), ' \
             f'state({{ svc: {service}, stopped: true }}), ' \
-            f'state({{ svc: {service}, barError: Logic.NOT_RUNNING }})' \
+            f'state({{ svc: {service}, barError: Logic.NOT_RUNNING }}), ' \
+            'state({ svc: null, barError: Logic.NOT_RUNNING })' \
             '].map(s => [s.pause, s.profile])))'
         self.assertEqual(self.node(script), [
             ['NOT PAUSED', 'NONE'],
@@ -321,7 +390,10 @@ class Functions(unittest.TestCase):
             ['NOT PAUSED', 'NONE'],  # a held colour is no profile
             ['NOT PAUSED', 'UNTIL 22:00'],
             ['SUNSHIFT IS OFF', 'NONE'],
-            ['NOT RUNNING', 'NONE']])
+            ['NOT RUNNING', 'NOT RUNNING'],  # the profile column is hidden then (notRunning)
+            # Not running, and this bar cannot start it (UX review fix 2, I): the profile column shows then, and its
+            # head says what the state line says in red.
+            ['NOT RUNNING', 'NOT RUNNING']])
 
     def test_the_pause_has_a_hint_of_its_own(self):
         # UX A2: Pause and Hold show the same length buttons; only the hold said what it does. The pause's note sits
@@ -429,7 +501,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         # UX C2: choosing the first place took away the reason the settings were open, and they folded at once.
         # Now they stay open at SCHEDULE; a later change of place behaves as before.
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
-        self.assertIn('var first = !root.cfg.location', choose)
+        self.assertIn('var first = root.loaded && !root.cfg.location', choose)
         self.assertIn('if (first) { root.landing = "saving"; root.settingsOpen = true }', choose)
         self.assertIn('return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on")', choose)
         # Opening the settings for the first place does not jump to the buttons: the view goes to SCHEDULE once saved.
@@ -464,6 +536,7 @@ const root = {
   navStops: () => { const items = root._open ? stops.concat([result]) : stops; return { items: items, geo: items } },
   navLater: prefer => Qt.callLater(root.navCheck, prefer || null),
 }
+Object.defineProperty(root, "settingsShown", { get: new Function("root", "with (root) return (" + SHOWN + ")").bind(null, root) })
 '''
 
     def first_place(self, script, more=()):
@@ -472,7 +545,7 @@ const root = {
             found = re.search(rf'\n  function {name}\(([^)\n]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
             parts.append(f'function {name}({re.sub(r": *[a-z]+", "", found[1])}) {{\n{found[2]}\n}}' if found else function(name))
         names = ('scrollFor', 'landAtSchedule', 'placeSettled', 'choose', 'navCheck', 'navGo') + more
-        return self.node(self.FIRST_PLACE + '\n'.join(parts) + '\n' + ''.join(f'root.{n} = {n}; ' for n in names) + '\n' + script)
+        return self.node(f'const SHOWN = {json.dumps(binding("settingsShown"))}\n' + self.FIRST_PLACE + '\n'.join(parts) + '\n' + ''.join(f'root.{n} = {n}; ' for n in names) + '\n' + script)
 
     def test_the_first_place_scrolls_to_the_schedule_only_once_it_is_saved(self):
         # Review of U18 (high): choose() scrolled to SCHEDULE at once, before the place was saved; the search then
@@ -512,6 +585,27 @@ out.push([root.navItem, scrollArea.contentItem.contentY])    // without the keyb
 console.log(JSON.stringify(out))
 '''
         self.assertEqual(self.first_place(script), [['Fixed times', 480], ['Fixed times', 480], [None, 480]])
+
+    def test_folding_the_settings_while_the_first_place_is_saved_stays(self):
+        # UX review fix 2 (C): folding the settings while the first place was saved still scrolled to SCHEDULE,
+        # which was hidden then. The view stays, and the settings stay folded.
+        script = '''
+choose({ name: "A town" }); flush()
+root.settingsOpen = false; root._open = false; flush(); log.length = 0       // Hide settings, which ends the search
+ok({ evening: "17:12" }); flush()
+root.cfg = { location: { name: "A town" } }; placeSettled(); flush()       // the read that brings the place
+console.log(JSON.stringify([log, root.settingsOpen, root.landing, scrollArea.contentItem.contentY]))
+'''
+        self.assertEqual(self.first_place(script), [[], False, '', 1400])
+
+    def test_a_pick_before_the_first_read_leaves_the_settings_as_they_are(self):
+        # UX review fix 2 (B): before the first read change() saves nothing, yet choose() marked a first place as
+        # being saved, and "Show settings" then no longer scrolled until the panel was opened again.
+        script = '''
+root.loaded = false; choose({ name: "A town" }); flush()
+console.log(JSON.stringify([root.landing, root.settingsOpen, log]))
+'''
+        self.assertEqual(self.first_place(script), ['', False, []])
 
     def test_what_the_search_does_while_a_place_is_saved_stays(self):
         # Review of U19 (R4-1): while a place was being saved the search stayed usable, but the save's answer still
@@ -753,7 +847,8 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertIn('id: appsBlock\n            visible: !root.stopped\n', QML)
         self.assertIn('id: fullscreenRow\n            visible: !root.stopped\n', QML)
         # The head names the state: off after Quit, not running after a crash.
-        self.assertIn('value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart ? root.tr("NOT RUNNING") : root.info.paused', QML)
+        self.assertIn('value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart || root.barError === Logic.NOT_RUNNING '
+                      '? root.tr("NOT RUNNING") : root.info.paused', QML)
 
     def test_what_counts_as_not_running(self):
         # Review of U12 (R7-2): the check above only finds the words in the file. Here canStart, notRunning and the
@@ -766,15 +861,23 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
             f'state({{ svc: null, {died} }}), ' \
             f'state({{ svc: {{ check: "service" }}, {died} }}), ' \
             'state({ svc: { check: "" } }), ' \
-            'state({ svc: { check: "" }, barError: "no colours: hyprsunset is missing" })' \
+            'state({ svc: { check: "" }, barError: "no colours: hyprsunset is missing" }), ' \
+            'state({ svc: null, stopped: true }), ' \
+            'state({ svc: { check: "service" }, stopped: true })' \
             '].map(s => [s.canStart, s.notRunning, s.pause])))'
+        # The PAUSE head never contradicts the state line: whenever that says in red that Sunshift is not running,
+        # the head says NOT RUNNING too (UX review fix 2, I), also where this bar cannot start it.
         self.assertEqual(self.node(script), [
             [True, True, 'SUNSHIFT IS OFF'],     # after Quit
             [True, True, 'NOT RUNNING'],         # died, the service can start it again
-            [False, False, 'NOT PAUSED'],        # died, no service in this bar yet
-            [False, False, 'NOT PAUSED'],        # the old service is still in charge
+            [False, False, 'NOT RUNNING'],       # died, no service in this bar yet
+            [False, False, 'NOT RUNNING'],       # the old service is still in charge
             [False, False, 'NOT PAUSED'],        # running
-            [False, False, 'NOT PAUSED']])       # running with an error of its own: not a dead Sunshift
+            [False, False, 'NOT PAUSED'],        # running with an error of its own: not a dead Sunshift
+            # Off after Quit, with nothing in this bar that could start it: the buttons that need a running Sunshift
+            # hide, and no Start button is offered that could do nothing (start() needs the service).
+            [False, True, 'SUNSHIFT IS OFF'],    # no service in this bar yet ("Restart the bar" is offered)
+            [False, True, 'SUNSHIFT IS OFF']])   # the old service is in charge ("Finish the update" is offered)
 
     def test_profiles_are_not_hidden_by_their_own_grid(self):
         # 28.11.: the profile column showed only when its own grid was visible, and the grid only inside a visible
@@ -899,13 +1002,23 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
 
     def reading(self, steps, sync=False):
         script = '\n'.join(function(name) for name in self.READING) + f'\nconst SYNC = {json.dumps(sync)}\n' + '''
-const log = []
-const infoProc = { _r: false, starts: 0, kills: 0, prepared: 0, dropped: false, command: [],
+const log = [], later = []
+// Qt.callLater runs its calls once the turn is over: here once a process's signals are through (end()).
+const Qt = { callLater: (f, ...a) => later.push(() => f(...a)) }
+function flush() { while (later.length) later.shift()() }
+// Date.now() is this clock, moved on by the steps.
+let clock = 1000000; Date.now = () => clock
+const loadLimit = { interval: 15000 }
+const infoProc = { _r: false, starts: 0, kills: 0, prepared: 0, reads: 0, endedRead: -1, since: 0, command: [],
   get running() { return this._r },
   set running(v) {
     if (v && !this._r) { this._r = true; this.starts++; log.push("start " + this.prepared) }
-    else if (!v && this._r) { this.kills++; log.push("kill"); if (SYNC) this.end("") } },
-  end(text) { this._r = false; root.infoRead(text); root.infoEnded() } }
+    else if (!v && this._r) { this.kills++; log.push("kill"); if (SYNC) this.signals("", "answer first") } },
+  // A process's last signals: its answer (none for null) and its end, in either order.
+  signals(text, order) {
+    const answer = () => { if (text !== null) root.infoRead(text) }, ended = () => { this._r = false; root.infoEnded() }
+    if (order === "end first") { ended(); answer() } else { answer(); ended() } },
+  end(text, order) { this.signals(text, order); flush() } }
 const prepareProc = { running: false }
 const actionProc = { parts: { done: true }, changes: null }
 const root = { info: {}, get loaded() { return this.info.ok === true }, loadError: "", refreshAgain: false,
@@ -930,7 +1043,7 @@ root.refresh(); out.push(state())
 root.readTick(); out.push(state())                       // within the 15 s: the read is left to finish
 root.loadOverdue(); if (!SYNC) infoProc.end(""); out.push(state())
 root.retryLoad(); out.push(state()); if (!SYNC) infoProc.end(""); out.push(state())
-root.loadFailed("x"); root.readTick(); if (!SYNC) infoProc.end(""); out.push(state())
+clock += 30000; root.loadFailed("x"); root.readTick(); if (!SYNC) infoProc.end(""); out.push(state())
 infoProc.end('{"ok": true, "status": "Day"}'); out.push(state())
 '''
         for sync in (False, True):
@@ -944,6 +1057,44 @@ infoProc.end('{"ok": true, "status": "Day"}'); out.push(state())
                 self.assertEqual([s['error'] for s in got],
                                  ['', '', 'No answer after 15 seconds.', '', '', 'x', ''])
                 self.assertTrue(got[-1]['loaded'])
+
+    def test_the_30_second_read_replaces_only_a_read_that_is_overdue(self):
+        # UX review fix 2 (D): the 30-second tick ended any read while the panel showed a load error, also one the
+        # 15-second limit or Try again had started a moment before. It ends a read only once that read is overdue.
+        got = self.reading('''
+root.refresh(); clock += 15000; root.loadOverdue(); infoProc.end(""); out.push(state())   // limit: a fresh read
+clock += 1000; root.readTick(); out.push(state())          // the tick a moment later leaves it running
+root.retryLoad(); infoProc.end(""); root.loadFailed("x"); clock += 2000; root.readTick(); out.push(state())   // Try again
+clock += 15000; root.readTick(); infoProc.end(""); out.push(state())                    // overdue: replaced
+''')
+        self.assertEqual([[s['starts'], s['kills'], s['running']] for s in got],
+                         [[2, 1, True], [2, 1, True], [3, 2, True], [4, 3, True]])
+
+    def test_a_read_ended_for_hanging_never_swallows_a_later_answer(self):
+        # UX review fix 2 (E): a flag said "drop the next answer" once a hanging read was ended; an ended process that
+        # delivered nothing left it set, and the next good answer was dropped in silence. Each read has a number now,
+        # and only an answer that comes before the next read starts belongs to the ended one. Its end and its answer
+        # may come in either order, or the answer not at all.
+        for order in ('answer first', 'end first', 'no answer'):
+            with self.subTest(order=order):
+                text = 'null' if order == 'no answer' else '""'
+                got = self.reading(f'''
+root.refresh(); out.push(state())
+root.loadOverdue(); infoProc.end({text}, "{order}"); out.push(state())   // ended; its empty answer is no error
+infoProc.end('{{"ok": true, "status": "Day"}}'); out.push(state())        // the fresh read's answer loads
+''')
+                self.assertEqual([[s['starts'], s['kills'], s['running'], s['error'], s['loaded']] for s in got],
+                                 [[1, 0, True, '', False], [2, 1, True, 'No answer after 15 seconds.', False],
+                                  [2, 1, False, '', True]])
+
+    def test_a_failed_read_ends_the_wait_for_the_first_place(self):
+        # UX review fix 2 (B): "saved" waited for a read that brings the place; a read that failed left it, and
+        # "Show settings" no longer scrolled until the panel was opened again.
+        got = self.reading('''
+root.landing = "saved"; root.loadFailed("x"); out.push(root.landing)
+root.refresh(); root.landing = "saving"; infoProc.end("not json"); out.push(root.landing)
+''')
+        self.assertEqual(got, ['', ''])
 
     def test_reopening_the_panel_clears_an_old_load_error(self):
         # UX review R2-2: the red error of the last opening showed at once while a new read ran, and the 15-second
@@ -978,6 +1129,39 @@ out.push([useText(false, false, "Use"), useText(false, true, "Use"), useText(tru
         self.assertIn('readonly property bool suggestionBlocked: root.prepareFailed && !root.canUseSuggestion && '
                       '!!root.info.suggestion && !root.cfg.location', QML)
         self.assertIn(hint, json.loads((ROOT / 'i18n/de.json').read_text()))
+
+    def test_a_failed_preparation_is_seen_however_the_process_ends(self):
+        # UX review fix 2 (F): the wiring of the preparation's end (its exit code, a crash, the 2-second wait for an
+        # exit that never comes) was only found as text. Here the panel's own handlers run with a stand-in process.
+        prepare = QML[QML.index('Process { id: prepareProc'):QML.index('Timer { id: prepareSettle')]
+        on_running = re.search(r'^    onRunningChanged: (.*)$', prepare, re.M)[1]
+        on_exited = re.search(r'^    onExited: function\(exitCode, exitStatus\) \{ (.*) \}$', prepare, re.M)[1]
+        settle = re.search(r'Timer \{ id: prepareSettle; interval: (\d+); onTriggered: (.*) \}$', QML, re.M)
+        self.assertEqual(settle[1], '2000')
+        script = 'const root = { live: false, opened: true, cfg: {}, configUnreadable: false, prepareFailed: false, ' \
+            'prepared: 0, reads: 0, refresh() { this.reads++ } }\n' \
+            'const liveTimer = { restart() {} }, searchProc = { running: false }, searchLimit = { restart() {} }\n' \
+            'const prepareSettle = { armed: false, restart() { this.armed = true }, ' \
+            f'fire() {{ if (!this.armed) return; this.armed = false; {settle[2]} }} }}\n' \
+            'const prepareProc = { _r: false, exitSeen: false, get running() { return this._r }, ' \
+            f'set running(v) {{ if (v === this._r) return; this._r = v; with (prepareProc) {{ {on_running} }} }}, ' \
+            f'exited(exitCode, exitStatus) {{ {on_exited} }} }}\n' + function('prepareEnded') + \
+            '\nroot.prepareEnded = prepareEnded\nconst out = []\n' \
+            'function run(exit, order) { prepareProc.running = true; const ended = () => { prepareProc.running = false }\n' \
+            '  if (order === "exit first") { if (exit) prepareProc.exited(...exit); ended() } ' \
+            'else { ended(); if (exit) prepareProc.exited(...exit) }\n' \
+            '  prepareSettle.fire(); out.push([order, exit, root.prepareFailed, root.prepared, root.reads]) }\n' \
+            'for (const order of ["exit first", "end first"]) {\n' \
+            '  root.prepared = 0; root.reads = 0\n' \
+            '  run([1, 0], order)    // exit code 1\n' \
+            '  run([0, 1], order)    // a crash (exitStatus 1), whatever its code\n' \
+            '  run(null, order)      // an end without an exit signal: it could not start\n' \
+            '  run([0, 0], order)    // it worked: counted once, and the suggestion is read again\n' \
+            '}\nconsole.log(JSON.stringify(out))'
+        got = self.node(script)
+        for order in ('exit first', 'end first'):
+            self.assertEqual([g[2:] for g in got if g[0] == order],
+                             [[True, 0, 0], [True, 0, 0], [True, 0, 0], [False, 1, 1]], order)
 
     def test_use_waits_through_a_delayed_sequence(self):
         # UX review R2-4: the preparation ends while a read that started before it is still running; a click before
@@ -1748,7 +1932,7 @@ class Text(unittest.TestCase):
         self.assertIn('if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }', info)
         self.assertIn('if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }', info)
         self.assertLess(info.index('root.info = d'), info.index('root.loadError = ""'))
-        self.assertIn('function loadFailed(why) { if (!root.loaded) root.loadError = String(why || "") }', QML)
+        self.assertIn('function loadFailed(why) { root.landing = ""; if (!root.loaded) root.loadError = String(why || "") }', QML)
         self.assertIn('Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; '
                       'onTriggered: root.loadOverdue() }', QML)
         self.assertIn('root.loadFailed(root.tr("No answer after %1 seconds.", 15)); root.readAgain()', function('loadOverdue'))
@@ -1809,7 +1993,7 @@ class Text(unittest.TestCase):
         # rejected it, the other results were gone. The search now closes only once the place is saved.
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
         self.assertNotIn('root.editingLocation = false  // closing the search', choose)
-        self.assertIn('var first = !root.cfg.location, open = root.editingLocation', choose)
+        self.assertIn('var first = root.loaded && !root.cfg.location, open = root.editingLocation', choose)
         self.assertIn('function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; '
                       'if (open && !went) root.editingLocation = false; ', choose)
         self.assertIn('return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") }', choose)
@@ -1884,12 +2068,12 @@ class Text(unittest.TestCase):
         self.assertIn('visible: !!root.info.suggestion', block)
         self.assertIn('onClicked: root.choose(root.info.suggestion)', block)
         self.assertIn('text: root.tr("Search")', block)
-        self.assertIn('onClicked: root.showSearch()', block)
+        self.assertIn('onClicked: root.showSearch(firstSearchButton)', block)
         # The place section at the bottom stays as it was.
         self.assertIn('onClicked: root.choose(root.info.suggestion)', QML[QML.index('id: suggestionRow'):])
         # Sun times without a place open the search and bring it into sight, as Search does.
-        self.assertIn('root.showSearch()', QML.split('function chooseMode(mode) {')[1].split('\n  }')[0])
-        show = QML.split('function showSearch() {')[1].split('\n  }')[0]
+        self.assertIn('root.showSearch(from)', QML.split('function chooseMode(mode, from) {')[1].split('\n  }')[0])
+        show = QML.split('function showSearch(from) {')[1].split('\n  }')[0]
         self.assertIn('root.editingLocation = true', show)
         self.assertIn('root.scrollFor(r.y, searchRow.height, f.contentY, f.height)', show)
         # Nothing to change yet: the button beside "No location chosen" says Choose.
