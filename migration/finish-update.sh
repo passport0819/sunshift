@@ -45,7 +45,7 @@ say "Stopping the background service of Sunshift 1.9"
 # it again after the check below (review 05.12., F-008).
 case $(systemctl --user is-active sunshift-setup.service 2>/dev/null) in
   active|activating|reloading|refreshing)
-    echo "Error: Sunshift 1.9 is being set up right now, so nothing was changed. Wait until that has finished, then click Finish the update again." >&2
+    echo "Error: Sunshift 1.9 is being set up right now, so nothing was changed. Wait until that has finished, then try again." >&2
     exit 1 ;;
 esac
 # Stopped first, disabled only then: a service that is still active after the stop would go on running the old
@@ -59,12 +59,12 @@ state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
 case $state in
   inactive|failed) ;;
   active|activating|deactivating|reloading|refreshing)
-    echo "Error: systemd did not stop the service of Sunshift 1.9, so nothing was changed. Run 'systemctl --user stop sunshift.service', then click Finish the update again." >&2
+    echo "Error: systemd did not stop the service of Sunshift 1.9, so nothing was changed. Run 'systemctl --user stop sunshift.service', then try again." >&2
     exit 1 ;;
   *)
     # Without systemd and without the service's file there is no service of 1.9 that could still run.
     if command -v systemctl >/dev/null 2>&1 || $had_units; then
-      echo "Error: systemd could not confirm that the service of Sunshift 1.9 stopped, so nothing was changed. Click Finish the update again in your desktop session." >&2
+      echo "Error: systemd could not confirm that the service of Sunshift 1.9 stopped, so nothing was changed. Try again in your desktop session." >&2
       exit 1
     fi ;;
 esac
@@ -74,7 +74,7 @@ stop_here() {
     echo "Error: $1, so nothing was changed, but the service of Sunshift 1.9 did not start again. Start it with 'systemctl --user start sunshift.service'." >&2
     exit 1
   fi
-  echo "Error: $1, so nothing was changed. ${2:-Click Finish the update again once that is mended.}" >&2
+  echo "Error: $1, so nothing was changed. ${2:-Try again once that is mended.}" >&2
   exit 1
 }
 # hyprsunset.conf is put back only while it still holds Sunshift's note: a file changed since the install is the user's
@@ -102,7 +102,7 @@ put_beside() {
   if [[ -z $beside ]] || ! cp -pP -- "$1" "$beside" 2>/dev/null; then
     [[ -z $beside ]] || rm -f -- "$beside"
     (( ${#made[@]} == 0 )) || rm -f -- "${made[@]}"
-    stop_here "a copy of $1 could not be put beside $conf" "Every saved file stays in $BACKUP. Make $HYPR writable, then click Finish the update again."
+    stop_here "a copy of $1 could not be put beside $conf" "Every saved file stays in $BACKUP. Make $HYPR writable, then try again."
   fi
   made+=("$beside")
   notes+=("$2$beside$3")
@@ -226,6 +226,6 @@ rm -f -- "$STATE_ROOT/installed" "$STATE_ROOT/setup.log"
 if patiently omarchy plugin enable "$PLUGIN_ID"; then
   say "The update is finished. Sunshift now runs from the bar alone."
 else
-  echo "Error: the bar did not answer, so Omarchy's own night light is still in charge of the night-light key. Click Finish the update again, or run: omarchy plugin enable $PLUGIN_ID" >&2
+  echo "Error: the bar did not answer, so Omarchy's own night light is still in charge of the night-light key. Try again, or run: omarchy plugin enable $PLUGIN_ID" >&2
   exit 1
 fi

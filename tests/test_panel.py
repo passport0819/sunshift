@@ -146,7 +146,15 @@ class Functions(unittest.TestCase):
         # The big number keeps its look; the sentence that explains it is its tooltip, not a word under it.
         hero = QML[QML.index('id: heroKelvin'):QML.index('// ---------- Today\'s curve')]
         self.assertIn('HoverHandler { id: kelvinHover }', hero)
-        self.assertIn('PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light.") }', hero)
+        self.assertIn('PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light.");'
+                      ' fontFamily: root.fontFamily }', hero)
+
+    def test_every_tooltip_of_its_own_uses_the_panels_font(self):
+        # Review of U16: the big number's tooltip took the shell's font, while the buttons' tooltips take the panel's.
+        tips = re.findall(r'PanelToolTip \{(.*?)\}', QML, re.S)
+        self.assertTrue(tips)
+        for tip in tips:
+            self.assertIn('fontFamily: root.fontFamily', tip)
 
     def test_a_read_in_between_keeps_the_changes_still_to_be_saved(self):
         # Review of 1.9.2: OpenStreetMap turned off while another command ran; a read in between brought back the
@@ -1394,9 +1402,29 @@ class Text(unittest.TestCase):
         self.assertIn('onClicked: Quickshell.execDetached(["omarchy", "restart", "shell"])', block)
         self.assertIn('tooltipText: root.tr("Runs omarchy restart shell")', block)
         # Inside the setup block, beside the update's own button.
-        setup = QML[QML.index('// ---------- Finish the update'):QML.index('onClicked: if (root.svc) root.svc.finishUpdate()')]
-        self.assertNotIn('id: restartButton', setup)
         self.assertLess(QML.index('id: restartButton') - QML.index('onClicked: if (root.svc) root.svc.finishUpdate()'), 1200)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_the_setup_block_shows_one_button_per_state(self):
+        # Review of U13: the check above that the restart button stands apart was always true. The buttons' own
+        # visible: and text: expressions, run for each state: which buttons show and what they say.
+        setup = QML[QML.index('// ---------- Finish the update'):QML.index('// ---------- The first read failed')]
+        buttons = [b for b in re.findall(r'PanelButton \{(.*?)\n {12}\}', setup, re.S)]
+        self.assertEqual(len(buttons), 2)
+        exprs = [(re.search(r'\n\s*visible: (.*)', b)[1], re.search(r'\n\s*text: (.*)', b)[1]) for b in buttons]
+        script = 'const root = {}\nconst seen = {}\n' \
+                 'for (const state of ["legacy", "takeover", "failed", "finishing", "restart"]) { root.setup = state; ' \
+                 'seen[state] = [' + ', '.join(f'({v}) ? ({t}) : null' for v, t in exprs) + '].filter(x => x !== null) }\n' \
+                 'console.log(JSON.stringify(seen))'
+        self.assertEqual(Functions.node(self, script), {
+            'legacy': ['Finish the update'], 'takeover': ['Let Sunshift take over'], 'failed': ['Try again'],
+            'finishing': [], 'restart': ['Restart the bar']})
+        # The errors of finish-update.sh are shown in "failed", under "Try again": they ask to try again, and name
+        # no button the panel does not show then.
+        script = (ROOT / 'migration/finish-update.sh').read_text()
+        errors = re.findall(r'(?:echo "Error: |stop_here ")(.*)', script)
+        self.assertNotIn('Finish the update again', ' '.join(errors))
+        self.assertEqual([e for e in errors if 'again' in e and 'try again' not in e.lower() and 'did not start again' not in e], [])
 
     def test_the_service_of_1_9_is_left_alone_until_the_update_is_finished(self):
         # It would not hear Quit, and Start would put a second Sunshift beside it.

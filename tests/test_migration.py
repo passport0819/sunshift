@@ -391,7 +391,10 @@ class Finish(MigrationCase):
         done = self.finish()
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn('did not stop the service of Sunshift 1.9', done.stderr)
-        self.assertIn('click Finish the update again', done.stderr)
+        # Review of U13: after an error the panel's button says "Try again", not "Finish the update"; the
+        # message must name what the user sees, so it says it neutrally.
+        self.assertIn('then try again', done.stderr)
+        self.assertNotIn('Finish the update', done.stderr)
         self.assertEqual(self.files(), before)
         self.assertEqual(self.check(), 'service')
         (self.home / 'stop-fails').unlink()
@@ -406,6 +409,7 @@ class Finish(MigrationCase):
         done = self.finish()
         self.assertNotEqual(done.returncode, 0)
         self.assertIn('could not confirm', done.stderr)
+        self.assertIn('Try again in your desktop session', done.stderr)
         self.assertEqual(self.files(), before)
 
     def test_a_bar_that_does_not_answer_is_said_and_mended_by_a_second_click(self):
@@ -415,6 +419,7 @@ class Finish(MigrationCase):
         done = self.finish(SUNSHIFT_BAR_PATIENCE='2')
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertTrue(done.stderr.strip().splitlines()[-1].startswith('Error: '), done.stderr)
+        self.assertIn('Try again, or run: omarchy plugin enable', done.stderr)
         (self.home / 'busy').write_text('0')
         self.finished()
         self.assertEqual(self.check(), '')

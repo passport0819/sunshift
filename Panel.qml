@@ -1070,7 +1070,7 @@ Panel {
 
               // No word under the number (the phase beside it says it already); the hint is a tooltip (UX A6).
               HoverHandler { id: kelvinHover }
-              PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light.") }
+              PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light."); fontFamily: root.fontFamily }
             }
           }
 

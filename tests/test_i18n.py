@@ -154,7 +154,7 @@ def migration_messages():
     out.add("a copy of %1 could not be put beside %2, so nothing was changed, but the service of Sunshift 1.9 did not "
             "start again. Start it with 'systemctl --user start sunshift.service'.")
     out.add('a copy of %1 could not be put beside %2, so nothing was changed. Every saved file stays in %3. '
-            'Make %4 writable, then click Finish the update again.')
+            'Make %4 writable, then try again.')
     return out
 
 
@@ -210,6 +210,18 @@ class Catalogue(unittest.TestCase):
         for thing in ('settings', 'hints'):
             self.assertTrue(DE[f'Show {thing}'].endswith(' zeigen'), DE[f'Show {thing}'])
             self.assertTrue(DE[f'Hide {thing}'].endswith(' ausblenden'), DE[f'Hide {thing}'])
+
+    def test_the_folded_area_has_one_german_name(self):
+        # Review of U6: the button says "Optionen zeigen", while the hints button beside it spoke of the notes
+        # "unter den Einstellungen". The same area gets the same word.
+        for key in ('Show settings', 'Hide settings', 'The grey notes under the settings'):
+            self.assertIn('Optionen', DE[key], key)
+            self.assertNotIn('Einstellungen', DE[key], key)
+
+    def test_the_catalogue_is_sorted_by_its_keys(self):
+        # Review of U3: "NONE" and "NOT PAUSED" stood after "OFF". The keys are in character-code order (capitals
+        # before small letters), so an entry has one place to be found and added.
+        self.assertEqual(list(DE), sorted(DE))
 
     def test_the_curve_description_names_the_evening_colour(self):
         # The slider and the notes call the warm colour "Abendfarbe"; the curve's screen-reader sentence said

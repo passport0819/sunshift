@@ -84,6 +84,10 @@ class Details(unittest.TestCase):
         self.assertIn('one laptop with one screen', part)
         self.assertIn('python-pywayland', part)
         self.assertIn('stand-in', part)
+        # Review of U22: the Tests section says no test runs the Wayland part that needs python-pywayland; this
+        # section said single screens were tested "with python-pywayland". It says what was run and what was not.
+        self.assertNotIn('(with `python-pywayland`) were tested', part)
+        self.assertIn('the Wayland part that needs `python-pywayland` was not run', ' '.join(part.split()))
 
     def test_requirements_name_a_known_good_version_not_a_minimum(self):
         details = read(DETAILS_PATH)

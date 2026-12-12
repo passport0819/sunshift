@@ -28,7 +28,8 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 - hyprsunset 0.4.0
 - Python 3.14
 
-Single screens (with `python-pywayland`) were tested with a stand-in for the screens only, not with a second screen.
+Single screens were tested only in their logic, with a stand-in for the screens: the Wayland part that needs
+`python-pywayland` was not run, and no second screen was used.
 
 ## How it runs
 
