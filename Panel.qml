@@ -82,10 +82,10 @@ Panel {
   readonly property bool configUnreadable: !!root.info.config_unreadable
   readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
-  // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight.
-  onSettingsOpenChanged: if (settingsOpen) Qt.callLater(root.scrollToTop, bottomButtons)
-  // Scrolls the list so the item is at its top, as far as the list goes. Called later, once: a later call in the same
-  // turn wins, so the first place's jump to SCHEDULE replaces the jump to the buttons (UX C2).
+  // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight. Not while a first
+  // place is being saved: the view goes to SCHEDULE once it is (UX C2).
+  onSettingsOpenChanged: if (settingsOpen && !root.landing) Qt.callLater(root.scrollToTop, bottomButtons)
+  // Scrolls the list so the item is at its top, as far as the list goes.
   function scrollToTop(item) { settingsBlock.forceLayout(); panelColumn.forceLayout(); var f = scrollArea.contentItem; f.contentY = Math.max(0, Math.min(panelColumn.implicitHeight - scrollArea.height, item.mapToItem(panelColumn, 0, 0).y)) }
   property bool searching: false
   property bool locating: false      // Wi-Fi lookup running after the user switched it on
@@ -294,6 +294,7 @@ Panel {
         if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }
         if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)
         root.info = d
+        root.placeSettled()
         root.loadError = ""
         root.suggestionSeen = infoProc.prepared
         root.remaining = Number(d.remaining) || 0
@@ -508,11 +509,21 @@ Panel {
   // The search closes only once the place is saved: Sunshift may reject it (offsets that swap morning and evening
   // there), and the other results must still be there to pick from (Codex on 2.0, F-004). The message function runs
   // only on success; closing the search clears its results.
+  // The view goes to SCHEDULE only once the place is saved (review of U18): before, the search was still open and
+  // the row under the curve still shown, and both going away moved the content under a scroll position that stayed.
+  // It goes there after the search closed, and again after the first read that brings the place.
   function choose(location) {
     var first = !root.cfg.location, open = root.editingLocation
-    if (first) { root.settingsOpen = true; Qt.callLater(root.scrollToTop, scheduleHead) }
-    root.change({ location: location, mode: "solar" }, function(d) { if (open) root.editingLocation = false; return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
+    if (first) { root.landing = "saving"; root.settingsOpen = true }
+    root.change({ location: location, mode: "solar" }, function(d) { if (open) root.editingLocation = false; if (first) { root.landing = "saved"; Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
   }
+  // A first place on its way: "saving" until Sunshift took it, "saved" until a read brings it, then "".
+  property string landing: ""
+  // SCHEDULE at the top of the view. With the keyboard in use the cursor goes to the first control under it, so
+  // closing the search does not send it (and the view) down to the Change button (review of U19).
+  function landAtSchedule() { if (root.navOn) { var list = root.navStops(), head = scheduleHead.mapToItem(panelColumn, 0, 0).y, i = list.geo.findIndex(function(g) { return g.y >= head }); if (i >= 0) root.navGo(list, i) } root.scrollToTop(scheduleHead) }
+  // After each read: the one that brings the saved first place moves the view a last time, once the panel settled.
+  function placeSettled() { if (root.landing === "saved" && root.cfg.location) { root.landing = ""; Qt.callLater(root.landAtSchedule) } }
 
   Process {
     id: actionProc
@@ -533,6 +544,7 @@ Panel {
       settleTimer.stop()
       if (said.text) root.say(said.text, said.error)
       if (actionProc.locates) root.locating = false
+      if (said.error && actionProc.changes && "location" in actionProc.changes) root.landing = ""
       root.refresh()
       statusFile.reload()
       root.next()
@@ -789,7 +801,7 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false
+  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() } else root.editingLocation = false
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   onLoadedChanged: root.prepareFirstPlace()

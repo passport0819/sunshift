@@ -328,7 +328,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 
     def test_the_settings_are_folded_until_asked_for(self):
         # IMP-08 (the user's choice, 02.12.: always folded when the panel opens).
-        self.assertIn('root.note = ""; root.settingsOpen = false; root.prepareFirstPlace() } else root.editingLocation = false', QML)
+        self.assertIn('root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() } else root.editingLocation = false', QML)
         self.assertIn('readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation', QML)
         self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable', QML)  # review F-002
         self.assertIn('onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true', QML)
@@ -343,10 +343,93 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         # Now they stay open at SCHEDULE; a later change of place behaves as before.
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
         self.assertIn('var first = !root.cfg.location', choose)
-        self.assertIn('if (first) { root.settingsOpen = true; Qt.callLater(root.scrollToTop, scheduleHead) }', choose)
+        self.assertIn('if (first) { root.landing = "saving"; root.settingsOpen = true }', choose)
         self.assertIn('return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on")', choose)
-        self.assertIn('onSettingsOpenChanged: if (settingsOpen) Qt.callLater(root.scrollToTop, bottomButtons)', QML)
+        # Opening the settings for the first place does not jump to the buttons: the view goes to SCHEDULE once saved.
+        self.assertIn('onSettingsOpenChanged: if (settingsOpen && !root.landing) Qt.callLater(root.scrollToTop, bottomButtons)', QML)
         self.assertRegex(QML, r'title: root\.tr\("SCHEDULE"\)\s*id: scheduleHead')
+
+    # A first place, from choose() to the read after the save, with stand-ins for the panel (UX review of U18, U19).
+    # Qt.callLater runs its calls once the turn is over; flush() is that moment, in the order given (or reversed).
+    FIRST_PLACE = r'''
+const log = [], later = []
+const Qt = { callLater: (f, ...a) => later.push(() => f(...a)) }
+function flush(reverse) { const now = later.splice(0); (reverse ? now.reverse() : now).forEach(f => f()) }
+const panelColumn = {}, keyCatcher = { activeFocus: true, forceActiveFocus() {} }, locationField = { activeFocus: false }
+const scrollArea = { contentItem: { contentY: 1400, height: 400 } }
+const scheduleHead = { name: "SCHEDULE", mapToItem: () => ({ y: 480 }) }
+const stops = [{ name: "Show settings", y: 300, h: 30 }, { name: "Fixed times", y: 520, h: 30 },
+               { name: "Sun times", y: 520, h: 30 }, { name: "Change", y: 1300, h: 30 }]
+const result = { name: "a result", y: 1500, h: 30 }
+const Nav = { relocate: () => 0 }
+let ok = null
+const root = {
+  cfg: {}, landing: "", settingsOpen: false, navOn: false, navItem: null, navIndex: -1, picked: -1, _open: true,
+  get editingLocation() { return this._open },
+  // onEditingLocationChanged: the search closes and the cursor is sent to the Change button.
+  set editingLocation(v) { if (this._open && !v) { log.push("search closed"); root.navLater(stops[3]) } this._open = v },
+  placeSavedText: d => "evening from " + d.evening,
+  change(c, okText) { ok = okText; root.cfg = Object.assign({}, root.cfg, c) },
+  scrollToTop(item) { log.push("scroll to " + item.name); scrollArea.contentItem.contentY = item.mapToItem().y },
+  navStops: () => { const items = root._open ? stops.concat([result]) : stops; return { items: items, geo: items } },
+  navLater: prefer => Qt.callLater(root.navCheck, prefer || null),
+}
+'''
+
+    def first_place(self, script):
+        parts = [function('scrollFor'), function('landAtSchedule'), function('placeSettled')]
+        for name in ('choose', 'navCheck', 'navGo'):
+            found = re.search(rf'\n  function {name}\((.*?)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
+            parts.append(f'function {name}({re.sub(r": *[a-z]+", "", found[1])}) {{\n{found[2]}\n}}')
+        names = ('scrollFor', 'landAtSchedule', 'placeSettled', 'choose', 'navCheck', 'navGo')
+        return self.node(self.FIRST_PLACE + '\n'.join(parts) + '\n' + ''.join(f'root.{n} = {n}; ' for n in names) + '\n' + script)
+
+    def test_the_first_place_scrolls_to_the_schedule_only_once_it_is_saved(self):
+        # Review of U18 (high): choose() scrolled to SCHEDULE at once, before the place was saved; the search then
+        # closed and the content moved, while the scroll position stayed. Now nothing scrolls until the save
+        # succeeded, and the jump comes after the search closed and again after the read that brings the place.
+        script = '''
+choose({ name: "A town" }); flush()
+const before = log.splice(0).concat([root.landing, root.settingsOpen])
+const text = ok({ evening: "17:12" }); flush()
+const saved = log.splice(0).concat([root.landing])
+root.cfg = {}; placeSettled(); flush()           // a read that started before the save: no place in it yet
+const stale = log.splice(0).concat([root.landing])
+root.cfg = { location: { name: "A town" } }; placeSettled(); flush()
+const read = log.splice(0).concat([root.landing, scrollArea.contentItem.contentY])
+placeSettled(); flush()                          // later reads leave the view alone
+console.log(JSON.stringify([before, text, saved, stale, read, log]))
+'''
+        self.assertEqual(self.first_place(script), [
+            ['saving', True], 'evening from 17:12', ['search closed', 'scroll to SCHEDULE', 'saved'], ['saved'],
+            ['scroll to SCHEDULE', '', 480], []])
+
+    def test_the_keyboard_ends_at_the_schedule_after_the_first_place(self):
+        # Review of U19 (medium): with the keyboard, closing the search sent the cursor to the Change button and the
+        # view scrolled down to it, away from SCHEDULE. The cursor now rests on the first control under SCHEDULE,
+        # whichever of the two later calls runs first.
+        script = '''
+const out = []
+for (const reverse of [false, true]) {
+  root.cfg = {}; root._open = true; root.landing = ""; scrollArea.contentItem.contentY = 1400
+  root.navOn = true; root.navItem = result; root.navIndex = 4
+  choose({ name: "A town" }); flush(reverse); ok({ evening: "17:12" }); flush(reverse); flush(reverse)
+  out.push([root.navItem.name, scrollArea.contentItem.contentY])
+}
+root.navOn = false; root.navItem = null; root.cfg = {}; root._open = true; root.landing = ""
+choose({ name: "A town" }); ok({}); flush()
+out.push([root.navItem, scrollArea.contentItem.contentY])    // without the keyboard no cursor appears
+console.log(JSON.stringify(out))
+'''
+        self.assertEqual(self.first_place(script), [['Fixed times', 480], ['Fixed times', 480], [None, 480]])
+
+    def test_a_rejected_first_place_lets_the_settings_jump_again(self):
+        # A first place Sunshift rejects ends the wait for it: the next unfolding of the settings scrolls as before.
+        arrived = re.search(r'function arrived\(part, value\) \{\n(.*?)\n    \}', QML, re.S)[1]
+        self.assertIn('if (said.error && actionProc.changes && "location" in actionProc.changes) root.landing = ""', arrived)
+        self.assertIn('root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace()', QML)
+        handler = QML.split('id: infoProc')[1].split('onRunningChanged')[0]
+        self.assertIn('root.info = d\n        root.placeSettled()', handler)
 
     def test_the_settings_are_the_last_part_of_the_panel(self):
         # The user's choice, 02.12.: at the very bottom, folded or not; pause, profiles, apps and Quit above them.
@@ -368,7 +451,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         rest = QML[QML.index('// ---------- End of the settings'):QML.index('component SectionHead')]
         self.assertNotIn('PanelButton', rest)  # only the bottom margin after them
         self.assertNotIn('Note {', rest)
-        self.assertIn('onSettingsOpenChanged: if (settingsOpen) Qt.callLater(', QML)
+        self.assertIn('onSettingsOpenChanged: if (settingsOpen && !root.landing) Qt.callLater(', QML)
 
     def test_quit_says_what_it_does_on_hover(self):
         # Review C4: "Quit Sunshift" sat beside two buttons with tooltips and had none; it turns the filter off on
@@ -1267,7 +1350,7 @@ class Text(unittest.TestCase):
     def test_a_first_place_is_suggested_with_its_own_time_zone(self):
         # Review F-003: without an index the weather suggestion took this computer's zone; the panel builds it on
         # opening while no place is set, and "Use" waits for it.
-        self.assertIn('root.settingsOpen = false; root.prepareFirstPlace() }', QML)
+        self.assertIn('root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }', QML)
         self.assertIn('enabled: root.canUseSuggestion  // until a read after the place list names the suggestion\'s time zone', QML)
         self.assertIn('if (root.opened && !root.cfg.location) root.refresh()', QML.split('Process { id: prepareProc')[1].split('\n')[0])
 
@@ -1359,7 +1442,8 @@ class Text(unittest.TestCase):
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
         self.assertNotIn('root.editingLocation = false  // closing the search', choose)
         self.assertIn('var first = !root.cfg.location, open = root.editingLocation', choose)
-        self.assertIn('function(d) { if (open) root.editingLocation = false; return first ? root.placeSavedText(d) : '
+        self.assertIn('function(d) { if (open) root.editingLocation = false; if (first) { root.landing = "saved"; Qt.callLater(root.landAtSchedule) } '
+                      'return first ? root.placeSavedText(d) : '
                       'root.tr("Location saved · sun times on") }', choose)
         # The message function runs only on success: an error answer or an error text never closes the search.
         script = function('parse') + '\nconst root = { parse: parse }\n' + function('outcome') + \
