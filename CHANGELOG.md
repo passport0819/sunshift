@@ -158,6 +158,11 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - Today's curve names its ends: small dim "daylight" at the top left and "warm" at the bottom left, and "now" beside
   the dot wherever it fits without crossing the curve, a caption, the ring or the hours. The big Kelvin number has
   the tooltip "Lower Kelvin is warmer light."
+- A first start without a place says right under the curve what rules meanwhile: "No place yet: the screen is warm
+  from 20:00 to 07:00. Choose your place for sun times." (the fixed times as set), with **Use** and the suggested
+  place and **Search**. Search and "Sun times" without a place scroll the location search into sight; before, it
+  opened at the very bottom of the panel without scrolling. The button beside "No location chosen" says **Choose**
+  instead of **Change** while there is no place.
 
 ### Documentation
 

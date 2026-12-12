@@ -40,6 +40,15 @@ class Functions(unittest.TestCase):
                  'for (const m of ["0", "15", "", "x", "-5", "90"]) ipc(m); console.log(JSON.stringify(seen))'
         self.assertEqual(self.node(script), [0, 15, 60, 60, 60, 90])
 
+    def test_a_first_start_names_the_fixed_times(self):
+        # UX C1: with no place yet the fixed times rule; the row under the curve names them, warm from evening to morning.
+        script = function('firstPlaceText') + '\nconsole.log(JSON.stringify([' \
+            'firstPlaceText.call(null), (root.cfg = {morning: "06:45", evening: "21:30"}, firstPlaceText())]))'
+        script = 'const root = { cfg: {} }\n' + script
+        self.assertEqual(self.node(script), [
+            'No place yet: the screen is warm from 20:00 to 07:00. Choose your place for sun times.',
+            'No place yet: the screen is warm from 21:30 to 06:45. Choose your place for sun times.'])
+
     def test_postal_agrees_with_the_search(self):
         script = 'const root = { clean: clean }\n' + function('clean') + '\n' + function('postal') + \
                  f'\nconsole.log(JSON.stringify({json.dumps(list(test_solar.Postal.YES + test_solar.Postal.NO))}.map(postal)))'
@@ -847,7 +856,7 @@ class KeyboardInPanel(unittest.TestCase):
     def test_the_cursor_starts_afresh_when_the_panel_opens(self):
         self.assertIn('root.checkSetup(); root.navReset();', QML.split('onOpenedChanged: if (opened) {')[1].split('\n')[0])
         # With no place yet it starts at the suggested place, else at the first control.
-        self.assertIn('if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(useButton.visible && useButton.enabled ? useButton : changeButton)', QML)
+        self.assertIn('if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(firstUseButton.visible && firstUseButton.enabled ? firstUseButton : firstSearchButton)', QML)
 
     def test_sliders_save_once_the_keys_rest(self):
         block = QML[QML.index('component SliderBlock: Column {'):]
@@ -1291,6 +1300,36 @@ class Text(unittest.TestCase):
         de = json.loads((ROOT / 'i18n/de.json').read_text())
         self.assertEqual(de.get('Loading …'), 'Wird geladen …')
         self.assertNotIn('Reading …', de)
+
+    def test_a_first_start_says_under_the_curve_what_to_do(self):
+        # Review of 2.0 (UX C1): with no place yet the place was offered only at the very bottom, past every other
+        # block, and nothing at the top said that the fixed times rule meanwhile. A row right under the curve says
+        # it, with the suggested place and a search.
+        block = QML[QML.index('id: firstPlaceRow'):QML.index('// ---------- Pause ----------')]
+        self.assertLess(QML.index('id: curve'), QML.index('id: firstPlaceRow'))
+        self.assertIn('visible: root.settingsNeeded', block)  # loaded, no place, the settings file read
+        self.assertIn('text: root.firstPlaceText()', block)
+        self.assertIn('text: prepareProc.running ? "…" : root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : "")', block)
+        self.assertIn('visible: !!root.info.suggestion', block)
+        self.assertIn('onClicked: root.choose(root.info.suggestion)', block)
+        self.assertIn('text: root.tr("Search")', block)
+        self.assertIn('onClicked: root.showSearch()', block)
+        # The place section at the bottom stays as it was.
+        self.assertIn('onClicked: root.choose(root.info.suggestion)', QML[QML.index('id: suggestionRow'):])
+        # Sun times without a place open the search and bring it into sight, as Search does.
+        self.assertIn('root.showSearch()', QML.split('function chooseMode(mode) {')[1].split('\n  }')[0])
+        show = QML.split('function showSearch() {')[1].split('\n  }')[0]
+        self.assertIn('root.editingLocation = true', show)
+        self.assertIn('root.scrollFor(r.y, searchRow.height, f.contentY, f.height)', show)
+        # Nothing to change yet: the button beside "No location chosen" says Choose.
+        self.assertIn('text: root.editingLocation ? root.tr("Cancel") : root.cfg.location ? root.tr("Change") : root.tr("Choose")', QML)
+        # The keyboard starts on the new row: its Use, else its Search.
+        self.assertIn('if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(firstUseButton.visible && firstUseButton.enabled ? firstUseButton : firstSearchButton)', QML)
+        de = json.loads((ROOT / 'i18n/de.json').read_text())
+        self.assertEqual(de.get('No place yet: the screen is warm from %1 to %2. Choose your place for sun times.'),
+                         'Noch kein Ort: Der Bildschirm ist von %1 bis %2 warm. Wähle deinen Ort für Sonnenzeiten.')
+        self.assertEqual([de.get('Use %1'), de.get('Search'), de.get('Choose')], ['%1 übernehmen', 'Suchen', 'Wählen'])
+        self.assertIn('a line right under the curve', README)
         self.assertEqual(de['Reading'], 'Lesen')
 
     def test_suggestions_never_go_online(self):

@@ -151,7 +151,10 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,
   profiles, hold, apps and Quit fit on a small screen.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
-  or else the main city of your time zone, worked out on your computer. You can search for a town or postal code
+  or else the main city of your time zone, worked out on your computer. Until a place is chosen, a line right under
+  the curve says "No place yet: the screen is warm from 20:00 to 07:00. Choose your place for sun times." (with your
+  fixed times), with **Use** and the suggested place's name and **Search**, which opens the search at the bottom of
+  the panel and scrolls to it; the button beside "No location chosen" says **Choose**. You can search for a town or postal code
   instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that
   comes with Sunshift: suggestions appear as you type, pick one with the arrow keys and Enter. Add a region or
   country after a comma when a name is common ("Springfield, Illinois"). Or turn on Wi-Fi location (off by default).

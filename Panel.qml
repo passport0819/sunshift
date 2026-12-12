@@ -334,11 +334,20 @@ Panel {
     if (!root.loaded) return
     if (mode === root.cfg.mode) return
     if (mode === "solar" && !root.cfg.location) {
-      root.editingLocation = true
+      root.showSearch()
       root.say(root.tr("Choose your location first, then sun times switch on."), false)
       return
     }
     root.change({ mode: mode }, mode === "solar" ? root.tr("Sun times on") : root.tr("Fixed times on · location and offsets kept"))
+  }
+
+  // No place yet (UX C1): what rules meanwhile, the fixed times, warm from the evening to the morning.
+  function firstPlaceText(): string { return root.tr("No place yet: the screen is warm from %1 to %2. Choose your place for sun times.", root.cfg.evening || "20:00", root.cfg.morning || "07:00") }
+  // Search under the curve and Sun times without a place (UX C1): the search opens in the last section, far below,
+  // so it is scrolled into sight. The columns are laid out first, or the search would still sit at its old place.
+  function showSearch() {
+    root.editingLocation = true
+    Qt.callLater(function() { locationColumn.forceLayout(); settingsBlock.forceLayout(); panelColumn.forceLayout(); var f = scrollArea.contentItem, r = searchRow.mapToItem(panelColumn, 0, 0); f.contentY = root.scrollFor(r.y, searchRow.height, f.contentY, f.height); locationField.forceActiveFocus() })
   }
 
   function clean(text) { return String(text || "").split(/\s+/).filter(function(w) { return w }).join(" ") }
@@ -577,9 +586,10 @@ Panel {
     var at = Nav.order(geo)
     return { items: at.map(function(i) { return found[i] }), geo: at.map(function(i) { return geo[i] }) }
   }
-  // Where the cursor starts: the first control, or with no place yet the suggested place (or the search for one).
+  // Where the cursor starts: the first control, or with no place yet the suggested place (or the search for one) in
+  // the row under the curve.
   function navStart(list, delta: int): int {
-    if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(useButton.visible && useButton.enabled ? useButton : changeButton); if (first >= 0) return first }
+    if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(firstUseButton.visible && firstUseButton.enabled ? firstUseButton : firstSearchButton); if (first >= 0) return first }
     return Nav.tab(list.geo, -1, delta).to
   }
   function navGo(list, i: int) {
@@ -1049,6 +1059,44 @@ Panel {
               for (var j = 0; j < labels.length; j++) {
                 ctx.textAlign = j === 0 ? "left" : (j === labels.length - 1 ? "right" : "center")
                 ctx.fillText(labels[j], j === 0 ? left : (j === labels.length - 1 ? right : x(j * 360)), height)
+              }
+            }
+          }
+
+          // No place yet (UX C1): the place section is the last one, far below every other block, and nothing up here said
+          // that the fixed times rule meanwhile. This row says so right under the curve and offers the suggested place
+          // and the search. Only for a real first start: loaded, no place, the settings file read.
+          Column {
+            id: firstPlaceRow
+            visible: root.settingsNeeded
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.firstPlaceText()
+              color: root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              wrapMode: Text.WordWrap
+            }
+
+            Flow {
+              width: parent.width
+              spacing: Style.space(6)
+
+              PanelButton {
+                id: firstUseButton
+                visible: !!root.info.suggestion
+                text: prepareProc.running ? "…" : root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : "")
+                enabled: !prepareProc.running  // until the place list can name the suggestion's time zone
+                onClicked: root.choose(root.info.suggestion)
+              }
+              PanelButton {
+                id: firstSearchButton
+                text: root.tr("Search")
+                onClicked: root.showSearch()
               }
             }
           }
@@ -1812,6 +1860,7 @@ Panel {
             PanelSeparator { foreground: root.fg }
 
             Column {
+              id: locationColumn
               width: parent.width
               spacing: Style.space(8)
 
@@ -1830,7 +1879,8 @@ Panel {
 
                 PanelButton {
                   id: changeButton
-                  text: root.editingLocation ? root.tr("Cancel") : root.tr("Change")
+                  // Nothing to change yet without a place (UX C1).
+                  text: root.editingLocation ? root.tr("Cancel") : root.cfg.location ? root.tr("Change") : root.tr("Choose")
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   onClicked: root.editingLocation = !root.editingLocation
@@ -1878,6 +1928,7 @@ Panel {
               }
 
               Item {
+                id: searchRow
                 visible: root.editingLocation
                 width: parent.width
                 implicitHeight: Math.max(locationField.implicitHeight, searchButton.implicitHeight)
