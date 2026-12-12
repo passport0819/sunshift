@@ -172,6 +172,12 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - A chosen result closes the search only once the place is saved. When Sunshift rejects the place (for example
   because your offsets would swap morning and evening there), the error shows and the other results stay to pick
   from; before, they were gone and the search had to be run again.
+- On a first start, **Use** for the suggested place waits until the panel has read the suggestion again after the
+  place list was prepared. Before, a click in the moment between the two could save the place with this computer's
+  time zone instead of the place's own. A place list that cannot be prepared says so.
+- When the panel's first read fails or gets no answer within 15 seconds, the top of the panel says that Sunshift's
+  settings and times could not be loaded, why, and that it tries again every 30 seconds, with **Try again**; the
+  state line says "Not loaded". Before, it said "Loading …" for good and the first-start rows stayed hidden.
 
 ### Documentation
 

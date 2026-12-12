@@ -569,7 +569,7 @@ class Fits(unittest.TestCase):
         # Caption bold with 1.2 px between letters, beside the moon and the Kelvin: about 34 characters.
         room = int((self.WIDTH - 28 - 12 - 10 - 28 * 0.6 * 5) / (10 * 0.6 + 1.2))
         for key, args in (('Following your schedule', ()), ('Paused · until you resume', ()), ('Paused · until %1', ('morgen 18:30',)),
-                          ('Off · all screens neutral', ()), ('Loading …', ()), ('Bedtime · until the morning', ())):
+                          ('Off · all screens neutral', ()), ('Loading …', ()), ('Not loaded', ()), ('Bedtime · until the morning', ())):
             self.assertLessEqual(len(self.de(key, *args)), room, self.de(key, *args))
         # A hold's status (UX B5): the longest it says is "3400 K gehalten · bis du loslässt".
         hold = i18n.localize('Hold 3400 K', lang='de') + ' · ' + self.de('until you let go')

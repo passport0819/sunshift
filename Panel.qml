@@ -126,6 +126,19 @@ Panel {
   readonly property bool hints: root.cfg.hints !== false
   property int searchSeq: 0
   readonly property bool loaded: info.ok === true
+  // The first read failed or did not answer: why, said at the top until a read works (Codex on 2.0, F-003).
+  property string loadError: ""
+  function loadFailed(why) { if (!root.loaded) root.loadError = String(why || "") }
+  function retryLoad() { root.loadError = ""; root.refresh() }
+  // A first read answers in well under a second; one that takes this long is stuck, and the panel says so.
+  Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; onTriggered: root.loadFailed(root.tr("No answer after %1 seconds.", 15)) }
+  // The suggested place's time zone comes from the place list's index (review F-003). The suggestion read before the
+  // index was ready has this computer's zone, so "Use" waits for a read that started after the last preparation
+  // (Codex on 2.0, F-001): each preparation is counted, and each read remembers the count it started after.
+  property int prepared: 0
+  property int suggestionSeen: 0
+  function suggestionReady(preparing: bool, prepared: int, seen: int): bool { return !preparing && prepared > 0 && seen === prepared }
+  readonly property bool canUseSuggestion: root.suggestionReady(prepareProc.running, root.prepared, root.suggestionSeen)
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: (root.stopped || root.barError === Logic.NOT_RUNNING) && !!root.svc && !root.oldService
   // Off after Quit, or died and startable: pause, profiles and hold would report success with nothing to carry them
@@ -223,6 +236,7 @@ Panel {
   function refresh() {
     if (infoProc.running) { root.refreshAgain = true; return }
     infoProc.command = root.cmd.concat(["panel"])
+    infoProc.prepared = root.prepared
     infoProc.running = true
   }
 
@@ -271,14 +285,17 @@ Panel {
 
   Process {
     id: infoProc
+    property int prepared: 0  // the preparations of the place list done when this read started
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         var d = root.parse(text)
-        if (!d) return
-        if (d.ok === false) { root.say(d.error, true); return }
+        if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }
+        if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }
         if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)
         root.info = d
+        root.loadError = ""
+        root.suggestionSeen = infoProc.prepared
         root.remaining = Number(d.remaining) || 0
         root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0
       }
@@ -571,7 +588,11 @@ Panel {
 
   // Once the index is there: suggestions go on, a search that waited for it gets its whole time limit for the network
   // (review F-006), and the suggested place is worked out again with the place list's time zone (review F-003).
-  Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"]); onRunningChanged: if (!running) { if (root.live) liveTimer.restart(); if (searchProc.running) searchLimit.restart(); if (root.opened && !root.cfg.location) root.refresh() } }
+  // A failed preparation is said: the suggested place then keeps this computer's time zone.
+  Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"]); onRunningChanged: if (!running) { if (root.live) liveTimer.restart(); if (searchProc.running) searchLimit.restart(); root.prepared++; if (root.opened && !root.cfg.location) root.refresh() }
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.prepareSaid(root.parse(text)) }
+  }
+  function prepareSaid(d) { if (d && d.ok === false && root.opened) root.say(root.tr("The place list on this computer could not be prepared: %1", root.loc(d.error)), true) }
 
   Process {
     id: liveProc
@@ -914,6 +935,42 @@ Panel {
             }
           }
 
+          // ---------- The first read failed (Codex on 2.0, F-003) ----------
+          // Without it the panel said "Loading …" for good, and a first start never showed the place to choose.
+          Column {
+            id: loadFailedRow
+            visible: !root.loaded && root.loadError !== ""
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.tr("Sunshift's settings and times could not be loaded. The panel tries again every 30 seconds.")
+              color: Commons.Color.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.loadError
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+
+            PanelButton {
+              width: parent.width
+              text: root.tr("Try again")
+              active: true
+              onClicked: root.retryLoad()
+            }
+          }
+
           // ---------- Hero: moon or sun · title/status · Kelvin ----------
           Item {
             width: parent.width
@@ -953,7 +1010,7 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: String(root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral")) : (root.info.error || root.loc(root.barError) || (root.loaded ? root.info.status : root.tr("Loading …")))).toUpperCase()
+                text: String(root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral")) : (root.info.error || root.loc(root.barError) || (root.loaded ? root.info.status : root.loadError ? root.tr("Not loaded") : root.tr("Loading …")))).toUpperCase()
                 color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -1109,8 +1166,8 @@ Panel {
               PanelButton {
                 id: firstUseButton
                 visible: !!root.info.suggestion
-                text: prepareProc.running ? "…" : root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : "")
-                enabled: !prepareProc.running  // until the place list can name the suggestion's time zone
+                text: !root.canUseSuggestion ? "…" : root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : "")
+                enabled: root.canUseSuggestion  // until a read after the place list names the suggestion's time zone
                 onClicked: root.choose(root.info.suggestion)
               }
               PanelButton {
@@ -1940,8 +1997,8 @@ Panel {
 
                 PanelButton {
                   id: useButton
-                  text: prepareProc.running ? "…" : root.tr("Use")
-                  enabled: !prepareProc.running  // until the place list can name the suggestion's time zone
+                  text: !root.canUseSuggestion ? "…" : root.tr("Use")
+                  enabled: root.canUseSuggestion  // until a read after the place list names the suggestion's time zone
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   onClicked: root.choose(root.info.suggestion)
