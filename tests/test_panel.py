@@ -335,7 +335,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
         self.assertIn('var first = !root.cfg.location', choose)
         self.assertIn('if (first) { root.settingsOpen = true; Qt.callLater(root.scrollToTop, scheduleHead) }', choose)
-        self.assertIn('first ? root.placeSavedText : root.tr("Location saved · sun times on")', choose)
+        self.assertIn('return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on")', choose)
         self.assertIn('onSettingsOpenChanged: if (settingsOpen) Qt.callLater(root.scrollToTop, bottomButtons)', QML)
         self.assertRegex(QML, r'title: root\.tr\("SCHEDULE"\)\s*id: scheduleHead')
 
@@ -495,7 +495,8 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         # Sunshift words the message ("note"); the panel shows it instead of its own text.
         self.assertIn('root.run(["app", "add"], root.tr("App added · true colours while it is in front"))', QML)
         self.assertIn('(d && typeof d.note === "string" && d.note) || (typeof okText === "function" ? okText(d || {}) : okText)', QML)
-        self.assertNotIn('function(d)', QML)
+        # Adding an app makes no message of its own (choosing a place does, see test_a_rejected_place_keeps_the_results).
+        self.assertNotIn('function(d)', QML.split('root.run(["app", "add"]')[1].split('\n')[0])
 
     def test_a_service_that_died_hides_what_needs_it_running(self):
         # UX K2: a Sunshift that died (no Quit) still offered pause, profiles and hold, and each click reported
@@ -1272,6 +1273,46 @@ class Text(unittest.TestCase):
             self.assertIn('root.missedOffline = false', QML.split(place)[1].split('\n  }')[0].split('\n')[0 if place.startswith('on') else None] if place.startswith('on') else QML.split(place)[1].split('\n  }')[0])
         self.assertIn('Only when you press Search online', QML)
         self.assertNotIn('Only when the list finds nothing', QML)
+
+    def test_a_failed_online_search_keeps_the_results_and_search_online(self):
+        # Codex on 2.0 (F-002): a network error emptied the list and hid "Search online"; neither the place found on
+        # this computer nor a second try was left. The list's answer comes back, and so does the button.
+        search = QML.split('function search(text, online) {')[1].split('\n  }')[0]
+        self.assertIn('searchProc.before = online ? { results: root.results, missed: root.missedOffline } : null', search)
+        self.assertLess(search.index('searchProc.before ='), search.index('root.results = []'))
+        script = function('searchFailed') + '\nconst said = []\nroot.say = (t, e) => said.push([t, e])\n' \
+            'const searchProc = { before: { results: [{ name: "A" }], missed: false } }\n' \
+            'Object.assign(root, { results: [], missedOffline: false, searchedOnline: true })\n' \
+            'searchFailed("Location search is unavailable.")\nconst one = [root.results, root.missedOffline, root.searchedOnline]\n' \
+            'searchProc.before = { results: [], missed: true }; root.searchedOnline = true; searchFailed("x")\n' \
+            'const two = [root.results, root.missedOffline, root.searchedOnline]\n' \
+            'searchProc.before = null; Object.assign(root, { results: [], missedOffline: false, searchedOnline: false }); searchFailed("y")\n' \
+            'console.log(JSON.stringify([one, two, [root.results, root.missedOffline, root.searchedOnline], said]))'
+        self.assertEqual(Functions.node(self, 'const root = { }\n' + script), [
+            [[{'name': 'A'}], False, False], [[], True, False], [[], False, False],
+            [['Location search is unavailable.', True], ['x', True], ['y', True]]])
+        # Every way a search fails goes through it: no answer, an error answer, and the time limit.
+        handler = QML.split('id: searchProc')[1].split('onRunningChanged')[0]
+        self.assertIn('if (!d) { root.searchFailed(root.tr("Location search failed.")); return }', handler)
+        self.assertIn('if (d.ok === false) { root.searchFailed(d.error); return }', handler)
+        self.assertIn('root.searchFailed(root.tr("Location search took too long. Check your connection and try again. '
+                      'Your saved location is unchanged."))', function('searchOverdue'))
+
+    def test_a_rejected_place_keeps_the_results(self):
+        # Codex on 2.0 (F-004): choosing a result closed the search before the place was saved; when Sunshift
+        # rejected it, the other results were gone. The search now closes only once the place is saved.
+        choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
+        self.assertNotIn('root.editingLocation = false  // closing the search', choose)
+        self.assertIn('var first = !root.cfg.location, open = root.editingLocation', choose)
+        self.assertIn('function(d) { if (open) root.editingLocation = false; return first ? root.placeSavedText(d) : '
+                      'root.tr("Location saved · sun times on") }', choose)
+        # The message function runs only on success: an error answer or an error text never closes the search.
+        script = function('parse') + '\nconst root = { parse: parse }\n' + function('outcome') + \
+            '\nlet closed = 0; const ok = d => (closed++, "saved")\n' \
+            'const said = [\'{"ok": true}\', \'{"ok": false, "error": "no"}\'].map(out => outcome({out: out, err: "", code: 0}, ok))' \
+            '.concat([outcome({out: "", err: "ValueError: bad", code: 1}, ok)])\nconsole.log(JSON.stringify([said, closed]))'
+        self.assertEqual(Functions.node(self, script), [[dict(text='saved', error=False), dict(text='no', error=True),
+                                              dict(text='bad', error=True)], 1])
 
     def test_enter_says_whether_the_search_may_go_online(self):
         # Marketplace review of 1.9.0 (#16856): Enter asks the place list only; the flag is always said out loud.

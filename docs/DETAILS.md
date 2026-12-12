@@ -379,7 +379,8 @@ Network access happens only when you ask for it:
 
 - **Location search** looks in the place list that comes with Sunshift, on your computer: suggestions while you
   type and the search on Enter send nothing, also when the list finds nothing. A town or postal code is enough; no
-  street address is needed. Only when you press **Search online** (offered after a search) does the typed text go to
+  street address is needed. Only when you press **Search online** (offered after a search, and again after it failed,
+  beside the place list's results) does the typed text go to
   [Open-Meteo](https://open-meteo.com)'s geocoding service. [OpenStreetMap Nominatim](https://nominatim.org) is
   asked too only if you switch it on in the search ("Online search also asks OpenStreetMap", or
   `omarchy-shell passport0819.sunshift set '{"osm_search": true}'`); it then also gets the two-letter country code

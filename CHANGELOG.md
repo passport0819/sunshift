@@ -166,6 +166,12 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - Choosing the first place keeps the settings open and scrolls to SCHEDULE, so the new sun times can be checked;
   before, the settings folded away at once. The message names the evening's start: "Location saved · sun times on ·
   evening from 17:12". Changing a place later behaves as before.
+- When **Search online** fails (no connection, a service down, the time limit), the results the place list found and
+  the **Search online** button come back with the error, so a result can be picked or the network asked again.
+  Before, both were gone until the next search on this computer.
+- A chosen result closes the search only once the place is saved. When Sunshift rejects the place (for example
+  because your offsets would swap morning and evening there), the error shows and the other results stay to pick
+  from; before, they were gone and the search had to be run again.
 
 ### Documentation
 

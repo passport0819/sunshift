@@ -265,7 +265,7 @@ Panel {
   // The first search after an install or a new place list waits for the list's index to be built (IMP-01): that is
   // no network problem, so the limit starts again once it is done.
   readonly property string preparing: root.tr("Preparing the place list on this computer, once per version …")
-  function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.say(root.tr("Location search took too long. Check your connection and try again. Your saved location is unchanged."), true) }
+  function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.searchFailed(root.tr("Location search took too long. Check your connection and try again. Your saved location is unchanged.")) }
 
   function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("The update did not finish: %1", root.loc(root.svc ? root.svc.updateError : "")) : state === "finishing" ? root.tr("Finishing the update …") : state === "restart" ? root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell") : "" }
 
@@ -436,6 +436,8 @@ Panel {
     liveTimer.stop()
     root.live = false
     root.searching = true
+    // What the place list found stays at hand: a network error brings it back (Codex on 2.0, F-002).
+    searchProc.before = online ? { results: root.results, missed: root.missedOffline } : null
     root.searchedOnline = !!online
     root.missedOffline = false
     root.results = []
@@ -446,6 +448,10 @@ Panel {
     searchProc.running = true
     searchLimit.restart()
   }
+
+  // A failed online search gave back neither the place list's results nor "Search online" (Codex on 2.0, F-002):
+  // both come back, so a result can be picked or the network asked again. A failed offline search had nothing before.
+  function searchFailed(text: string) { if (searchProc.before) { root.results = searchProc.before.results; root.missedOffline = searchProc.before.missed; root.searchedOnline = false }; root.say(text, true) }
 
   // Whether the message is the search's own "Searching …" or "Preparing …", which go once the search does.
   function searchSaid(): bool { return [root.tr("Searching …"), root.tr("Searching online …"), root.preparing].indexOf(root.note) >= 0 }
@@ -482,11 +488,13 @@ Panel {
   // The first place took away the reason the settings were open, and they folded before its sun times could be
   // seen (UX C2): they stay open at SCHEDULE then, and the message names the new evening. A later change of place
   // folds them as before.
+  // The search closes only once the place is saved: Sunshift may reject it (offsets that swap morning and evening
+  // there), and the other results must still be there to pick from (Codex on 2.0, F-004). The message function runs
+  // only on success; closing the search clears its results.
   function choose(location) {
-    var first = !root.cfg.location
-    root.editingLocation = false  // closing the search clears its results
+    var first = !root.cfg.location, open = root.editingLocation
     if (first) { root.settingsOpen = true; Qt.callLater(root.scrollToTop, scheduleHead) }
-    root.change({ location: location, mode: "solar" }, first ? root.placeSavedText : root.tr("Location saved · sun times on"))
+    root.change({ location: location, mode: "solar" }, function(d) { if (open) root.editingLocation = false; return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
   }
 
   Process {
@@ -539,6 +547,7 @@ Panel {
     id: searchProc
     property int seq: 0  // the search this run answers; closing the search counts on, so a late answer is dropped
     property string query: ""  // the text it searched for: an answer to other text is not shown (F-007)
+    property var before: null  // an online search's results and miss before it, given back if it fails (F-002)
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -547,8 +556,8 @@ Panel {
         if (searchProc.seq !== root.searchSeq) return  // the search was closed meanwhile, also when it is open again
         if (root.live || searchProc.query !== root.clean(locationField.text)) { if (root.searchSaid()) root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
         var d = root.parse(text)
-        if (!d) { root.say(root.tr("Location search failed."), true); return }
-        if (d.ok === false) { root.say(d.error, true); return }
+        if (!d) { root.searchFailed(root.tr("Location search failed.")); return }
+        if (d.ok === false) { root.searchFailed(d.error); return }
         root.results = d.results || []
         if (d.online) root.searchedOnline = true  // the answer holds the network's: no second "Search online" (review F-002)
         // Enter searches only this computer (marketplace review of 1.8.7): a miss there offers the network instead.
