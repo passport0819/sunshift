@@ -141,7 +141,7 @@ place.
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
   start it again (panel, right-click on the icon, `Super + Alt + N` or `omarchy-shell passport0819.sunshift start`)
-  or log in next time, also across a restart of the bar.
+  or log in next time, also across a restart of the bar. Its tooltip and the note right under the button say so.
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
   during a pause, a profile or a held colour a ring shows where the screen really is. Schedule, colours and location,
   set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,

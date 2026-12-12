@@ -1386,6 +1386,8 @@ Panel {
             PanelButton {
               visible: !root.stopped && !root.oldService  // the service of Sunshift 1.9 would not hear it
               text: root.tr("Quit Sunshift")
+              // The label stays short so the three buttons fit in one row; the tooltip says it is more than closing.
+              tooltipText: root.tr("Off on every screen until you start it again or log in next time")
               onClicked: root.run(["quit"], root.tr("Sunshift is off · all screens neutral"))
             }
 
@@ -1405,6 +1407,12 @@ Panel {
               enabled: root.loaded
               onClicked: root.change({ hints: !root.hints }, "")  // no message: the notes appearing or going say it
             }
+          }
+
+          // Quit's note right under its button (review C4), not past the unfolded settings far below it.
+          Note {
+            visible: root.hints && !root.stopped
+            brief: root.tr("Quit turns the filter off on every screen until you start Sunshift again or log in next time.")
           }
 
           // ---------- Settings: schedule, colours, location ----------
@@ -2021,11 +2029,6 @@ Panel {
 
           }
           // ---------- End of the settings ----------
-
-          Note {
-            visible: root.hints && !root.stopped
-            brief: root.tr("Quit turns the filter off on every screen until you start Sunshift again or log in next time.")
-          }
 
           Item {
             width: parent.width

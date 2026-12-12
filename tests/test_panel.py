@@ -302,11 +302,21 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         self.assertNotIn('id: settingsHead', QML)
         between = QML[QML.index('id: bottomButtons'):QML.index('id: settingsBlock')]
         self.assertEqual(between.count('PanelButton {'), 3)
-        self.assertNotIn('Note {', between)  # nothing between the buttons and the settings
+        # Only Quit's note between the buttons and the settings (review C4): it explains the button right under it,
+        # not at the far end of the unfolded settings.
+        self.assertEqual(between.count('Note {'), 1)
+        self.assertRegex(between, r'Note \{\s*visible: root\.hints && !root\.stopped\s*brief: root\.tr\("Quit turns')
         self.assertEqual(order, sorted(order))
         rest = QML[QML.index('// ---------- End of the settings'):QML.index('component SectionHead')]
-        self.assertNotIn('PanelButton', rest)  # only Quit's note and the bottom margin after them
+        self.assertNotIn('PanelButton', rest)  # only the bottom margin after them
+        self.assertNotIn('Note {', rest)
         self.assertIn('onSettingsOpenChanged: if (settingsOpen) Qt.callLater(', QML)
+
+    def test_quit_says_what_it_does_on_hover(self):
+        # Review C4: "Quit Sunshift" sat beside two buttons with tooltips and had none; it turns the filter off on
+        # every screen, not just the panel.
+        quit = QML[QML.index('text: root.tr("Quit Sunshift")'):QML.index('id: settingsButton')]
+        self.assertIn('tooltipText: root.tr("Off on every screen until you start it again or log in next time")', quit)
 
     def test_the_panel_shows_the_off_sign_after_quit(self):
         self.assertIn('text: root.stopped ? "\\uf011" : root.phaseIcon(root.info.phase || root.barPhase)', QML)

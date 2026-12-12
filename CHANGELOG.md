@@ -141,6 +141,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   holding a colour ends the profile"; under Pause for apps, "Sunshift reads only the app's name, never what is in its
   window" instead of window class and title; under Screens, without the extra package, "To leave one screen without
   the filter, for example a TV, install the extra package python-pywayland."
+- **Quit Sunshift** has a tooltip, "Off on every screen until you start it again or log in next time", and its grey
+  note stands right under the bottom buttons instead of after the unfolded settings.
 
 ### Documentation
 
