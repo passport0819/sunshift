@@ -392,25 +392,28 @@ const stops = [{ name: "Show settings", y: 300, h: 30 }, { name: "Fixed times", 
 const result = { name: "a result", y: 1500, h: 30 }
 const Nav = { relocate: () => 0 }
 let ok = null
+const sets = []
 const root = {
   cfg: {}, landing: "", settingsOpen: false, navOn: false, navItem: null, navIndex: -1, picked: -1, _open: true,
+  loaded: true, searchSeq: 0, placeSaving: false,
   get editingLocation() { return this._open },
   // onEditingLocationChanged: the search closes and the cursor is sent to the Change button.
   set editingLocation(v) { if (this._open && !v) { log.push("search closed"); root.navLater(stops[3]) } this._open = v },
   placeSavedText: d => "evening from " + d.evening,
-  change(c, okText) { ok = okText; root.cfg = Object.assign({}, root.cfg, c) },
+  // The answer to the save: the message function runs, and the answer's arrival ends the save (actionProc.arrived).
+  change(c, okText) { sets.push(c.location.name); ok = d => { const t = okText(d); root.placeSaving = false; return t }; root.cfg = Object.assign({}, root.cfg, c) },
   scrollToTop(item) { log.push("scroll to " + item.name); scrollArea.contentItem.contentY = item.mapToItem().y },
   navStops: () => { const items = root._open ? stops.concat([result]) : stops; return { items: items, geo: items } },
   navLater: prefer => Qt.callLater(root.navCheck, prefer || null),
 }
 '''
 
-    def first_place(self, script):
+    def first_place(self, script, more=()):
         parts = [function('scrollFor'), function('landAtSchedule'), function('placeSettled')]
-        for name in ('choose', 'navCheck', 'navGo'):
-            found = re.search(rf'\n  function {name}\((.*?)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
-            parts.append(f'function {name}({re.sub(r": *[a-z]+", "", found[1])}) {{\n{found[2]}\n}}')
-        names = ('scrollFor', 'landAtSchedule', 'placeSettled', 'choose', 'navCheck', 'navGo')
+        for name in ('choose', 'navCheck', 'navGo') + more:
+            found = re.search(rf'\n  function {name}\(([^)\n]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
+            parts.append(f'function {name}({re.sub(r": *[a-z]+", "", found[1])}) {{\n{found[2]}\n}}' if found else function(name))
+        names = ('scrollFor', 'landAtSchedule', 'placeSettled', 'choose', 'navCheck', 'navGo') + more
         return self.node(self.FIRST_PLACE + '\n'.join(parts) + '\n' + ''.join(f'root.{n} = {n}; ' for n in names) + '\n' + script)
 
     def test_the_first_place_scrolls_to_the_schedule_only_once_it_is_saved(self):
@@ -451,6 +454,62 @@ out.push([root.navItem, scrollArea.contentItem.contentY])    // without the keyb
 console.log(JSON.stringify(out))
 '''
         self.assertEqual(self.first_place(script), [['Fixed times', 480], ['Fixed times', 480], [None, 480]])
+
+    def test_what_the_search_does_while_a_place_is_saved_stays(self):
+        # Review of U19 (R4-1): while a place was being saved the search stayed usable, but the save's answer still
+        # closed it, throwing away text typed or an online search started meanwhile; a second click on a result
+        # queued a second save. The search now closes only if nothing happened in it since the pick, and further
+        # picks wait for the save's answer.
+        script = '''
+const searchProc = { running: false }, prepareProc = { running: false }
+const liveTimer = { stop() {}, restart() {} }, searchLimit = { stop() {}, restart() {} }
+Object.assign(root, { clean: t => String(t || "").trim(), shortest: () => 2, searchSaid: () => false, say() {}, cmd: [],
+                      searchFlags: () => [], live: false, searching: false, results: [], note: "" })
+locationField.text = ""
+const out = []
+function round(cfg, meanwhile) {
+  root.cfg = cfg; root._open = true; root.landing = ""; root.placeSaving = false; searchProc.running = false
+  sets.length = 0; log.length = 0
+  choose({ name: "A town" }); flush()
+  choose({ name: "B town" })                               // a second click on a result while the first is saved
+  root.results = [{ name: "B town" }]; root.picked = 0; accept("B")    // and Enter on one
+  meanwhile(); ok({ evening: "17:12" }); flush(); flush()
+  out.push([sets.slice(), root._open, root.landing, log.slice()])
+}
+const place = { location: { name: "Old town" } }
+round(place, () => {})                                                       // nothing happened: the search closes
+round(place, () => { locationField.text = "Ber"; typed() })                  // typed on: the search stays
+round(place, () => { locationField.text = "Ber"; search("Ber", true) })      // searched online: it stays
+round({}, () => { locationField.text = "Ber"; typed() })                     // a first place: no jump either
+root.results = [{ name: "C town" }]; root.picked = 0; accept("C")            // once saved, a pick works again
+out.push(sets.slice())
+console.log(JSON.stringify(out))
+'''
+        self.assertEqual(self.first_place(script, ('typed', 'search', 'accept')), [
+            [['A town'], False, '', ['search closed']],
+            [['A town'], True, '', []],
+            [['A town'], True, '', []],
+            [['A town'], True, '', []],
+            ['A town', 'C town']])
+
+    def test_the_answer_to_a_place_ends_its_save(self):
+        # Review of U19 (R4-1): further picks wait while a place is saved; its answer, success or error, ends the wait.
+        arrived = re.search(r'function arrived\(part, value\) \{\n(.*?)\n    \}', QML, re.S)[1]
+        script = f'''
+const settleTimer = {{ stop() {{}} }}, statusFile = {{ reload() {{}} }}
+const actionProc = {{ parts: {{}}, okText: "", locates: false, changes: null }}
+const root = {{ placeSaving: true, landing: "saving", say() {{}}, refresh() {{}}, next() {{}},
+  outcome: (o, okText) => "code" in o ? (o.code ? {{ text: "no", error: true }} : {{ text: "ok", error: false }}) : null }}
+function arrived(part, value) {{\n{arrived}\n}}
+const out = []
+for (const [changes, code] of [[{{ location: {{}} }}, 1], [{{ location: {{}} }}, 0], [{{ mode: "solar" }}, 0]]) {{
+  root.placeSaving = true; actionProc.parts = {{}}; actionProc.changes = changes
+  arrived("out", ""); arrived("err", ""); arrived("code", code)
+  out.push(root.placeSaving)
+}}
+console.log(JSON.stringify(out))
+'''
+        self.assertEqual(self.node(script), [False, False, True])
 
     def test_a_rejected_first_place_lets_the_settings_jump_again(self):
         # A first place Sunshift rejects ends the wait for it: the next unfolding of the settings scrolls as before.
@@ -1574,9 +1633,9 @@ class Text(unittest.TestCase):
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
         self.assertNotIn('root.editingLocation = false  // closing the search', choose)
         self.assertIn('var first = !root.cfg.location, open = root.editingLocation', choose)
-        self.assertIn('function(d) { if (open) root.editingLocation = false; if (first) { root.landing = "saved"; Qt.callLater(root.landAtSchedule) } '
-                      'return first ? root.placeSavedText(d) : '
-                      'root.tr("Location saved · sun times on") }', choose)
+        self.assertIn('function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; '
+                      'if (open && !went) root.editingLocation = false; ', choose)
+        self.assertIn('return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") }', choose)
         # The message function runs only on success: an error answer or an error text never closes the search.
         script = function('parse') + '\nconst root = { parse: parse }\n' + function('outcome') + \
             '\nlet closed = 0; const ok = d => (closed++, "saved")\n' \

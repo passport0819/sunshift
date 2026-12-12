@@ -173,7 +173,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   Before, both were gone until the next search on this computer.
 - A chosen result closes the search only once the place is saved. When Sunshift rejects the place (for example
   because your offsets would swap morning and evening there), the error shows and the other results stay to pick
-  from; before, they were gone and the search had to be run again.
+  from; before, they were gone and the search had to be run again. If you type on or start **Search online** while
+  the place is saved, the search stays open with your new text; another click on a result does nothing until then.
 - On a first start, **Use** for the suggested place waits until the panel has read the suggestion again after the
   place list was prepared. Before, a click in the moment between the two could save the place with this computer's
   time zone instead of the place's own. A place list that cannot be prepared says so: **Use** then stays off, and

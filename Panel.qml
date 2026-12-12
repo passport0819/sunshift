@@ -388,8 +388,10 @@ Panel {
     root.searchedOnline = false
     root.missedOffline = false
     root.results = []  // results for the text before must not be chosen any more, by click or key (F-007)
+    // Typing counts as a new search, also with none running: a place saved meanwhile leaves the search open (R4-1).
+    root.searchSeq++
     // A search for the text before stops: it would block suggestions and Enter for up to 20 seconds (review F-003).
-    if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false; if (root.searchSaid()) root.note = "" }
+    if (searchProc.running) { searchProc.running = false; searchLimit.stop(); root.searching = false; if (root.searchSaid()) root.note = "" }
     if (root.clean(locationField.text).length < root.shortest(locationField.text)) { liveTimer.stop(); return }
     liveTimer.restart()
   }
@@ -513,11 +515,18 @@ Panel {
   // The view goes to SCHEDULE only once the place is saved (review of U18): before, the search was still open and
   // the row under the curve still shown, and both going away moved the content under a scroll position that stayed.
   // It goes there after the search closed, and again after the first read that brings the place.
+  // While the place is saved the search stays usable (review of U19, R4-1): text typed or a search started meanwhile
+  // counts on searchSeq, and then the answer neither closes the search nor moves the view away from it. Further picks
+  // wait for the answer, so a second click does not queue a second save.
   function choose(location) {
-    var first = !root.cfg.location, open = root.editingLocation
+    if (root.placeSaving) return
+    var first = !root.cfg.location, open = root.editingLocation, seq = root.searchSeq
     if (first) { root.landing = "saving"; root.settingsOpen = true }
-    root.change({ location: location, mode: "solar" }, function(d) { if (open) root.editingLocation = false; if (first) { root.landing = "saved"; Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
+    root.change({ location: location, mode: "solar" }, function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; if (open && !went) root.editingLocation = false; if (first) { root.landing = went ? "" : "saved"; if (!went) Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
+    root.placeSaving = root.loaded  // change() saves nothing before the first read
   }
+  // A place on its way to Sunshift: further picks wait until its answer is in (actionProc.arrived).
+  property bool placeSaving: false
   // A first place on its way: "saving" until Sunshift took it, "saved" until a read brings it, then "".
   property string landing: ""
   // SCHEDULE at the top of the view. With the keyboard in use the cursor goes to the first control under it, so
@@ -546,6 +555,7 @@ Panel {
       if (said.text) root.say(said.text, said.error)
       if (actionProc.locates) root.locating = false
       if (said.error && actionProc.changes && "location" in actionProc.changes) root.landing = ""
+      if (actionProc.changes && "location" in actionProc.changes) root.placeSaving = false
       root.refresh()
       statusFile.reload()
       root.next()
