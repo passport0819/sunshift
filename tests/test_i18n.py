@@ -229,6 +229,13 @@ class Catalogue(unittest.TestCase):
                   "Brightness stays with its slider."]
         self.assertNotIn('beim Schieberegler', hold)
         self.assertIn('Das Halten selbst ändert die Helligkeit nicht', hold)
+        # UX B5: "Halten" alone read as a command ("Halten 3400 K"); the hold's words say what is held, as a state.
+        self.assertEqual(DE['HOLD'], 'FARBE HALTEN')
+        self.assertEqual(DE['Hold %1 K'], '%1 K gehalten')
+        self.assertEqual(DE['Hold'], 'Farbe gehalten')
+        self.assertEqual(DE['Hold extended'], 'Haltezeit verlängert')
+        self.assertEqual(DE['True colours for a while: the filter is off, then fades back.'],
+                         'Eine Weile echte Farben: Der Filter ist aus und blendet danach wieder ein.')
         # "nach Minuten" read as a delay; the button is a fixed length of fade.
         self.assertEqual(DE['Fade for set minutes'], 'Feste Übergangszeit')
         fade = next(v for k, v in DE.items() if k.startswith('Lower Kelvin is warmer light.'))
@@ -387,7 +394,7 @@ class SameWords(unittest.TestCase):
             'Folgt deinem Zeitplan', '3400 K wird gehalten', '1 Stunde', '2 Stunden', '15 Minuten früher', 'Not in the catalogue a %1',
             'Sunshift läuft nicht.', 'Halte eine Farbe zwischen 1800 und 6500 K, in Schritten von 100.',
             'pause_apps: Höchstens 50 Fensterklassen, z. B. ["gimp", "mpv"].',
-            'night: Der Wert muss zwischen 1800 und 6500 liegen.', 'Bei Munich · WLAN', 'Halten 3400 K', '1 Stunde',
+            'night: Der Wert muss zwischen 1800 und 6500 liegen.', 'Bei Munich · WLAN', '3400 K gehalten', '1 Stunde',
             '3 Stunden', 'hyprctl: something odd happened', ''])
 
     def test_the_shells_language_codes_are_read_alike(self):
@@ -414,7 +421,7 @@ class InTheProgram(TempCase):
                              'Aus · Farben nicht zurückgesetzt; führe aus: omarchy-restart-hyprsunset')
             self.assertEqual(sunshift.status_text(dict(app='gimp')), 'Pausiert · gimp ist im Vordergrund')
             self.assertEqual(sunshift.status_text(dict(profile='Hold 3400 K', profile_until='until you let go')),
-                             'Halten 3400 K · bis du loslässt')
+                             '3400 K gehalten · bis du loslässt')
             self.assertEqual(sunshift.status_text(dict(profile='Movie')), 'Film · bis zum Morgen')
         self.assertEqual(sunshift.status_text({}), 'Following your schedule')
 
@@ -511,6 +518,8 @@ class Fits(unittest.TestCase):
         for title, value in heads:
             self.assertLessEqual(len(self.de(title)) + len(self.de(value)), room, (self.de(title), self.de(value)))
         self.assertLessEqual(len(self.de('PAUSE')) + len('01:00:00 · ') + len(self.de('until %1', self.de('tomorrow %1', '20:00'))), room)
+        # The brightness head names a hold beside the brightness it holds now (UX B5).
+        self.assertLessEqual(len(self.de('BRIGHTNESS')) + len(self.de('now %1 % · %2', 100, self.de('Hold'))), room)
         for title in ('HOLD', 'DAYTIME', 'EVENING', 'FADE', 'BRIGHTNESS', 'LATE COLOUR', 'LATE BRIGHTNESS'):
             value = '6500 K · ' + self.de('twilight · %1 min today', 41)
             self.assertLessEqual(len(self.de(title)) + len(value), room, self.de(title))
@@ -521,6 +530,9 @@ class Fits(unittest.TestCase):
         for key, args in (('Following your schedule', ()), ('Paused · until you resume', ()), ('Paused · until %1', ('morgen 18:30',)),
                           ('Off · all screens neutral', ()), ('Loading …', ()), ('Bedtime · until the morning', ())):
             self.assertLessEqual(len(self.de(key, *args)), room, self.de(key, *args))
+        # A hold's status (UX B5): the longest it says is "3400 K gehalten · bis du loslässt".
+        hold = i18n.localize('Hold 3400 K', lang='de') + ' · ' + self.de('until you let go')
+        self.assertLessEqual(len(hold), room, hold)
 
     def test_the_times_under_day_and_evening(self):
         # Caption beside the time and its two buttons; the English with twilight is cut short there too, so German

@@ -189,6 +189,18 @@ class Functions(unittest.TestCase):
         self.assertNotIn('root.tr("FILTER ON")', QML)
         self.assertIn('value: bedtimeBlock.on ? root.tr("FROM %1", root.cfg.bedtime_start || "23:00") : root.tr("OFF")', QML)
 
+    def test_the_pause_has_a_hint_of_its_own(self):
+        # UX A2: Pause and Hold show the same length buttons; only the hold said what it does. The pause's note sits
+        # at the foot of its block, before the profiles, and goes with "Hide hints" like every note.
+        pause = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
+        note = re.search(r'\n +Note \{(.*?)\n +\}', pause, re.S)
+        self.assertIsNotNone(note)
+        self.assertIn('brief: root.tr("True colours for a while: the filter is off, then fades back.")', note[1])
+        self.assertNotIn('visible:', note[1])
+        # The English heads stay as they are.
+        self.assertIn('title: root.tr("PAUSE")', QML)
+        self.assertIn('title: root.tr("HOLD")', QML)
+
     def test_tooltip_names_the_brightness_when_dimmed(self):
         script = function('brightnessTip') + '\nconsole.log(JSON.stringify([100, 75, 40, 0].map(brightnessTip)))'
         self.assertEqual(self.node(script), ['', ' · 75 % brightness', ' · 40 % brightness', ''])
@@ -505,7 +517,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 12)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons, Screens and Bedtime
+        self.assertEqual(len(uses), 13)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons, Screens, Bedtime and Pause
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)

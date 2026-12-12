@@ -133,6 +133,10 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   on Hold and on Fade read more plainly.
 - In German the colour curve's description for screen readers names the warm colour Abendfarbe, as the slider and
   the notes do, instead of nachts.
+- The PAUSE block has a grey note of its own, as the HOLD block has ("True colours for a while: the filter is off,
+  then fades back."); Hide hints hides it with the others. In German HOLD is FARBE HALTEN, and a hold's state reads
+  as a state, not a command: "3400 K gehalten" instead of "Halten 3400 K", "Farbe gehalten" in the bar's tooltip and
+  beside Brightness, "Haltezeit verlängert" after +5 min or +1 hour.
 
 ### Documentation
 

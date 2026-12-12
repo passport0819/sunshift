@@ -1104,6 +1104,11 @@ Panel {
                 onClicked: root.run(["resume"], root.tr("Filter returns gradually"))
               }
             }
+
+            // Pause and Hold show the same length buttons; this line says what a pause does (UX A2).
+            Note {
+              brief: root.tr("True colours for a while: the filter is off, then fades back.")
+            }
           }
 
           // ---------- Profiles ----------
