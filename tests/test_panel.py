@@ -287,6 +287,16 @@ const cases = [{solar: true, place: "Zurich", cfg: {night: 3400}}, {solar: false
 console.log(JSON.stringify(cases.map(c => { const root = {solar: c.solar, cfg: c.cfg, placeName: () => c.place}; return eval("(" + settingsSummary.toString() + ")")() })))"""
         self.assertEqual(self.node(script), ['ZURICH · 3400 K', '06:30–21:00 · 4000 K'])
 
+    def test_the_place_is_shown_by_name_not_by_postal_code(self):
+        # UX C7: names found by postal code start with the code; a part with a digit counts as a code
+        # (also "SW1A 1AA" or "VLT 1117"); the first part stays when every part has digits.
+        names = ["Zurich, Switzerland", "80331, Munich, Bavaria, Germany", "SW1A 1AA, London, England, United Kingdom",
+                 "VLT 1117, Valletta, Malta", "12345, 67890", "  1010 ,  Vienna , Austria", "Springfield"]
+        script = function('placeName') + f"""
+console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location: {{name: n}}}}; return placeName() }})
+  .concat([null, {{}}].map(l => {{ root.cfg = {{location: l}}; return placeName() }}))))"""
+        self.assertEqual(self.node(script), ['Zurich', 'Munich', 'London', 'Valletta', '12345', 'Vienna', 'Springfield', '', ''])
+
     def test_the_status_written_last_counts_during_an_update(self):
         # Review F-009: after `omarchy plugin update` the new panel runs beside the old service for a while.
         script = function('parse') + '\nconst root = { parse: parse }\n' + function('fresher') + \

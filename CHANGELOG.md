@@ -117,6 +117,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   begun meanwhile.
 - The dim line under Day starts and Evening starts wraps onto a second line instead of being cut off, so sunrise or
   dusk and the offset at its end ("30 min later") stay readable; the row grows with it.
+- The SCHEDULE header and the Show settings tooltip name the place instead of a postal code: a place found by its
+  code shows the first part of its name without a digit ("80331, Munich, …" shows MUNICH, "SW1A 1AA, London, …"
+  shows LONDON).
 
 ### Documentation
 

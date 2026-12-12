@@ -144,10 +144,9 @@ Panel {
     return pad(Math.floor(t / 60)) + ":" + pad(t % 60)
   }
   function offsetText(value): string { var v = Number(value) || 0; return !v ? root.tr("no offset") : v > 0 ? root.tr("%1 min later", v) : root.tr("%1 min earlier", -v) }
-  function placeName() {
-    var l = cfg.location
-    return l && l.name ? root.loc(l.name).split(",")[0] : ""
-  }
+  // A name found by postal code starts with the code ("80331, Munich, …"): show the first part without a digit, so
+  // codes with letters ("SW1A 1AA", "VLT 1117") are skipped too; the first part stays when every part has digits (UX C7).
+  function placeName() { var l = root.cfg.location; if (!l || !l.name) return ""; var parts = root.loc(l.name).split(",").map(function(p) { return p.trim() }); return parts.find(function(p) { return p && !/[0-9]/.test(p) }) || parts[0] }
   // Day, sunset (getting warmer), night and sunrise, as Sunshift reports them.
   function phaseIcon(phase) {
     if (phase === "day") return "\udb81\udda8"
