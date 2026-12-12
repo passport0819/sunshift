@@ -296,6 +296,7 @@
   "The online searches' lock file cannot be opened.": "Die Sperrdatei der Online-Suchen lässt sich nicht öffnen.",
   "The panel is not in the bar.": "Das Panel ist nicht in der Leiste.",
   "The search ended before this request was sent": "Die Suche war vorbei, bevor diese Anfrage rausging",
+  "The suggested place needs the place list on this computer, which could not be prepared. Search for your place instead.": "Der vorgeschlagene Ort braucht die Ortsliste auf diesem Rechner, und die ließ sich nicht vorbereiten. Suche stattdessen nach deinem Ort.",
   "The update did not finish.": "Das Update wurde nicht fertig.",
   "The update did not finish: %1": "Das Update wurde nicht fertig: %1",
   "These offsets would reverse sunrise and sunset on some days. Keep at least 5 minutes between them.": "Mit diesem Versatz kämen Sonnenaufgang und Sonnenuntergang an manchen Tagen in falscher Reihenfolge. Lass mindestens 5 Minuten dazwischen.",

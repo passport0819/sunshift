@@ -328,7 +328,8 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
 
     def test_the_settings_are_folded_until_asked_for(self):
         # IMP-08 (the user's choice, 02.12.: always folded when the panel opens).
-        self.assertIn('root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() } else root.editingLocation = false', QML)
+        self.assertIn('root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }', function('panelOpened'))
+        self.assertIn('onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false', QML)
         self.assertIn('readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation', QML)
         self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable', QML)  # review F-002
         self.assertIn('onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true', QML)
@@ -428,8 +429,8 @@ console.log(JSON.stringify(out))
         arrived = re.search(r'function arrived\(part, value\) \{\n(.*?)\n    \}', QML, re.S)[1]
         self.assertIn('if (said.error && actionProc.changes && "location" in actionProc.changes) root.landing = ""', arrived)
         self.assertIn('root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace()', QML)
-        handler = QML.split('id: infoProc')[1].split('onRunningChanged')[0]
-        self.assertIn('root.info = d\n        root.placeSettled()', handler)
+        self.assertIn('onStreamFinished: root.infoRead(text)', QML.split('id: infoProc')[1].split('onRunningChanged')[0])
+        self.assertIn('root.info = d; root.placeSettled();', function('infoRead'))
 
     def test_the_settings_are_the_last_part_of_the_panel(self):
         # The user's choice, 02.12.: at the very bottom, folded or not; pause, profiles, apps and Quit above them.
@@ -724,6 +725,106 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertIn('root.barProfile = fresh && s.profile', QML)
         self.assertIn('root.run(["profile", "off"]', QML)
 
+    # The panel's reading and the place list's preparation, run in node against a stand-in for Quickshell's Process.
+    # `sync` says whether ending a process ends it at once (its output and `running` arrive before the setter returns)
+    # or only later, when the stand-in's end() is called: the panel must work either way.
+    READING = ('parse', 'refresh', 'infoEnded', 'infoRead', 'readAgain', 'retryLoad', 'loadFailed', 'loadOverdue',
+               'readTick', 'panelOpened', 'suggestionReady', 'prepareEnded', 'useText')
+
+    def reading(self, steps, sync=False):
+        script = '\n'.join(function(name) for name in self.READING) + f'\nconst SYNC = {json.dumps(sync)}\n' + '''
+const log = []
+const infoProc = { _r: false, starts: 0, kills: 0, prepared: 0, dropped: false, command: [],
+  get running() { return this._r },
+  set running(v) {
+    if (v && !this._r) { this._r = true; this.starts++; log.push("start " + this.prepared) }
+    else if (!v && this._r) { this.kills++; log.push("kill"); if (SYNC) this.end("") } },
+  end(text) { this._r = false; root.infoRead(text); root.infoEnded() } }
+const prepareProc = { running: false }
+const actionProc = { parts: { done: true }, changes: null }
+const root = { info: {}, get loaded() { return this.info.ok === true }, loadError: "", refreshAgain: false,
+  cmd: ["sunshift"], opened: true, cfg: {}, prepared: 0, prepareFailed: false, suggestionSeen: 0, queue: [],
+  remaining: 0, holdRemaining: 0, note: "", said: [], landing: "", settingsOpen: false,
+  say(t, e) { this.said.push([t, e]) }, withPending: c => c, placeSettled() {}, checkSetup() {}, navReset() {},
+  prepareFirstPlace() {},
+  get canUse() { return suggestionReady(prepareProc.running, this.prepared, this.suggestionSeen) } }
+for (const f of ''' + json.dumps(self.READING) + ''') root[f] = eval(f)
+const state = () => ({ starts: infoProc.starts, kills: infoProc.kills, running: infoProc.running,
+  error: root.loadError, loaded: root.loaded, canUse: root.canUse, prepared: root.prepared,
+  failed: root.prepareFailed })
+const out = []
+''' + steps + '\nconsole.log(JSON.stringify(out))'
+        return self.node(script)
+
+    def test_try_again_and_the_time_limit_replace_a_read_that_hangs(self):
+        # UX review R2-1: a first read that hangs kept infoProc running, so refresh() only noted "read again" and
+        # neither Try again, the 30-second read nor the time limit started a new read; the red text promised one.
+        steps = '''
+root.refresh(); out.push(state())
+root.readTick(); out.push(state())                       // within the 15 s: the read is left to finish
+root.loadOverdue(); if (!SYNC) infoProc.end(""); out.push(state())
+root.retryLoad(); out.push(state()); if (!SYNC) infoProc.end(""); out.push(state())
+root.loadFailed("x"); root.readTick(); if (!SYNC) infoProc.end(""); out.push(state())
+infoProc.end('{"ok": true, "status": "Day"}'); out.push(state())
+'''
+        for sync in (False, True):
+            with self.subTest(sync=sync):
+                got = self.reading(steps, sync)
+                self.assertEqual([[s['starts'], s['kills'], s['running']] for s in got],
+                                 [[1, 0, True], [1, 0, True], [2, 1, True], [2 if not sync else 3, 2, True], [3, 2, True],
+                                  [4, 3, True], [4, 3, False]])
+                # The hung read's empty end does not bring back an error: the limit's own reason stays, Try again
+                # clears it, and the answer of the fresh read loads the panel.
+                self.assertEqual([s['error'] for s in got],
+                                 ['', '', 'No answer after 15 seconds.', '', '', 'x', ''])
+                self.assertTrue(got[-1]['loaded'])
+
+    def test_reopening_the_panel_clears_an_old_load_error(self):
+        # UX review R2-2: the red error of the last opening showed at once while a new read ran, and the 15-second
+        # limit (running only without an error) did not run again.
+        got = self.reading('root.loadError = "old"; root.panelOpened(); out.push(state())')
+        self.assertEqual((got[0]['error'], got[0]['starts']), ('', 1))
+        self.assertIn('onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false', QML)
+
+    def test_a_failed_preparation_does_not_unlock_use(self):
+        # UX review R2-3: a failed preparation was counted as done, so "Use" saved the suggestion with this computer's
+        # time zone. It stays disabled, its label says what it would do, and the panel says why and points to Search.
+        got = self.reading('''
+root.prepareEnded(1); out.push(state())
+root.prepareEnded(0); out.push(state()); infoProc.end('{"ok": true}'); out.push(state())
+root.prepareEnded(1); out.push(state())
+out.push([useText(false, false, "Use"), useText(false, true, "Use"), useText(true, false, "Use")])
+''')
+        self.assertEqual([[s['prepared'], s['failed'], s['canUse'], s['starts']] for s in got[:4]],
+                         [[0, True, False, 0], [1, False, False, 1], [1, False, True, 1], [1, True, True, 1]])
+        self.assertEqual(got[4], ['…', 'Use', 'Use'])
+        prepare = QML[QML.index('Process { id: prepareProc'):QML.index('Timer { id: prepareSettle')]
+        self.assertNotIn('root.prepared++', prepare)
+        self.assertIn('onExited: function(exitCode, exitStatus) { prepareProc.exitSeen = true; '
+                      'root.prepareEnded(exitStatus === 0 ? exitCode : -1) }', prepare)
+        # A preparation that could not even start ends as failed too, after a moment.
+        self.assertIn('onTriggered: if (!prepareProc.exitSeen) root.prepareEnded(-1)', QML)
+        hint = "The suggested place needs the place list on this computer, which could not be prepared. Search for your place instead."
+        self.assertIn(f'readonly property string blockedText: root.tr("{hint}")', QML)
+        self.assertEqual(QML.count('(root.suggestionBlocked ? "\\n" + root.blockedText : "")'), 2)
+        self.assertIn('text: root.firstPlaceText() + (root.suggestionBlocked', QML)
+        self.assertIn('root.tr("Suggested from your time zone: %1", root.info.suggestion.name)) : "") + (root.suggestionBlocked', QML)
+        self.assertIn('readonly property bool suggestionBlocked: root.prepareFailed && !root.canUseSuggestion && '
+                      '!!root.info.suggestion && !root.cfg.location', QML)
+        self.assertIn(hint, json.loads((ROOT / 'i18n/de.json').read_text()))
+
+    def test_use_waits_through_a_delayed_sequence(self):
+        # UX review R2-4: the preparation ends while a read that started before it is still running; a click before
+        # the next answer cannot use the suggestion read with this computer's time zone; the answers then arrive.
+        got = self.reading('''
+root.refresh(); out.push(state())                         // a read starts before the place list is ready
+root.prepareEnded(0); out.push(state())                    // ready now: the read under way is too old
+infoProc.end('{"ok": true}'); out.push(state())            // its answer comes, and the next read starts at once
+infoProc.end('{"ok": true}'); out.push(state())            // that answer knows the place's own zone
+''')
+        self.assertEqual([[s['canUse'], s['starts'], s['running']] for s in got],
+                         [[False, 1, True], [False, 1, True], [False, 2, True], [True, 2, False]])
+
 
 KEYS = {'escape': 0x01000000, 'tab': 0x01000001, 'backtab': 0x01000002, 'return': 0x01000004, 'enter': 0x01000005,
         'delete': 0x01000007, 'home': 0x01000010, 'end': 0x01000011, 'left': 0x01000012, 'up': 0x01000013,
@@ -969,7 +1070,7 @@ class KeyboardInPanel(unittest.TestCase):
         self.assertIn('if (root.opened) keyCatcher.forceActiveFocus(); root.navLater(changeButton) }', QML)
 
     def test_the_cursor_starts_afresh_when_the_panel_opens(self):
-        self.assertIn('root.checkSetup(); root.navReset();', QML.split('onOpenedChanged: if (opened) {')[1].split('\n')[0])
+        self.assertIn('root.checkSetup(); root.navReset();', function('panelOpened'))
         # With no place yet it starts at the suggested place, else at the first control.
         self.assertIn('if (delta > 0 && root.settingsNeeded) { var first = list.items.indexOf(firstUseButton.visible && firstUseButton.enabled ? firstUseButton : firstSearchButton)', QML)
 
@@ -1083,7 +1184,7 @@ class Text(unittest.TestCase):
     def test_the_open_panel_reads_its_data_seldom_but_follows_the_status(self):
         # IMP-03: `sunshift panel` every 3 s cost most of a second of processor time each; the status file
         # (every 2 s) now says when something the panel shows has changed.
-        self.assertIn('Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }', QML)
+        self.assertIn('Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.readTick() }', QML)
         self.assertNotIn('Timer { interval: 3000; running: root.opened', QML)
         self.assertIn('if (seen !== root.lastStatus) { root.lastStatus = seen; if (root.opened) root.refresh() }', QML)
 
@@ -1131,7 +1232,7 @@ class Text(unittest.TestCase):
         self.assertIn('text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? '
                       'root.tr("Let Sunshift take over") : root.tr("Finish the update")', QML)
         self.assertIn('onClicked: if (root.svc) root.svc.finishUpdate()', QML)
-        self.assertIn('onOpenedChanged: if (opened) { root.refresh(); root.checkSetup();', QML)
+        self.assertIn('root.refresh(); root.checkSetup();', function('panelOpened'))
         self.assertIn('function checkSetup() { if (root.svc) root.svc.recheck() }', QML)
         script = function('setupText') + '\nconst root = { svc: { updateError: "The bar did not answer." } }\n' \
                  'console.log(JSON.stringify(["legacy", "takeover", "failed", "finishing", "restart", ""].map(setupText)))'
@@ -1345,24 +1446,25 @@ class Text(unittest.TestCase):
 
     def test_a_search_that_waited_for_the_index_gets_its_whole_time(self):
         # Review F-006: the index was ready after 22 s and the network had 3 s left.
-        self.assertIn('if (searchProc.running) searchLimit.restart()', QML.split('Process { id: prepareProc')[1].split('\n')[0])
+        self.assertIn('if (searchProc.running) searchLimit.restart()', QML.split('Process { id: prepareProc')[1].split('\n')[1])
 
     def test_a_first_place_is_suggested_with_its_own_time_zone(self):
         # Review F-003: without an index the weather suggestion took this computer's zone; the panel builds it on
         # opening while no place is set, and "Use" waits for it.
         self.assertIn('root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }', QML)
         self.assertIn('enabled: root.canUseSuggestion  // until a read after the place list names the suggestion\'s time zone', QML)
-        self.assertIn('if (root.opened && !root.cfg.location) root.refresh()', QML.split('Process { id: prepareProc')[1].split('\n')[0])
+        self.assertIn('if (root.opened && !root.cfg.location) root.refresh()', function('prepareEnded'))
 
     def test_use_waits_for_the_suggestion_read_after_the_place_list(self):
         # Codex on 2.0 (F-001): between the end of the preparation and the answer of the read it starts, "Use" saved
         # the suggestion read before, with this computer's time zone. Each preparation is counted; a read remembers the
         # count it started after, and "Use" waits until the last read started after the last preparation.
-        first = QML.split('Process { id: prepareProc')[1].split('\n')[0]
+        # Run in node: test_use_waits_through_a_delayed_sequence, test_a_failed_preparation_does_not_unlock_use.
+        first = function('prepareEnded')
         self.assertLess(first.index('root.prepared++'), first.index('root.refresh()'))
-        refresh = QML.split('function refresh() {')[1].split('\n  }')[0]
+        refresh = function('refresh')
         self.assertLess(refresh.index('infoProc.prepared = root.prepared'), refresh.index('infoProc.running = true'))
-        info = QML[QML.index('id: infoProc'):QML.index('// ------------------------------------------------------------ changing')]
+        info = function('infoRead')
         self.assertLess(info.index('root.info = d'), info.index('root.suggestionSeen = infoProc.prepared'))
         self.assertIn('readonly property bool canUseSuggestion: root.suggestionReady(prepareProc.running, root.prepared, root.suggestionSeen)', QML)
         for block in (QML[QML.index('id: firstPlaceRow'):QML.index('// ---------- Pause ----------')], QML[QML.index('id: suggestionRow'):]):
@@ -1377,14 +1479,16 @@ class Text(unittest.TestCase):
         # Codex on 2.0 (F-003): a first read without a readable answer was dropped in silence; the panel said
         # "Loading …" for good and the first-start rows stayed hidden. A failed or overdue first read says what went
         # wrong, that the panel tries again, and offers Try again.
-        info = QML[QML.index('id: infoProc'):QML.index('// ------------------------------------------------------------ changing')]
+        # Run in node: test_try_again_and_the_time_limit_replace_a_read_that_hangs.
+        info = function('infoRead')
         self.assertIn('if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }', info)
         self.assertIn('if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }', info)
         self.assertLess(info.index('root.info = d'), info.index('root.loadError = ""'))
         self.assertIn('function loadFailed(why) { if (!root.loaded) root.loadError = String(why || "") }', QML)
         self.assertIn('Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; '
-                      'onTriggered: root.loadFailed(root.tr("No answer after %1 seconds.", 15)) }', QML)
-        self.assertIn('function retryLoad() { root.loadError = ""; root.refresh() }', QML)
+                      'onTriggered: root.loadOverdue() }', QML)
+        self.assertIn('root.loadFailed(root.tr("No answer after %1 seconds.", 15)); root.readAgain()', function('loadOverdue'))
+        self.assertIn('function retryLoad() { root.loadError = ""; root.readAgain() }', QML)
         self.assertIn('(root.loaded ? root.info.status : root.loadError ? root.tr("Not loaded") : root.tr("Loading …"))', QML)
         block = QML[QML.index('id: loadFailedRow'):QML.index('// ---------- Hero')]
         self.assertIn('visible: !root.loaded && root.loadError !== ""', block)
@@ -1393,7 +1497,7 @@ class Text(unittest.TestCase):
         self.assertIn('text: root.tr("Try again")', block)
         self.assertIn('onClicked: root.retryLoad()', block)
         # The 30-second read runs while the panel is open, loaded or not: the sentence holds.
-        self.assertIn('Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }', QML)
+        self.assertIn('Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.readTick() }', QML)
         de = json.loads((ROOT / 'i18n/de.json').read_text())
         for key in ("Sunshift's settings and times could not be loaded. The panel tries again every 30 seconds.",
                     'The answer could not be read.', 'No answer after %1 seconds.', 'Not loaded',
@@ -1511,7 +1615,7 @@ class Text(unittest.TestCase):
         self.assertLess(QML.index('id: curve'), QML.index('id: firstPlaceRow'))
         self.assertIn('visible: root.settingsNeeded', block)  # loaded, no place, the settings file read
         self.assertIn('text: root.firstPlaceText()', block)
-        self.assertIn('text: !root.canUseSuggestion ? "…" : root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : "")', block)
+        self.assertIn('text: root.useText(root.canUseSuggestion, root.prepareFailed, root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : ""))', block)
         self.assertIn('visible: !!root.info.suggestion', block)
         self.assertIn('onClicked: root.choose(root.info.suggestion)', block)
         self.assertIn('text: root.tr("Search")', block)

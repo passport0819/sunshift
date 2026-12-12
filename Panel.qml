@@ -129,16 +129,25 @@ Panel {
   // The first read failed or did not answer: why, said at the top until a read works (Codex on 2.0, F-003).
   property string loadError: ""
   function loadFailed(why) { if (!root.loaded) root.loadError = String(why || "") }
-  function retryLoad() { root.loadError = ""; root.refresh() }
+  // A read that hangs keeps infoProc running, and refresh() would only wait for it (UX review R2-1): Try again, the
+  // time limit and the 30-second read while the panel is not loaded end it and start a fresh one.
+  function retryLoad() { root.loadError = ""; root.readAgain() }
+  function readAgain() { root.refreshAgain = false; if (infoProc.running) { infoProc.dropped = true; infoProc.running = false }; root.refresh() }
+  function loadOverdue() { root.loadFailed(root.tr("No answer after %1 seconds.", 15)); root.readAgain() }
+  function readTick() { if (!root.loaded && root.loadError) root.readAgain(); else root.refresh() }
   // A first read answers in well under a second; one that takes this long is stuck, and the panel says so.
-  Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; onTriggered: root.loadFailed(root.tr("No answer after %1 seconds.", 15)) }
+  Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; onTriggered: root.loadOverdue() }
   // The suggested place's time zone comes from the place list's index (review F-003). The suggestion read before the
   // index was ready has this computer's zone, so "Use" waits for a read that started after the last preparation
   // (Codex on 2.0, F-001): each preparation is counted, and each read remembers the count it started after.
+  // A preparation that failed is not counted (UX review R2-3): "Use" stays disabled, and the panel points to Search.
   property int prepared: 0
+  property bool prepareFailed: false
   property int suggestionSeen: 0
   function suggestionReady(preparing: bool, prepared: int, seen: int): bool { return !preparing && prepared > 0 && seen === prepared }
   readonly property bool canUseSuggestion: root.suggestionReady(prepareProc.running, root.prepared, root.suggestionSeen)
+  readonly property string blockedText: root.tr("The suggested place needs the place list on this computer, which could not be prepared. Search for your place instead.")
+  readonly property bool suggestionBlocked: root.prepareFailed && !root.canUseSuggestion && !!root.info.suggestion && !root.cfg.location
   // A service that died leaves no "stopped" mark: the start button must show for it too.
   readonly property bool canStart: (root.stopped || root.barError === Logic.NOT_RUNNING) && !!root.svc && !root.oldService
   // Off after Quit, or died and startable: pause, profiles and hold would report success with nothing to carry them
@@ -233,12 +242,10 @@ Panel {
   property string lastStatus: ""
   function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late] : [!!s.stopped, "old"]) }
 
-  function refresh() {
-    if (infoProc.running) { root.refreshAgain = true; return }
-    infoProc.command = root.cmd.concat(["panel"])
-    infoProc.prepared = root.prepared
-    infoProc.running = true
-  }
+  function refresh() { if (infoProc.running) { root.refreshAgain = true; return }; infoProc.command = root.cmd.concat(["panel"]); infoProc.prepared = root.prepared; infoProc.running = true }
+  function infoEnded() { if (root.refreshAgain) { root.refreshAgain = false; root.refresh() } }
+  // The answer of a read; the empty end of one that was ended for hanging is dropped, so it brings back no error.
+  function infoRead(text) { if (infoProc.dropped) { infoProc.dropped = false; return }; var d = root.parse(text); if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }; if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }; if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue); root.info = d; root.placeSettled(); root.loadError = ""; root.suggestionSeen = infoProc.prepared; root.remaining = Number(d.remaining) || 0; root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0 }
 
   FileView {
     id: statusFile
@@ -264,7 +271,7 @@ Panel {
 
   Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: { if (root.runtimeDir !== root.stateDir) oldStatusFile.reload(); statusFile.reload() } }
   // What the status file does not hold: the "now" mark on the curve, a new day, the sun times.
-  Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.refresh() }
+  Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.readTick() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
   Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }
   // Whether Sunshift 1.9.x is still installed is asked by the service when the bar starts; opening the panel asks
@@ -286,22 +293,9 @@ Panel {
   Process {
     id: infoProc
     property int prepared: 0  // the preparations of the place list done when this read started
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var d = root.parse(text)
-        if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }
-        if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }
-        if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)
-        root.info = d
-        root.placeSettled()
-        root.loadError = ""
-        root.suggestionSeen = infoProc.prepared
-        root.remaining = Number(d.remaining) || 0
-        root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0
-      }
-    }
-    onRunningChanged: if (!running && root.refreshAgain) { root.refreshAgain = false; root.refresh() }
+    property bool dropped: false  // ended for hanging: its answer is not read
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.infoRead(text) }
+    onRunningChanged: if (!running) root.infoEnded()
   }
 
   // ------------------------------------------------------------ changing
@@ -600,10 +594,18 @@ Panel {
 
   // Once the index is there: suggestions go on, a search that waited for it gets its whole time limit for the network
   // (review F-006), and the suggested place is worked out again with the place list's time zone (review F-003).
-  // A failed preparation is said: the suggested place then keeps this computer's time zone.
-  Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"]); onRunningChanged: if (!running) { if (root.live) liveTimer.restart(); if (searchProc.running) searchLimit.restart(); root.prepared++; if (root.opened && !root.cfg.location) root.refresh() }
+  // A failed preparation is said and not counted: the suggested place would keep this computer's time zone, so "Use"
+  // stays disabled and a line under it points to Search (UX review R2-3). Its exit code says whether it worked.
+  Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"]); property bool exitSeen: false
+    onRunningChanged: if (running) { prepareProc.exitSeen = false; root.prepareFailed = false } else { if (root.live) liveTimer.restart(); if (searchProc.running) searchLimit.restart(); prepareSettle.restart() }
+    onExited: function(exitCode, exitStatus) { prepareProc.exitSeen = true; root.prepareEnded(exitStatus === 0 ? exitCode : -1) }
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.prepareSaid(root.parse(text)) }
   }
+  // A preparation that could not start leaves no exit code: after a moment it counts as failed.
+  Timer { id: prepareSettle; interval: 2000; onTriggered: if (!prepareProc.exitSeen) root.prepareEnded(-1) }
+  function prepareEnded(code: int) { root.prepareFailed = code !== 0; if (code !== 0) return; root.prepared++; if (root.opened && !root.cfg.location) root.refresh() }
+  // The label of "Use": "…" while it waits for the place list, its own words (disabled) when the list failed.
+  function useText(ready: bool, failed: bool, label: string): string { return ready || failed ? label : "…" }
   function prepareSaid(d) { if (d && d.ok === false && root.opened) root.say(root.tr("The place list on this computer could not be prepared: %1", root.loc(d.error)), true) }
 
   Process {
@@ -801,7 +803,9 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) { root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() } else root.editingLocation = false
+  onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
+  // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
+  function panelOpened() { root.loadError = ""; root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   onLoadedChanged: root.prepareFirstPlace()
@@ -1164,7 +1168,7 @@ Panel {
             Text {
               width: parent.width
               textFormat: Text.PlainText
-              text: root.firstPlaceText()
+              text: root.firstPlaceText() + (root.suggestionBlocked ? "\n" + root.blockedText : "")
               color: root.fg
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
@@ -1178,7 +1182,7 @@ Panel {
               PanelButton {
                 id: firstUseButton
                 visible: !!root.info.suggestion
-                text: !root.canUseSuggestion ? "…" : root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : "")
+                text: root.useText(root.canUseSuggestion, root.prepareFailed, root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : ""))
                 enabled: root.canUseSuggestion  // until a read after the place list names the suggestion's time zone
                 onClicked: root.choose(root.info.suggestion)
               }
@@ -1188,6 +1192,7 @@ Panel {
                 onClicked: root.showSearch()
               }
             }
+
           }
 
           // The place's clock is not this computer's (a trip): the curve and every time in the panel follow the place
@@ -2000,7 +2005,7 @@ Panel {
                   anchors.rightMargin: Style.space(6)
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
-                  text: root.info.suggestion ? (root.info.suggestion.source === "weather" ? root.tr("Suggested from Omarchy's weather: %1", root.info.suggestion.name) : root.tr("Suggested from your time zone: %1", root.info.suggestion.name)) : ""
+                  text: (root.info.suggestion ? (root.info.suggestion.source === "weather" ? root.tr("Suggested from Omarchy's weather: %1", root.info.suggestion.name) : root.tr("Suggested from your time zone: %1", root.info.suggestion.name)) : "") + (root.suggestionBlocked ? "\n" + root.blockedText : "")
                   color: root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
@@ -2009,13 +2014,14 @@ Panel {
 
                 PanelButton {
                   id: useButton
-                  text: !root.canUseSuggestion ? "…" : root.tr("Use")
+                  text: root.useText(root.canUseSuggestion, root.prepareFailed, root.tr("Use"))
                   enabled: root.canUseSuggestion  // until a read after the place list names the suggestion's time zone
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   onClicked: root.choose(root.info.suggestion)
                 }
               }
+
 
               Item {
                 id: searchRow

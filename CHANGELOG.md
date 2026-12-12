@@ -174,10 +174,13 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   from; before, they were gone and the search had to be run again.
 - On a first start, **Use** for the suggested place waits until the panel has read the suggestion again after the
   place list was prepared. Before, a click in the moment between the two could save the place with this computer's
-  time zone instead of the place's own. A place list that cannot be prepared says so.
+  time zone instead of the place's own. A place list that cannot be prepared says so: **Use** then stays off, and
+  the line under the curve says to search for the place instead.
 - When the panel's first read fails or gets no answer within 15 seconds, the top of the panel says that Sunshift's
   settings and times could not be loaded, why, and that it tries again every 30 seconds, with **Try again**; the
-  state line says "Not loaded". Before, it said "Loading …" for good and the first-start rows stayed hidden.
+  state line says "Not loaded". Before, it said "Loading …" for good and the first-start rows stayed hidden. A read
+  that hangs is ended and started afresh by **Try again** and every 30 seconds, and opening the panel again shows
+  "Loading …" with a new 15 seconds instead of the old error.
 
 ### Documentation
 
