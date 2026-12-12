@@ -1262,7 +1262,7 @@ Panel {
 
             Note {
               brief: root.tr("One colour of your own, day and night, until the time you pick. Moving the slider while it holds changes the colour, not the end.")
-              more: root.tr("A pause still shows true colours. A profile takes the hold's place, and a hold the profile's. Brightness stays with its slider.")
+              more: root.tr("A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends the profile. Brightness stays with its slider.")
             }
           }
 
@@ -1327,7 +1327,7 @@ Panel {
 
             Note {
               brief: root.tr("True colours while one of these apps is in front.")
-              more: root.tr("For photo editing or films. Add adds the app you used last before opening this panel; only its window class is read, never its title.")
+              more: root.tr("For photo editing or films. Add adds the app you used last before opening this panel; Sunshift reads only the app's name, never what is in its window.")
             }
           }
 

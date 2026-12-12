@@ -219,14 +219,36 @@ class Catalogue(unittest.TestCase):
             self.assertNotIn('nachts', DE[key], key)
         self.assertEqual(DE['EVENING'], 'ABENDS')
 
+    def test_the_hardest_notes_are_in_plain_words(self):
+        # UX A8: three notes leaned on words a newcomer does not know ("takes the hold's place", "window class",
+        # a bare package name). They stay whole (no More, the user's choice of 03.12.) and say it plainly instead.
+        qml = (ROOT / 'Panel.qml').read_text()
+        program = (ROOT / 'share' / 'sunshift.py').read_text()
+        for old in ("takes the hold's place", 'window class is read', 'to keep single screens neutral'):
+            self.assertNotIn(old, qml + program, old)
+            self.assertFalse([k for k in DE if old in k], old)
+        hold = ("A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends the "
+                "profile. Brightness stays with its slider.")
+        app = ("For photo editing or films. Add adds the app you used last before opening this panel; Sunshift reads "
+               "only the app's name, never what is in its window.")
+        screens = 'To leave one screen without the filter, for example a TV, install the extra package python-pywayland.'
+        self.assertIn(f'more: root.tr("{hold}")', qml)
+        self.assertIn(f'more: root.tr("{app}")', qml)
+        self.assertIn(f"SCREENS_HINT = '{screens}'", program)
+        self.assertIn('Wählst du ein Profil, endet die gehaltene Farbe, und hältst du eine Farbe, endet das Profil.',
+                      DE[hold])
+        self.assertIn('Sunshift liest nur den Namen der App, nie, was in ihrem Fenster steht.', DE[app])
+        self.assertEqual(DE[screens], 'Um einen Bildschirm ohne Filter zu lassen, etwa einen Fernseher, installiere '
+                                      'das Zusatzpaket python-pywayland.')
+
     def test_notes_say_whom_they_mean(self):
         # The brightness note: it is Sunshift's slider that goes back to 100 %, not the screen that turns bright.
         key = next(k for k in DE if k.startswith("Brightness dims below the screen's own minimum"))
         self.assertIn('Brightness slider', key)
         self.assertIn('Helligkeitsregler', DE[key])
         # The hold note: a pause sets full brightness, so the sentence on brightness speaks of the hold alone.
-        hold = DE["A pause still shows true colours. A profile takes the hold's place, and a hold the profile's. "
-                  "Brightness stays with its slider."]
+        hold = DE["A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends "
+                  "the profile. Brightness stays with its slider."]
         self.assertNotIn('beim Schieberegler', hold)
         self.assertIn('Das Halten selbst ändert die Helligkeit nicht', hold)
         # UX B5: "Halten" alone read as a command ("Halten 3400 K"); the hold's words say what is held, as a state.

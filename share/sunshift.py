@@ -1684,7 +1684,7 @@ def quit_marked():
 
 # The helper for screens of their own (ctm.py); a test puts a stand-in here.
 CTM_HELPER = os.environ.get('SUNSHIFT_CTM_HELPER') or str(Path(__file__).resolve().with_name('ctm.py'))
-SCREENS_HINT = 'Install the package python-pywayland to keep single screens neutral.'
+SCREENS_HINT = 'To leave one screen without the filter, for example a TV, install the extra package python-pywayland.'
 UNANSWERED = 3  # rounds in a row in which the helper did not answer: then it counts as failed
 
 

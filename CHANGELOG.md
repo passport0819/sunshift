@@ -137,6 +137,10 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   then fades back."); Hide hints hides it with the others. In German HOLD is FARBE HALTEN, and a hold's state reads
   as a state, not a command: "3400 K gehalten" instead of "Halten 3400 K", "Farbe gehalten" in the bar's tooltip and
   beside Brightness, "Haltezeit verlängert" after +5 min or +1 hour.
+- Three notes say it in plain words, still shown whole: under Hold, "Picking a profile ends the held colour, and
+  holding a colour ends the profile"; under Pause for apps, "Sunshift reads only the app's name, never what is in its
+  window" instead of window class and title; under Screens, without the extra package, "To leave one screen without
+  the filter, for example a TV, install the extra package python-pywayland."
 
 ### Documentation
 
