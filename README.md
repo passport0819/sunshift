@@ -29,10 +29,10 @@ omarchy plugin add https://github.com/passport0819/sunshift.git --enable
 ```
 
 That is all: the icon appears in the bar. Click it: until you choose a place, a line right under the curve says
-which fixed times keep the screen warm meanwhile and offers the suggested place and a search. Sunshift needs nothing
-outside Omarchy (`hyprsunset` and `python3` come with it). It is a plugin of the bar and nothing else: no installer,
-no background service of the system, no command in your home folder, and no change to Hyprland's or hyprsunset's
-settings. Requirements in full: [docs/DETAILS.md](docs/DETAILS.md#requirements).
+which fixed times keep the screen warm meanwhile (while Sunshift runs) and offers the suggested place and a search.
+Sunshift needs nothing outside Omarchy (`hyprsunset` and `python3` come with it). It is a plugin of the bar and
+nothing else: no installer, no background service of the system, no command in your home folder, and no change to
+Hyprland's or hyprsunset's settings. Requirements in full: [docs/DETAILS.md](docs/DETAILS.md#requirements).
 
 ## Update
 

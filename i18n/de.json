@@ -171,6 +171,7 @@
   "Night temperature must be lower than or equal to day temperature.": "Die Abendfarbe darf nicht höher sein als die Tagesfarbe.",
   "No app is in front.": "Keine App ist im Vordergrund.",
   "No location chosen. Sun times need one.": "Kein Standort gewählt. Sonnenzeiten brauchen einen.",
+  "No place yet. Choose your place for sun times.": "Noch kein Ort. Wähle deinen Ort für Sonnenzeiten.",
   "No place yet: the screen is warm from %1 to %2. Choose your place for sun times.": "Noch kein Ort: Der Bildschirm ist von %1 bis %2 warm. Wähle deinen Ort für Sonnenzeiten.",
   "Your settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten.": "Deine Einstellungsdatei ließ sich nicht lesen, Sunshift nimmt solange die Grundeinstellungen. Überschrieben wurde nichts.",
   "No results. Try a town name or postal code.": "Keine Ergebnisse. Versuch einen Ortsnamen oder eine Postleitzahl.",

@@ -49,6 +49,34 @@ class Functions(unittest.TestCase):
             'No place yet: the screen is warm from 20:00 to 07:00. Choose your place for sun times.',
             'No place yet: the screen is warm from 21:30 to 06:45. Choose your place for sun times.'])
 
+    def test_a_first_start_claims_no_warm_screen_while_sunshift_is_off(self):
+        # Review of U17 (R3-1): off, or not running, the row under the curve still said the screen is warm from 20:00
+        # to 07:00, which was false then. It offers the place without that claim.
+        script = 'const root = { cfg: {}, stopped: false, barError: "" }\n' + function('firstPlaceText') + \
+            '\nconst seen = [firstPlaceText()]; root.stopped = true; seen.push(firstPlaceText()); root.stopped = false; ' \
+            'root.barError = "Sunshift is not running."; seen.push(firstPlaceText()); console.log(JSON.stringify(seen))'
+        self.assertEqual(self.node(script), [
+            'No place yet: the screen is warm from 20:00 to 07:00. Choose your place for sun times.',
+            'No place yet. Choose your place for sun times.', 'No place yet. Choose your place for sun times.'])
+        de = json.loads((ROOT / 'i18n/de.json').read_text())
+        self.assertEqual(de.get('No place yet. Choose your place for sun times.'),
+                         'Noch kein Ort. Wähle deinen Ort für Sonnenzeiten.')
+
+    def test_closing_the_search_returns_the_cursor_to_its_opener(self):
+        # Review of U17 (R3-3): Search under the curve, then Esc, put the cursor on Choose at the very bottom. It goes
+        # back to the control the search was opened from while that is still shown, else to Choose/Change.
+        script = 'const root = {}\n' + function('searchBack') + \
+            '\nconst change = {name: "change", visible: true}, first = {name: "first", visible: true}, ' \
+            'gone = {name: "gone", visible: false}\n' \
+            'console.log(JSON.stringify([searchBack(first, change), searchBack(gone, change), searchBack(null, change)]' \
+            '.map(x => x.name)))'
+        self.assertEqual(self.node(script), ['first', 'change', 'change'])
+        # Text checks (handlers are not functions): the opener is kept on opening and used on closing.
+        show = QML.split('function showSearch() {')[1].split('\n  }')[0]
+        self.assertIn('if (!root.editingLocation) root.searchFrom = root.navOn ? root.navItem : null', show)
+        self.assertLess(show.index('root.searchFrom = '), show.index('root.editingLocation = true'))
+        self.assertIn('var back = root.searchBack(root.searchFrom, changeButton); root.searchFrom = null; root.navLater(back) }', QML)
+
     def test_the_suggestion_waits_for_a_read_after_the_place_list(self):
         # Codex on 2.0 (F-001): "Use" was enabled once the place list was prepared, while the panel still held the
         # suggestion read before it, with this computer's time zone. It is usable only once a read that started after
@@ -1066,8 +1094,8 @@ class KeyboardInPanel(unittest.TestCase):
         for name in ('Info', 'Results', 'SettingsShown', 'Stopped', 'Setup', 'CanStart', 'CanSearchOnline', 'CanForget',
                      'OldService'):
             self.assertIn(f'function on{name}Changed() {{ root.navLater() }}', watch)
-        # Closing the search puts the cursor back on Change.
-        self.assertIn('if (root.opened) keyCatcher.forceActiveFocus(); root.navLater(changeButton) }', QML)
+        # Closing the search puts the cursor back where it was opened from, else on Change.
+        self.assertIn('if (root.opened) keyCatcher.forceActiveFocus(); var back = root.searchBack(root.searchFrom, changeButton)', QML)
 
     def test_the_cursor_starts_afresh_when_the_panel_opens(self):
         self.assertIn('root.checkSetup(); root.navReset();', function('panelOpened'))
@@ -1606,6 +1634,7 @@ class Text(unittest.TestCase):
         de = json.loads((ROOT / 'i18n/de.json').read_text())
         self.assertEqual(de.get('Loading …'), 'Wird geladen …')
         self.assertNotIn('Reading …', de)
+        self.assertEqual(de['Reading'], 'Lesen')
 
     def test_a_first_start_says_under_the_curve_what_to_do(self):
         # Review of 2.0 (UX C1): with no place yet the place was offered only at the very bottom, past every other
@@ -1636,7 +1665,6 @@ class Text(unittest.TestCase):
                          'Noch kein Ort: Der Bildschirm ist von %1 bis %2 warm. Wähle deinen Ort für Sonnenzeiten.')
         self.assertEqual([de.get('Use %1'), de.get('Search'), de.get('Choose')], ['%1 übernehmen', 'Suchen', 'Wählen'])
         self.assertIn('a line right under the curve', README)
-        self.assertEqual(de['Reading'], 'Lesen')
 
     def test_suggestions_never_go_online(self):
         # Review of 1.9.2 (F-001): suggestions while typing say --offline, like Enter.

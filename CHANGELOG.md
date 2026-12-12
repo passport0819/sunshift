@@ -162,7 +162,9 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   from 20:00 to 07:00. Choose your place for sun times." (the fixed times as set), with **Use** and the suggested
   place and **Search**. Search and "Sun times" without a place scroll the location search into sight; before, it
   opened at the very bottom of the panel without scrolling. The button beside "No location chosen" says **Choose**
-  instead of **Change** while there is no place.
+  instead of **Change** while there is no place. While Sunshift is off or not running the line says only "No place
+  yet. Choose your place for sun times.", since no fixed times warm the screen then. Esc in a search opened from
+  there puts the keyboard cursor back on **Search** (or the button it came from), not on **Choose** at the bottom.
 - Choosing the first place keeps the settings open and scrolls to SCHEDULE, so the new sun times can be checked;
   before, the settings folded away at once. The message names the evening's start: "Location saved · sun times on ·
   evening from 17:12". Changing a place later behaves as before.

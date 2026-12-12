@@ -58,6 +58,7 @@ Panel {
   property bool barPaused: false
   property bool stopped: false       // quit from the panel: off until started again or the next login
   property string stoppedError: ""   // off, but the colours were not reset (review of 1.9.2, F-009)
+  property var searchFrom: null      // the control the location search was opened from (showSearch)
   property int barTemperature: 0
   property string barPhase: ""
   property int barBrightness: 100     // what the screen shows now, in percent
@@ -360,13 +361,19 @@ Panel {
   }
 
   // No place yet (UX C1): what rules meanwhile, the fixed times, warm from the evening to the morning.
-  function firstPlaceText(): string { return root.tr("No place yet: the screen is warm from %1 to %2. Choose your place for sun times.", root.cfg.evening || "20:00", root.cfg.morning || "07:00") }
+  // Off or not running (review of U17, R3-1), the fixed times warm nothing: the row offers the place without that claim.
+  function firstPlaceText(): string { return root.stopped || !!root.barError ? root.tr("No place yet. Choose your place for sun times.") : root.tr("No place yet: the screen is warm from %1 to %2. Choose your place for sun times.", root.cfg.evening || "20:00", root.cfg.morning || "07:00") }
   // Search under the curve and Sun times without a place (UX C1): the search opens in the last section, far below,
   // so it is scrolled into sight. The columns are laid out first, or the search would still sit at its old place.
+  // The keyboard cursor goes back to the control the search was opened from (review of U17, R3-3).
   function showSearch() {
+    if (!root.editingLocation) root.searchFrom = root.navOn ? root.navItem : null
     root.editingLocation = true
     Qt.callLater(function() { locationColumn.forceLayout(); settingsBlock.forceLayout(); panelColumn.forceLayout(); var f = scrollArea.contentItem, r = searchRow.mapToItem(panelColumn, 0, 0); f.contentY = root.scrollFor(r.y, searchRow.height, f.contentY, f.height); locationField.forceActiveFocus() })
   }
+
+  // Where the cursor goes when the search closes: its opener while shown, else Choose/Change.
+  function searchBack(from, fallback) { return from && from.visible ? from : fallback }
 
   function clean(text) { return String(text || "").split(/\s+/).filter(function(w) { return w }).join(" ") }
 
@@ -813,7 +820,7 @@ Panel {
   function prepareFirstPlace() { if (root.opened && root.loaded && !root.cfg.location && !prepareProc.running) prepareProc.running = true }
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
-  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.missedOffline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus(); root.navLater(changeButton) }
+  onEditingLocationChanged: if (!editingLocation) { root.searchSeq++; searchProc.running = false; liveProc.running = false; searchLimit.stop(); liveTimer.stop(); root.live = false; root.searchedOnline = false; root.missedOffline = false; root.results = []; if (root.opened) keyCatcher.forceActiveFocus(); var back = root.searchBack(root.searchFrom, changeButton); root.searchFrom = null; root.navLater(back) }
   onInfoChanged: curve.requestPaint()
   onFgChanged: curve.requestPaint()
   onAccentChanged: curve.requestPaint()
