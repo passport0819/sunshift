@@ -160,6 +160,11 @@ Panel {
   // in this bar yet, or the old one in charge): the heads say NOT RUNNING there, and no button may claim otherwise.
   // Saved settings (apps, full screen) stay for the next start.
   readonly property bool notRunning: root.stopped || root.barError === Logic.NOT_RUNNING
+  // What the right click on the icon does; its tooltip says the same. Start where this bar can; where it cannot, or
+  // the bar must restart, open the panel, which says why. `toggle` only while Sunshift runs: with nothing running it
+  // only stored a pause, which then held the next start off for up to an hour (review 13.12., Codex F-006).
+  function rightClick(canStart: bool, notRunning: bool, setup: string): string { return canStart ? "start" : notRunning || setup === "restart" ? "open" : "toggle" }
+  readonly property string rightAction: root.rightClick(root.canStart, root.notRunning, root.setup)
   // Start after Quit, or after the background process died: the service starts it, and the status file says the rest.
   function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false); startedTimer.restart() }
   Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { statusFile.reload(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
@@ -874,11 +879,11 @@ Panel {
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
     tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + (root.canStart ? "\n" + root.tr("Right-click: start") : "") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
-      + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + root.tr("Right-click: pause 1 hour / resume")
+      + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + (root.rightAction === "toggle" ? root.tr("Right-click: pause 1 hour / resume") : root.tr("Click: open"))
     onPressed: function(b) {
-      // The right-click also starts Sunshift again after it was quit or died.
-      if (b === Qt.RightButton && root.canStart) root.start()
-      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")
+      // The right-click also starts Sunshift again after it was quit or died (rightClick says when).
+      if (b === Qt.RightButton && root.rightAction === "start") root.start()
+      else if (b === Qt.RightButton && root.rightAction === "toggle") root.run(["toggle"], "")
       else root.toggle()
     }
     // While the wheel turns, the colour it chose stands beside the icon (as the battery's percentage does).

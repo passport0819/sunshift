@@ -436,7 +436,7 @@ console.log(JSON.stringify(out))
                                              '\nWheel: holds 5800 K', '\nWheel: warmer until the evening',
                                              '\nWheel: warmer until the evening'])
         self.assertIn('+ root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), '
-                      'root.barDay, root.barPreview > 0) + "\\n" + root.tr("Right-click', QML)
+                      'root.barDay, root.barPreview > 0) + "\\n" + (root.rightAction === "toggle" ? root.tr("Right-click', QML)
         self.assertIn('root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0', QML)
         self.assertIn('root.barWheel = fresh && s.wheel === "hold" ? "hold" : "evening"', QML)
         self.assertIn('root.barHeld = fresh && Number(s.held) > 0 ? Number(s.held) : 0', QML)
@@ -978,27 +978,46 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         script = 'const root = { phaseName: p => p, brightnessTip: b => "" }\n' \
                  f'{function("wheelTip")}\nroot.wheelTip = wheelTip\n' \
                  f'function tip(o) {{ Object.assign(root, o); return {tip} }}\n' \
-                 'const base = { opened: false, stopped: false, canStart: false, barError: "", barPaused: false, ' \
+                 'const base = { opened: false, stopped: false, canStart: false, rightAction: "toggle", barError: "", barPaused: false, ' \
                  'barProfile: "", barTemperature: 4000, barPhase: "", barNight: 0, wheelNight: 0, barPreview: 0, barWheel: "evening", ' \
                  'barHeld: 0, barDay: 6500 }\n' \
-                 'console.log(JSON.stringify([{}, { stopped: true, canStart: true }, { stopped: true, canStart: true, wheelNight: 3900 }, ' \
-                 '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }, { barNight: 4000, wheelNight: 3800 }, ' \
-                 '{ barWheel: "hold", barNight: 4000, barHeld: 5500, barTemperature: 5500 }]' \
+                 'console.log(JSON.stringify([{}, { stopped: true, canStart: true, rightAction: "start" }, ' \
+                 '{ stopped: true, canStart: true, rightAction: "start", wheelNight: 3900 }, ' \
+                 '{ canStart: true, rightAction: "start", barError: "Sunshift is not running." }, { opened: true }, ' \
+                 '{ barNight: 4000, wheelNight: 3800 }, { barWheel: "hold", barNight: 4000, barHeld: 5500, barTemperature: 5500 }, ' \
+                 '{ rightAction: "open", barError: "Sunshift is not running." }]' \
                  '.map(o => tip(Object.assign({}, base, o)))))'
         self.assertEqual(self.node(script), ['Sunshift · 4000 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · off\nRight-click: start',
                                              'Sunshift · off\nWheel: evening colour 3900 K\nRight-click: start',  # saved after Quit
                                              'Sunshift · not running\nRight-click: start', '',
                                              'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume',
-                                             'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume'])
+                                             'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume',
+                                             # Died where this bar cannot start it: no pause offered (review 13.12., Codex F-006).
+                                             'Sunshift · Sunshift is not running.\nClick: open'])
         # Off where this bar cannot start it (no service yet, or the old one in charge): the right click does nothing
         # then, so the tooltip does not promise a start.
-        off = script.replace('console.log(JSON.stringify([{}, { stopped: true, canStart: true }, { stopped: true, canStart: true, wheelNight: 3900 }, ',
-                             'console.log(JSON.stringify([{ stopped: true }, ')
+        off = script.replace('console.log(JSON.stringify([{}, { stopped: true, canStart: true, rightAction: "start" }, ',
+                             'console.log(JSON.stringify([{ stopped: true, rightAction: "open" }, ')
         self.assertNotEqual(off, script)
         self.assertEqual(self.node(off)[0], 'Sunshift · off')
-        # The bar's service starts it; the program's own `toggle` only pauses and resumes.
-        self.assertIn('if (b === Qt.RightButton && root.canStart) root.start()\n      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")', QML)
+        # The bar's service starts it; the program's own `toggle` only pauses and resumes, and only while Sunshift
+        # runs: otherwise the right click opens the panel, which says what is wrong (review 13.12., Codex F-006).
+        self.assertIn('if (b === Qt.RightButton && root.rightAction === "start") root.start()\n'
+                      '      else if (b === Qt.RightButton && root.rightAction === "toggle") root.run(["toggle"], "")\n'
+                      '      else root.toggle()', QML)
+        self.assertIn('readonly property string rightAction: root.rightClick(root.canStart, root.notRunning, root.setup)', QML)
+
+    def test_right_click_never_stores_a_pause_while_sunshift_is_not_running(self):
+        # Review 13.12. (Codex F-006): where this bar could not start a Sunshift that had died or was quit (the old
+        # service still in charge, or no service found yet), the right click ran `toggle`. With no Sunshift running
+        # that only stored a pause, without a word, and the next start then stayed off for up to an hour.
+        script = function('rightClick') + '\nconsole.log(JSON.stringify([[true, true, ""], [false, true, ""], ' \
+                 '[false, true, "legacy"], [false, true, "takeover"], [false, false, "restart"], [false, false, ""], ' \
+                 '[false, false, "legacy"]].map(a => rightClick(...a))))'
+        # Start where it can; open the panel where it is not running and cannot be started here, or the bar must
+        # restart; pause and resume while it runs, also under the old service during an update.
+        self.assertEqual(self.node(script), ['start', 'open', 'open', 'open', 'open', 'toggle', 'toggle'])
         self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false);', QML)
 
     def test_notes_show_whole(self):
