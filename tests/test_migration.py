@@ -390,6 +390,29 @@ class Finish(MigrationCase):
                 self.assertEqual(self.indicators(), DEFAULTS)
                 self.assertIsNone(self.remembered())
 
+    def test_a_copy_that_fails_midway_leaves_no_partial_file_and_the_next_run_restores_it(self):
+        """Codex release audit 13.12., F-001: a disk that fills up while hyprsunset.conf is put back."""
+        self.install_1_9()
+        self.update()
+        note = self.sunset.read_text()
+        self.assertNotEqual(note, 'profile { time = 7:00 }\n')
+        # A cp that writes half of the file into the place in the hyprsunset.conf family and then fails, like a full disk.
+        cp = self.tmp / 'tools/cp'
+        cp.write_text('#!/bin/bash\nfor last; do :; done\n'
+                      'if [[ -e $HOME/cp-fails && $last == */hyprsunset.conf* ]]; then head -c 5 -- "${@: -2:1}" > "$last"; exit 1; fi\n'
+                      'exec /usr/bin/cp "$@"\n')
+        cp.chmod(0o755)
+        (self.home / 'cp-fails').write_text('')
+        done = self.finish()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        # The old file is still there, whole, and no half-written one lies in the folder.
+        self.assertEqual(self.sunset.read_text(), note)
+        self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')), ['hyprsunset.conf'])
+        (self.home / 'cp-fails').unlink()
+        self.finished()
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')), ['hyprsunset.conf'])
+
     def remembered(self):
         try:
             return json.loads((self.home / '.local/state/sunshift/indicator.json').read_text())

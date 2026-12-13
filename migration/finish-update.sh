@@ -32,9 +32,17 @@ if [[ -e $UNITS/sunshift.service || -e $UNITS/hyprsunset.service.d/sunshift.conf
 restore() {
   if [[ -e $BACKUP/$2 || -L $BACKUP/$2 ]]; then
     mkdir -p "$(dirname "$1")"
-    rm -f -- "$1"
-    # A copy that fails stops here, before the state folder with the backup goes (marketplace review of 1.9.2).
-    cp -pP -- "$BACKUP/$2" "$1" || { echo "Error: $1 could not be put back; the saved copy stays in $BACKUP/$2." >&2; exit 1; }
+    # Copied under a temporary name and moved over the file in one step: a copy that fails halfway (full disk) leaves
+    # the file as it was, never a partial one that the next run would take for the user's own (release audit 13.12.,
+    # Codex F-001). A copy or move that fails stops here, before the state folder with the backup goes (marketplace
+    # review of 1.9.2).
+    local tmp=$1.sunshift-tmp
+    rm -f -- "$tmp"
+    if ! cp -pP -- "$BACKUP/$2" "$tmp" || ! mv -f -- "$tmp" "$1"; then
+      rm -f -- "$tmp"
+      echo "Error: $1 could not be put back; the saved copy stays in $BACKUP/$2." >&2
+      exit 1
+    fi
   elif [[ -e $BACKUP/$2.absent ]]; then
     rm -f -- "$1"
   fi
