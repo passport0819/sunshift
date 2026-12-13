@@ -2176,7 +2176,7 @@ class Text(unittest.TestCase):
         # settings with "No location chosen" and a suggestion, as if nothing had ever been set.
         self.assertIn('readonly property bool configUnreadable: !!root.info.config_unreadable', QML)
         self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable', QML)
-        self.assertIn('root.configUnreadable ? root.tr("Your settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")', QML)
+        self.assertIn('root.configUnreadable ? root.tr("Your settings file could not be read. The screen keeps its current colour until the file is fixed; the settings shown here are only the defaults. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")', QML)
 
     def test_switching_wifi_on_prepares_the_place_list_beside_the_queue(self):
         # Neon on 1.9.2 (F-005): the lookup no longer builds the index, so the panel starts it in the background.

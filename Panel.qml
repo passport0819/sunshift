@@ -2063,7 +2063,7 @@ Panel {
               Text {
                 width: parent.width
                 textFormat: Text.PlainText
-                text: root.cfg.location ? root.loc(root.cfg.location.name) + " · " + root.cfg.location.timezone : root.configUnreadable ? root.tr("Your settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")
+                text: root.cfg.location ? root.loc(root.cfg.location.name) + " · " + root.cfg.location.timezone : root.configUnreadable ? root.tr("Your settings file could not be read. The screen keeps its current colour until the file is fixed; the settings shown here are only the defaults. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")
                 color: root.fg
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body

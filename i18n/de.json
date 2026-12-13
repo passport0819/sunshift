@@ -365,7 +365,7 @@
   "Wi-Fi location on · sun times follow this place": "WLAN-Standort an · Sonnenzeiten folgen diesem Ort",
   "Wi-Fi location returned an invalid answer. Your saved location is unchanged.": "Der WLAN-Standort kam mit einer ungültigen Antwort zurück. Dein gespeicherter Standort bleibt, wie er ist.",
   "Wi-Fi location · %1, %2": "WLAN-Standort · %1, %2",
-  "Your settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten.": "Deine Einstellungsdatei ließ sich nicht lesen, Sunshift nimmt solange die Grundeinstellungen. Überschrieben wurde nichts.",
+  "Your settings file could not be read. The screen keeps its current colour until the file is fixed; the settings shown here are only the defaults. Nothing has been overwritten.": "Deine Einstellungsdatei ließ sich nicht lesen. Der Bildschirm behält seine jetzige Farbe, bis die Datei repariert ist; die Einstellungen hier sind nur die Grundwerte. Überschrieben wurde nichts.",
   "a copy of %1 could not be put beside %2, so nothing was changed, but the service of Sunshift 1.9 did not start again. Start it with 'systemctl --user start sunshift.service'.": "eine Kopie von %1 ließ sich nicht neben %2 legen, also wurde nichts geändert, aber der Dienst von Sunshift 1.9 ist nicht wieder gestartet. Starte ihn mit 'systemctl --user start sunshift.service'.",
   "a copy of %1 could not be put beside %2, so nothing was changed. Every saved file stays in %3. Make %4 writable, then try again.": "eine Kopie von %1 ließ sich nicht neben %2 legen, also wurde nichts geändert. Alle gesicherten Dateien bleiben in %3. Mach %4 beschreibbar und versuch es dann noch mal.",
   "bedtime": "Schlafenszeit",
