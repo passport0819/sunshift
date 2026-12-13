@@ -353,6 +353,23 @@ class LocateCommand(TempCase):
             sunshift.main()
         return json.loads(out.getvalue())
 
+    def test_preparing_an_incomplete_place_list_fails(self):
+        # Codex on 2.0, F-005: with a file of the shipped place list missing, --prepare said ok, the panel unlocked
+        # Use, and the suggestion fell back to the nearest main city's time zone, an hour off near a zone border.
+        import places
+        out = io.StringIO()
+        with mock.patch.object(places, 'DATA', self.tmp / 'missing'), mock.patch.object(places, 'connect') as connect, \
+                mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--prepare']), contextlib.redirect_stdout(out), \
+                self.assertRaises(SystemExit) as failed:
+            sunshift.main()
+        self.assertEqual(failed.exception.code, 1)
+        self.assertEqual(json.loads(out.getvalue()),
+                         dict(ok=False, error='The place list that comes with Sunshift is incomplete. Reinstall Sunshift.'))
+        connect.assert_not_called()
+        with mock.patch.object(places, 'connect') as connect:
+            self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
+        connect.assert_called_once()
+
     def test_openstreetmap_follows_the_setting_and_online_the_flag(self):
         # F-004: Nominatim is off unless switched on, and switching needs no update.
         self.assertIs(sunshift.load_config()['osm_search'], False)

@@ -2775,7 +2775,16 @@ def main():
             answer(lambda: solar.forget_searches(STATE) or {})
         elif args.prepare:
             import places
-            answer(lambda: places.connect().close() or {} if places.available() else {})
+
+            def prepare():
+                # Not ok without the list: the panel would unlock Use, and the suggestion would take the nearest main
+                # city's time zone, an hour off near a zone border (Codex on 2.0, F-005). Said in words, as the error
+                # of a missing file would name the install path.
+                if not places.available():
+                    raise ValueError('The place list that comes with Sunshift is incomplete. Reinstall Sunshift.')
+                places.connect().close()
+                return {}
+            answer(prepare)
         elif args.live:
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:

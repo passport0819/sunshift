@@ -294,6 +294,7 @@
   "The online searches' lock file cannot be opened.": "Die Sperrdatei der Online-Suchen lässt sich nicht öffnen.",
   "The panel is not in the bar.": "Das Panel ist nicht in der Leiste.",
   "The place list on this computer could not be prepared: %1": "Die Ortsliste auf diesem Rechner ließ sich nicht vorbereiten: %1",
+  "The place list that comes with Sunshift is incomplete. Reinstall Sunshift.": "Die mitgelieferte Ortsliste von Sunshift ist unvollständig. Installiere Sunshift neu.",
   "The search ended before this request was sent": "Die Suche war vorbei, bevor diese Anfrage rausging",
   "The suggested place needs the place list on this computer, which could not be prepared. Search for your place instead.": "Der vorgeschlagene Ort braucht die Ortsliste auf diesem Rechner, und die ließ sich nicht vorbereiten. Suche stattdessen nach deinem Ort.",
   "The update did not finish.": "Das Update wurde nicht fertig.",
