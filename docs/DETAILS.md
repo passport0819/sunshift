@@ -94,7 +94,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   the evening colour: set cooler, or with the evening colour moved below it, the evening colour counts. Of Brightness
   and the late brightness the darker one counts (100 % leaves Brightness alone), and the late brightness fades in with
   the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys, which step from
-  what the screen shows) and it counts alone through the rest of the night and its morning fade, brighter too, also
+  what the screen shows; turning a laptop's own screen up past half, or the brightness-up key at full, sets it to
+  100 %) and it counts alone through the rest of the night and its morning fade, brighter too, also
   when you choose the value the slider already shows, until you switch the late stage, move the bedtime or choose a
   new late brightness. A pause, a pause for an app, a profile, a
   held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means

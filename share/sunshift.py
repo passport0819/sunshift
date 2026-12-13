@@ -1973,6 +1973,11 @@ def daemon(resume=False, child=False):
                 if undimmed:
                     end_profile_brightness(now)  # a profile's own dimming ends too; its colour stays
                 stamp, profile, c = read_round(now)
+                if undimmed:
+                    # Turned up, the screen is set to full brightness: in the late stage that counts until the morning
+                    # as choosing Brightness, also when the slider already stood at 100 % and so did not change
+                    # (Antigravity on 2.0, F-001). Noted before the goal below, so it jumps to it at once.
+                    note_late_brightness(c, now)
                 if each.step(c['neutral_screens'], time.monotonic()):
                     # The helper started or ended: the one now in charge gets the colour anew.
                     if each.active:
@@ -1980,7 +1985,6 @@ def daemon(resume=False, child=False):
                     else:
                         ensure_hyprsunset()
                     last_sent, sent_value, gamma_sent = float('-inf'), None, None
-                matters = dimming_to_end(c, profile)
                 if chosen is not None and chosen_values(c) != chosen:
                     quick_transition = True  # the user moved a slider or pressed a key: follow at once
                     if c['brightness'] != chosen[0] and c['bedtime'] == chosen[3]:
@@ -2034,6 +2038,8 @@ def daemon(resume=False, child=False):
                 if key != days_for:
                     days = schedule_events(c, now)
                     days_for = key
+                # After the days, so the late stage's share is not worked out from fresh events every round.
+                matters = dimming_to_end(c, profile, now, days)
                 goal = target_temperature(c, is_paused, now, profile, days)
                 gamma_goal = target_gamma(c, is_paused, now, profile, days)
                 # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
@@ -2234,10 +2240,11 @@ def send_temperature(sent, value, quick):
     return sent is None or value != sent and (quick or abs(value - sent) >= 4)
 
 
-def dimming_to_end(c, profile):
-    """Whether there is dimming that turning the screen up would end: the slider below 100 or a profile's own
-    brightness. Otherwise the backlight need not be read five times a second."""
-    return c['brightness'] != 100 or bool(profile and profile['brightness'] is not None)
+def dimming_to_end(c, profile, now, events=None):
+    """Whether there is dimming that turning the screen up would end: the slider below 100, the late stage's
+    brightness (also with the slider at 100, Antigravity on 2.0, F-001) or a profile's own brightness. Otherwise the
+    backlight need not be read five times a second."""
+    return schedule_gamma(c, now, events) < 100 or bool(profile and profile['brightness'] is not None)
 
 
 WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')

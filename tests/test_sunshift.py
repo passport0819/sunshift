@@ -2695,6 +2695,32 @@ class DaemonRound(TempCase):
         self.screen(80)
         self.assertFalse(check())  # nothing to undim: the backlight is not read five times a second
 
+    LATE = dict(morning='07:00', evening='20:00', transition=60, bedtime=True, bedtime_start='23:00',
+                bedtime_brightness=60, brightness=100)
+
+    def test_in_the_late_stage_the_screen_matters_too(self):
+        # Antigravity on 2.0, F-001: with the slider at 100 % the late stage still dims, and turning the screen up
+        # ends that; the backlight is read for it.
+        self.patch(sunshift.time, 'time', lambda: dt.datetime(2026, 6, 1, 23, 45).timestamp())
+        self.screen(30)
+        check = self.round(**self.LATE)
+        self.screen(80)
+        self.assertTrue(check())
+
+    def test_turning_the_screen_up_ends_the_late_dimming_also_with_the_slider_at_full(self):
+        # Antigravity on 2.0, F-001: the slider already stands at 100 %, so undimming saved nothing, and nothing noted
+        # that the user wants it bright: the late stage kept the screen at 60 %. Now it counts as choosing Brightness,
+        # at once and until the next evening.
+        night = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        self.patch(sunshift.time, 'time', lambda: night)
+        self.patch(sunshift, 'undim_on_request', lambda: True)  # the brightness key at full, the slider at 100 %
+        calls = []
+        self.round(lambda *args: (calls.append(args), '60' if args == ('gamma',) else '')[1], **self.LATE)
+        self.assertIn(('gamma', 100), calls)
+        self.assertNotIn(('gamma', 60), calls)
+        self.assertTrue(sunshift.late_brightness_set(night))
+        self.assertEqual(sunshift.load_config()['brightness'], 100)
+
     def test_after_a_suspend_the_screen_fades_quickly(self):
         # IMP-07: closed by day, opened in the evening: a jerk of 150 K a second for half a minute before. Now the
         # quick fade (ten steps a second) runs when the laptop slept between two rounds and the goal is far off.
@@ -3531,10 +3557,21 @@ class Robustness(TempCase):
 
     def test_the_backlight_matters_only_with_something_to_undim(self):
         # Fewer sysfs reads: only a dimmed slider or a profile's own brightness can be ended by turning the screen up.
-        self.assertFalse(sunshift.dimming_to_end(config(), None))
-        self.assertTrue(sunshift.dimming_to_end(config(brightness=70), None))
-        self.assertTrue(sunshift.dimming_to_end(config(), dict(brightness=60)))
-        self.assertFalse(sunshift.dimming_to_end(config(), dict(brightness=None)))
+        noon = dt.datetime(2026, 6, 1, 12, 0).timestamp()
+        self.assertFalse(sunshift.dimming_to_end(config(), None, noon))
+        self.assertTrue(sunshift.dimming_to_end(config(brightness=70), None, noon))
+        self.assertTrue(sunshift.dimming_to_end(config(), dict(brightness=60), noon))
+        self.assertFalse(sunshift.dimming_to_end(config(), dict(brightness=None), noon))
+        # The late stage dims with the slider at 100 % too (Antigravity on 2.0, F-001), until the user sets Brightness.
+        night = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        late = config(morning='07:00', evening='20:00', transition=60, bedtime=True, bedtime_start='23:00',
+                      bedtime_brightness=60)
+        self.assertTrue(sunshift.dimming_to_end(late, None, night))
+        self.assertTrue(sunshift.dimming_to_end(late, None, night, sunshift.schedule_events(late, night)))
+        self.assertFalse(sunshift.dimming_to_end(late, None, noon))
+        self.assertFalse(sunshift.dimming_to_end(late | dict(bedtime_brightness=100), None, night))
+        sunshift.note_late_brightness(late, night)
+        self.assertFalse(sunshift.dimming_to_end(late, None, night))
 
 
 def running(**values):
