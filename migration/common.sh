@@ -59,6 +59,19 @@ launcher_of_1_9() {
   [[ $second == *"import sunshift; sunshift.main()' \"\$@\"" || $second == *"/sunshift.py' \"\$@\"" ]]
 }
 
+# program_of_1_9 <folder>: it is the program the install.sh of 1.9.x put in place (or had staged beside it), which
+# always held the program's own file. Another folder of that name, or a link, is the user's own and stays.
+program_of_1_9() { [[ -d $1 && ! -L $1 ]] && [[ -f $1/sunshift.py || -f $1/solar.py ]]; }
+
+# shortcuts_of_1_9: hypr/sunshift.lua is the shortcut file the install.sh of 1.9.x wrote, by the note it starts with
+# (the same from 1.3 to 1.9.4). Another file or a link of that name is the user's own and stays.
+shortcuts_of_1_9() {
+  local f=$HYPR/sunshift.lua first
+  [[ -f $f && ! -L $f ]] || return 1
+  IFS= read -r first 2>/dev/null < "$f" || [[ -n $first ]] || return 1
+  [[ $first == "-- Written by Sunshift's install.sh, removed by uninstall.sh." ]]
+}
+
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 # one_at_a_time <script> [arguments]: the install.sh and uninstall.sh of 1.9.x and this update work on the same

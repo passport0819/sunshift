@@ -86,6 +86,10 @@ def jq_sh(text):
     return "'" + text.replace("'", "'\\''") + "'"
 
 
+# The first line of the shortcut file every install.sh from 1.3 to 1.9.4 wrote.
+SHORTCUTS_1_9 = "-- Written by Sunshift's install.sh, removed by uninstall.sh.\n"
+
+
 def launcher_1_9(data, older=False):
     """The command ~/.local/bin/sunshift as the install.sh of 1.9.2 to 1.9.4 wrote it, or (older) as 1.3 to 1.9.1 did."""
     if older:
@@ -232,7 +236,8 @@ class Check(MigrationCase):
         for place in places:
             with self.subTest(place=place.name):
                 place.parent.mkdir(parents=True, exist_ok=True)
-                place.write_text(launcher_1_9(self.data) if place.name == 'sunshift' and place.parent.name == 'bin' else '')
+                place.write_text(launcher_1_9(self.data) if place.name == 'sunshift' and place.parent.name == 'bin'
+                                 else SHORTCUTS_1_9 if place.name == 'sunshift.lua' else '')
                 self.assertEqual(self.check(), 'leftovers')
                 top = place
                 while top.parent.name not in ('.config', '.local', 'hypr', 'user', 'share', 'bin', 'sunshift', 'plugins'):
@@ -263,6 +268,30 @@ class Check(MigrationCase):
                 # The folder as it was at install time, which need not be the one of today.
                 command.write_text(launcher_1_9(self.tmp / "elsewhere's data/sunshift", older))
                 self.assertEqual(self.check(), 'leftovers')
+
+    def test_a_foreign_folder_or_shortcut_file_named_sunshift_is_not_a_leftover(self):
+        # Only what 1.9 put there counts: its program folder holds the program, its shortcut file starts with its
+        # note. Anything else with these names is the user's own, and so is a link.
+        self.update()
+        own = self.home / 'own'
+        own.mkdir()
+        (own / 'sunshift.py').write_text('')
+        (own / 'keys.lua').write_text(SHORTCUTS_1_9)
+        for folder in (self.data, self.data.with_name('sunshift.new')):
+            with self.subTest(folder=folder.name):
+                folder.mkdir(parents=True)
+                (folder / 'notes.txt').write_text('mine\n')
+                self.assertEqual(self.check(), '')
+                shutil.rmtree(folder)
+                folder.symlink_to(own)
+                self.assertEqual(self.check(), '')
+                folder.unlink()
+        shortcuts = self.config / 'hypr/sunshift.lua'
+        shortcuts.write_text('-- my own keys\n')
+        self.assertEqual(self.check(), '')
+        shortcuts.unlink()
+        shortcuts.symlink_to(own / 'keys.lua')
+        self.assertEqual(self.check(), '')
 
     def test_a_foreign_command_named_sunshift_is_not_a_leftover(self):
         # Only the launcher 1.9 wrote is its: any other file or link of that name is the user's.
@@ -437,6 +466,22 @@ class Finish(MigrationCase):
         self.assertEqual(command.read_text(), '#!/bin/sh\necho my own tool\n')
         self.assertIn('is not the command Sunshift 1.9 made', out)
         self.assertFalse(self.data.exists())  # the rest of 1.9 is still taken away
+
+    def test_a_foreign_folder_and_shortcut_file_named_sunshift_stay(self):
+        self.install_1_9()
+        shutil.rmtree(self.data)
+        self.data.mkdir()
+        (self.data / 'notes.txt').write_text('mine\n')
+        shortcuts = self.config / 'hypr/sunshift.lua'
+        shortcuts.write_text('-- my own keys\n')
+        self.update()
+        out = self.finished()
+        self.assertEqual((self.data / 'notes.txt').read_text(), 'mine\n')
+        self.assertEqual(shortcuts.read_text(), '-- my own keys\n')
+        self.assertIn(f'{self.data} is not the program Sunshift 1.9 installed', out)
+        self.assertIn(f'{shortcuts} is not the shortcut file Sunshift 1.9 wrote', out)
+        self.assertFalse((self.units / 'sunshift.service').exists())  # the rest of 1.9 is still taken away
+        self.assertEqual(self.check(), '')
 
     def test_a_service_that_will_not_stop_is_reported_and_nothing_is_removed(self):
         # F-005 of the 1.8.1 audit: nothing is removed while the old process keeps running.

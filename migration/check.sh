@@ -21,15 +21,15 @@ if command -v systemctl >/dev/null 2>&1; then
     active|activating|reloading|refreshing) echo service; exit 0 ;;
   esac
 fi
-for left in "$UNITS/hyprsunset.service.d/sunshift.conf" "$DATA" "$DATA.new" "$HYPR/sunshift.lua" "$PLUGIN" "$BACKUP" \
-            "$STATE_ROOT/installed"; do
+for left in "$UNITS/hyprsunset.service.d/sunshift.conf" "$PLUGIN" "$BACKUP" "$STATE_ROOT/installed"; do
   if [[ -e $left || -L $left ]]; then
     echo leftovers
     exit 0
   fi
 done
-# The command only by its content: one of the user's own with that name is no leftover (review of 13.12., Codex F-001).
-if launcher_of_1_9; then
+# The command, the program folder and the shortcut file only by their content: one of the user's own with that name
+# is no leftover (review of 13.12., Codex F-001, and the same for the two others).
+if launcher_of_1_9 || program_of_1_9 "$DATA" || program_of_1_9 "$DATA.new" || shortcuts_of_1_9; then
   echo leftovers
   exit 0
 fi

@@ -193,6 +193,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   - **Finish the update** removes `~/.local/bin/sunshift` only when it is the two-line launcher Sunshift 1.9 wrote. A
     command of your own with that name stays, is named in the output, and no longer makes the panel ask to finish
     the update.
+    The same goes for the folder `~/.local/share/sunshift` (removed only when it holds 1.9's program) and for
+    `hypr/sunshift.lua` (removed only when it starts with the note 1.9 wrote).
   - Hiding or showing Omarchy's night-light icon while the bar is busy reads the bar's indicator list again before
     each try, so an indicator added or moved in that moment is kept.
   - A later read of the panel that hangs is ended and started afresh by the 30-second read and by opening the panel

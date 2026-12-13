@@ -185,8 +185,14 @@ fi
 
 say "Giving the menu, the shortcuts and Omarchy's night-light command back to Omarchy"
 changed_hypr=false
-if [[ -e $HYPR/sunshift.lua || -L $HYPR/sunshift.lua ]]; then changed_hypr=true; fi
-rm -f -- "$HYPR/sunshift.lua"
+# The shortcut file only when it is the one 1.9 wrote: one of the user's own with that name stays, as the command does
+# below.
+if shortcuts_of_1_9; then
+  changed_hypr=true
+  rm -f -- "$HYPR/sunshift.lua"
+elif [[ -e $HYPR/sunshift.lua || -L $HYPR/sunshift.lua ]]; then
+  echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, so it stays."
+fi
 if [[ -e $HYPR/hyprland.lua ]]; then
   if python3 "$SRC/menu.py" required "$HYPR/hyprland.lua"; then changed_hypr=true; fi
   # Also a line that lost its final newline, was indented or edited (Neon F-007, Fable R-009).
@@ -214,7 +220,15 @@ if $changed_hypr; then hyprctl reload >/dev/null 2>&1 || true; fi
 
 say "Removing the program of Sunshift 1.9"
 # With it the program and panel an update cut off had staged (Fable on 1.9.2). The plugin's own folder is not touched.
-rm -rf -- "$DATA" "$DATA.new" "$CONFIG_HOME/omarchy/.sunshift.panel.new"
+# A folder of that name that does not hold 1.9's program is the user's own and stays.
+for folder in "$DATA" "$DATA.new"; do
+  if program_of_1_9 "$folder"; then
+    rm -rf -- "$folder"
+  elif [[ -e $folder || -L $folder ]]; then
+    echo "Note: $folder is not the program Sunshift 1.9 installed, so it stays."
+  fi
+done
+rm -rf -- "$CONFIG_HOME/omarchy/.sunshift.panel.new"
 # The command only when it is the one 1.9 wrote: a file or link of the user's own with that name stays (review of
 # 13.12., Codex F-001).
 if launcher_of_1_9; then
