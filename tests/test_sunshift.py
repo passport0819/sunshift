@@ -4602,6 +4602,39 @@ class Bedtime(TempCase):
         self.assertEqual(sunshift.schedule_gamma(c, night), 100)
         self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)  # the next night dims again
 
+    def test_a_new_late_brightness_counts_over_a_brightness_set_before(self):
+        # Antigravity on 2.0, F-003: Brightness set in the late stage counted for the rest of the night, and a late
+        # brightness chosen after it was saved but ignored. The newest choice wins.
+        night = self.local(2026, 6, 1, 23, 45)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=100))
+        c = sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(c, night), 90)
+        self.assertTrue(note.exists())
+        c = sunshift.set_config(dict(bedtime_brightness=50), now=night)
+        self.assertFalse(note.exists())
+        self.assertEqual(sunshift.schedule_gamma(c, night), 50)
+        self.assertEqual(sunshift.late_gamma(c, night), 50)
+
+    def test_switching_or_moving_the_bedtime_ends_the_noted_brightness(self):
+        night = self.local(2026, 6, 1, 23, 45)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=50, brightness=100))
+        sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime=False), now=night), night), 90)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime=True), now=night), night), 50)
+        sunshift.set_config(dict(brightness=90), now=night)
+        sunshift.set_config(dict(bedtime_start='23:15'), now=night)  # a bedtime moved later would else never dim
+        self.assertFalse(note.exists())
+        # The late colour alone has nothing to do with the brightness.
+        sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime_night=2600), now=night), night), 90)
+        # Chosen together, the brightness wins, as it does alone.
+        (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink()
+        c = sunshift.set_config(dict(brightness=90, bedtime_brightness=40), now=night)
+        self.assertTrue(note.exists())
+        self.assertEqual(sunshift.schedule_gamma(c, night), 90)
+
     def test_the_keys_step_from_the_late_brightness_and_it_then_counts(self):
         for direction, slider in (('up', 100), ('down', 55)):
             with self.subTest(direction):

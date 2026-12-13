@@ -95,7 +95,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   and the late brightness the darker one counts (100 % leaves Brightness alone), and the late brightness fades in with
   the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys, which step from
   what the screen shows) and it counts alone through the rest of the night and its morning fade, brighter too, also
-  when you choose the value the slider already shows. A pause, a pause for an app, a profile, a
+  when you choose the value the slider already shows, until you switch the late stage, move the bedtime or choose a
+  new late brightness. A pause, a pause for an app, a profile, a
   held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
   the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
   "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.

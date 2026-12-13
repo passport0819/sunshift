@@ -2536,6 +2536,10 @@ def set_config(changes, now=None):
             # the daemon sees no change then, and noted here a daemon that restarts now cannot miss it (Codex on
             # 2.0, F-003).
             note_late_brightness(c, time.time() if now is None else now)
+        elif changes.keys() & {'bedtime', 'bedtime_start', 'bedtime_brightness'}:
+            # A newer choice for the late stage counts again over a brightness set earlier this night; else a late
+            # brightness saved, or a bedtime moved later, did nothing until the next evening (Antigravity on 2.0, F-003).
+            (STATE / LATE_BRIGHTNESS).unlink(missing_ok=True)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
         end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
