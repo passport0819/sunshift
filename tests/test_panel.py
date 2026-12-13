@@ -655,8 +655,9 @@ Object.assign(root, { clean: t => String(t || "").trim(), shortest: () => 2, sea
                       searching: false, results: [], note: "" })
 locationField.name = "the field"; locationField.forceActiveFocus = () => {}
 const out = []
-// opened: when the search is opened (before the answer, or after it and before the read); typing: text typed in it.
-function round(navOn, opened, typing) {
+// opened: when the search is opened (before the answer, or after it and before the read); typing: text typed in it;
+// closed: the search is closed again before the read, without a pick.
+function round(navOn, opened, typing, closed) {
   root.cfg = {}; root._open = false; root.landing = ""; root.placeSaving = false; root.navOn = navOn
   root.navItem = null; scrollArea.contentItem.contentY = 1400; log.length = 0
   choose({ name: "A town" }); flush()                                        // "Use <place>": the search is closed
@@ -665,17 +666,24 @@ function round(navOn, opened, typing) {
                        if (navOn) root.navItem = locationField; if (typing) { locationField.text = "Ber"; typed() } }
   if (opened === "before the answer") open()
   ok({ evening: "17:12" }); flush(); flush()
+  const landed = root.landing                                                // what the answer left for the read
   if (opened === "before the read") open()
+  if (closed) { root._open = false; flush(); log.length = 0; scrollArea.contentItem.contentY = 1400 }
   root.cfg = { location: { name: "A town" } }; placeSettled(); flush(); flush()
-  out.push([root._open, root.landing, log.slice(), scrollArea.contentItem.contentY, root.navItem && root.navItem.name])
+  out.push([landed, root._open, root.landing, log.slice(), scrollArea.contentItem.contentY,
+            closed ? null : root.navItem && root.navItem.name])
 }
 for (const navOn of [false, true])
-  for (const [opened, typing] of [["before the answer", false], ["before the answer", true], ["before the read", false]])
-    round(navOn, opened, typing)
+  for (const [opened, typing, closed] of [["before the answer", false, false], ["before the answer", true, false],
+                                          ["before the read", false, false], ["before the answer", false, true]])
+    round(navOn, opened, typing, closed)
 console.log(JSON.stringify(out))
 '''
+        # The answer to a search opened before it leaves no jump for the read: closing the search before the read,
+        # without a pick, then does not move the view to SCHEDULE either.
+        opened = [['', True, '', [], 1400, None]] * 2 + [['saved', True, '', [], 1400, None], ['', False, '', [], 1400, None]]
         self.assertEqual(self.first_place(script, ('typed',)),
-                         [[True, '', [], 1400, None]] * 3 + [[True, '', [], 1400, 'the field']] * 3)
+                         opened + [row[:5] + (['the field'] if row[1] else [None]) for row in opened])
         # Without the search the first place still lands at SCHEDULE, as before.
         self.assertEqual(self.first_place('''
 root._open = false; choose({ name: "A town" }); flush(); ok({}); flush()
