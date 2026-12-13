@@ -6,6 +6,7 @@ import itertools
 import inspect
 import json
 import os
+import sqlite3
 from pathlib import Path
 import re
 import select
@@ -407,6 +408,23 @@ class LocateCommand(TempCase):
         with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
             self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
         self.assertTrue(path.exists())
+
+    def test_preparing_a_damaged_index_builds_it_again_or_fails(self):
+        # Codex on 2.0, F-002: garbage at the index path said ok, and the panel unlocked Use over an empty search.
+        import places
+        path = self.tmp / 'index-damaged.sqlite'
+        path.write_bytes(os.urandom(700))
+        with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
+            self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
+            self.assertEqual(sqlite3.connect(path).execute('SELECT count(*) > 0 FROM places').fetchone(), (1,))
+            path.write_bytes(os.urandom(700))
+            out = io.StringIO()
+            with mock.patch.object(places, 'build', side_effect=OSError('No space left on device')), \
+                    mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--prepare']), \
+                    contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as failed:
+                sunshift.main()
+        self.assertEqual(failed.exception.code, 1)
+        self.assertFalse(json.loads(out.getvalue())['ok'])
 
     def test_a_broken_other_setting_does_not_stop_the_search(self):
         # CodeRabbit 01.12.: the search read the whole settings, so a bad saved location blocked finding a new one.
