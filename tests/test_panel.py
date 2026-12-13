@@ -436,7 +436,7 @@ console.log(JSON.stringify(out))
                                              '\nWheel: holds 5800 K', '\nWheel: warmer until the evening',
                                              '\nWheel: warmer until the evening'])
         self.assertIn('+ root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), '
-                      'root.barDay, root.barPreview > 0) + "\\n" + root.tr("Right-click', QML)
+                      'root.barDay, root.barPreview > 0) + "\\n" + (root.rightAction === "toggle" ? root.tr("Right-click', QML)
         self.assertIn('root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0', QML)
         self.assertIn('root.barWheel = fresh && s.wheel === "hold" ? "hold" : "evening"', QML)
         self.assertIn('root.barHeld = fresh && Number(s.held) > 0 ? Number(s.held) : 0', QML)
@@ -643,6 +643,53 @@ console.log(JSON.stringify(out))
             [['A town'], True, '', []],
             [['A town'], True, '', []],
             ['A town', 'C town']])
+
+    def test_a_search_opened_while_the_first_place_is_saved_stays(self):
+        # Review 13.12. (Codex F-004): "Use <place>" saves the first place with the search closed. Opening the search
+        # with Change while that save was on its way did not count as something done in the search, so the answer and
+        # the read after it still moved the view to SCHEDULE, away from the field; with the keyboard the field also
+        # lost the keys. A search opened meanwhile now counts like text typed in it: the view stays at the search.
+        script = '''
+const searchProc = { running: false }, liveTimer = { stop() {}, restart() {} }, searchLimit = { stop() {}, restart() {} }
+Object.assign(root, { clean: t => String(t || "").trim(), shortest: () => 2, searchSaid: () => false, live: false,
+                      searching: false, results: [], note: "" })
+locationField.name = "the field"; locationField.forceActiveFocus = () => {}
+const out = []
+// opened: when the search is opened (before the answer, or after it and before the read); typing: text typed in it;
+// closed: the search is closed again before the read, without a pick.
+function round(navOn, opened, typing, closed) {
+  root.cfg = {}; root._open = false; root.landing = ""; root.placeSaving = false; root.navOn = navOn
+  root.navItem = null; scrollArea.contentItem.contentY = 1400; log.length = 0
+  choose({ name: "A town" }); flush()                                        // "Use <place>": the search is closed
+  // Change is clicked down at the search: what came before (the answer's own jump) is not what is checked.
+  const open = () => { log.length = 0; scrollArea.contentItem.contentY = 1400; root._open = true
+                       if (navOn) root.navItem = locationField; if (typing) { locationField.text = "Ber"; typed() } }
+  if (opened === "before the answer") open()
+  ok({ evening: "17:12" }); flush(); flush()
+  const landed = root.landing                                                // what the answer left for the read
+  if (opened === "before the read") open()
+  if (closed) { root._open = false; flush(); log.length = 0; scrollArea.contentItem.contentY = 1400 }
+  root.cfg = { location: { name: "A town" } }; placeSettled(); flush(); flush()
+  out.push([landed, root._open, root.landing, log.slice(), scrollArea.contentItem.contentY,
+            closed ? null : root.navItem && root.navItem.name])
+}
+for (const navOn of [false, true])
+  for (const [opened, typing, closed] of [["before the answer", false, false], ["before the answer", true, false],
+                                          ["before the read", false, false], ["before the answer", false, true]])
+    round(navOn, opened, typing, closed)
+console.log(JSON.stringify(out))
+'''
+        # The answer to a search opened before it leaves no jump for the read: closing the search before the read,
+        # without a pick, then does not move the view to SCHEDULE either.
+        opened = [['', True, '', [], 1400, None]] * 2 + [['saved', True, '', [], 1400, None], ['', False, '', [], 1400, None]]
+        self.assertEqual(self.first_place(script, ('typed',)),
+                         opened + [row[:5] + (['the field'] if row[1] else [None]) for row in opened])
+        # Without the search the first place still lands at SCHEDULE, as before.
+        self.assertEqual(self.first_place('''
+root._open = false; choose({ name: "A town" }); flush(); ok({}); flush()
+root.cfg = { location: { name: "A town" } }; placeSettled(); flush()
+console.log(JSON.stringify([log, root.landing, scrollArea.contentItem.contentY]))
+'''), [['scroll to SCHEDULE', 'scroll to SCHEDULE'], '', 480])
 
     def test_the_answer_to_a_place_ends_its_save(self):
         # Review of U19 (R4-1): further picks wait while a place is saved; its answer, success or error, ends the wait.
@@ -939,27 +986,46 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         script = 'const root = { phaseName: p => p, brightnessTip: b => "" }\n' \
                  f'{function("wheelTip")}\nroot.wheelTip = wheelTip\n' \
                  f'function tip(o) {{ Object.assign(root, o); return {tip} }}\n' \
-                 'const base = { opened: false, stopped: false, canStart: false, barError: "", barPaused: false, ' \
+                 'const base = { opened: false, stopped: false, canStart: false, rightAction: "toggle", barError: "", barPaused: false, ' \
                  'barProfile: "", barTemperature: 4000, barPhase: "", barNight: 0, wheelNight: 0, barPreview: 0, barWheel: "evening", ' \
                  'barHeld: 0, barDay: 6500 }\n' \
-                 'console.log(JSON.stringify([{}, { stopped: true, canStart: true }, { stopped: true, canStart: true, wheelNight: 3900 }, ' \
-                 '{ canStart: true, barError: "Sunshift is not running." }, { opened: true }, { barNight: 4000, wheelNight: 3800 }, ' \
-                 '{ barWheel: "hold", barNight: 4000, barHeld: 5500, barTemperature: 5500 }]' \
+                 'console.log(JSON.stringify([{}, { stopped: true, canStart: true, rightAction: "start" }, ' \
+                 '{ stopped: true, canStart: true, rightAction: "start", wheelNight: 3900 }, ' \
+                 '{ canStart: true, rightAction: "start", barError: "Sunshift is not running." }, { opened: true }, ' \
+                 '{ barNight: 4000, wheelNight: 3800 }, { barWheel: "hold", barNight: 4000, barHeld: 5500, barTemperature: 5500 }, ' \
+                 '{ rightAction: "open", barError: "Sunshift is not running." }]' \
                  '.map(o => tip(Object.assign({}, base, o)))))'
         self.assertEqual(self.node(script), ['Sunshift · 4000 K\nRight-click: pause 1 hour / resume',
                                              'Sunshift · off\nRight-click: start',
                                              'Sunshift · off\nWheel: evening colour 3900 K\nRight-click: start',  # saved after Quit
                                              'Sunshift · not running\nRight-click: start', '',
                                              'Sunshift · 4000 K\nWheel: evening colour 3800 K\nRight-click: pause 1 hour / resume',
-                                             'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume'])
+                                             'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume',
+                                             # Died where this bar cannot start it: no pause offered (review 13.12., Codex F-006).
+                                             'Sunshift · Sunshift is not running.\nClick: open'])
         # Off where this bar cannot start it (no service yet, or the old one in charge): the right click does nothing
         # then, so the tooltip does not promise a start.
-        off = script.replace('console.log(JSON.stringify([{}, { stopped: true, canStart: true }, { stopped: true, canStart: true, wheelNight: 3900 }, ',
-                             'console.log(JSON.stringify([{ stopped: true }, ')
+        off = script.replace('console.log(JSON.stringify([{}, { stopped: true, canStart: true, rightAction: "start" }, ',
+                             'console.log(JSON.stringify([{ stopped: true, rightAction: "open" }, ')
         self.assertNotEqual(off, script)
         self.assertEqual(self.node(off)[0], 'Sunshift · off')
-        # The bar's service starts it; the program's own `toggle` only pauses and resumes.
-        self.assertIn('if (b === Qt.RightButton && root.canStart) root.start()\n      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")', QML)
+        # The bar's service starts it; the program's own `toggle` only pauses and resumes, and only while Sunshift
+        # runs: otherwise the right click opens the panel, which says what is wrong (review 13.12., Codex F-006).
+        self.assertIn('if (b === Qt.RightButton && root.rightAction === "start") root.start()\n'
+                      '      else if (b === Qt.RightButton && root.rightAction === "toggle") root.run(["toggle"], "")\n'
+                      '      else root.toggle()', QML)
+        self.assertIn('readonly property string rightAction: root.rightClick(root.canStart, root.notRunning, root.setup)', QML)
+
+    def test_right_click_never_stores_a_pause_while_sunshift_is_not_running(self):
+        # Review 13.12. (Codex F-006): where this bar could not start a Sunshift that had died or was quit (the old
+        # service still in charge, or no service found yet), the right click ran `toggle`. With no Sunshift running
+        # that only stored a pause, without a word, and the next start then stayed off for up to an hour.
+        script = function('rightClick') + '\nconsole.log(JSON.stringify([[true, true, ""], [false, true, ""], ' \
+                 '[false, true, "legacy"], [false, true, "takeover"], [false, false, "restart"], [false, false, ""], ' \
+                 '[false, false, "legacy"]].map(a => rightClick(...a))))'
+        # Start where it can; open the panel where it is not running and cannot be started here, or the bar must
+        # restart; pause and resume while it runs, also under the old service during an update.
+        self.assertEqual(self.node(script), ['start', 'open', 'open', 'open', 'open', 'toggle', 'toggle'])
         self.assertIn('function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false);', QML)
 
     def test_notes_show_whole(self):
@@ -1077,6 +1143,38 @@ clock += 15000; root.readTick(); infoProc.end(""); out.push(state())            
 ''')
         self.assertEqual([[s['starts'], s['kills'], s['running']] for s in got],
                          [[2, 1, True], [2, 1, True], [3, 2, True], [4, 3, True]])
+
+    def test_a_later_read_that_hangs_is_replaced_once_overdue(self):
+        # Review 13.12. (Codex F-003): once the panel had loaded, nothing ended a later read that hung. The 30-second
+        # read only queued another one behind it, and the old values stayed on screen until the bar restarted. The
+        # tick now ends an overdue read also when the panel is loaded, and the empty end of that read shows no error.
+        steps = '''
+root.refresh(); infoProc.end('{"ok": true, "status": "Day"}'); out.push(state())
+root.refresh(); clock += 10000; root.readTick(); out.push(state())     // not overdue yet: left to finish
+clock += 20000; root.readTick(); if (!SYNC) infoProc.end(""); out.push(state())
+infoProc.end('{"ok": true, "status": "Night"}'); out.push(state()); out.push(root.info.status)
+'''
+        for sync in (False, True):
+            with self.subTest(sync=sync):
+                got = self.reading(steps, sync)
+                self.assertEqual([[s['starts'], s['kills'], s['running'], s['error'], s['loaded']] for s in got[:-1]],
+                                 [[1, 0, False, '', True], [2, 0, True, '', True], [3, 1, True, '', True],
+                                  [3, 1, False, '', True]])
+                self.assertEqual(got[-1], 'Night')
+
+    def test_reopening_replaces_a_read_that_hangs(self):
+        # Review 13.12. (Codex F-003): closing and opening the panel again only queued another read behind one that
+        # hung. Opening now ends a read that is overdue, and leaves one alone that started a moment ago.
+        steps = '''
+root.refresh(); infoProc.end('{"ok": true, "status": "Day"}')
+root.refresh(); clock += 1000; root.panelOpened(); out.push(state())
+clock += 20000; root.panelOpened(); if (!SYNC) infoProc.end(""); out.push(state())
+'''
+        for sync in (False, True):
+            with self.subTest(sync=sync):
+                got = self.reading(steps, sync)
+                self.assertEqual([[s['starts'], s['kills'], s['running'], s['error']] for s in got],
+                                 [[2, 0, True, ''], [3, 1, True, '']])
 
     def test_a_read_ended_for_hanging_never_swallows_a_later_answer(self):
         # UX review fix 2 (E): a flag said "drop the next answer" once a hanging read was ended; an ended process that
@@ -1668,7 +1766,7 @@ class Text(unittest.TestCase):
         self.assertIn('text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? '
                       'root.tr("Let Sunshift take over") : root.tr("Finish the update")', QML)
         self.assertIn('onClicked: if (root.svc) root.svc.finishUpdate()', QML)
-        self.assertIn('root.refresh(); root.checkSetup();', function('panelOpened'))
+        self.assertIn('root.readTick(); root.checkSetup();', function('panelOpened'))
         self.assertIn('function checkSetup() { if (root.svc) root.svc.recheck() }', QML)
         script = function('setupText') + '\nconst root = { svc: { updateError: "The bar did not answer." } }\n' \
                  'console.log(JSON.stringify(["legacy", "takeover", "failed", "finishing", "restart", ""].map(setupText)))'
@@ -2009,7 +2107,7 @@ class Text(unittest.TestCase):
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
         self.assertNotIn('root.editingLocation = false  // closing the search', choose)
         self.assertIn('var first = root.loaded && !root.cfg.location, open = root.editingLocation', choose)
-        self.assertIn('function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; '
+        self.assertIn('function(d) { var went = root.editingLocation && (!open || root.searchSeq !== seq); '
                       'if (open && !went) root.editingLocation = false; ', choose)
         self.assertIn('return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") }', choose)
         # The message function runs only on success: an error answer or an error text never closes the search.

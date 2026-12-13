@@ -132,12 +132,14 @@ Panel {
   // A failed read brings no first place either: the view no longer waits for one (UX review fix 2, B).
   function loadFailed(why) { root.landing = ""; if (!root.loaded) root.loadError = String(why || "") }
   // A read that hangs keeps infoProc running, and refresh() would only wait for it (UX review R2-1): Try again, the
-  // time limit and the 30-second read while the panel is not loaded end it and start a fresh one. The 30-second read
-  // ends only a read that is overdue itself, not one the limit or Try again started a moment ago (UX review fix 2, D).
+  // time limit and the 30-second read end it and start a fresh one. The 30-second read and opening the panel end
+  // only a read that is overdue itself, not one the limit or Try again started a moment ago (UX review fix 2, D), and
+  // also once the panel is loaded: a later read that hangs would keep the old values until the bar restarts (review
+  // 13.12., Codex F-003). The first read with no error yet is left to the time limit, which says why.
   function retryLoad() { root.loadError = ""; root.readAgain() }
   function readAgain() { root.refreshAgain = false; if (infoProc.running) { infoProc.endedRead = infoProc.reads; infoProc.running = false }; root.refresh() }
   function loadOverdue() { root.loadFailed(root.tr("No answer after %1 seconds.", 15)); root.readAgain() }
-  function readTick() { if (!root.loaded && root.loadError && Date.now() - infoProc.since >= loadLimit.interval) root.readAgain(); else root.refresh() }
+  function readTick() { if ((root.loaded || root.loadError) && infoProc.running && Date.now() - infoProc.since >= loadLimit.interval) root.readAgain(); else root.refresh() }
   // A first read answers in well under a second; one that takes this long is stuck, and the panel says so.
   Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; onTriggered: root.loadOverdue() }
   // The suggested place's time zone comes from the place list's index (review F-003). The suggestion read before the
@@ -158,6 +160,11 @@ Panel {
   // in this bar yet, or the old one in charge): the heads say NOT RUNNING there, and no button may claim otherwise.
   // Saved settings (apps, full screen) stay for the next start.
   readonly property bool notRunning: root.stopped || root.barError === Logic.NOT_RUNNING
+  // What the right click on the icon does; its tooltip says the same. Start where this bar can; where it cannot, or
+  // the bar must restart, open the panel, which says why. `toggle` only while Sunshift runs: with nothing running it
+  // only stored a pause, which then held the next start off for up to an hour (review 13.12., Codex F-006).
+  function rightClick(canStart: bool, notRunning: bool, setup: string): string { return canStart ? "start" : notRunning || setup === "restart" ? "open" : "toggle" }
+  readonly property string rightAction: root.rightClick(root.canStart, root.notRunning, root.setup)
   // Start after Quit, or after the background process died: the service starts it, and the status file says the rest.
   function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false); startedTimer.restart() }
   Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { statusFile.reload(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
@@ -530,14 +537,16 @@ Panel {
   // the row under the curve still shown, and both going away moved the content under a scroll position that stayed.
   // It goes there after the search closed, and again after the first read that brings the place.
   // While the place is saved the search stays usable (review of U19, R4-1): text typed or a search started meanwhile
-  // counts on searchSeq, and then the answer neither closes the search nor moves the view away from it. Further picks
-  // wait for the answer, so a second click does not queue a second save.
+  // counts on searchSeq, and then the answer neither closes the search nor moves the view away from it. So does a
+  // search opened meanwhile after "Use <place>", which picks with the search closed (review 13.12., Codex F-004);
+  // one opened after the answer keeps the read's jump away (landAtSchedule). Further picks wait for the answer, so a
+  // second click does not queue a second save.
   function choose(location) {
     if (root.placeSaving) return
     // Before the first read change() saves nothing: no first place on its way then (UX review fix 2, B).
     var first = root.loaded && !root.cfg.location, open = root.editingLocation, seq = root.searchSeq
     if (first) { root.landing = "saving"; root.settingsOpen = true }
-    root.change({ location: location, mode: "solar" }, function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; if (open && !went) root.editingLocation = false; if (first) { root.landing = went ? "" : "saved"; if (!went) Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
+    root.change({ location: location, mode: "solar" }, function(d) { var went = root.editingLocation && (!open || root.searchSeq !== seq); if (open && !went) root.editingLocation = false; if (first) { root.landing = went ? "" : "saved"; if (!went) Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
     root.placeSaving = root.loaded  // change() saves nothing before the first read
   }
   // A place on its way to Sunshift: further picks wait until its answer is in (actionProc.arrived).
@@ -546,8 +555,9 @@ Panel {
   property string landing: ""
   // SCHEDULE at the top of the view. With the keyboard in use the cursor goes to the first control under it, so
   // closing the search does not send it (and the view) down to the Change button (review of U19).
-  // Settings folded meanwhile: SCHEDULE is hidden, and the view stays (UX review fix 2, C).
-  function landAtSchedule() { if (!root.settingsShown) return; if (root.navOn) { var list = root.navStops(), head = scheduleHead.mapToItem(panelColumn, 0, 0).y, i = list.geo.findIndex(function(g) { return g.y >= head }); if (i >= 0) root.navGo(list, i) } root.scrollToTop(scheduleHead) }
+  // Settings folded meanwhile: SCHEDULE is hidden, and the view stays (UX review fix 2, C). A search open then keeps
+  // the view and the cursor at its field (review 13.12., Codex F-004).
+  function landAtSchedule() { if (!root.settingsShown || root.editingLocation) return; if (root.navOn) { var list = root.navStops(), head = scheduleHead.mapToItem(panelColumn, 0, 0).y, i = list.geo.findIndex(function(g) { return g.y >= head }); if (i >= 0) root.navGo(list, i) } root.scrollToTop(scheduleHead) }
   // After each read: the one that brings the saved first place moves the view a last time, once the panel settled.
   function placeSettled() { if (root.landing === "saved" && root.cfg.location) { root.landing = ""; Qt.callLater(root.landAtSchedule) } }
 
@@ -838,7 +848,8 @@ Panel {
 
   onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
-  function panelOpened() { root.loadError = ""; root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
+  // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
+  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
@@ -868,11 +879,11 @@ Panel {
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
     tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + (root.canStart ? "\n" + root.tr("Right-click: start") : "") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
-      + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + root.tr("Right-click: pause 1 hour / resume")
+      + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + (root.rightAction === "toggle" ? root.tr("Right-click: pause 1 hour / resume") : root.tr("Click: open"))
     onPressed: function(b) {
-      // The right-click also starts Sunshift again after it was quit or died.
-      if (b === Qt.RightButton && root.canStart) root.start()
-      else if (b === Qt.RightButton && root.setup !== "restart") root.run(["toggle"], "")
+      // The right-click also starts Sunshift again after it was quit or died (rightClick says when).
+      if (b === Qt.RightButton && root.rightAction === "start") root.start()
+      else if (b === Qt.RightButton && root.rightAction === "toggle") root.run(["toggle"], "")
       else root.toggle()
     }
     // While the wheel turns, the colour it chose stands beside the icon (as the battery's percentage does).
