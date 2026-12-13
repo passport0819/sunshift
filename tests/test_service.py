@@ -280,6 +280,22 @@ class Logic(unittest.TestCase):
                          'return [shown, sent, screen, q] })()')
         self.assertEqual(said, [1100, [1, 1, -1], 1100, dict(busy=False, waiting=None)])
 
+    def test_wheel_steps_waiting_stay_within_the_programs_limit(self):
+        # Review of 13.12., Antigravity F-004: a wheel spun hard while one step still runs added up more steps than the
+        # program takes at once (it refuses them all), so the screen stayed while the icon showed the edge. 55 steps
+        # cross the whole range, so a run of more ends at the same edge.
+        runs = self.node('[[1, 60, 0], [-1, -60, 0], [1, 60, -60]].map(([first, up, down]) => {'
+                         'let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                         'go(L.enqueue(q, first, true));'
+                         'for (let i = 0; i < Math.abs(up); i++) go(L.enqueue(q, Math.sign(up), true));'
+                         'for (let i = 0; i < Math.abs(down); i++) go(L.enqueue(q, Math.sign(down), true));'
+                         'while (q.busy) go(L.dequeue(q)); return sent })')
+        self.assertEqual(runs, [[1, 55], [-1, -55], [1, 55, -55]])
+        self.assertEqual(self.node('[L.enqueue(L.idle(), 80, true).send, L.enqueue({busy: true, waiting: null}, -80, true).q.waiting,'
+                                   ' L.enqueue(L.idle(), 6500, false).send, L.enqueue({busy: true, waiting: null}, 6500, false).q.waiting]'),
+                         [55, [-55], 6500, 6500])  # a preview carries a colour, not steps
+        self.assertEqual(self.node('L.MAX_STEPS'), sunshift.MAX_NIGHT_STEPS)
+
     def test_what_a_command_leaves_for_result(self):
         results = self.node('[L.result("pause", "", "", 0), L.result("set", JSON.stringify({ok: true, night: 3000}), "", 0), '
                             'L.result("set", JSON.stringify({ok: false, error: "night must be a number"}), "", 1), '
