@@ -2038,8 +2038,9 @@ def daemon(resume=False, child=False):
                 if key != days_for:
                     days = schedule_events(c, now)
                     days_for = key
-                # After the days, so the late stage's share is not worked out from fresh events every round.
-                matters = dimming_to_end(c, profile, now, days)
+                # After the days, so the late stage's share is not worked out from fresh events every round. Without a
+                # laptop's own screen nothing can be turned up: no look every two seconds through the late stage.
+                matters = bool(screens) and dimming_to_end(c, profile, now, days)
                 goal = target_temperature(c, is_paused, now, profile, days)
                 gamma_goal = target_gamma(c, is_paused, now, profile, days)
                 # A preview shows its colour at once, over everything else, and leaves quickly when it ends.

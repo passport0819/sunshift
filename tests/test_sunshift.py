@@ -2724,6 +2724,14 @@ class DaemonRound(TempCase):
         self.screen(80)
         self.assertTrue(check())
 
+    def test_without_a_laptop_screen_the_late_stage_is_not_looked_at(self):
+        # Only a laptop's own backlight can be turned up: without one, the late stage does not wake the daemon every
+        # two seconds to read it.
+        self.patch(sunshift.time, 'time', lambda: dt.datetime(2026, 6, 1, 23, 45).timestamp())
+        check = self.round(**self.LATE)
+        self.screen(80)
+        self.assertFalse(check())
+
     def test_turning_the_screen_up_ends_the_late_dimming_also_with_the_slider_at_full(self):
         # Antigravity on 2.0, F-001: the slider already stands at 100 %, so undimming saved nothing, and nothing noted
         # that the user wants it bright: the late stage kept the screen at 60 %. Now it counts as choosing Brightness,
