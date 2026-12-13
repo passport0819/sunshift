@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -344,6 +345,7 @@ class Teardown(unittest.TestCase):
         self.fake.mkdir()
         self.log = self.tmp / 'log'
         self.hyprctl(0)
+        self.pgrep(0)  # a hyprsunset runs: never the desktop's own answer
         self.status = self.tmp / 'status.json'
         self.status.write_text('{"updated": 1, "temperature": 3000}')
         self.lock = self.tmp / 'daemon.lock'
@@ -352,12 +354,23 @@ class Teardown(unittest.TestCase):
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexit {code}\n')
         (self.fake / 'hyprctl').chmod(0o755)
 
+    def pgrep(self, code):
+        (self.fake / 'pgrep').write_text(f'#!/bin/sh\nexit {code}\n')
+        (self.fake / 'pgrep').chmod(0o755)
+
+    def quickly(self):
+        """A stand-in sleep: the 15 seconds of looks at the lock pass at once."""
+        (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+        (self.fake / 'sleep').chmod(0o755)
+
     def run_it(self):
         # The background process stands in as `sleep`, which ends at SIGUSR1 as Sunshift's does.
         daemon = subprocess.Popen(['sleep', '60'])
         self.addCleanup(daemon.wait)
         self.addCleanup(daemon.kill)
-        env = dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}')
+        # hyprsunset's socket is looked for in the test's own folder, never the desktop's.
+        env = dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}', XDG_RUNTIME_DIR=str(self.tmp),
+                   HYPRLAND_INSTANCE_SIGNATURE='test')
         subprocess.run(['sh', '-c', self.command, 'sunshift-teardown', str(daemon.pid), str(self.status), str(self.lock),
                         sunshift.NOT_NEUTRAL],
                        env=env, check=True, timeout=30)
@@ -380,6 +393,34 @@ class Teardown(unittest.TestCase):
     def test_a_reset_that_failed_is_said(self):
         self.hyprctl(1)
         self.run_it()
+        self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
+
+    def test_a_failed_reset_with_nothing_holding_the_colours_is_no_error(self):
+        # Review of 13.12., Antigravity F-005: with a screen kept neutral the helper answers hyprsunset's socket. When
+        # the plugin goes, the helper waits for a next process that never comes, ends, and the screens go neutral;
+        # the reset after it then found no socket and said the colours were not reset. With no hyprsunset running
+        # and no socket left, nothing holds a colour: the screens are neutral.
+        self.quickly()
+        self.hyprctl(3)
+        self.pgrep(1)
+        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        said = json.loads(self.status.read_text())
+        self.assertEqual((said['stopped'], said['error']), (True, None))
+
+    def test_a_failed_reset_is_said_while_something_may_still_hold_the_colours(self):
+        # A hyprsunset that runs (pgrep 0) is covered above; pgrep failing itself, or the helper's socket still there
+        # (a helper that hangs), keep the error too.
+        self.quickly()
+        self.hyprctl(3)
+        self.pgrep(2)
+        self.run_it()
+        self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
+        self.pgrep(1)
+        place = self.tmp / 'hypr/test/.hyprsunset.sock'
+        place.parent.mkdir(parents=True)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as held:
+            held.bind(str(place))
+            self.run_it()
         self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
 
     def test_the_reset_holds_the_lock_so_a_new_process_cannot_start_under_it(self):

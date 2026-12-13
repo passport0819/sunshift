@@ -335,7 +335,9 @@ Item {
   // the colours are reset from here and the status says so. A reset sent late would undo the colour of the next
   // bar's Sunshift, hence the check of the lock first; and the reset itself runs under the lock, so a process that
   // starts after the last look either holds it (nothing is reset) or starts once the reset is over (Codex on 2.0,
-  // F-001). Without the lock's file the reset runs as it is.
+  // F-001). Without the lock's file the reset runs as it is. A reset that fails is no error when nothing can hold a
+  // colour any more: no hyprsunset runs and no socket of it (or of Sunshift's helper, which ends when no next process
+  // takes it over) is left, so every screen is neutral (review of 13.12., Antigravity F-005).
   Component.onDestruction: {
     root.wanted = false
     if (Registry.service === root) Registry.service = null
@@ -343,7 +345,8 @@ Item {
     Quickshell.execDetached(["sh", "-c",
       'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
       'kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
-      'reset() { e=null; hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; [ "$e" = null ] || e="\\"$4\\""; ' +
+      'reset() { e=null; hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
+      's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       'printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$2.tmp" && mv -f "$2.tmp" "$2"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',
       "sunshift-teardown", String(daemon.processId), root.runtimeDir + "/status.json", root.stateDir + "/daemon.lock", Logic.NOT_NEUTRAL])

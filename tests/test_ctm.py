@@ -3,6 +3,7 @@ python-pywayland and a running Hyprland and is checked by hand (see the README).
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -268,6 +269,16 @@ class Keeper(unittest.TestCase):
         self.assertFalse(keeper.gone(51))
         self.assertFalse(keeper.gone(50 + ctm.HANDOVER - .1))
         self.assertTrue(keeper.gone(50 + ctm.HANDOVER))  # none came: it ends, and the screens go neutral
+
+    def test_it_waits_longer_than_the_bar_waits_before_it_resets(self):
+        # Review of 13.12., Antigravity F-005: when the plugin goes, the bar's leftover command waits for the daemon
+        # to end, then up to 15 seconds for a next one, then resets the colours. A helper that waits longer still
+        # answers that reset, and a next daemon that comes late in those 15 seconds still finds it.
+        service = (ROOT / 'Service.qml').read_text()
+        end = service[service.index('Component.onDestruction'):]
+        waits = [int(n) for n in re.findall(r'\[ "\$n" -lt (\d+) \]', end)]
+        self.assertEqual((waits, end.count('sleep 0.1;')), ([30, 150], 2))  # two loops of tenths of a second
+        self.assertGreater(ctm.HANDOVER, sum(waits) * .1 + 1)
 
     def test_the_next_daemon_takes_it_over(self):
         keeper = self.keeper()
