@@ -353,6 +353,23 @@ class LocateCommand(TempCase):
             sunshift.main()
         return json.loads(out.getvalue())
 
+    def test_preparing_an_incomplete_place_list_fails(self):
+        # Codex on 2.0, F-005: with a file of the shipped place list missing, --prepare said ok, the panel unlocked
+        # Use, and the suggestion fell back to the nearest main city's time zone, an hour off near a zone border.
+        import places
+        out = io.StringIO()
+        with mock.patch.object(places, 'DATA', self.tmp / 'missing'), mock.patch.object(places, 'connect') as connect, \
+                mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--prepare']), contextlib.redirect_stdout(out), \
+                self.assertRaises(SystemExit) as failed:
+            sunshift.main()
+        self.assertEqual(failed.exception.code, 1)
+        self.assertEqual(json.loads(out.getvalue()),
+                         dict(ok=False, error='The place list that comes with Sunshift is incomplete. Reinstall Sunshift.'))
+        connect.assert_not_called()
+        with mock.patch.object(places, 'connect') as connect:
+            self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
+        connect.assert_called_once()
+
     def test_openstreetmap_follows_the_setting_and_online_the_flag(self):
         # F-004: Nominatim is off unless switched on, and switching needs no update.
         self.assertIs(sunshift.load_config()['osm_search'], False)
@@ -1807,6 +1824,8 @@ class Sleeping(TempCase):
                        key=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.TOGGLE_REQUEST, {}),
                        brightness_key=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.UNDIM_REQUEST, {}),
                        quit=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.QUIT, {}),
+                       late_brightness=lambda: sunshift.atomic_json(sunshift.STATE / sunshift.LATE_BRIGHTNESS,
+                                                                    dict(until=time.time() + 3600)),
                        hand_edit=lambda: (sunshift.CONFIG / 'config.json').write_text(json.dumps(config(night=3000))),
                        removed=lambda: (sunshift.STATE / 'pause.json').unlink())
         sleeper = self.sleeper()
@@ -2693,6 +2712,40 @@ class DaemonRound(TempCase):
         self.screen(80)
         self.assertFalse(check())  # nothing to undim: the backlight is not read five times a second
 
+    LATE = dict(morning='07:00', evening='20:00', transition=60, bedtime=True, bedtime_start='23:00',
+                bedtime_brightness=60, brightness=100)
+
+    def test_in_the_late_stage_the_screen_matters_too(self):
+        # Antigravity on 2.0, F-001: with the slider at 100 % the late stage still dims, and turning the screen up
+        # ends that; the backlight is read for it.
+        self.patch(sunshift.time, 'time', lambda: dt.datetime(2026, 6, 1, 23, 45).timestamp())
+        self.screen(30)
+        check = self.round(**self.LATE)
+        self.screen(80)
+        self.assertTrue(check())
+
+    def test_without_a_laptop_screen_the_late_stage_is_not_looked_at(self):
+        # Only a laptop's own backlight can be turned up: without one, the late stage does not wake the daemon every
+        # two seconds to read it.
+        self.patch(sunshift.time, 'time', lambda: dt.datetime(2026, 6, 1, 23, 45).timestamp())
+        check = self.round(**self.LATE)
+        self.screen(80)
+        self.assertFalse(check())
+
+    def test_turning_the_screen_up_ends_the_late_dimming_also_with_the_slider_at_full(self):
+        # Antigravity on 2.0, F-001: the slider already stands at 100 %, so undimming saved nothing, and nothing noted
+        # that the user wants it bright: the late stage kept the screen at 60 %. Now it counts as choosing Brightness,
+        # at once and until the next evening.
+        night = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        self.patch(sunshift.time, 'time', lambda: night)
+        self.patch(sunshift, 'undim_on_request', lambda: True)  # the brightness key at full, the slider at 100 %
+        calls = []
+        self.round(lambda *args: (calls.append(args), '60' if args == ('gamma',) else '')[1], **self.LATE)
+        self.assertIn(('gamma', 100), calls)
+        self.assertNotIn(('gamma', 60), calls)
+        self.assertTrue(sunshift.late_brightness_set(night))
+        self.assertEqual(sunshift.load_config()['brightness'], 100)
+
     def test_after_a_suspend_the_screen_fades_quickly(self):
         # IMP-07: closed by day, opened in the evening: a jerk of 150 K a second for half a minute before. Now the
         # quick fade (ten steps a second) runs when the laptop slept between two rounds and the goal is far off.
@@ -3529,10 +3582,21 @@ class Robustness(TempCase):
 
     def test_the_backlight_matters_only_with_something_to_undim(self):
         # Fewer sysfs reads: only a dimmed slider or a profile's own brightness can be ended by turning the screen up.
-        self.assertFalse(sunshift.dimming_to_end(config(), None))
-        self.assertTrue(sunshift.dimming_to_end(config(brightness=70), None))
-        self.assertTrue(sunshift.dimming_to_end(config(), dict(brightness=60)))
-        self.assertFalse(sunshift.dimming_to_end(config(), dict(brightness=None)))
+        noon = dt.datetime(2026, 6, 1, 12, 0).timestamp()
+        self.assertFalse(sunshift.dimming_to_end(config(), None, noon))
+        self.assertTrue(sunshift.dimming_to_end(config(brightness=70), None, noon))
+        self.assertTrue(sunshift.dimming_to_end(config(), dict(brightness=60), noon))
+        self.assertFalse(sunshift.dimming_to_end(config(), dict(brightness=None), noon))
+        # The late stage dims with the slider at 100 % too (Antigravity on 2.0, F-001), until the user sets Brightness.
+        night = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        late = config(morning='07:00', evening='20:00', transition=60, bedtime=True, bedtime_start='23:00',
+                      bedtime_brightness=60)
+        self.assertTrue(sunshift.dimming_to_end(late, None, night))
+        self.assertTrue(sunshift.dimming_to_end(late, None, night, sunshift.schedule_events(late, night)))
+        self.assertFalse(sunshift.dimming_to_end(late, None, noon))
+        self.assertFalse(sunshift.dimming_to_end(late | dict(bedtime_brightness=100), None, night))
+        sunshift.note_late_brightness(late, night)
+        self.assertFalse(sunshift.dimming_to_end(late, None, night))
 
 
 def running(**values):
@@ -3635,6 +3699,17 @@ class Preview(TempCase):
         self.assertNotEqual(sunshift.watched_files(), before)
         # With inotify the file's change itself wakes it (gate N3), not a look every second.
         self.assertIn(sunshift.PREVIEW, sunshift.watched_names()[str(sunshift.RUNTIME)])
+
+    def test_every_file_it_polls_for_also_wakes_it_by_itself(self):
+        # Without inotify the daemon compares watched_files(); with inotify only watched_names() wakes it. A file in
+        # one list but not the other wakes it in one mode and is missed in the other.
+        stamped = []
+        self.patch(sunshift, 'file_stamp', lambda path: stamped.append(path))
+        sunshift.watched_files()
+        names = sunshift.watched_names()
+        for path in stamped:
+            with self.subTest(path.name):
+                self.assertIn(path.name, names.get(str(path.parent), set()))
 
     def test_command(self):
         def command(*args):
@@ -4588,6 +4663,39 @@ class Bedtime(TempCase):
         self.assertEqual(c['brightness'], 100)
         self.assertEqual(sunshift.schedule_gamma(c, night), 100)
         self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)  # the next night dims again
+
+    def test_a_new_late_brightness_counts_over_a_brightness_set_before(self):
+        # Antigravity on 2.0, F-003: Brightness set in the late stage counted for the rest of the night, and a late
+        # brightness chosen after it was saved but ignored. The newest choice wins.
+        night = self.local(2026, 6, 1, 23, 45)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=100))
+        c = sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(c, night), 90)
+        self.assertTrue(note.exists())
+        c = sunshift.set_config(dict(bedtime_brightness=50), now=night)
+        self.assertFalse(note.exists())
+        self.assertEqual(sunshift.schedule_gamma(c, night), 50)
+        self.assertEqual(sunshift.late_gamma(c, night), 50)
+
+    def test_switching_or_moving_the_bedtime_ends_the_noted_brightness(self):
+        night = self.local(2026, 6, 1, 23, 45)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=50, brightness=100))
+        sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime=False), now=night), night), 90)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime=True), now=night), night), 50)
+        sunshift.set_config(dict(brightness=90), now=night)
+        sunshift.set_config(dict(bedtime_start='23:15'), now=night)  # a bedtime moved later would else never dim
+        self.assertFalse(note.exists())
+        # The late colour alone has nothing to do with the brightness.
+        sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime_night=2600), now=night), night), 90)
+        # Chosen together, the brightness wins, as it does alone.
+        (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink()
+        c = sunshift.set_config(dict(brightness=90, bedtime_brightness=40), now=night)
+        self.assertTrue(note.exists())
+        self.assertEqual(sunshift.schedule_gamma(c, night), 90)
 
     def test_the_keys_step_from_the_late_brightness_and_it_then_counts(self):
         for direction, slider in (('up', 100), ('down', 55)):

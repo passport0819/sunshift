@@ -1359,12 +1359,15 @@ POLL_FILES = .5  # seconds: without inotify the files are compared this often in
 
 
 def watched_names():
-    """The files whose change wakes the daemon at once, by folder: the settings, a pause, a profile and a preview (the
-    panel, the keys and the commands save them), the requests of the night-light key, the brightness key and Quit, hyprsunset's
-    own settings, the system's time zone, and the program's version (an update)."""
+    """The files whose change wakes the daemon at once, by folder: the settings, a pause, a profile, a preview and the
+    brightness the user set in the late stage (the panel, the keys and the commands save them; the late brightness is
+    written just after the settings, so a round that read the settings in between must be woken again), the requests of
+    the night-light key, the brightness key and Quit, hyprsunset's own settings, the system's time zone, and the
+    program's version (an update)."""
     folders = {}
     for folder, name in ((CONFIG, 'config.json'), (STATE, 'pause.json'), (STATE, 'profile.json'),
-                         (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT), (RUNTIME, PREVIEW),
+                         (STATE, LATE_BRIGHTNESS), (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT),
+                         (RUNTIME, PREVIEW),
                          (hyprsunset_conf().parent, hyprsunset_conf().name), (LOCALTIME.parent, LOCALTIME.name),
                          (SHARE, 'VERSION')):
         folders.setdefault(str(folder), set()).add(name)
@@ -1970,6 +1973,11 @@ def daemon(resume=False, child=False):
                 if undimmed:
                     end_profile_brightness(now)  # a profile's own dimming ends too; its colour stays
                 stamp, profile, c = read_round(now)
+                if undimmed:
+                    # Turned up, the screen is set to full brightness: in the late stage that counts until the morning
+                    # as choosing Brightness, also when the slider already stood at 100 % and so did not change
+                    # (Antigravity on 2.0, F-001). Noted before the goal below, so it jumps to it at once.
+                    note_late_brightness(c, now)
                 if each.step(c['neutral_screens'], time.monotonic()):
                     # The helper started or ended: the one now in charge gets the colour anew.
                     if each.active:
@@ -1977,7 +1985,6 @@ def daemon(resume=False, child=False):
                     else:
                         ensure_hyprsunset()
                     last_sent, sent_value, gamma_sent = float('-inf'), None, None
-                matters = dimming_to_end(c, profile)
                 if chosen is not None and chosen_values(c) != chosen:
                     quick_transition = True  # the user moved a slider or pressed a key: follow at once
                     if c['brightness'] != chosen[0] and c['bedtime'] == chosen[3]:
@@ -2031,6 +2038,9 @@ def daemon(resume=False, child=False):
                 if key != days_for:
                     days = schedule_events(c, now)
                     days_for = key
+                # After the days, so the late stage's share is not worked out from fresh events every round. Without a
+                # laptop's own screen nothing can be turned up: no look every two seconds through the late stage.
+                matters = bool(screens) and dimming_to_end(c, profile, now, days)
                 goal = target_temperature(c, is_paused, now, profile, days)
                 gamma_goal = target_gamma(c, is_paused, now, profile, days)
                 # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
@@ -2231,10 +2241,11 @@ def send_temperature(sent, value, quick):
     return sent is None or value != sent and (quick or abs(value - sent) >= 4)
 
 
-def dimming_to_end(c, profile):
-    """Whether there is dimming that turning the screen up would end: the slider below 100 or a profile's own
-    brightness. Otherwise the backlight need not be read five times a second."""
-    return c['brightness'] != 100 or bool(profile and profile['brightness'] is not None)
+def dimming_to_end(c, profile, now, events=None):
+    """Whether there is dimming that turning the screen up would end: the slider below 100, the late stage's
+    brightness (also with the slider at 100, Antigravity on 2.0, F-001) or a profile's own brightness. Otherwise the
+    backlight need not be read five times a second."""
+    return schedule_gamma(c, now, events) < 100 or bool(profile and profile['brightness'] is not None)
 
 
 WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
@@ -2533,6 +2544,10 @@ def set_config(changes, now=None):
             # the daemon sees no change then, and noted here a daemon that restarts now cannot miss it (Codex on
             # 2.0, F-003).
             note_late_brightness(c, time.time() if now is None else now)
+        elif changes.keys() & {'bedtime', 'bedtime_start', 'bedtime_brightness'}:
+            # A newer choice for the late stage counts again over a brightness set earlier this night; else a late
+            # brightness saved, or a bedtime moved later, did nothing until the next evening (Antigravity on 2.0, F-003).
+            (STATE / LATE_BRIGHTNESS).unlink(missing_ok=True)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
         end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
@@ -2761,7 +2776,16 @@ def main():
             answer(lambda: solar.forget_searches(STATE) or {})
         elif args.prepare:
             import places
-            answer(lambda: places.connect().close() or {} if places.available() else {})
+
+            def prepare():
+                # Not ok without the list: the panel would unlock Use, and the suggestion would take the nearest main
+                # city's time zone, an hour off near a zone border (Codex on 2.0, F-005). Said in words, as the error
+                # of a missing file would name the install path.
+                if not places.available():
+                    raise ValueError('The place list that comes with Sunshift is incomplete. Reinstall Sunshift.')
+                places.connect().close()
+                return {}
+            answer(prepare)
         elif args.live:
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
