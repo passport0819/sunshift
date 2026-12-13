@@ -177,6 +177,8 @@ Item {
   property var stepQueue: Logic.idle()
 
   function showPreview(kelvin) { root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
+  // A command that ends the preview in the program: the one waiting here must not start after it (review 13.12., F-005).
+  function dropPreview() { root.previewQueue = Logic.drop(root.previewQueue) }
   function previewNext(step) {
     root.previewQueue = step.q
     if (step.send !== null) root.run("preview", ["preview", String(step.send)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })

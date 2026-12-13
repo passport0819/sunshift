@@ -711,6 +711,12 @@ console.log(JSON.stringify(out))
 '''
         self.assertEqual(self.node(script), [False, False, True])
 
+    def test_a_command_that_ends_the_preview_drops_the_one_waiting(self):
+        # Release audit 13.12., Codex F-005: the panel drops the preview waiting in the service as it queues the command.
+        run = re.search(r'function run\(args, okText, locates, changes\) \{\n(.*?)\n  \}', QML, re.S)[1]
+        self.assertIn('if (root.svc && Logic.endsPreview(args[0])) root.svc.dropPreview()', run)
+        self.assertLess(run.index('dropPreview'), run.index('root.queue ='))
+
     def test_off_ends_a_wifi_lookup_that_is_still_running(self):
         # Release audit 13.12., Codex F-004: while the first lookup runs, Off stops it before the settings are saved.
         cancel = re.search(r'function cancelLocate\(\) \{\n(.*?)\n  \}', QML, re.S)[1]

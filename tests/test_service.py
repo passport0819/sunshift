@@ -257,6 +257,20 @@ class Logic(unittest.TestCase):
                       'var kelvin = Logic.wheelSettled(result, next); root.stepNext(next); '
                       'if (kelvin > 0) { root.wheelKelvin = kelvin; root.wheelAnswers++ } })', SERVICE)
 
+    def test_a_command_that_ends_the_preview_drops_the_one_waiting(self):
+        # Release audit 13.12., Codex F-005: a preview waiting behind the running one must not bring the warm colour
+        # back after a pause. The running one stays busy until its answer comes; only the waiting value goes.
+        sent = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                         'go(L.enqueue(q, 3000, false)); go(L.enqueue(q, 3200, false)); q = L.drop(q); go(L.dequeue(q));'
+                         'return [sent, q] })()')
+        self.assertEqual(sent, [[3000], dict(busy=False, waiting=None)])
+        self.assertEqual(self.node('[L.drop(L.idle()), L.drop({busy: true, waiting: 3300})]'),
+                         [dict(busy=False, waiting=None), dict(busy=True, waiting=None)])
+        self.assertEqual(self.node('["pause", "resume", "evening", "tomorrow", "profile", "hold", "quit", "toggle", "warmer", "set", "extend"]'
+                                   '.map(L.endsPreview)'),
+                         [True] * 8 + [False] * 3)
+        self.assertIn('function dropPreview() { root.previewQueue = Logic.drop(root.previewQueue) }', SERVICE)
+
     def test_commands_that_come_fast_run_one_at_a_time(self):
         # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,
         # wheel steps waiting are added up while they go the same way.

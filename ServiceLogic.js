@@ -263,6 +263,10 @@ function enqueue(q, value, sum) {
   else runs.push(value)
   return { q: { busy: true, waiting: runs }, send: null }
 }
+// The value waiting goes, the one running stays: its end still has to be counted.
+function drop(q) { return { busy: q.busy, waiting: null } }
+// The commands that end a preview in the program (the panel's run() names them by their first word).
+function endsPreview(name) { return ["pause", "resume", "evening", "tomorrow", "profile", "hold", "quit", "toggle"].indexOf(name) >= 0 }
 // The one running has ended: the next to run, if any.
 function dequeue(q) {
   if (q.waiting === null) return { q: idle(), send: null }
@@ -275,5 +279,5 @@ if (typeof module !== "undefined") {
   module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
-    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue }
+    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
 }
