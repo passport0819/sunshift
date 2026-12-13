@@ -726,8 +726,14 @@ console.log(JSON.stringify(out))
     def test_a_command_that_ends_the_preview_drops_the_one_waiting(self):
         # Release audit 13.12., Codex F-005: the panel drops the preview waiting in the service as it queues the command.
         run = re.search(r'function run\(args, okText, locates, changes\) \{\n(.*?)\n  \}', QML, re.S)[1]
-        self.assertIn('if (root.svc && Logic.endsPreview(args[0])) root.svc.dropPreview()', run)
+        self.assertIn('Logic.endsPreview(args[0])) root.svc.dropPreview()', run)
         self.assertLess(run.index('dropPreview'), run.index('root.queue ='))
+
+    def test_an_older_service_without_drop_preview_still_runs_the_command(self):
+        # CodeRabbit 13.12.: after an update the bar may still hold an older service without dropPreview until it restarts;
+        # calling it anyway would throw and stop every command of the panel.
+        run = re.search(r'function run\(args, okText, locates, changes\) \{\n(.*?)\n  \}', QML, re.S)[1]
+        self.assertIn('typeof root.svc.dropPreview === "function"', run)
 
     def test_off_ends_a_wifi_lookup_that_is_still_running(self):
         # Release audit 13.12., Codex F-004: while the first lookup runs, Off stops it before the settings are saved.

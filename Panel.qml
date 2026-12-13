@@ -322,8 +322,9 @@ Panel {
   // ------------------------------------------------------------ changing
   // One sunshift command at a time; the panel reads everything again after each.
   function run(args, okText, locates, changes) {
-    // A preview still waiting in the service would bring the colour back after the command ended it (F-005).
-    if (root.svc && Logic.endsPreview(args[0])) root.svc.dropPreview()
+    // A preview still waiting in the service would bring the colour back after the command ended it (F-005). An older
+    // service, still running until the bar restarts after an update, has no dropPreview: the command runs all the same.
+    if (root.svc && typeof root.svc.dropPreview === "function" && Logic.endsPreview(args[0])) root.svc.dropPreview()
     root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates, changes: changes || null }])
     root.next()
   }
