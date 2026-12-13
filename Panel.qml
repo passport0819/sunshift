@@ -2168,6 +2168,10 @@ Panel {
                   readonly property string navName: String(resultRow.modelData.name)
                   readonly property int navResult: resultRow.index
                   function navActivate() { root.choose(resultRow.modelData) }
+                  // For screen readers: a list item named by its place and time zone, pressed like a click (review F-010).
+                  Accessible.role: Accessible.ListItem
+                  Accessible.name: resultRow.navName + ", " + resultRow.modelData.timezone
+                  Accessible.onPressAction: resultRow.navActivate()
                   onIsPickedChanged: if (isPicked) { var f = scrollArea.contentItem; f.contentY = root.scrollFor(resultRow.mapToItem(panelColumn, 0, 0).y, height, f.contentY, f.height) }
                   width: panelColumn.width
                   implicitHeight: resultText.implicitHeight + Style.spacing.lg
@@ -2396,6 +2400,9 @@ Panel {
     readonly property bool navStop: true
     readonly property string navName: panelButton.text
     function navActivate() { panelButton.clicked() }
+    // For screen readers: a choice says whether it is the chosen half of its pair, as the check mark does (review F-010).
+    Accessible.checkable: panelButton.choice
+    Accessible.checked: panelButton.showsChosen
     hasCursor: root.navShows(panelButton)
     fontSize: Style.font.bodySmall
     foreground: root.fg

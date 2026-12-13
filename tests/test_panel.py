@@ -711,6 +711,18 @@ console.log(JSON.stringify(out))
 '''
         self.assertEqual(self.node(script), [False, False, True])
 
+    def test_search_results_and_chosen_buttons_speak_to_screen_readers(self):
+        # Release audit 13.12., Codex F-010: a place result is a list item with a name and a press action that does what
+        # a click does; a choice button (Off / On, a profile) says whether it is the chosen one.
+        result = QML.split('id: resultRow')[1].split('id: resultText')[0]
+        self.assertIn('Accessible.role: Accessible.ListItem', result)
+        self.assertIn('Accessible.name: resultRow.navName + ", " + resultRow.modelData.timezone', result)
+        self.assertIn('Accessible.onPressAction: resultRow.navActivate()', result)
+        button = QML.split('component PanelButton: Button {')[1].split('Text {\n      id: chosenMark')[0]
+        self.assertIn('Accessible.checkable: panelButton.choice', button)
+        self.assertIn('Accessible.checked: panelButton.showsChosen', button)
+        self.assertNotIn('onPressAction', button)  # the stock Button already presses itself; a second handler would click twice
+
     def test_a_command_that_ends_the_preview_drops_the_one_waiting(self):
         # Release audit 13.12., Codex F-005: the panel drops the preview waiting in the service as it queues the command.
         run = re.search(r'function run\(args, okText, locates, changes\) \{\n(.*?)\n  \}', QML, re.S)[1]
