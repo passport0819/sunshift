@@ -3108,6 +3108,13 @@ class Asleep(TempCase):
         self.assertEqual(lookups, [0, 905, 1810, 2715])  # its end wakes the daemon; again RELOCATE_RETRY later
         self.assertLessEqual(len(record.wakeups), 3600 // sunshift.REASSERT_EVERY + 2 * len(lookups) + 2)
 
+    def test_the_wifi_lookup_starts_through_run_py_so_no_bytecode_lands_in_the_plugin_folder(self):
+        # Codex on 2.0, F-008: the child ran sunshift.py directly, with no pycache prefix, so __pycache__ could appear in
+        # the plugin's folder. run.py sets the prefix, as for every other start.
+        record = self.live(self.local(2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
+        argv = [args for _, args in record.programs if 'relocate' in args][0]
+        self.assertEqual(argv[1:], ['-P', str(Path(sunshift.__file__).resolve().with_name('run.py')), 'relocate'])
+
     def test_a_new_version_on_disk_restarts_the_daemon_without_resetting_the_screen(self):
         def update():
             (self.tmp / 'share/VERSION').write_text('2.0.1\n')

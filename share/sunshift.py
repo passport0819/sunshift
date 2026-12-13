@@ -2003,7 +2003,9 @@ def daemon(resume=False, child=False):
                     locate_due = wifi_due(locate_due, now, read_json(STATE / 'locate.json', {}))
                 if c['auto_locate'] and not locator and now >= locate_due:
                     # Network lookups run in their own process so the colour ramp never waits.
-                    locator = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'relocate'],
+                    # Through run.py like every other start: it keeps compiled files out of the plugin's folder (F-008).
+                    locator = subprocess.Popen([sys.executable, '-P', str(Path(__file__).resolve().with_name('run.py')),
+                                                'relocate'],
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     child_fd = pidfd(locator.pid)  # its end wakes the daemon
                 elif not c['auto_locate']:
