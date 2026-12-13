@@ -532,14 +532,16 @@ Panel {
   // the row under the curve still shown, and both going away moved the content under a scroll position that stayed.
   // It goes there after the search closed, and again after the first read that brings the place.
   // While the place is saved the search stays usable (review of U19, R4-1): text typed or a search started meanwhile
-  // counts on searchSeq, and then the answer neither closes the search nor moves the view away from it. Further picks
-  // wait for the answer, so a second click does not queue a second save.
+  // counts on searchSeq, and then the answer neither closes the search nor moves the view away from it. So does a
+  // search opened meanwhile after "Use <place>", which picks with the search closed (review 13.12., Codex F-004);
+  // one opened after the answer keeps the read's jump away (landAtSchedule). Further picks wait for the answer, so a
+  // second click does not queue a second save.
   function choose(location) {
     if (root.placeSaving) return
     // Before the first read change() saves nothing: no first place on its way then (UX review fix 2, B).
     var first = root.loaded && !root.cfg.location, open = root.editingLocation, seq = root.searchSeq
     if (first) { root.landing = "saving"; root.settingsOpen = true }
-    root.change({ location: location, mode: "solar" }, function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; if (open && !went) root.editingLocation = false; if (first) { root.landing = went ? "" : "saved"; if (!went) Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
+    root.change({ location: location, mode: "solar" }, function(d) { var went = root.editingLocation && (!open || root.searchSeq !== seq); if (open && !went) root.editingLocation = false; if (first) { root.landing = went ? "" : "saved"; if (!went) Qt.callLater(root.landAtSchedule) } return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") })
     root.placeSaving = root.loaded  // change() saves nothing before the first read
   }
   // A place on its way to Sunshift: further picks wait until its answer is in (actionProc.arrived).
@@ -548,8 +550,9 @@ Panel {
   property string landing: ""
   // SCHEDULE at the top of the view. With the keyboard in use the cursor goes to the first control under it, so
   // closing the search does not send it (and the view) down to the Change button (review of U19).
-  // Settings folded meanwhile: SCHEDULE is hidden, and the view stays (UX review fix 2, C).
-  function landAtSchedule() { if (!root.settingsShown) return; if (root.navOn) { var list = root.navStops(), head = scheduleHead.mapToItem(panelColumn, 0, 0).y, i = list.geo.findIndex(function(g) { return g.y >= head }); if (i >= 0) root.navGo(list, i) } root.scrollToTop(scheduleHead) }
+  // Settings folded meanwhile: SCHEDULE is hidden, and the view stays (UX review fix 2, C). A search open then keeps
+  // the view and the cursor at its field (review 13.12., Codex F-004).
+  function landAtSchedule() { if (!root.settingsShown || root.editingLocation) return; if (root.navOn) { var list = root.navStops(), head = scheduleHead.mapToItem(panelColumn, 0, 0).y, i = list.geo.findIndex(function(g) { return g.y >= head }); if (i >= 0) root.navGo(list, i) } root.scrollToTop(scheduleHead) }
   // After each read: the one that brings the saved first place moves the view a last time, once the panel settled.
   function placeSettled() { if (root.landing === "saved" && root.cfg.location) { root.landing = ""; Qt.callLater(root.landAtSchedule) } }
 

@@ -644,6 +644,45 @@ console.log(JSON.stringify(out))
             [['A town'], True, '', []],
             ['A town', 'C town']])
 
+    def test_a_search_opened_while_the_first_place_is_saved_stays(self):
+        # Review 13.12. (Codex F-004): "Use <place>" saves the first place with the search closed. Opening the search
+        # with Change while that save was on its way did not count as something done in the search, so the answer and
+        # the read after it still moved the view to SCHEDULE, away from the field; with the keyboard the field also
+        # lost the keys. A search opened meanwhile now counts like text typed in it: the view stays at the search.
+        script = '''
+const searchProc = { running: false }, liveTimer = { stop() {}, restart() {} }, searchLimit = { stop() {}, restart() {} }
+Object.assign(root, { clean: t => String(t || "").trim(), shortest: () => 2, searchSaid: () => false, live: false,
+                      searching: false, results: [], note: "" })
+locationField.name = "the field"; locationField.forceActiveFocus = () => {}
+const out = []
+// opened: when the search is opened (before the answer, or after it and before the read); typing: text typed in it.
+function round(navOn, opened, typing) {
+  root.cfg = {}; root._open = false; root.landing = ""; root.placeSaving = false; root.navOn = navOn
+  root.navItem = null; scrollArea.contentItem.contentY = 1400; log.length = 0
+  choose({ name: "A town" }); flush()                                        // "Use <place>": the search is closed
+  // Change is clicked down at the search: what came before (the answer's own jump) is not what is checked.
+  const open = () => { log.length = 0; scrollArea.contentItem.contentY = 1400; root._open = true
+                       if (navOn) root.navItem = locationField; if (typing) { locationField.text = "Ber"; typed() } }
+  if (opened === "before the answer") open()
+  ok({ evening: "17:12" }); flush(); flush()
+  if (opened === "before the read") open()
+  root.cfg = { location: { name: "A town" } }; placeSettled(); flush(); flush()
+  out.push([root._open, root.landing, log.slice(), scrollArea.contentItem.contentY, root.navItem && root.navItem.name])
+}
+for (const navOn of [false, true])
+  for (const [opened, typing] of [["before the answer", false], ["before the answer", true], ["before the read", false]])
+    round(navOn, opened, typing)
+console.log(JSON.stringify(out))
+'''
+        self.assertEqual(self.first_place(script, ('typed',)),
+                         [[True, '', [], 1400, None]] * 3 + [[True, '', [], 1400, 'the field']] * 3)
+        # Without the search the first place still lands at SCHEDULE, as before.
+        self.assertEqual(self.first_place('''
+root._open = false; choose({ name: "A town" }); flush(); ok({}); flush()
+root.cfg = { location: { name: "A town" } }; placeSettled(); flush()
+console.log(JSON.stringify([log, root.landing, scrollArea.contentItem.contentY]))
+'''), [['scroll to SCHEDULE', 'scroll to SCHEDULE'], '', 480])
+
     def test_the_answer_to_a_place_ends_its_save(self):
         # Review of U19 (R4-1): further picks wait while a place is saved; its answer, success or error, ends the wait.
         arrived = re.search(r'function arrived\(part, value\) \{\n(.*?)\n    \}', QML, re.S)[1]
@@ -2041,7 +2080,7 @@ class Text(unittest.TestCase):
         choose = re.search(r'\n  function choose\(location\) \{\n(.*?)\n  \}\n', QML, re.S)[1]
         self.assertNotIn('root.editingLocation = false  // closing the search', choose)
         self.assertIn('var first = root.loaded && !root.cfg.location, open = root.editingLocation', choose)
-        self.assertIn('function(d) { var went = open && root.editingLocation && root.searchSeq !== seq; '
+        self.assertIn('function(d) { var went = root.editingLocation && (!open || root.searchSeq !== seq); '
                       'if (open && !went) root.editingLocation = false; ', choose)
         self.assertIn('return first ? root.placeSavedText(d) : root.tr("Location saved · sun times on") }', choose)
         # The message function runs only on success: an error answer or an error text never closes the search.
