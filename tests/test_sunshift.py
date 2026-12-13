@@ -1807,6 +1807,8 @@ class Sleeping(TempCase):
                        key=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.TOGGLE_REQUEST, {}),
                        brightness_key=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.UNDIM_REQUEST, {}),
                        quit=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.QUIT, {}),
+                       late_brightness=lambda: sunshift.atomic_json(sunshift.STATE / sunshift.LATE_BRIGHTNESS,
+                                                                    dict(until=time.time() + 3600)),
                        hand_edit=lambda: (sunshift.CONFIG / 'config.json').write_text(json.dumps(config(night=3000))),
                        removed=lambda: (sunshift.STATE / 'pause.json').unlink())
         sleeper = self.sleeper()
@@ -3635,6 +3637,17 @@ class Preview(TempCase):
         self.assertNotEqual(sunshift.watched_files(), before)
         # With inotify the file's change itself wakes it (gate N3), not a look every second.
         self.assertIn(sunshift.PREVIEW, sunshift.watched_names()[str(sunshift.RUNTIME)])
+
+    def test_every_file_it_polls_for_also_wakes_it_by_itself(self):
+        # Without inotify the daemon compares watched_files(); with inotify only watched_names() wakes it. A file in
+        # one list but not the other wakes it in one mode and is missed in the other.
+        stamped = []
+        self.patch(sunshift, 'file_stamp', lambda path: stamped.append(path))
+        sunshift.watched_files()
+        names = sunshift.watched_names()
+        for path in stamped:
+            with self.subTest(path.name):
+                self.assertIn(path.name, names.get(str(path.parent), set()))
 
     def test_command(self):
         def command(*args):

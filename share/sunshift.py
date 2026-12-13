@@ -1359,12 +1359,15 @@ POLL_FILES = .5  # seconds: without inotify the files are compared this often in
 
 
 def watched_names():
-    """The files whose change wakes the daemon at once, by folder: the settings, a pause, a profile and a preview (the
-    panel, the keys and the commands save them), the requests of the night-light key, the brightness key and Quit, hyprsunset's
-    own settings, the system's time zone, and the program's version (an update)."""
+    """The files whose change wakes the daemon at once, by folder: the settings, a pause, a profile, a preview and the
+    brightness the user set in the late stage (the panel, the keys and the commands save them; the late brightness is
+    written just after the settings, so a round that read the settings in between must be woken again), the requests of
+    the night-light key, the brightness key and Quit, hyprsunset's own settings, the system's time zone, and the
+    program's version (an update)."""
     folders = {}
     for folder, name in ((CONFIG, 'config.json'), (STATE, 'pause.json'), (STATE, 'profile.json'),
-                         (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT), (RUNTIME, PREVIEW),
+                         (STATE, LATE_BRIGHTNESS), (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT),
+                         (RUNTIME, PREVIEW),
                          (hyprsunset_conf().parent, hyprsunset_conf().name), (LOCALTIME.parent, LOCALTIME.name),
                          (SHARE, 'VERSION')):
         folders.setdefault(str(folder), set()).add(name)
