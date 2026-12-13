@@ -332,7 +332,7 @@ hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no s
 and hyprsunset is back. Should the helper end by accident, Sunshift starts it again; after three failures within ten
 minutes, or at once when another program holds the screens' colours, every screen follows the schedule through
 hyprsunset and the panel says why (choose again to retry). Across a reload of the bar's settings the helper stays and
-keeps the colours: the process that goes asks it to wait, and the next one takes it over; when none comes within 12
+keeps the colours: the process that goes asks it to wait, and the next one takes it over; when none comes within 20
 seconds, it ends and the screens go neutral. Without `python-pywayland` the panel says which package to
 install, and nothing changes.
 

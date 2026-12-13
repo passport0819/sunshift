@@ -26,11 +26,19 @@ class Indicator(TempCase):
         self.patch(indicator, 'PAUSE', 0)
         fake = self.tmp / 'indicator-bin'
         fake.mkdir()
-        # Busy for as many calls as the file says, like a bar that is loading a changed plugin.
+        # Busy for as many calls as the file says, like a bar that is loading a changed plugin. Meanwhile something
+        # else may change the bar file once: the jq filter in the file "meanwhile".
         (fake / 'omarchy').write_text(f'''#!/bin/bash
 printf '%s\\n' "$*" >> "{self.tmp}/omarchy-calls"
 n=$(cat "{self.tmp}/busy" 2>/dev/null || echo 0)
-(( n == 0 )) || {{ echo $((n - 1)) > "{self.tmp}/busy"; exit 1; }}
+if (( n > 0 )); then
+  echo $((n - 1)) > "{self.tmp}/busy"
+  if [[ -e "{self.tmp}/meanwhile" ]]; then
+    jq "$(cat "{self.tmp}/meanwhile")" "{self.shell}" > "{self.shell}.new" && mv "{self.shell}.new" "{self.shell}"
+    rm "{self.tmp}/meanwhile"
+  fi
+  exit 1
+fi
 [[ "$1 $2 $3 $4 $6" == "bar set omarchy.indicators items --json" ]] || exit 2
 jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.items = $v)' "{self.shell}" > "{self.shell}.new" &&
   mv "{self.shell}.new" "{self.shell}"
@@ -180,6 +188,63 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         indicator.hide()
         self.assertEqual(len(self.calls()), 3)
         self.assertEqual(indicator.status(), 'hidden')
+
+    def meanwhile(self, change):
+        """While the bar is busy with the first ask, something else changes its list of indicators."""
+        (self.tmp / 'busy').write_text('1')
+        (self.tmp / 'meanwhile').write_text(f'(.. | objects | select(.id? == "omarchy.indicators")) |= (.items |= ({change}))')
+
+    def test_an_indicator_added_while_the_bar_was_busy_is_kept(self):
+        # Each ask writes the list as it is then, not as it was at the click (review of 13.12., Codex F-002).
+        self.bar(items=['Dnd', 'NightLight', 'StayAwake'])
+        self.meanwhile('["Reminder"] + .')
+        self.assertEqual(indicator.hide(), dict(indicator='hidden', note=indicator.HIDDEN))
+        self.assertEqual(self.items(), ['Reminder', 'Dnd', 'StayAwake'])
+        self.assertEqual(json.loads(self.memory.read_text()), dict(entry='NightLight', index=2))
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_show_puts_it_into_the_list_as_it_is_now(self):
+        self.bar(items=['Dnd', 'StayAwake'])
+        self.memory.parent.mkdir(parents=True)
+        self.memory.write_text(json.dumps(dict(entry='NightLight', index=1)))
+        self.meanwhile('. + ["Reminder"]')
+        self.assertEqual(indicator.show(), dict(indicator='shown', note=indicator.SHOWN))
+        self.assertEqual(self.items(), ['Dnd', 'NightLight', 'StayAwake', 'Reminder'])
+        self.assertFalse(self.memory.exists())
+
+    def test_taken_out_or_put_back_by_hand_while_the_bar_was_busy(self):
+        self.bar(items=['Dnd', 'NightLight', 'StayAwake'])
+        self.memory.parent.mkdir(parents=True)
+        self.memory.write_text('{"entry": "NightLight", "index": 0}\n')  # from an earlier hide
+        self.meanwhile('map(select(. != "NightLight"))')
+        self.assertEqual(indicator.hide(), dict(indicator='hidden', note=indicator.ALREADY_HIDDEN))
+        self.assertEqual((self.items(), len(self.calls())), (['Dnd', 'StayAwake'], 1))
+        self.assertEqual(self.memory.read_text(), '{"entry": "NightLight", "index": 0}\n')
+        self.meanwhile('["NightLight"] + .')
+        self.assertEqual(indicator.show(), dict(indicator='shown', note=indicator.ALREADY_SHOWN))
+        self.assertEqual((self.items(), len(self.calls())), (['NightLight', 'Dnd', 'StayAwake'], 2))
+        self.assertFalse(self.memory.exists())
+
+    def test_an_ask_that_ran_out_of_time_but_was_carried_out_counts(self):
+        # The bar may still carry out an ask it did not answer in time: the next look finds it done.
+        import subprocess
+        run = subprocess.run
+
+        def late(*args, **kwargs):
+            done = run(*args, **kwargs)
+            if len(self.calls()) == 1:
+                raise subprocess.TimeoutExpired(args[0], 10)
+            return done
+        self.bar(items=['Dnd', 'NightLight', 'StayAwake'])
+        with mock.patch.object(subprocess, 'run', late):
+            self.assertEqual(indicator.hide(), dict(indicator='hidden', note=indicator.HIDDEN))
+            self.assertEqual(json.loads(self.memory.read_text()), dict(entry='NightLight', index=1))
+            self.assertEqual(len(self.calls()), 1)  # found done, not asked again
+            (self.tmp / 'omarchy-calls').unlink()
+            self.assertEqual(indicator.show(), dict(indicator='shown', note=indicator.SHOWN))
+            self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.items(), ['Dnd', 'NightLight', 'StayAwake'])
+        self.assertFalse(self.memory.exists())
 
     def test_a_bar_that_does_not_answer_changes_nothing(self):
         self.env(SUNSHIFT_BAR_PATIENCE='0')  # ask once

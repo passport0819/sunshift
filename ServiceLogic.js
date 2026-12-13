@@ -13,6 +13,7 @@ var UPDATED = 75            // the program's exit code when a newer version of i
 var STEADY_AFTER = 60000    // ms: a run this long was no failed start
 var USE = "Use: omarchy-shell " + PLUGIN_ID + " "
 var NIGHT = { minimum: 1000, maximum: 6500, step: 100 }  // the evening colour's slider, as the program checks it (hyprsunset's lowest)
+var MAX_STEPS = (NIGHT.maximum - NIGHT.minimum) / NIGHT.step  // the most wheel steps the program takes at once (MAX_NIGHT_STEPS)
 
 function parse(text) {
   try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null }
@@ -248,13 +249,17 @@ function wheelSettled(result, next) {
 // What arrives while one runs waits: only the latest value (sum false), or the steps added up (sum true) while they
 // go the same way. A turn back is a command of its own: at the end of the range the program stops where the icon's
 // value stopped, and steps that cancelled out before they reached it left the two apart (Codex on 2.0, F-006).
+// A run of steps stops at MAX_STEPS: the program refuses more at once, and that many cross the whole range, so more
+// would end at the same edge (review of 13.12., Antigravity F-004).
 // waiting: null, the latest value, or the runs of steps in their order. send: what to run now, null for nothing.
 function idle() { return { busy: false, waiting: null } }
+function withinSteps(steps) { return Math.max(-MAX_STEPS, Math.min(MAX_STEPS, steps)) }
 function enqueue(q, value, sum) {
+  if (sum) value = withinSteps(value)
   if (!q.busy) return { q: { busy: true, waiting: null }, send: value }
   if (!sum) return { q: { busy: true, waiting: value }, send: null }
   var runs = Array.isArray(q.waiting) ? q.waiting.slice() : []
-  if (runs.length && runs[runs.length - 1] * value > 0) runs[runs.length - 1] += value
+  if (runs.length && runs[runs.length - 1] * value > 0) runs[runs.length - 1] = withinSteps(runs[runs.length - 1] + value)
   else runs.push(value)
   return { q: { busy: true, waiting: runs }, send: null }
 }
@@ -267,7 +272,7 @@ function dequeue(q) {
 
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, parse: parse, view: view, statusAnswer: statusAnswer,
+  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue }

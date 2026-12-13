@@ -48,6 +48,17 @@ same_as_saved() {
   fi
 }
 
+# launcher_of_1_9: ~/.local/bin/sunshift is the command the install.sh of 1.9.x wrote, by its content. Another file or a
+# link of that name is the user's own and stays. Two forms: 1.3 to 1.9.1 ran the program as a script, 1.9.2 to 1.9.4
+# import it. The folder written into it is not compared: it was the one of the install, which may differ from today's.
+launcher_of_1_9() {
+  local f=$BIN/sunshift first second more
+  [[ -f $f && ! -L $f ]] && (( $(stat -c %s -- "$f" 2>/dev/null || echo 4096) < 4096 )) || return 1
+  { IFS= read -r first && IFS= read -r second && ! IFS= read -r more && [[ -z $more ]]; } 2>/dev/null < "$f" || return 1
+  [[ $first == '#!/bin/sh' && $second == 'exec /usr/bin/python3 '*' "$@"' ]] || return 1
+  [[ $second == *"import sunshift; sunshift.main()' \"\$@\"" || $second == *"/sunshift.py' \"\$@\"" ]]
+}
+
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 # one_at_a_time <script> [arguments]: the install.sh and uninstall.sh of 1.9.x and this update work on the same

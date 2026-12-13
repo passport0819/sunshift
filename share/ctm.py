@@ -31,7 +31,11 @@ EXIT_BUSY = 6          # the user's hyprsunset did not end
 IDENTITY = (1., 0., 0., 0., 1., 0., 0., 0., 1.)
 SCREEN_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,62}')  # how Hyprland names outputs: eDP-1, DP-2, HDMI-A-1
 NO_PROFILE = 'No profile is currently loaded'
-HANDOVER = 12  # seconds the helper waits for the next daemon once its own asked it to hand the colours over
+# Seconds the helper waits for the next daemon once its own asked it to hand the colours over. Longer than the bar's
+# leftover command waits (3 seconds for the daemon to end, then 15 for a next one; Service.qml) before it resets the
+# colours: that reset still reaches the helper, and a next daemon that comes late still finds it (review of 13.12.,
+# Antigravity F-005).
+HANDOVER = 20
 
 
 def available():
