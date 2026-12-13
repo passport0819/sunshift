@@ -164,8 +164,9 @@ console.log(JSON.stringify(out))
         # the last preparation has come in: (preparing, preparations done, the preparation the last read came after).
         script = function('suggestionReady') + '\nconsole.log(JSON.stringify([' \
             '[true, 0, 0], [false, 0, 0], [false, 1, 0], [false, 1, 1], [true, 1, 1], [false, 2, 1], [false, 2, 2]' \
-            '].map(a => suggestionReady(...a))))'
-        self.assertEqual(self.node(script), [False, False, False, True, False, False, True])
+            '].map(a => [suggestionReady(a[0], false, a[1], a[2]), suggestionReady(a[0], true, a[1], a[2])])))'
+        # With a preparation that failed last (re-audit of the 13.12. review, Codex F-005) it is never usable.
+        self.assertEqual(self.node(script), [[ready, False] for ready in (False, False, False, True, False, False, True)])
 
     def test_postal_agrees_with_the_search(self):
         script = 'const root = { clean: clean }\n' + function('clean') + '\n' + function('postal') + \
@@ -1100,7 +1101,7 @@ const root = { info: {}, get loaded() { return this.info.ok === true }, loadErro
   remaining: 0, holdRemaining: 0, note: "", said: [], landing: "", settingsOpen: false,
   say(t, e) { this.said.push([t, e]) }, withPending: c => c, placeSettled() {}, checkSetup() {}, navReset() {},
   prepareFirstPlace() {},
-  get canUse() { return suggestionReady(prepareProc.running, this.prepared, this.suggestionSeen) } }
+  get canUse() { return suggestionReady(prepareProc.running, this.prepareFailed, this.prepared, this.suggestionSeen) } }
 for (const f of ''' + json.dumps(self.READING) + ''') root[f] = eval(f)
 const state = () => ({ starts: infoProc.starts, kills: infoProc.kills, running: infoProc.running,
   error: root.loadError, loaded: root.loaded, canUse: root.canUse, prepared: root.prepared,
@@ -1219,7 +1220,7 @@ root.prepareEnded(1); out.push(state())
 out.push([useText(false, false, "Use"), useText(false, true, "Use"), useText(true, false, "Use")])
 ''')
         self.assertEqual([[s['prepared'], s['failed'], s['canUse'], s['starts']] for s in got[:4]],
-                         [[0, True, False, 0], [1, False, False, 1], [1, False, True, 1], [1, True, True, 1]])
+                         [[0, True, False, 0], [1, False, False, 1], [1, False, True, 1], [1, True, False, 1]])  # a later failure locks it again
         self.assertEqual(got[4], ['…', 'Use', 'Use'])
         prepare = QML[QML.index('Process { id: prepareProc'):QML.index('Timer { id: prepareSettle')]
         self.assertNotIn('root.prepared++', prepare)
@@ -2027,7 +2028,7 @@ class Text(unittest.TestCase):
         self.assertLess(refresh.index('infoProc.prepared = root.prepared'), refresh.index('infoProc.running = true'))
         info = function('infoRead')
         self.assertLess(info.index('root.info = d'), info.index('root.suggestionSeen = infoProc.prepared'))
-        self.assertIn('readonly property bool canUseSuggestion: root.suggestionReady(prepareProc.running, root.prepared, root.suggestionSeen)', QML)
+        self.assertIn('readonly property bool canUseSuggestion: root.suggestionReady(prepareProc.running, root.prepareFailed, root.prepared, root.suggestionSeen)', QML)
         for block in (QML[QML.index('id: firstPlaceRow'):QML.index('// ---------- Pause ----------')], QML[QML.index('id: suggestionRow'):]):
             self.assertIn('enabled: root.canUseSuggestion', block)
         self.assertEqual(QML.count('enabled: !prepareProc.running'), 0)

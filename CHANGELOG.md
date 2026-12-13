@@ -194,7 +194,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
     command of your own with that name stays, is named in the output, and no longer makes the panel ask to finish
     the update.
     The same goes for the folder `~/.local/share/sunshift` (removed only when it holds 1.9's program) and for
-    `hypr/sunshift.lua` (removed only when it starts with the note 1.9 wrote).
+    `hypr/sunshift.lua` (removed only when it starts with the note 1.9 wrote; with a file of your own the line in
+    `hyprland.lua` that loads it stays too).
   - Hiding or showing Omarchy's night-light icon while the bar is busy reads the bar's indicator list again before
     each try, so an indicator added or moved in that moment is kept.
   - A later read of the panel that hangs is ended and started afresh by the 30-second read and by opening the panel
@@ -203,7 +204,8 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   - A search you open while the first place is still being saved keeps the view and the cursor in its field instead
     of jumping to the schedule.
   - If a file of the place list that comes with Sunshift is missing, preparing it fails and says to reinstall, so
-    **Use** stays off. Before, the suggested place could be saved with a guessed time zone.
+    **Use** stays off, also when the list had been prepared before. Before, the suggested place could be saved with
+    a guessed time zone.
   - A right-click on the icon while Sunshift is not running and this bar cannot start it opens the panel. Before, it
     stored a pause unseen, which then kept the filter off for up to an hour once Sunshift ran again.
   - Turning a laptop screen up past half, or pressing brightness-up at full, ends the bedtime dimming also when the

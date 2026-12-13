@@ -55,13 +55,23 @@ launcher_of_1_9() {
   local f=$BIN/sunshift first second more
   [[ -f $f && ! -L $f ]] && (( $(stat -c %s -- "$f" 2>/dev/null || echo 4096) < 4096 )) || return 1
   { IFS= read -r first && IFS= read -r second && ! IFS= read -r more && [[ -z $more ]]; } 2>/dev/null < "$f" || return 1
-  [[ $first == '#!/bin/sh' && $second == 'exec /usr/bin/python3 '*' "$@"' ]] || return 1
-  [[ $second == *"import sunshift; sunshift.main()' \"\$@\"" || $second == *"/sunshift.py' \"\$@\"" ]]
+  [[ $first == '#!/bin/sh' ]] || return 1
+  # Each form whole, up to the folder: two lines that start a program of the user's own are not 1.9's.
+  [[ $second == "exec /usr/bin/python3 -P -c 'import sys; sys.argv[0] = \"sunshift\"; sys.path.insert(0, \""*"\"); import sunshift; sunshift.main()' \"\$@\"" ||
+     $second == "exec /usr/bin/python3 '"*"/sunshift/sunshift.py' \"\$@\"" ]]
 }
 
-# program_of_1_9 <folder>: it is the program the install.sh of 1.9.x put in place (or had staged beside it), which
-# always held the program's own file. Another folder of that name, or a link, is the user's own and stays.
-program_of_1_9() { [[ -d $1 && ! -L $1 ]] && [[ -f $1/sunshift.py || -f $1/solar.py ]]; }
+# program_of_1_9 <folder>: it is the program the install.sh of 1.9.x put in place (or had staged beside it): from 1.3
+# on it held the program, its sun times and its version, and the program names hyprsunset. Another folder of that
+# name, also one with a file called like one of these, or a link, is the user's own and stays.
+program_of_1_9() {
+  [[ -d $1 && ! -L $1 && -f $1/sunshift.py && -f $1/solar.py && -f $1/VERSION ]] &&
+    grep -q -m1 hyprsunset -- "$1/sunshift.py" 2>/dev/null
+}
+
+# own_shortcuts: hypr/sunshift.lua is there and is not 1.9's. The line in hyprland.lua that loads it is then the
+# user's too, so it is neither a leftover nor taken out.
+own_shortcuts() { [[ -e $HYPR/sunshift.lua || -L $HYPR/sunshift.lua ]] && ! shortcuts_of_1_9; }
 
 # shortcuts_of_1_9: hypr/sunshift.lua is the shortcut file the install.sh of 1.9.x wrote, by the note it starts with
 # (the same from 1.3 to 1.9.4). Another file or a link of that name is the user's own and stays.

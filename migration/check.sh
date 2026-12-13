@@ -41,7 +41,7 @@ if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU" 2>/dev/null; then
   echo leftovers
   exit 0
 fi
-if [[ -e $HYPR/hyprland.lua ]] && python3 "$SRC/menu.py" required "$HYPR/hyprland.lua" 2>/dev/null; then
+if [[ -e $HYPR/hyprland.lua ]] && ! own_shortcuts && python3 "$SRC/menu.py" required "$HYPR/hyprland.lua" 2>/dev/null; then
   echo leftovers
   exit 0
 fi

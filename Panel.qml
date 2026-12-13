@@ -149,8 +149,9 @@ Panel {
   property int prepared: 0
   property bool prepareFailed: false
   property int suggestionSeen: 0
-  function suggestionReady(preparing: bool, prepared: int, seen: int): bool { return !preparing && prepared > 0 && seen === prepared }
-  readonly property bool canUseSuggestion: root.suggestionReady(prepareProc.running, root.prepared, root.suggestionSeen)
+  // A preparation that fails after one that worked locks "Use" again: a file of the place list has gone since.
+  function suggestionReady(preparing: bool, failed: bool, prepared: int, seen: int): bool { return !preparing && !failed && prepared > 0 && seen === prepared }
+  readonly property bool canUseSuggestion: root.suggestionReady(prepareProc.running, root.prepareFailed, root.prepared, root.suggestionSeen)
   readonly property string blockedText: root.tr("The suggested place needs the place list on this computer, which could not be prepared. Search for your place instead.")
   readonly property bool suggestionBlocked: root.prepareFailed && !root.canUseSuggestion && !!root.info.suggestion && !root.cfg.location
   // A service that died leaves no "stopped" mark: the start button must show for it too.

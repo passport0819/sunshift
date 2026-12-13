@@ -237,7 +237,11 @@ class Check(MigrationCase):
             with self.subTest(place=place.name):
                 place.parent.mkdir(parents=True, exist_ok=True)
                 place.write_text(launcher_1_9(self.data) if place.name == 'sunshift' and place.parent.name == 'bin'
-                                 else SHORTCUTS_1_9 if place.name == 'sunshift.lua' else '')
+                                 else SHORTCUTS_1_9 if place.name == 'sunshift.lua'
+                                 else 'hyprsunset' if place.name == 'sunshift.py' else '')
+                if place.name == 'sunshift.py':  # the program folder counts only with what 1.9 always put into it
+                    (place.parent / 'solar.py').write_text('')
+                    (place.parent / 'VERSION').write_text('1.9.3\n')
                 self.assertEqual(self.check(), 'leftovers')
                 top = place
                 while top.parent.name not in ('.config', '.local', 'hypr', 'user', 'share', 'bin', 'sunshift', 'plugins'):
@@ -269,6 +273,26 @@ class Check(MigrationCase):
                 command.write_text(launcher_1_9(self.tmp / "elsewhere's data/sunshift", older))
                 self.assertEqual(self.check(), 'leftovers')
 
+    def test_a_launcher_of_the_users_own_in_the_same_form_is_not_a_leftover(self):
+        # Re-audit of the 13.12. review (Codex F-001): two lines that start a program of the user's own are not 1.9's.
+        self.update()
+        command = self.home / '.local/bin/sunshift'
+        command.parent.mkdir(parents=True)
+        for line in ("exec /usr/bin/python3 '/opt/my-tools/sunshift.py' \"$@\"",
+                     "exec /usr/bin/python3 -c 'import sunshift; sunshift.main()' \"$@\""):
+            with self.subTest(line=line):
+                command.write_text(f'#!/bin/sh\n{line}\n')
+                self.assertEqual(self.check(), '')
+
+    def test_an_own_shortcut_file_keeps_the_line_that_loads_it(self):
+        # Re-audit of the 13.12. review (Codex F-008): the line belongs to the file. With a file of the user's own
+        # it is theirs too; without any file it loads nothing and is 1.9's leftover.
+        self.update()
+        self.lua.write_text('require("default.hypr.omarchy")\nrequire("hypr.sunshift")\n')
+        self.assertEqual(self.check(), 'leftovers')
+        (self.config / 'hypr/sunshift.lua').write_text('-- my own keys\n')
+        self.assertEqual(self.check(), '')
+
     def test_a_foreign_folder_or_shortcut_file_named_sunshift_is_not_a_leftover(self):
         # Only what 1.9 put there counts: its program folder holds the program, its shortcut file starts with its
         # note. Anything else with these names is the user's own, and so is a link.
@@ -281,6 +305,10 @@ class Check(MigrationCase):
             with self.subTest(folder=folder.name):
                 folder.mkdir(parents=True)
                 (folder / 'notes.txt').write_text('mine\n')
+                self.assertEqual(self.check(), '')
+                # Also with a program of the user's own under one of 1.9's file names (re-audit, Codex F-007).
+                (folder / 'solar.py').write_text('print("sunrise")\n')
+                (folder / 'sunshift.py').write_text('print("mine")\n')
                 self.assertEqual(self.check(), '')
                 shutil.rmtree(folder)
                 folder.symlink_to(own)
@@ -472,10 +500,15 @@ class Finish(MigrationCase):
         shutil.rmtree(self.data)
         self.data.mkdir()
         (self.data / 'notes.txt').write_text('mine\n')
+        (self.data / 'solar.py').write_text('print("sunrise")\n')
         shortcuts = self.config / 'hypr/sunshift.lua'
         shortcuts.write_text('-- my own keys\n')
         self.update()
+        loads = 'require("hypr.sunshift")'
+        self.assertIn(loads, self.lua.read_text())  # as 1.9 left it; with the user's own file it is theirs
         out = self.finished()
+        self.assertIn(loads, self.lua.read_text())
+        self.assertTrue((self.data / 'solar.py').exists())
         self.assertEqual((self.data / 'notes.txt').read_text(), 'mine\n')
         self.assertEqual(shortcuts.read_text(), '-- my own keys\n')
         self.assertIn(f'{self.data} is not the program Sunshift 1.9 installed', out)

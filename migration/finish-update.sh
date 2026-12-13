@@ -187,13 +187,15 @@ say "Giving the menu, the shortcuts and Omarchy's night-light command back to Om
 changed_hypr=false
 # The shortcut file only when it is the one 1.9 wrote: one of the user's own with that name stays, as the command does
 # below.
+keep_line=false
 if shortcuts_of_1_9; then
   changed_hypr=true
   rm -f -- "$HYPR/sunshift.lua"
-elif [[ -e $HYPR/sunshift.lua || -L $HYPR/sunshift.lua ]]; then
-  echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, so it stays."
+elif own_shortcuts; then
+  keep_line=true
+  echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, so it stays, and so does the line in hyprland.lua that loads it."
 fi
-if [[ -e $HYPR/hyprland.lua ]]; then
+if [[ -e $HYPR/hyprland.lua ]] && ! $keep_line; then
   if python3 "$SRC/menu.py" required "$HYPR/hyprland.lua"; then changed_hypr=true; fi
   # Also a line that lost its final newline, was indented or edited (Neon F-007, Fable R-009).
   python3 "$SRC/menu.py" unrequire "$HYPR/hyprland.lua" ||
