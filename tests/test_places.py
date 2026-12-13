@@ -338,6 +338,18 @@ class Index(TempCase):
             self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
         self.assertEqual(list(self.tmp.glob('.index-*')), [])
 
+    def test_an_index_that_lost_a_table_is_built_again(self):
+        # Re-audit 13.12., Codex F-002: a file whose places table answered but whose names table was gone counted as
+        # whole, and every search found nothing.
+        path = self.tmp / 'index-t.sqlite'
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+            db = sqlite3.connect(path)
+            db.execute('DROP TABLE names')
+            db.commit()
+            db.close()
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+
     def test_a_damaged_index_is_not_built_again_while_typing(self):
         import fcntl
         path = self.tmp / 'index-h.sqlite'

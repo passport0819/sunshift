@@ -183,7 +183,7 @@ def connect(wait=True, retry=True):
         return connect(wait, retry=False)  # removed by another version's build meanwhile: build it again
     try:
         # sqlite opens lazily: a damaged file shows only on the first query (F-002).
-        db.execute('SELECT id FROM places LIMIT 1').fetchone()
+        probe(db)
         return db
     except sqlite3.DatabaseError:
         db.close()
@@ -192,6 +192,17 @@ def connect(wait=True, retry=True):
     if not _discard(path, wait):
         return None
     return connect(wait, retry=False)
+
+
+PROBES = ('SELECT 1 FROM places LIMIT 1', 'SELECT 1 FROM names LIMIT 1', 'SELECT 1 FROM postcodes LIMIT 1',
+          'SELECT 1 FROM countries LIMIT 1', 'SELECT 1 FROM areas LIMIT 1', 'SELECT 1 FROM lengths LIMIT 1')
+
+
+def probe(db):
+    """Raises sqlite3.DatabaseError if the index is not whole: each table the search reads must answer (a file that
+    lost a table still opened, and every search then found nothing; release re-audit 13.12., F-002)."""
+    for query in PROBES:
+        db.execute(query).fetchone()
 
 
 def _discard(path, wait):
@@ -203,12 +214,12 @@ def _discard(path, wait):
         except BlockingIOError:
             return False
         try:
-            probe = sqlite3.connect(path)
+            check = sqlite3.connect(path)
             try:
-                probe.execute('SELECT id FROM places LIMIT 1').fetchone()
+                probe(check)
                 return True
             finally:
-                probe.close()
+                check.close()
         except sqlite3.DatabaseError:
             path.unlink(missing_ok=True)
         return True

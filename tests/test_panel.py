@@ -735,14 +735,16 @@ console.log(JSON.stringify(out))
         script = f'''
 const settleTimer = {{ stopped: 0, stop() {{ this.stopped++ }} }}
 const actionProc = {{ running: true, locates: true, changes: {{ auto_locate: true }}, parts: {{}} }}
-const root = {{ locating: true, queue: [{{ args: ["set"], locates: true }}, {{ args: ["pause"], locates: false }}], refreshed: 0,
-  info: {{ config: {{ auto_locate: true, mode: "solar" }} }}, said: [], say(t, e) {{ this.said.push([t, e]) }}, refresh() {{ this.refreshed++ }} }}
+const root = {{ locating: true, queue: [{{ args: ["set"], locates: true }}, {{ args: ["pause"], locates: false }}], changed: [],
+  tr: t => t, change(ch, ok, loc) {{ this.changed.push([ch, ok, loc]) }} }}
 function cancelLocate() {{\n{cancel}\n}}
 cancelLocate()
 console.log(JSON.stringify([actionProc.running, actionProc.parts, actionProc.changes, root.locating, root.queue.map(j => j.args[0]),
-  root.info.config.auto_locate, root.refreshed, settleTimer.stopped, root.said.length]))
+  settleTimer.stopped, root.changed]))
 '''
-        self.assertEqual(self.node(script), [False, {'done': True}, None, False, ['pause'], False, 1, 1, 1])
+        # Off is saved as well (re-audit 13.12., F-004): the lookup may have saved "on" just before it was ended.
+        self.assertEqual(self.node(script), [False, {'done': True}, None, False, ['pause'], 1,
+                                             [[{'auto_locate': False}, 'Wi-Fi location off · saved location kept', False]]])
         # Off stays clickable while the lookup runs; setAutoLocate hands that click to cancelLocate.
         auto = re.search(r'function setAutoLocate\(on\) \{\n(.*?)\n  \}', QML, re.S)[1]
         self.assertIn('if (!on && root.locating) { root.cancelLocate(); return }', auto)

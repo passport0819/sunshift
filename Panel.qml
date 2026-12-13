@@ -528,9 +528,8 @@ Panel {
       actionProc.running = false
     }
     root.locating = false
-    root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, { auto_locate: false }) })
-    root.say(root.tr("Wi-Fi location off · saved location kept"), false)
-    root.refresh()
+    // Saved off as well: the lookup may have saved "on" just before it was ended (release re-audit 13.12., F-004).
+    root.change({ auto_locate: false }, root.tr("Wi-Fi location off · saved location kept"), false)
   }
 
   // The Wi-Fi note. What is sent stands in the short sentence while it is on, and one click away while it is off.
@@ -2172,6 +2171,8 @@ Panel {
                   Accessible.role: Accessible.ListItem
                   Accessible.name: resultRow.navName + ", " + resultRow.modelData.timezone
                   Accessible.onPressAction: resultRow.navActivate()
+                  Accessible.selectable: true
+                  Accessible.selected: resultRow.isPicked  // the one Enter takes (release re-audit 13.12., F-010)
                   onIsPickedChanged: if (isPicked) { var f = scrollArea.contentItem; f.contentY = root.scrollFor(resultRow.mapToItem(panelColumn, 0, 0).y, height, f.contentY, f.height) }
                   width: panelColumn.width
                   implicitHeight: resultText.implicitHeight + Style.spacing.lg
@@ -2269,7 +2270,7 @@ Panel {
 
                 Note {
                   brief: root.tr("OpenStreetMap knows districts and every postal code. On: online searches also go to its Nominatim service.")
-                  more: root.tr("At most one request a second, answers kept for 30 days, as Nominatim asks. Forget searches removes them.")
+                  more: root.tr("At most one request a second, answers kept for 30 days, as Nominatim asks; older ones go the next time Sunshift runs. Forget searches removes them, also before you remove Sunshift.")
                 }
               }
             }

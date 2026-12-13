@@ -44,7 +44,7 @@
   "Adds hypr/sunshift_keys.lua and one line in hyprland.lua that loads it": "Legt hypr/sunshift_keys.lua an und eine Zeile in hyprland.lua, die sie lädt",
   "Another program controls the screen colours, so every screen follows the schedule through hyprsunset.": "Ein anderes Programm steuert die Bildschirmfarben, also folgen alle Bildschirme dem Zeitplan über hyprsunset.",
   "App added · true colours while it is in front": "App hinzugefügt · echte Farben, solange sie im Vordergrund ist",
-  "At most one request a second, answers kept for 30 days, as Nominatim asks. Forget searches removes them.": "Höchstens eine Anfrage pro Sekunde, Antworten bleiben 30 Tage gespeichert, wie Nominatim es verlangt. Suchen vergessen löscht sie.",
+  "At most one request a second, answers kept for 30 days, as Nominatim asks; older ones go the next time Sunshift runs. Forget searches removes them, also before you remove Sunshift.": "Höchstens eine Anfrage pro Sekunde, Antworten bleiben 30 Tage gespeichert, wie Nominatim es verlangt; ältere verschwinden beim nächsten Lauf von Sunshift. Suchen vergessen löscht sie, auch vor dem Entfernen von Sunshift.",
   "BEDTIME": "SCHLAFENSZEIT",
   "BRIGHTNESS": "HELLIGKEIT",
   "Back to your schedule": "Zurück zu deinem Zeitplan",

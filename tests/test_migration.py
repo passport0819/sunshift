@@ -413,6 +413,18 @@ class Finish(MigrationCase):
         self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
         self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')), ['hyprsunset.conf'])
 
+    def test_a_file_with_the_name_of_a_temporary_copy_is_left_alone(self):
+        """Codex re-audit 13.12., F-011: the copy put back took a fixed name and removed a file of that name first."""
+        self.install_1_9()
+        self.update()
+        own = self.sunset.with_name('hyprsunset.conf.sunshift-tmp')
+        own.write_text('mine\n')
+        self.finished()
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(own.read_text(), 'mine\n')
+        self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')),
+                         ['hyprsunset.conf', 'hyprsunset.conf.sunshift-tmp'])
+
     def remembered(self):
         try:
             return json.loads((self.home / '.local/state/sunshift/indicator.json').read_text())

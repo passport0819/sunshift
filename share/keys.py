@@ -88,13 +88,14 @@ def reload():
 
 def foreign(file):
     """Whether the file is one of the user's own: a regular file that does not begin with Sunshift's header line. A link
-    is not (add() replaces it), and a file that cannot be read is not judged."""
+    is not (add() replaces it). A file that cannot be read or is not UTF-8 is not Sunshift's either, so it stays
+    (release re-audit 13.12., F-006)."""
     if file.is_symlink() or not file.is_file():
         return False
     try:
-        return not file.read_text().startswith(KEYS.split(' (')[0])  # '-- Written by Sunshift', how every version begins
+        return not file.read_text(encoding='utf-8').startswith(KEYS.split(' (')[0])  # '-- Written by Sunshift'
     except (OSError, UnicodeError):
-        return False
+        return True
 
 
 def loaded(main):

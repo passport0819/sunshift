@@ -166,6 +166,14 @@ exit 0
         self.assertFalse(self.file.is_symlink())
         self.assertEqual(target.read_text(), '-- mine\n')
 
+    def test_a_file_that_is_not_utf8_or_unreadable_is_never_replaced(self):
+        # release re-audit 13.12.: Codex F-006, a file that cannot be read as text counted as Sunshift's own
+        self.file.write_bytes(b'-- m\xe9ine\n')
+        with self.assertRaisesRegex(ValueError, 'is not Sunshift.s own'):
+            keys.add()
+        keys.remove()
+        self.assertEqual(self.file.read_bytes(), b'-- m\xe9ine\n')
+
     def test_a_file_of_the_user_is_never_replaced(self):
         # release audit 13.12.: Codex F-006
         self.file.write_text('-- mine\n')
