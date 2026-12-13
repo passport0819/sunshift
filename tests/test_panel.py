@@ -1078,6 +1078,38 @@ clock += 15000; root.readTick(); infoProc.end(""); out.push(state())            
         self.assertEqual([[s['starts'], s['kills'], s['running']] for s in got],
                          [[2, 1, True], [2, 1, True], [3, 2, True], [4, 3, True]])
 
+    def test_a_later_read_that_hangs_is_replaced_once_overdue(self):
+        # Review 13.12. (Codex F-003): once the panel had loaded, nothing ended a later read that hung. The 30-second
+        # read only queued another one behind it, and the old values stayed on screen until the bar restarted. The
+        # tick now ends an overdue read also when the panel is loaded, and the empty end of that read shows no error.
+        steps = '''
+root.refresh(); infoProc.end('{"ok": true, "status": "Day"}'); out.push(state())
+root.refresh(); clock += 10000; root.readTick(); out.push(state())     // not overdue yet: left to finish
+clock += 20000; root.readTick(); if (!SYNC) infoProc.end(""); out.push(state())
+infoProc.end('{"ok": true, "status": "Night"}'); out.push(state()); out.push(root.info.status)
+'''
+        for sync in (False, True):
+            with self.subTest(sync=sync):
+                got = self.reading(steps, sync)
+                self.assertEqual([[s['starts'], s['kills'], s['running'], s['error'], s['loaded']] for s in got[:-1]],
+                                 [[1, 0, False, '', True], [2, 0, True, '', True], [3, 1, True, '', True],
+                                  [3, 1, False, '', True]])
+                self.assertEqual(got[-1], 'Night')
+
+    def test_reopening_replaces_a_read_that_hangs(self):
+        # Review 13.12. (Codex F-003): closing and opening the panel again only queued another read behind one that
+        # hung. Opening now ends a read that is overdue, and leaves one alone that started a moment ago.
+        steps = '''
+root.refresh(); infoProc.end('{"ok": true, "status": "Day"}')
+root.refresh(); clock += 1000; root.panelOpened(); out.push(state())
+clock += 20000; root.panelOpened(); if (!SYNC) infoProc.end(""); out.push(state())
+'''
+        for sync in (False, True):
+            with self.subTest(sync=sync):
+                got = self.reading(steps, sync)
+                self.assertEqual([[s['starts'], s['kills'], s['running'], s['error']] for s in got],
+                                 [[2, 0, True, ''], [3, 1, True, '']])
+
     def test_a_read_ended_for_hanging_never_swallows_a_later_answer(self):
         # UX review fix 2 (E): a flag said "drop the next answer" once a hanging read was ended; an ended process that
         # delivered nothing left it set, and the next good answer was dropped in silence. Each read has a number now,
@@ -1668,7 +1700,7 @@ class Text(unittest.TestCase):
         self.assertIn('text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? '
                       'root.tr("Let Sunshift take over") : root.tr("Finish the update")', QML)
         self.assertIn('onClicked: if (root.svc) root.svc.finishUpdate()', QML)
-        self.assertIn('root.refresh(); root.checkSetup();', function('panelOpened'))
+        self.assertIn('root.readTick(); root.checkSetup();', function('panelOpened'))
         self.assertIn('function checkSetup() { if (root.svc) root.svc.recheck() }', QML)
         script = function('setupText') + '\nconst root = { svc: { updateError: "The bar did not answer." } }\n' \
                  'console.log(JSON.stringify(["legacy", "takeover", "failed", "finishing", "restart", ""].map(setupText)))'

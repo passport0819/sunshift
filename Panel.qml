@@ -132,12 +132,14 @@ Panel {
   // A failed read brings no first place either: the view no longer waits for one (UX review fix 2, B).
   function loadFailed(why) { root.landing = ""; if (!root.loaded) root.loadError = String(why || "") }
   // A read that hangs keeps infoProc running, and refresh() would only wait for it (UX review R2-1): Try again, the
-  // time limit and the 30-second read while the panel is not loaded end it and start a fresh one. The 30-second read
-  // ends only a read that is overdue itself, not one the limit or Try again started a moment ago (UX review fix 2, D).
+  // time limit and the 30-second read end it and start a fresh one. The 30-second read and opening the panel end
+  // only a read that is overdue itself, not one the limit or Try again started a moment ago (UX review fix 2, D), and
+  // also once the panel is loaded: a later read that hangs would keep the old values until the bar restarts (review
+  // 13.12., Codex F-003). The first read with no error yet is left to the time limit, which says why.
   function retryLoad() { root.loadError = ""; root.readAgain() }
   function readAgain() { root.refreshAgain = false; if (infoProc.running) { infoProc.endedRead = infoProc.reads; infoProc.running = false }; root.refresh() }
   function loadOverdue() { root.loadFailed(root.tr("No answer after %1 seconds.", 15)); root.readAgain() }
-  function readTick() { if (!root.loaded && root.loadError && Date.now() - infoProc.since >= loadLimit.interval) root.readAgain(); else root.refresh() }
+  function readTick() { if ((root.loaded || root.loadError) && infoProc.running && Date.now() - infoProc.since >= loadLimit.interval) root.readAgain(); else root.refresh() }
   // A first read answers in well under a second; one that takes this long is stuck, and the panel says so.
   Timer { id: loadLimit; interval: 15000; running: root.opened && !root.loaded && !root.loadError; onTriggered: root.loadOverdue() }
   // The suggested place's time zone comes from the place list's index (review F-003). The suggestion read before the
@@ -838,7 +840,8 @@ Panel {
 
   onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
-  function panelOpened() { root.loadError = ""; root.refresh(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
+  // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
+  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
