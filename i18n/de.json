@@ -10,6 +10,7 @@
   "%1 h %2 min": "%1 h %2 min",
   "%1 hours": { "one": "%1 Stunde", "other": "%1 Stunden" },
   "%1 is already on the list": "%1 steht schon auf der Liste",
+  "%1 is not Sunshift's own file, so Sunshift does not replace it. Move or rename it, then try again. Sunshift changed nothing.": "%1 stammt nicht von Sunshift, also ersetzt Sunshift die Datei nicht. Verschiebe oder benenne sie um und versuche es dann noch einmal. Sunshift hat nichts geändert.",
   "%1 is not valid JSON (%2). Fix or remove %3 first.": "%1 ist kein gültiges JSON (%2). Korrigiere oder entferne zuerst %3.",
   "%1 min": "%1 min",
   "%1 min earlier": "−%1 min",

@@ -86,6 +86,17 @@ def reload():
         pass
 
 
+def foreign(file):
+    """Whether the file is one of the user's own: a regular file that does not begin with Sunshift's header line. A link
+    is not (add() replaces it), and a file that cannot be read is not judged."""
+    if file.is_symlink() or not file.is_file():
+        return False
+    try:
+        return not file.read_text().startswith(KEYS.split(' (')[0])  # '-- Written by Sunshift', how every version begins
+    except (OSError, UnicodeError):
+        return False
+
+
 def loaded(main):
     try:
         return lua().required(main, LOADS) == 0
@@ -104,6 +115,9 @@ def add():
     main = folder / 'hyprland.lua'
     if not main.is_file():
         raise ValueError(f'{main} does not exist, so nothing would load the shortcuts. Sunshift changed nothing.')
+    if foreign(folder / FILE):
+        raise ValueError(f'{folder / FILE} is not Sunshift\'s own file, so Sunshift does not replace it. Move or rename it, '
+                         'then try again. Sunshift changed nothing.')
     binds = desktop_binds()
     if binds is not None and taken(binds):
         raise ValueError(TAKEN)
@@ -131,6 +145,7 @@ def remove():
     main = folder / 'hyprland.lua'
     if main.is_file() and loaded(main):
         lua().unrequire(main, LOADS)
-    (folder / FILE).unlink(missing_ok=True)
+    if not foreign(folder / FILE):
+        (folder / FILE).unlink(missing_ok=True)
     reload()
     return dict(shortcuts=False, note='Super + brightness keys removed')

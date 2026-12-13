@@ -166,6 +166,29 @@ exit 0
         self.assertFalse(self.file.is_symlink())
         self.assertEqual(target.read_text(), '-- mine\n')
 
+    def test_a_file_of_the_user_is_never_replaced(self):
+        # release audit 13.12.: Codex F-006
+        self.file.write_text('-- mine\n')
+        with self.assertRaisesRegex(ValueError, 'is not Sunshift.s own.*changed nothing'):
+            keys.add()
+        self.assertEqual(self.file.read_text(), '-- mine\n')
+        self.assertEqual(self.main.read_text(), MAIN)
+        self.assertNotIn('reload', self.calls())
+
+    def test_remove_leaves_a_file_of_the_user_but_takes_out_the_line(self):
+        self.file.write_text('-- mine\n')
+        self.main.write_text(MAIN + '\n' + keys.LINE + '\n')
+        keys.remove()
+        self.assertEqual(self.file.read_text(), '-- mine\n')
+        self.assertEqual(self.main.read_text(), MAIN)
+
+    def test_a_file_with_sunshifts_header_is_replaced(self):
+        self.file.write_text('-- Written by Sunshift (older text)\no.bind("x")\n')
+        keys.add()
+        self.assertEqual(self.file.read_text(), keys.KEYS)
+        keys.remove()
+        self.assertFalse(self.file.exists())
+
     def test_the_command_and_the_panel_data(self):
         def command(*words):
             out = io.StringIO()
