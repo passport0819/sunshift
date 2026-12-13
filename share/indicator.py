@@ -145,25 +145,33 @@ def remembered():
     return None
 
 
-def set_items(items):
+def set_items(build):
     """Write the list with Omarchy's own command, which asks the bar to save it. The bar does not answer while it
     loads a changed plugin, so ask again for a while (SUNSHIFT_BAR_PATIENCE seconds, 60 if not set), as the update
-    from 1.9 does. True once the bar took it."""
+    from 1.9 does. Before each ask build(late) reads the bar file again and gives the list to write, or the answer
+    when nothing is left to write; late says that an earlier ask ran out of time, which the bar may still have carried
+    out. So an indicator added or moved while the bar was busy is not written over (review of 13.12., Codex F-002).
+    Omarchy has no way to change one entry or to write only when nothing changed, so a change in the moment between
+    the read and the ask can still be lost. True once the bar took the list, else the answer or False."""
     import subprocess  # loaded only here, as in keys.py: the panel's look at the status runs without it
     try:
         patience = float(os.environ.get('SUNSHIFT_BAR_PATIENCE') or 60)
     except ValueError:
         patience = 60
     deadline = time.monotonic() + patience
-    command = ['omarchy', 'bar', 'set', WIDGET, 'items', json.dumps(items), '--json']
+    late = False
     while True:
+        items = build(late)
+        if isinstance(items, dict):
+            return items
+        command = ['omarchy', 'bar', 'set', WIDGET, 'items', json.dumps(items), '--json']
         try:
             if subprocess.run(command, capture_output=True, timeout=10).returncode == 0:
                 return True
         except OSError:
             return False  # no omarchy command: asking again does not help
         except subprocess.TimeoutExpired:
-            pass
+            late = True
         if time.monotonic() >= deadline:
             return False
         time.sleep(PAUSE)
@@ -185,9 +193,7 @@ def hide():
     names = list(map(name, items))
     if NAME not in names:
         return dict(indicator='hidden', note=ALREADY_HIDDEN)
-    at = names.index(NAME)
-    rest = [entry for entry in items if name(entry) != NAME]
-    if not rest:
+    if not [entry for entry in items if name(entry) != NAME]:
         # Omarchy reads an empty list as its defaults: every indicator would appear, the night light among them.
         raise ValueError(ONLY)
     path = memory_file()
@@ -195,13 +201,43 @@ def hide():
         before = path.read_bytes()
     except FileNotFoundError:
         before = None
-    write_memory(dict(entry=items[at], index=at))
-    if not set_items(rest):
+
+    def restore():
         # Nothing changed in the bar, so nothing new is remembered either.
         if before is None:
             path.unlink(missing_ok=True)
         else:
             path.write_bytes(before)
+
+    def build(late):
+        fresh = current()
+        if fresh is None:
+            restore()
+            return dict(indicator='absent', note=ABSENT)
+        names = list(map(name, fresh))
+        if NAME not in names:
+            if late:
+                return dict(indicator='hidden', note=HIDDEN)  # the ask that ran out of time was carried out
+            restore()
+            return dict(indicator='hidden', note=ALREADY_HIDDEN)  # taken out by hand meanwhile
+        rest = [entry for entry in fresh if name(entry) != NAME]
+        if not rest:
+            raise ValueError(ONLY)  # the memory is restored below
+        # Remembered before the ask, with its place in the list as it is now: should the process end right after
+        # the bar took the list, an entry with settings of its own is not lost.
+        at = names.index(NAME)
+        write_memory(dict(entry=fresh[at], index=at))
+        return rest
+
+    try:
+        done = set_items(build)
+    except ValueError:
+        restore()
+        raise
+    if isinstance(done, dict):
+        return done
+    if not done:
+        restore()
         raise ValueError(NO_ANSWER)
     return dict(indicator='hidden', note=HIDDEN)
 
@@ -214,11 +250,25 @@ def show():
         memory_file().unlink(missing_ok=True)  # added back by hand meanwhile: nothing left to bring back
         return dict(indicator='shown', note=ALREADY_SHOWN)
     saved = remembered()
-    if saved:
-        entry, at = saved['entry'], max(0, min(saved['index'], len(items)))
-    else:
-        entry, at = NAME, default_place(items)
-    if not set_items(items[:at] + [entry] + items[at:]):
+
+    def build(late):
+        fresh = current()
+        if fresh is None:
+            return dict(indicator='absent', note=ABSENT)
+        if NAME in map(name, fresh):
+            # Put back by the ask that ran out of time, or by hand meanwhile.
+            memory_file().unlink(missing_ok=True)
+            return dict(indicator='shown', note=SHOWN if late else ALREADY_SHOWN)
+        if saved:
+            entry, at = saved['entry'], max(0, min(saved['index'], len(fresh)))
+        else:
+            entry, at = NAME, default_place(fresh)
+        return fresh[:at] + [entry] + fresh[at:]
+
+    done = set_items(build)
+    if isinstance(done, dict):
+        return done
+    if not done:
         raise ValueError(NO_ANSWER)
     memory_file().unlink(missing_ok=True)
     return dict(indicator='shown', note=SHOWN)
