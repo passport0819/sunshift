@@ -1003,8 +1003,8 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
                                              'Sunshift · 5500 K\nWheel: holds 5500 K\nRight-click: pause 1 hour / resume',
                                              # Died where this bar cannot start it: no pause offered (review 13.12., Codex F-006).
                                              'Sunshift · Sunshift is not running.\nClick: open'])
-        # Off where this bar cannot start it (no service yet, or the old one in charge): the right click does nothing
-        # then, so the tooltip does not promise a start.
+        # Off where this bar cannot start it (no service yet, or the old one in charge): the right click opens the
+        # panel then, so the tooltip does not promise a start.
         off = script.replace('console.log(JSON.stringify([{}, { stopped: true, canStart: true, rightAction: "start" }, ',
                              'console.log(JSON.stringify([{ stopped: true, rightAction: "open" }, ')
         self.assertNotEqual(off, script)

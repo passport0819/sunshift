@@ -189,6 +189,33 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   that hangs is ended and started afresh by **Try again** and every 30 seconds, and opening the panel again shows
   "Loading …" with a new 15 seconds instead of the old error.
 
+- Found by two reviews of 2.0 before its release:
+  - **Finish the update** removes `~/.local/bin/sunshift` only when it is the two-line launcher Sunshift 1.9 wrote. A
+    command of your own with that name stays, is named in the output, and no longer makes the panel ask to finish
+    the update.
+  - Hiding or showing Omarchy's night-light icon while the bar is busy reads the bar's indicator list again before
+    each try, so an indicator added or moved in that moment is kept.
+  - A later read of the panel that hangs is ended and started afresh by the 30-second read and by opening the panel
+    again. Before, only the first read was; after it the panel could show old times and settings until the bar
+    restarted.
+  - A search you open while the first place is still being saved keeps the view and the cursor in its field instead
+    of jumping to the schedule.
+  - If a file of the place list that comes with Sunshift is missing, preparing it fails and says to reinstall, so
+    **Use** stays off. Before, the suggested place could be saved with a guessed time zone.
+  - A right-click on the icon while Sunshift is not running and this bar cannot start it opens the panel. Before, it
+    stored a pause unseen, which then kept the filter off for up to an hour once Sunshift ran again.
+  - Turning a laptop screen up past half, or pressing brightness-up at full, ends the bedtime dimming also when the
+    Brightness slider stands at 100 %.
+  - Choosing the brightness the slider already shows during the late stage brightens the screen at once; before, it
+    could take up to five minutes.
+  - A new late brightness, switching the bedtime off and on, or moving it counts the same night, also after
+    Brightness was changed earlier that night.
+  - A hard spin of the wheel over the icon reaches the screen: steps that wait add up to at most 55, the most the
+    program takes at once. Before, more were refused and the icon showed a colour the screen did not have.
+  - When the plugin is switched off or removed while a screen is kept neutral, `status.json` no longer says the
+    colours were not reset when they were. The helper for single screens waits 20 seconds instead of 12 for a new
+    bar.
+
 ### Documentation
 
 - The README is short: what Sunshift does, install, update, the update from 1.9.x, removal, the main commands and

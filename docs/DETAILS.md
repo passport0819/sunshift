@@ -179,7 +179,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
 Click the icon in the bar to open the panel. The icon shows the time of day: sun, sunset, moon or sunrise, a pause
 sign while paused, a light bulb during a profile or a held colour, a warning sign when something went wrong, and a
 power sign after you quit Sunshift. Right-click the icon to pause for an hour or resume, or to start Sunshift again
-after quitting it.
+after quitting it. While Sunshift is not running and this bar cannot start it (an update from 1.9 that is not
+finished), the right click opens the panel instead.
 
 Turn the mouse wheel over the icon to make the screen warmer (up) or cooler (down) by 100 K a notch, without opening
 the panel; while the wheel turns, the new value stands beside the icon, and the tooltip names it too. A touchpad's
