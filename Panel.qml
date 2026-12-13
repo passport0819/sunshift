@@ -504,12 +504,31 @@ Panel {
 
   function setAutoLocate(on) {
     // Before the first load a click would stay "locating" (CodeRabbit).
-    if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return
+    if (!root.loaded) return
+    if (!on && root.locating) { root.cancelLocate(); return }
+    if (on === !!root.cfg.auto_locate || root.locating) return
     root.locating = on
     if (on) root.say(root.tr("Finding this place via Wi-Fi …"), false)
     // The lookup names the town from the place list but never builds its index (the queue waits for it): beside it.
     if (on && !prepareProc.running) prepareProc.running = true
     root.change({ auto_locate: on }, on ? root.tr("Wi-Fi location on · sun times follow this place") : root.tr("Wi-Fi location off · saved location kept"), on)
+  }
+
+  // Off while the first lookup runs (review 13.12., Codex F-004): the lookup scans and sends before it saves, so ending
+  // its process ends it before anything is sent on or saved. Its message is dropped (the process may answer with a
+  // failure), and so is a lookup still waiting in the queue.
+  function cancelLocate() {
+    root.queue = root.queue.filter(function(job) { return !job.locates })
+    if (actionProc.locates && !actionProc.parts.done) {
+      actionProc.parts = ({ done: true })
+      settleTimer.stop()
+      actionProc.changes = null
+      actionProc.running = false
+    }
+    root.locating = false
+    root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, { auto_locate: false }) })
+    root.say(root.tr("Wi-Fi location off · saved location kept"), false)
+    root.refresh()
   }
 
   // The Wi-Fi note. What is sent stands in the short sentence while it is on, and one click away while it is off.
@@ -2275,7 +2294,7 @@ Panel {
                   text: root.tr("Off")
                   choice: true
                   active: !root.cfg.auto_locate && !root.locating
-                  enabled: root.loaded && !root.locating
+                  enabled: root.loaded
                   onClicked: root.setAutoLocate(false)
                 }
                 PanelButton {

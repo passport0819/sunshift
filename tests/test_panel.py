@@ -711,6 +711,27 @@ console.log(JSON.stringify(out))
 '''
         self.assertEqual(self.node(script), [False, False, True])
 
+    def test_off_ends_a_wifi_lookup_that_is_still_running(self):
+        # Release audit 13.12., Codex F-004: while the first lookup runs, Off stops it before the settings are saved.
+        cancel = re.search(r'function cancelLocate\(\) \{\n(.*?)\n  \}', QML, re.S)[1]
+        script = f'''
+const settleTimer = {{ stopped: 0, stop() {{ this.stopped++ }} }}
+const actionProc = {{ running: true, locates: true, changes: {{ auto_locate: true }}, parts: {{}} }}
+const root = {{ locating: true, queue: [{{ args: ["set"], locates: true }}, {{ args: ["pause"], locates: false }}], refreshed: 0,
+  info: {{ config: {{ auto_locate: true, mode: "solar" }} }}, said: [], say(t, e) {{ this.said.push([t, e]) }}, refresh() {{ this.refreshed++ }} }}
+function cancelLocate() {{\n{cancel}\n}}
+cancelLocate()
+console.log(JSON.stringify([actionProc.running, actionProc.parts, actionProc.changes, root.locating, root.queue.map(j => j.args[0]),
+  root.info.config.auto_locate, root.refreshed, settleTimer.stopped, root.said.length]))
+'''
+        self.assertEqual(self.node(script), [False, {'done': True}, None, False, ['pause'], False, 1, 1, 1])
+        # Off stays clickable while the lookup runs; setAutoLocate hands that click to cancelLocate.
+        auto = re.search(r'function setAutoLocate\(on\) \{\n(.*?)\n  \}', QML, re.S)[1]
+        self.assertIn('if (!on && root.locating) { root.cancelLocate(); return }', auto)
+        buttons = QML.split('onClicked: root.setAutoLocate(false)')[0].rsplit('PanelButton {', 1)[1]
+        self.assertNotIn('!root.locating', buttons.split('active:')[1].split('\n', 1)[1])
+        self.assertIn('enabled: root.loaded\n', buttons)
+
     def test_a_rejected_first_place_lets_the_settings_jump_again(self):
         # A first place Sunshift rejects ends the wait for it: the next unfolding of the settings scrolls as before.
         arrived = re.search(r'function arrived\(part, value\) \{\n(.*?)\n    \}', QML, re.S)[1]
@@ -947,7 +968,8 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
 
     def test_wifi_switch_waits_for_the_first_load(self):
         # CodeRabbit 28.11.: a click before the first load set "locating" and the rejected change never cleared it.
-        self.assertIn('if (!root.loaded || on === !!root.cfg.auto_locate || root.locating) return', QML)
+        self.assertIn('if (!root.loaded) return\n    if (!on && root.locating)', QML)
+        self.assertIn('if (on === !!root.cfg.auto_locate || root.locating) return', QML)
 
     def test_an_old_error_counts_as_not_running(self):
         # CodeRabbit 28.11.: an error the daemon wrote before it died hid the Start button for good.
@@ -2245,7 +2267,9 @@ class Text(unittest.TestCase):
         # 1.7.3: before the first load "Off" was lit and the note said so, whatever the setting was.
         self.assertRegex(QML, r'id: wifiRow\s*visible: root\.loaded && \(root\.editingLocation \|\| !!root\.cfg\.auto_locate\)')
         block = re.search(r'id: wifiButtons(.*?)\n {12}\}', QML, re.S)[1]
-        self.assertEqual(block.count('enabled: root.loaded && !root.locating'), 2)
+        # On waits for the lookup it started; Off stays clickable, it ends the lookup (Codex F-004).
+        self.assertEqual(block.count('enabled: root.loaded && !root.locating'), 1)
+        self.assertEqual(block.count('enabled: root.loaded\n'), 1)
 
     def test_readme_names_the_shortcut(self):
         self.assertNotIn('Ctrl + N', README)
