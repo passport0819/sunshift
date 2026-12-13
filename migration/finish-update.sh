@@ -215,7 +215,13 @@ if $changed_hypr; then hyprctl reload >/dev/null 2>&1 || true; fi
 say "Removing the program of Sunshift 1.9"
 # With it the program and panel an update cut off had staged (Fable on 1.9.2). The plugin's own folder is not touched.
 rm -rf -- "$DATA" "$DATA.new" "$CONFIG_HOME/omarchy/.sunshift.panel.new"
-rm -f -- "$BIN/sunshift"
+# The command only when it is the one 1.9 wrote: a file or link of the user's own with that name stays (review of
+# 13.12., Codex F-001).
+if launcher_of_1_9; then
+  rm -f -- "$BIN/sunshift"
+elif [[ -e $BIN/sunshift || -L $BIN/sunshift ]]; then
+  echo "Note: $BIN/sunshift is not the command Sunshift 1.9 made, so it stays."
+fi
 # Of the state only what the installer kept there: the install backup (its files are put back above) and the marks of
 # the panel's Set up. A running pause, the calendars and the saved searches stay for the plugin.
 rm -rf -- "$BACKUP" "$BACKUP.old"

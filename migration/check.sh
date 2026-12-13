@@ -21,13 +21,18 @@ if command -v systemctl >/dev/null 2>&1; then
     active|activating|reloading|refreshing) echo service; exit 0 ;;
   esac
 fi
-for left in "$UNITS/hyprsunset.service.d/sunshift.conf" "$DATA" "$DATA.new" "$BIN/sunshift" "$HYPR/sunshift.lua" \
-            "$PLUGIN" "$BACKUP" "$STATE_ROOT/installed"; do
+for left in "$UNITS/hyprsunset.service.d/sunshift.conf" "$DATA" "$DATA.new" "$HYPR/sunshift.lua" "$PLUGIN" "$BACKUP" \
+            "$STATE_ROOT/installed"; do
   if [[ -e $left || -L $left ]]; then
     echo leftovers
     exit 0
   fi
 done
+# The command only by its content: one of the user's own with that name is no leftover (review of 13.12., Codex F-001).
+if launcher_of_1_9; then
+  echo leftovers
+  exit 0
+fi
 if [[ -f $HYPR/hyprsunset.conf && ! -L $HYPR/hyprsunset.conf ]] && cmp -s -- "$HYPR/hyprsunset.conf" <(hyprsunset_note); then
   echo leftovers
   exit 0

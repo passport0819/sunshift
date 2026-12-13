@@ -79,6 +79,21 @@ def omarchy_reads(text):
 
 
 LEGACY = ROOT / 'tests/legacy-1.9.3'
+
+
+def jq_sh(text):
+    """What jq's @sh makes of a string: single quotes, and a quote inside as '\\''."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def launcher_1_9(data, older=False):
+    """The command ~/.local/bin/sunshift as the install.sh of 1.9.2 to 1.9.4 wrote it, or (older) as 1.3 to 1.9.1 did."""
+    if older:
+        return f'#!/bin/sh\nexec /usr/bin/python3 {jq_sh(f"{data}/sunshift.py")} "$@"\n'
+    code = f'import sys; sys.argv[0] = "sunshift"; sys.path.insert(0, {json.dumps(str(data))}); import sunshift; sunshift.main()'
+    return f'#!/bin/sh\nexec /usr/bin/python3 -P -c {jq_sh(code)} "$@"\n'
+
+
 SHIPPED = shutil.ignore_patterns('.git', '.github', '.claude', '.mcp.json', '.ruff_cache', '__pycache__', 'tests', 'docs')
 
 
@@ -217,7 +232,7 @@ class Check(MigrationCase):
         for place in places:
             with self.subTest(place=place.name):
                 place.parent.mkdir(parents=True, exist_ok=True)
-                place.write_text('')
+                place.write_text(launcher_1_9(self.data) if place.name == 'sunshift' and place.parent.name == 'bin' else '')
                 self.assertEqual(self.check(), 'leftovers')
                 top = place
                 while top.parent.name not in ('.config', '.local', 'hypr', 'user', 'share', 'bin', 'sunshift', 'plugins'):
@@ -238,6 +253,34 @@ class Check(MigrationCase):
         layout['bar']['center'].append(dict(id='sunshift.panel'))
         self.shell.write_text(json.dumps(layout))
         self.assertEqual(self.check(), 'leftovers')
+
+    def test_both_launcher_forms_of_1_9_are_leftovers(self):
+        self.update()
+        command = self.home / '.local/bin/sunshift'
+        command.parent.mkdir(parents=True)
+        for older in (False, True):
+            with self.subTest(older=older):
+                # The folder as it was at install time, which need not be the one of today.
+                command.write_text(launcher_1_9(self.tmp / "elsewhere's data/sunshift", older))
+                self.assertEqual(self.check(), 'leftovers')
+
+    def test_a_foreign_command_named_sunshift_is_not_a_leftover(self):
+        # Only the launcher 1.9 wrote is its: any other file or link of that name is the user's.
+        self.update()
+        command = self.home / '.local/bin/sunshift'
+        command.parent.mkdir(parents=True)
+        own = self.home / 'own-tool'
+        own.write_text('#!/bin/sh\necho my own tool\n')
+        for name, make in (('own script', lambda: command.write_text('#!/bin/sh\necho my own tool\n')),
+                           ('empty file', lambda: command.write_text('')),
+                           ('launcher with a line added', lambda: command.write_text(launcher_1_9(self.data) + 'echo more\n')),
+                           ('link to the launcher', lambda: (own.write_text(launcher_1_9(self.data)), command.symlink_to(own))),
+                           ('link to an own script', lambda: command.symlink_to(own))):
+            with self.subTest(name):
+                command.unlink(missing_ok=True)
+                own.write_text('#!/bin/sh\necho my own tool\n')
+                make()
+                self.assertEqual(self.check(), '')
 
     def test_settings_state_and_shortcuts_of_this_version_are_no_leftovers(self):
         self.update()
@@ -375,12 +418,25 @@ class Finish(MigrationCase):
 
     def test_takeover_alone_changes_nothing_but_enables_the_plugin(self):
         # A fresh install where Omarchy's own night light still answers the key: the same button, nothing to undo.
+        # A command of the user's own that happens to be named sunshift stays too.
         self.update()
+        (self.home / '.local/bin').mkdir(parents=True)
+        (self.home / '.local/bin/sunshift').write_text('#!/bin/sh\necho my own tool\n')
         before = self.files()
         self.finished()
         self.assertEqual(self.files(), before)
         self.assertEqual(self.log('omarchy.log'), ['plugin enable passport0819.sunshift'])
         self.assertEqual([call for call in self.log('systemctl.log') if 'hyprsunset' in call or 'daemon-reload' in call], [])
+
+    def test_a_foreign_command_named_sunshift_stays(self):
+        self.install_1_9()
+        command = self.home / '.local/bin/sunshift'
+        command.write_text('#!/bin/sh\necho my own tool\n')
+        self.update()
+        out = self.finished()
+        self.assertEqual(command.read_text(), '#!/bin/sh\necho my own tool\n')
+        self.assertIn('is not the command Sunshift 1.9 made', out)
+        self.assertFalse(self.data.exists())  # the rest of 1.9 is still taken away
 
     def test_a_service_that_will_not_stop_is_reported_and_nothing_is_removed(self):
         # F-005 of the 1.8.1 audit: nothing is removed while the old process keeps running.
