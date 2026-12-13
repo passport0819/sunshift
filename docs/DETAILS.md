@@ -53,7 +53,8 @@ minutes, so a colour set by another program without telling Sunshift is put righ
 After `omarchy plugin update passport0819.sunshift` the background process notices the new version on disk and the
 bar starts it again from there within seconds, keeping the colour on the screen. The panel is new only after a
 restart of the bar (`omarchy restart shell`); until then `omarchy-shell passport0819.sunshift version` names both
-versions.
+versions. The new version is noticed by its number in `share/VERSION`: an update that keeps the number (between
+releases, from the main branch) reaches the schedule only after a restart of the bar.
 
 ## Omarchy's night light
 
@@ -395,7 +396,9 @@ Network access happens only when you ask for it:
   `omarchy-shell passport0819.sunshift set '{"osm_search": true}'`); it then also gets the two-letter country code
   of your computer's time zone for a postal code, so codes in your own country come first, and Sunshift keeps to one
   request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy asks) in
-  `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. The time zone of an
+  `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. Older answers are
+  deleted the next time Sunshift runs, so while it is off or removed they stay on disk: press **Forget searches**
+  before you remove Sunshift, or delete the file. The time zone of an
   OpenStreetMap result is taken from the nearest town in the place list (or the time-zone table on your computer);
   no coordinates are sent for it.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi

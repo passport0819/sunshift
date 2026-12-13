@@ -219,6 +219,18 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
   - When the plugin is switched off or removed while a screen is kept neutral, `status.json` no longer says the
     colours were not reset when they were. The helper for single screens waits 20 seconds instead of 12 for a new
     bar.
+  - Should a copy of `hyprsunset.conf` fail halfway while **Finish the update** puts it back (a full disk), the file
+    stays as it was; before, a second try took the partial file for one of your own and kept it.
+  - A damaged place index on disk is built again when it is opened, and preparing fails when it cannot be; before, it
+    counted as prepared, every offline search found nothing, and **Use** was offered with a guessed time zone.
+  - Adding or removing the `Super` + brightness keys never replaces or deletes a `hypr/sunshift_keys.lua` that Sunshift
+    did not write; adding says so and changes nothing.
+  - **Off** ends the first Wi-Fi lookup while it still runs, as the privacy notes say; before, the button waited.
+  - Pause, resume, a profile, a hold or quit drop a colour preview still waiting, so it no longer comes back after them.
+  - With an unreadable settings file the panel says the screen keeps its colour until the file is fixed (it does not
+    switch to the defaults).
+  - Place results and the chosen half of a choice tell screen readers what they are and whether they are chosen.
+  - The Wi-Fi lookup starts through `run.py`, so no compiled Python files appear in the plugin's folder.
 
 ### Documentation
 
@@ -231,6 +243,17 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
 - The README's removal steps say that after an update from 1.9 Omarchy's night-light icon is out of the bar without
   your doing, so to click **Show Omarchy's night-light icon** first if the button says so, and that the place index
   (about 51 MB in `~/.cache/sunshift`) stays with the settings.
+- `docs/DETAILS.md` says that searches older than 30 days are deleted the next time Sunshift runs, so to press
+  **Forget searches** before removing Sunshift, and that an update keeping the same version number needs a restart of
+  the bar.
+
+## 1.9.4 (2026-12-10)
+
+- A slider in the panel let go of late: when the panel was long enough to scroll and the pointer strayed up or down
+  while dragging, the list took the pointer over, the slider never heard of the release, and its knob followed the
+  pointer until the next click. While a slider is dragged the list no longer scrolls; should the pointer be lost
+  another way, the drag ends without saving when the list moves or the panel closes, and the wheel does not scroll
+  the list under a drag.
 
 ## 1.9.3 (2026-12-08)
 
