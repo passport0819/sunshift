@@ -231,6 +231,11 @@ Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://gi
     switch to the defaults).
   - Place results and the chosen half of a choice tell screen readers what they are and whether they are chosen.
   - The Wi-Fi lookup starts through `run.py`, so no compiled Python files appear in the plugin's folder.
+  - A panel opened after an update runs its commands also while the bar still holds the older service.
+  - Pausing in the evening stays neutral when `hyprsunset.conf` has an evening profile of its own: the restarted
+    hyprsunset no longer warms the screen again for up to five minutes.
+  - A colour held with the mouse wheel fades back in after a pause instead of jumping.
+  - Saved place searches take their lock once and keep it until they are done.
 
 ### Documentation
 
