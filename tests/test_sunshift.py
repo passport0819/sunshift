@@ -4108,6 +4108,53 @@ class DaemonPreview(TempCase):
         self.assertGreater(fading['temperature'], 3300)  # the quick fade, as before
         self.assertEqual(changed['temperature'], 3100)
 
+    def test_after_the_restart_at_the_neutral_colour_neutral_is_sent_again(self):
+        # Review F-001: a fresh hyprsunset applies its own profile (warm in the evening); the daemon must send 6500 and
+        # identity again in the next round, not only at the next reassert minutes later.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        def prepare(clock):
+            self.patch(sunshift, 'restart_colors', lambda: self.sent.append(('restart',)) or True)
+        self.run_daemon([lambda clock: sunshift.preview_action(3000), second, lambda clock: (
+            clock.__setitem__(0, clock[0] + 11), mono.__setitem__(0, mono[0] + 11)), *[second] * 8], prepare=prepare)
+        self.assertIn(('restart',), self.sent)
+        after = self.sent[len(self.sent) - 1 - self.sent[::-1].index(('restart',)):]
+        self.assertIn(('temperature', 6500), after)
+        self.assertIn(('identity',), after[after.index(('temperature', 6500)):])
+
+    def test_a_reassert_does_not_make_a_held_wheel_colour_jump(self):
+        # Review F-003: the reassert's reading of the screen overwrote the variable that tracks the hold's start, so
+        # after a pause the wheel's colour was taken for a new one and shown at once instead of fading in.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        def reassert_later(clock):
+            clock[0] += 400
+            mono[0] += 400
+
+        def resume(clock):
+            (sunshift.STATE / 'pause.json').unlink()
+            second(clock)
+
+        def paused(clock):
+            sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3000, until=-1,
+                                                                        started=clock[0], wheel=True))
+            sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+        rounds = self.run_daemon([second, reassert_later, resume, second, second], prepare=paused)
+        shown = [r['temperature'] for r, _ in rounds]
+        self.assertEqual(shown[:3], [6500] * 3)  # paused, also over the reassert
+        self.assertGreater(shown[3], 3000, shown)  # fading in, not at once
+        self.assertEqual(shown[-1] < shown[3], True, shown)
+
     def test_status_says_what_the_wheel_changes(self):
         (status, _), = self.run_daemon([], prepare=lambda clock: sunshift.atomic_json(
             sunshift.STATE / 'profile.json', dict(key='reading', until=clock[0] + 3600, started=clock[0])))

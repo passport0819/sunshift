@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -269,6 +270,17 @@ class SearchCache(TempCase):
         with solar._CacheLock(self.tmp):
             pass
         self.assertEqual((self.tmp / 'search-cache.lock').read_text(), 'x')
+
+    def test_the_cache_lock_is_taken_once_and_held_the_whole_time(self):
+        # Antigravity release review 14.12., F-002: _cache() entered its lock a second time with `with lock:`. That
+        # opened the lock file again and dropped the first handle unclosed, which let the lock go for a moment.
+        opened, real = [], solar._lock_file
+        self.patch(solar, '_lock_file', lambda path, mode: opened.append(path) or real(path, mode))
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', ResourceWarning)
+            solar._cache(self.tmp, 'key', [1])
+            self.assertEqual(solar._cache(self.tmp, 'key'), [1])
+        self.assertEqual(len(opened), 2)  # one lock file opened per call
 
     def test_damaged_hit_is_a_miss(self):
         (self.tmp / 'search-cache.json').write_text(json.dumps({'key': ['yesterday', [1]]}))

@@ -1895,7 +1895,7 @@ def daemon(resume=False, child=False):
     (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     end_preview()  # left by the bar before it restarted: the screen goes back to the schedule
     preview, previewed, returning = None, None, False
-    ruled, seen = None, None  # the hold that ruled the screen last round (its start and colour); the last one seen
+    ruled, seen_hold = None, None  # the hold that ruled the screen last round (its start and colour); the last one seen
     if RUNTIME != STATE:
         (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
     locator, locate_due = None, 0.
@@ -2057,8 +2057,8 @@ def daemon(resume=False, child=False):
                 hold_now = (profile['started'], profile['temperature']) if profile and profile['key'] == 'hold' else None
                 rules = hold_now is not None and not is_paused and not preview
                 jump = rules and (ruled is not None and ruled[0] == hold_now[0] and ruled[1] != hold_now[1]
-                                  or profile['wheel'] and seen != hold_now[0])
-                ruled, seen = hold_now if rules else None, hold_now and hold_now[0]
+                                  or profile['wheel'] and seen_hold != hold_now[0])
+                ruled, seen_hold = hold_now if rules else None, hold_now and hold_now[0]
                 # Opened in the evening after a day closed: the quick fade, not 150 K a second for half a minute
                 # (IMP-07).
                 if woke and abs(goal - current) > 150:
@@ -2110,6 +2110,8 @@ def daemon(resume=False, child=False):
                     # The helper sets every screen at each change, also those it holds neutral.
                     if not each.active:
                         restart_colors()
+                        # A fresh hyprsunset applies its own profile: send neutral again at once, not at the next reassert.
+                        last_sent, neutral, sent_value = float('-inf'), False, None
                     warm_sent = False
                 if current == goal:
                     returning = glide = False
