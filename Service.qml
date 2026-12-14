@@ -298,9 +298,15 @@ Item {
     }
   }
 
+  // The update button: finish-update.sh after Sunshift 1.9, else take-over.sh, which only enables the plugin once more
+  // (release audit 14.12., A01).
   function finishUpdate() {
     if (finishProc.running || root.update === "") return false
     root.updateError = ""
+    finishProc.said = ""
+    finishProc.code = -1
+    finishProc.heard = false
+    finishProc.script = Logic.updateScript(root.check)
     root.finishing = true
     finishProc.running = true
     return true
@@ -309,16 +315,29 @@ Item {
   Process {
     id: finishProc
     property string said: ""
-    command: ["bash", root.here + "migration/finish-update.sh"]
+    property int code: -1
+    property bool heard: false
+    property string script: Logic.updateScript("service")
+    command: ["bash", root.here + finishProc.script]
     stdout: StdioCollector { waitForEnd: true }
-    stderr: StdioCollector { waitForEnd: true; onStreamFinished: finishProc.said = text }
+    stderr: StdioCollector { waitForEnd: true; onStreamFinished: { finishProc.said = text; finishProc.heard = true; finishProc.settle() } }
+    // The error text may come before or after the exit code: the outcome waits for both (release audit 14.12., A02),
+    // and for the text at most two seconds, should something the script started still hold its error output.
     onExited: function(exitCode) {
+      finishProc.code = exitCode
+      if (!finishProc.heard) finishGrace.restart()
+      finishProc.settle()
+    }
+    function settle() {
+      var outcome = Logic.updateOutcome(finishProc.code, finishProc.said, finishProc.heard)
+      if (outcome === null || !root.finishing) return
+      finishGrace.stop()
       root.finishing = false
-      // The error text may arrive a moment after the exit code.
-      if (exitCode !== 0) Qt.callLater(function() { root.updateError = Logic.lastError(finishProc.said) })
+      root.updateError = outcome
       Qt.callLater(root.recheck)
     }
   }
+  Timer { id: finishGrace; interval: 2000; onTriggered: { finishProc.heard = true; finishProc.settle() } }
 
   // ------------------------------------------------------------ coming and going
   Component.onCompleted: {

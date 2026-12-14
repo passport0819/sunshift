@@ -300,11 +300,20 @@ thing Sunshift writes into Hyprland's settings, and only on that click: the file
 and one line in `~/.config/hypr/hyprland.lua` that loads it. Keys you already use for something else are left alone.
 **Remove Super + brightness keys** takes both out again.
 
-If you removed Sunshift without removing the keys first, they do nothing and show no error. To take them out by hand:
+Lines of your own that you add to `sunshift_keys.lua` stay: **Remove** then takes out only Sunshift's three
+shortcuts and keeps the file and the line that loads it for yours. A link in its place is yours too and is never
+replaced or deleted.
+
+If you removed Sunshift without removing the keys first, they do nothing and show no error. To take them out by
+hand, first the line that loads the file (only that line, at the start of a line, not a comment or a similarly named
+module):
 
 ```bash
-sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua
+sed -i '/^[[:space:]]*pcall(require, "hypr\.sunshift_keys")/d' ~/.config/hypr/hyprland.lua
 ```
+
+Then open `~/.config/hypr/sunshift_keys.lua`: if it holds nothing of yours below Sunshift's lines, delete it; if it
+does, keep it and load it again from `hyprland.lua` with a line of your own.
 
 ## Omarchy's night-light icon
 

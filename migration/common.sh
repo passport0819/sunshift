@@ -69,17 +69,87 @@ program_of_1_9() {
     grep -q -m1 hyprsunset -- "$1/sunshift.py" 2>/dev/null
 }
 
+# Every check below decides by what a file holds, never by its name alone: a file or folder of the user's own at one
+# of these places is not 1.9's, and check.sh and finish-update.sh use the same rules (release audit 14.12., A01).
+
+# unit_of_1_9: sunshift.service is the one every install.sh from 1.3 to 1.9.4 wrote: its description and its start
+# command (the folder written into it may be another than today's, and may be quoted).
+unit_of_1_9() {
+  local f=$UNITS/sunshift.service
+  [[ -f $f && ! -L $f ]] || return 1
+  grep -qx 'Description=Sunshift automatic screen color temperature' -- "$f" 2>/dev/null &&
+    grep -qE '^ExecStart=/usr/bin/python3 ("[^"]*/sunshift\.py"|[^ "]*/sunshift\.py) daemon$' -- "$f" 2>/dev/null
+}
+
+# The drop-in for hyprsunset's service, the same from 1.3 to 1.9.4.
+dropin_text() {
+  printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/bin/hyprsunset --identity' 'Restart=on-failure' 'RestartSec=2'
+}
+dropin_of_1_9() {
+  local f=$UNITS/hyprsunset.service.d/sunshift.conf
+  [[ -f $f && ! -L $f ]] && cmp -s -- "$f" <(dropin_text)
+}
+
+# panel_of_1_9 <folder>: the bar panel install.sh put in place (or had staged): a folder, not a link, whose manifest
+# names the panel sunshift.panel.
+panel_of_1_9() {
+  [[ -d $1 && ! -L $1 && -f $1/manifest.json ]] && jq -e '.id == "sunshift.panel"' "$1/manifest.json" >/dev/null 2>&1
+}
+
+# What install.sh of 1.3 to 1.9.4 kept in the install backup.
+BACKUP_FILES=('done' hyprsunset.conf hyprsunset.conf.absent hyprsunset.conf.latest 'hyprsunset.conf.earlier.*'
+  hyprsunset-was-active indicator-items.json indicators.absent nightlight-hidden omarchy-menu.jsonc
+  omarchy-menu.jsonc.absent hyprland.lua hyprland.lua.absent)
+
+# backup_of_1_9 <folder>: an install backup of 1.9, by the files it holds; a folder with none of them is not.
+backup_of_1_9() {
+  [[ -d $1 && ! -L $1 ]] || return 1
+  local name file
+  for name in "${BACKUP_FILES[@]}"; do
+    for file in "$1"/$name; do
+      [[ -e $file || -L $file ]] && return 0
+    done
+  done
+  return 1
+}
+
+# What install.sh of 1.3 to 1.9.4 put into the program folder (share/ of that version and the command beside it), and
+# what the program made there itself.
+PROGRAM_FILES=(sunshift.py solar.py places.py VERSION places/areas.tsv.gz places/countries.tsv places/places.tsv.gz
+  places/postcodes.tsv.gz places/SOURCE.json 'places/index-*.sqlite' 'places/index-*.sqlite-*' 'places/.index*'
+  vendor/SOURCE.json vendor/astral vendor/astral-3.2.dist-info omarchy-bin/omarchy-toggle-nightlight uninstall.sh
+  installer/common.sh installer/menu.py)
+
+# remove_known <folder> <name or pattern>...: removes these from the folder, and the folder itself once it is empty.
+# Anything else in it is the user's: it stays, and so does the folder, with a note.
+remove_known() {
+  local folder=$1 name file
+  shift
+  [[ -d $folder && ! -L $folder ]] || return 0
+  for name in "$@"; do
+    for file in "$folder"/$name; do
+      if [[ -e $file || -L $file ]]; then rm -rf -- "$file"; fi
+    done
+  done
+  find "$folder" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+  find "$folder" -mindepth 1 -depth -type d -empty -delete 2>/dev/null || true
+  rmdir -- "$folder" 2>/dev/null ||
+    echo "Note: $folder holds files Sunshift 1.9 did not put there, so they stay, and so does the folder."
+}
+
 # own_shortcuts: hypr/sunshift.lua is there and is not 1.9's. The line in hyprland.lua that loads it is then the
 # user's too, so it is neither a leftover nor taken out.
 own_shortcuts() { [[ -e $HYPR/sunshift.lua || -L $HYPR/sunshift.lua ]] && ! shortcuts_of_1_9; }
 
 # shortcuts_of_1_9: hypr/sunshift.lua is the shortcut file the install.sh of 1.9.x wrote, by the note it starts with
-# (the same from 1.3 to 1.9.4). Another file or a link of that name is the user's own and stays.
+# (the same from 1.3 to 1.9.4), and holds no line of the user's own (release audit 14.12., A15). Another file, one with
+# lines added, or a link of that name is the user's own and stays.
 shortcuts_of_1_9() {
   local f=$HYPR/sunshift.lua first
   [[ -f $f && ! -L $f ]] || return 1
   IFS= read -r first 2>/dev/null < "$f" || [[ -n $first ]] || return 1
-  [[ $first == "-- Written by Sunshift's install.sh, removed by uninstall.sh." ]]
+  [[ $first == "-- Written by Sunshift's install.sh, removed by uninstall.sh." ]] || return 1
+  ! python3 "$(dirname "${BASH_SOURCE[0]}")/menu.py" own-lines "$f" 2>/dev/null
 }
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }

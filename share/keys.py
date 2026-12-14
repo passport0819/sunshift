@@ -4,8 +4,8 @@ Hyprland reads shortcuts only from its settings, so this is the one place where 
 settings, and only when asked: a file of its own (hypr/sunshift_keys.lua) and one line in hyprland.lua that loads it.
 (The other change outside its own folders, also only when asked, is Omarchy's night-light icon: share/indicator.py.)
 Both are harmless without Sunshift: the line ignores a missing file, and the keys call the bar quietly
-(omarchy-shell -q), which does nothing when the plugin is gone. Removing them by hand is deleting that line and
-that file."""
+(omarchy-shell -q), which does nothing when the plugin is gone. Lines the user adds to that file are theirs and stay
+(docs/DETAILS.md says how to take the keys out by hand)."""
 import importlib.util
 import json
 import os
@@ -86,16 +86,37 @@ def reload():
         pass
 
 
+HEADER = KEYS.split(' (')[0]  # '-- Written by Sunshift'
+
+
 def foreign(file):
-    """Whether the file is one of the user's own: a regular file that does not begin with Sunshift's header line. A link
-    is not (add() replaces it). A file that cannot be read or is not UTF-8 is not Sunshift's either, so it stays
-    (release re-audit 13.12., F-006)."""
-    if file.is_symlink() or not file.is_file():
+    """Whether the file is one of the user's own: a link (Sunshift never writes one, so it is neither replaced nor
+    removed; release audit 14.12., A15), or a file that does not begin with Sunshift's header line. A file that cannot
+    be read or is not UTF-8 is not Sunshift's either, so it stays (release re-audit 13.12., F-006)."""
+    if file.is_symlink():
+        return True
+    if not file.is_file():
         return False
     try:
-        return not file.read_text(encoding='utf-8').startswith(KEYS.split(' (')[0])  # '-- Written by Sunshift'
+        return not file.read_text(encoding='utf-8').startswith(HEADER)
     except (OSError, UnicodeError):
         return True
+
+
+def own_lines(text):
+    """The lines of Sunshift's file that Sunshift did not write: comments and shortcuts the user added below its
+    header. Sunshift's own are the lines of KEYS, the header of any version and a shortcut that calls Sunshift."""
+    ours = set(KEYS.splitlines())
+    return [line for line in text.splitlines()
+            if line.strip() and line not in ours and not line.startswith(HEADER) and 'passport0819.sunshift' not in line]
+
+
+def current(file):
+    """The text of Sunshift's file, or '' when there is none."""
+    try:
+        return file.read_text(encoding='utf-8') if file.is_file() and not file.is_symlink() else ''
+    except (OSError, UnicodeError):
+        return ''
 
 
 def loaded(main):
@@ -106,9 +127,9 @@ def loaded(main):
 
 
 def installed():
-    """Whether the shortcuts are set up: the file is there and hyprland.lua loads it."""
+    """Whether the shortcuts are set up: the file holds them and hyprland.lua loads it."""
     folder = hypr()
-    return (folder / FILE).is_file() and loaded(folder / 'hyprland.lua')
+    return COMMAND in current(folder / FILE) and loaded(folder / 'hyprland.lua')
 
 
 def add():
@@ -124,9 +145,9 @@ def add():
         raise ValueError(TAKEN)
     before = config_errors()
     tools = lua()
-    # Sunshift's own file takes the place of a link put there, instead of writing into its target.
-    (folder / FILE).unlink(missing_ok=True)
-    tools.write(folder / FILE, KEYS)
+    # Lines the user added to Sunshift's file stay, below Sunshift's own (release audit 14.12., A15).
+    mine = own_lines(current(folder / FILE))
+    tools.write(folder / FILE, KEYS + ''.join(line + '\n' for line in mine))
     if not loaded(main):
         tools.write(main, main.read_text() + '\n' + LINE + '\n')
     reload()
@@ -142,11 +163,20 @@ def add():
 
 
 def remove():
+    """Takes Sunshift's shortcuts out. Its file goes with the line that loads it, unless the user added lines of their
+    own to it: then only Sunshift's lines go, and the file and the line stay for the user's (release audit 14.12.,
+    A15). A file or link of the user's own is never touched; only the line that would load it goes."""
     folder = hypr()
     main = folder / 'hyprland.lua'
+    file = folder / FILE
+    mine = [] if foreign(file) else own_lines(current(file))
+    if mine:
+        lua().write(file, KEYS.splitlines()[0] + '\n' + ''.join(line + '\n' for line in mine))
+        reload()
+        return dict(shortcuts=False, note=f'Super + brightness keys removed · your own lines stay in {file}')
     if main.is_file() and loaded(main):
         lua().unrequire(main, LOADS)
-    if not foreign(folder / FILE):
-        (folder / FILE).unlink(missing_ok=True)
+    if not foreign(file):
+        file.unlink(missing_ok=True)
     reload()
     return dict(shortcuts=False, note='Super + brightness keys removed')

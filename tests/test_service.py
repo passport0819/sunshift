@@ -190,6 +190,13 @@ class Logic(unittest.TestCase):
                  (dict(service=False), 'restart')]
         states = self.node(f'{json.dumps([dict(base, **change) for change, _ in cases])}.map(L.updateState)')
         self.assertEqual(states, [state for _, state in cases])
+        # release audit 14.12., A01: the take-over runs its own script, which changes no file
+        self.assertEqual(self.node('["service", "leftovers\\n", "", null].map(L.updateScript)'),
+                         ['migration/finish-update.sh', 'migration/finish-update.sh', 'migration/take-over.sh', 'migration/take-over.sh'])
+        # A02: the outcome waits for the exit code and the error text, in either order
+        self.assertEqual(self.node('[L.updateOutcome(-1, "", false), L.updateOutcome(1, "", false), L.updateOutcome(-1, "Error: x", true), '
+                                   'L.updateOutcome(1, "Note: y\\nError: The bar did not answer.\\n", true), L.updateOutcome(0, "", true)]'),
+                         [None, None, None, 'The bar did not answer.', ''])
         self.assertEqual(self.node('[L.lastError("Stopping\\nError: The bar did not answer.\\n\\n"), L.lastError("")]'),
                          ['The bar did not answer.', 'The update did not finish.'])
 
@@ -534,7 +541,11 @@ class Text(unittest.TestCase):
 
     def test_finish_the_update_runs_from_the_service(self):
         self.assertIn('command: ["bash", root.here + "migration/check.sh"]', SERVICE)
-        self.assertIn('command: ["bash", root.here + "migration/finish-update.sh"]', SERVICE)
+        # Which script, finish-update.sh or take-over.sh, is ServiceLogic.updateScript's (tested above).
+        self.assertIn('command: ["bash", root.here + finishProc.script]', SERVICE)
+        self.assertIn('finishProc.script = Logic.updateScript(root.check)', SERVICE)
+        for name in ('finish-update.sh', 'take-over.sh'):
+            self.assertTrue((ROOT / 'migration' / name).is_file(), name)
         self.assertIn('root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc', SERVICE)
 
 

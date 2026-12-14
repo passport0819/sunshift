@@ -187,6 +187,20 @@ function result(name, out, err, code) {
 }
 
 // The last line of what "Finish the update" printed when it failed, without its "Error: ".
+// Which script the panel's update button runs: the tidying up after Sunshift 1.9 only when check.sh found something
+// of it, else only the take-over of Omarchy's night light, which changes no file (release audit 14.12., A01).
+function updateScript(check) {
+  var c = String(check || "").trim()
+  return c === "service" || c === "leftovers" ? "migration/finish-update.sh" : "migration/take-over.sh"
+}
+
+// The outcome of the update's script once both its exit code and its error text are in, whichever came first
+// (release audit 14.12., A02): null while one of them is missing, "" when it succeeded, else the error to show.
+function updateOutcome(code, said, heard) {
+  if (code === null || code === undefined || code < 0 || !heard) return null
+  return code === 0 ? "" : lastError(said)
+}
+
 function lastError(text) {
   var lines = String(text || "").trim().split("\n").filter(function(line) { return line.trim() })
   return lines.length ? lines[lines.length - 1].replace(/^Error: /, "") : "The update did not finish."
@@ -278,6 +292,6 @@ function dequeue(q) {
 if (typeof module !== "undefined") {
   module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
-    mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
+    mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
 }

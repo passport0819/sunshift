@@ -139,7 +139,7 @@ def python_messages():
 # with the paths for %1 …; stop_here() puts its two parts together.
 def migration_messages():
     out = set()
-    for name in ('finish-update.sh', 'common.sh'):
+    for name in ('finish-update.sh', 'common.sh', 'take-over.sh'):
         for m in re.finditer(r'echo "Error: (.*?)" >&2', (ROOT / 'migration' / name).read_text()):
             text = m[1]
             if text.startswith('$1, so nothing was changed'):

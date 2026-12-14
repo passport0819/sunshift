@@ -138,7 +138,10 @@ class MigrationCase(unittest.TestCase):
     def legacy_source(self, where):
         """Sunshift 1.9.3 as its repository was: its installer, and a program and panel beside it."""
         shutil.copytree(LEGACY, where, ignore=shutil.ignore_patterns('__pycache__'))
-        shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__'))
+        # Only what share/ of 1.9.3 held: today's share/ has files 1.9 never installed (ctm.py, keys.py and others),
+        # and the update must recognise 1.9's program folder by 1.9's files (release audit 14.12., A01).
+        shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__', '.ruff_cache', 'ctm.py', 'i18n.py',
+                                                                                        'indicator.py', 'keys.py', 'run.py', 'protocols'))
         (where / 'share/VERSION').write_text('1.9.3\n')
         shutil.copy(ROOT / 'Panel.qml', where / 'Panel.qml')
         manifest = json.loads((ROOT / 'manifest.json').read_text())
@@ -236,9 +239,12 @@ class Check(MigrationCase):
         for place in places:
             with self.subTest(place=place.name):
                 place.parent.mkdir(parents=True, exist_ok=True)
+                # Each as 1.9 wrote it: the update judges them by what they hold, not by their names.
                 place.write_text(launcher_1_9(self.data) if place.name == 'sunshift' and place.parent.name == 'bin'
                                  else SHORTCUTS_1_9 if place.name == 'sunshift.lua'
-                                 else 'hyprsunset' if place.name == 'sunshift.py' else '')
+                                 else 'hyprsunset' if place.name == 'sunshift.py'
+                                 else (LEGACY / 'systemd/hyprsunset.service.d/sunshift.conf').read_text() if place.name == 'sunshift.conf'
+                                 else '{"id": "sunshift.panel"}' if place.name == 'manifest.json' else '')
                 if place.name == 'sunshift.py':  # the program folder counts only with what 1.9 always put into it
                     (place.parent / 'solar.py').write_text('')
                     (place.parent / 'VERSION').write_text('1.9.3\n')
@@ -622,10 +628,274 @@ class Finish(MigrationCase):
     def test_the_scripts_ship_with_the_plugin_and_nothing_of_the_installer_does(self):
         self.update()
         names = sorted(p.name for p in (self.plugin / 'migration').iterdir())
-        self.assertEqual(names, ['check.sh', 'common.sh', 'finish-update.sh', 'menu.py'])
+        self.assertEqual(names, ['check.sh', 'common.sh', 'finish-update.sh', 'menu.py', 'take-over.sh'])
         for gone in ('install.sh', 'uninstall.sh', 'installer', 'systemd', 'bin'):
             self.assertFalse((self.plugin / gone).exists(), gone)
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def snapshot(top, skip=()):
+    """Every file, folder and link under top: its kind, content, mode and link target."""
+    seen = {}
+    for path in sorted(Path(top).rglob('*')):
+        name = str(path.relative_to(top))
+        if any(name == s or name.startswith(s + '/') for s in skip):
+            continue
+        if path.is_symlink():
+            seen[name] = ('link', str(path.readlink()))
+        elif path.is_dir():
+            seen[name] = ('dir', path.stat().st_mode & 0o7777)
+        else:
+            seen[name] = ('file', hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mode & 0o7777)
+    return seen
+
+
+# The logs the fake tools write, and the bar's file, which the plugin's own enable may change.
+NOISE = ('omarchy.log', 'systemctl.log', 'mv.log', 'systemd-run.log', '.config/omarchy/shell.json', '.config/omarchy/plugins/passport0819.sunshift')
+
+
+class Ownership(MigrationCase):
+    """Release audit 14.12., A01: files of the user's own at the places of Sunshift 1.9 are not 1.9's, judged by what
+    they hold; the update neither stops a service of theirs nor removes anything of theirs."""
+
+    OWN = ['.config/systemd/user/sunshift.service', '.config/systemd/user/hyprsunset.service.d/sunshift.conf',
+           '.config/omarchy/plugins/sunshift.panel/note.txt', '.config/omarchy/.sunshift.panel.new/note.txt',
+           '.local/state/sunshift/install-backup/notes.txt']
+
+    def put(self, name):
+        path = self.home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('custom file, no legacy installation\n')
+        path.chmod(0o640)
+
+    def test_own_files_at_the_places_of_1_9_stay_each_alone_and_together(self):
+        for names in [[name] for name in self.OWN] + [self.OWN]:
+            with self.subTest(names=names):
+                self.setUp()
+                self.update()
+                for name in names:
+                    self.put(name)
+                before = snapshot(self.home, NOISE)
+                self.assertEqual(self.check(), '', 'no install of 1.9, so nothing to finish')
+                done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+                self.assertEqual(snapshot(self.home, NOISE), before, done.stdout + done.stderr)
+                calls = [line for line in self.log('systemctl.log') if 'sunshift.service' in line and ('stop' in line or 'disable' in line)]
+                self.assertEqual(calls, [], 'a service of the user\'s own gets no stop and no disable')
+
+    def test_a_link_and_a_dangling_link_at_those_places_stay(self):
+        self.update()
+        target = self.tmp / 'elsewhere.service'
+        target.write_text('[Unit]\nDescription=mine\n')
+        self.units.mkdir(parents=True)
+        (self.units / 'sunshift.service').symlink_to(target)
+        backup = self.home / '.local/state/sunshift/install-backup'
+        backup.mkdir(parents=True)
+        (backup / 'gone').symlink_to(self.tmp / 'nowhere')
+        before = snapshot(self.home, NOISE)
+        self.assertEqual(self.check(), '')
+        self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(snapshot(self.home, NOISE), before)
+        self.assertEqual(target.read_text(), '[Unit]\nDescription=mine\n')
+
+    def test_take_over_only_enables_the_plugin(self):
+        self.update()
+        for name in self.OWN:
+            self.put(name)
+        before = snapshot(self.home, NOISE)
+        done = subprocess.run(['bash', str(self.plugin / 'migration/take-over.sh')], env=self.environment,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE), before)
+        self.assertEqual(self.log('omarchy.log'), ['plugin enable passport0819.sunshift'])
+        self.assertEqual(self.log('systemctl.log'), [])
+
+    def test_take_over_says_why_when_the_bar_does_not_answer(self):
+        self.update()
+        (self.home / 'busy').write_text('1000')
+        done = subprocess.run(['bash', str(self.plugin / 'migration/take-over.sh')], env=self.environment | dict(SUNSHIFT_BAR_PATIENCE='0'),
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('Error: the bar did not answer', done.stderr)
+
+    def test_own_additions_in_1_9_folders_stay_and_ask_nothing_more(self):
+        self.install_1_9()
+        own = [self.data / 'my-notes.txt', self.data / 'places/mine.csv',
+               self.home / '.local/state/sunshift/install-backup/notes.txt']
+        for path in own:
+            path.write_text('mine\n')
+        (self.data / 'broken').symlink_to(self.tmp / 'nowhere')
+        self.update()
+        self.assertEqual(self.check(), 'service')
+        text = self.finished()
+        for path in own:
+            self.assertEqual(path.read_text(), 'mine\n', path)
+        self.assertTrue((self.data / 'broken').is_symlink())
+        for gone in ('sunshift.py', 'solar.py', 'VERSION', 'vendor', 'places/places.tsv.gz'):
+            self.assertFalse((self.data / gone).exists(), gone)
+        backup = self.home / '.local/state/sunshift/install-backup'
+        self.assertEqual(sorted(p.name for p in backup.iterdir()), ['notes.txt'])
+        self.assertIn('holds files Sunshift 1.9 did not put there', text)
+        self.assertFalse((self.units / 'sunshift.service').exists())
+        # Nothing of 1.9 is left, so the panel asks no more (no endless "Finish the update").
+        self.assertEqual(self.check(), '')
+
+    def test_own_files_in_the_panel_folder_of_1_9_stay(self):
+        self.install_1_9()
+        panel = self.config / 'omarchy/plugins/sunshift.panel'
+        self.assertTrue((panel / 'Panel.qml').exists())
+        (panel / 'mine.qml').write_text('Item {}\n')
+        self.update()
+        self.finished()
+        self.assertEqual(sorted(p.name for p in panel.iterdir()), ['mine.qml'])
+        self.assertEqual(self.check(), '')
+
+    def test_a_service_of_1_9_whose_file_was_edited_by_hand_is_still_found(self):
+        # The folder in its start command is the one of that install; quoted or not, it is 1.9's.
+        self.install_1_9()
+        self.update()
+        unit = self.units / 'sunshift.service'
+        unit.write_text(unit.read_text().replace('Restart=on-failure', 'Restart=always'))
+        self.assertEqual(self.check(), 'service')
+
+
+class Interrupted(MigrationCase):
+    """Release audit 14.12., A02: a step that fails ends with an error the panel shows, the install backup stays, the
+    module stays while its line does, and a second run after the cause is mended finishes the update."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_1_9()
+        self.update()
+        self.module = self.lua.with_name('sunshift.lua')
+        self.backup = self.home / '.local/state/sunshift/install-backup'
+
+    def stub_python(self, failing):
+        stub = self.tmp / 'tools/python3'
+        stub.write_text(f'#!/bin/bash\nif [[ "$2" == {failing} ]]; then echo "disk full" >&2; exit 1; fi\nexec /usr/bin/python3 "$@"\n')
+        stub.chmod(0o755)
+        self.addCleanup(lambda: stub.unlink(missing_ok=True))
+        return stub
+
+    def test_the_line_in_hyprland_lua_that_cannot_be_taken_out(self):
+        stub = self.stub_python('unrequire')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("Error: Sunshift's line could not be taken out", done.stderr)
+        self.assertIn('install backup stays', done.stderr)
+        self.assertNotIn('The update is finished', done.stdout)
+        self.assertIn('require("hypr.sunshift")', self.lua.read_text())
+        self.assertTrue(self.module.exists(), 'the module stays while the line that loads it does')
+        self.assertTrue((self.backup / 'done').exists())
+        self.assertEqual(self.check(), 'leftovers')
+        # Mended: the second run finishes, and a third changes nothing.
+        stub.unlink()
+        self.finished()
+        self.assertNotIn('hypr.sunshift"', self.lua.read_text())
+        self.assertFalse(self.module.exists())
+        self.assertEqual(self.check(), '')
+        before = snapshot(self.home, NOISE)
+        self.finished()
+        self.assertEqual(snapshot(self.home, NOISE), before)
+
+    def test_the_menu_file_that_cannot_be_written(self):
+        stub = self.stub_python('remove')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Error: Sunshift's rows could not be taken out of", done.stderr)
+        self.assertIn('// sunshift:begin', self.menu.read_text())
+        self.assertTrue((self.backup / 'done').exists())
+        stub.unlink()
+        self.finished()
+        # Sunshift 1.9 made this file, so it goes with its rows.
+        self.assertFalse(self.menu.exists() and 'sunshift:begin' in self.menu.read_text())
+        self.assertEqual(self.check(), '')
+
+    def test_a_menu_block_without_its_end_mark_changes_nothing(self):
+        text = self.menu.read_text()
+        self.menu.write_text(re.sub(r'// sunshift:end[^\n]*\n', '', text))
+        broken = self.menu.read_text()
+        self.assertNotEqual(broken, text)
+        before = snapshot(self.home, NOISE)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('have no end mark', done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE), before, 'found before anything changed')
+        self.assertFalse([line for line in self.log('systemctl.log') if 'stop' in line], 'the service of 1.9 runs on')
+        self.menu.write_text(text)
+        self.finished()
+        self.assertEqual(self.check(), '')
+
+    def test_a_hyprland_lua_that_cannot_be_written_changes_nothing(self):
+        self.lua.parent.chmod(0o555)
+        self.lua.chmod(0o444)
+        self.addCleanup(self.lua.parent.chmod, 0o755)
+        before = snapshot(self.home, NOISE)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('cannot be written', done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE), before)
+        self.lua.parent.chmod(0o755)
+        self.lua.chmod(0o644)
+        self.finished()
+        self.assertEqual(self.check(), '')
+
+    def test_a_bar_that_does_not_answer_keeps_the_error(self):
+        (self.home / 'busy').write_text('1000')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('Error: the bar did not answer', done.stderr.splitlines()[-1])
+        (self.home / 'busy').write_text('0')
+        self.finished()
+        self.assertEqual(self.check(), '')
+
+
+class LuaText(MigrationCase):
+    """Release audit 14.12., A14: the line inside Lua text (long strings and long comments of any level) is text; the
+    real line right after it is taken out, and a module of a similar name stays."""
+
+    def test_only_the_real_line_goes(self):
+        self.update()
+        for opening, closing in (('[[', ']]'), ('[=[', ']=]'), ('[==[', ']==]'), ('--[[', ']]'), ('--[=[', ']=]')):
+            with self.subTest(opening=opening):
+                literal = f'local note = {opening}\nrequire("hypr.sunshift")\n{closing}\n'
+                similar = 'require("hypr.sunshift_keys")\nrequire("hypr.sunshiftx")\n'
+                self.lua.write_text(literal + similar)
+                self.assertEqual(self.check(), '', 'text alone is no leftover')
+                self.finished()
+                self.assertEqual(self.lua.read_text(), literal + similar)
+                self.lua.write_text(literal + 'require("hypr.sunshift")\n' + similar)
+                self.assertEqual(self.check(), 'leftovers')
+                self.finished()
+                self.assertEqual(self.lua.read_text().rstrip('\n'), (literal + similar).rstrip('\n'))
+
+    def test_a_line_inside_a_quoted_string_spanning_brackets_is_code_after_it(self):
+        self.update()
+        self.lua.write_text('local s = "[[" -- not a long string\nrequire("hypr.sunshift")\n')
+        self.assertEqual(self.check(), 'leftovers')
+
+
+class OwnShortcutsOf19(MigrationCase):
+    """Release audit 14.12., A15 for the shortcut file of 1.9: lines of the user's own added to it keep the file and
+    the line that loads it."""
+
+    def test_own_lines_keep_the_file(self):
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        module.write_text(module.read_text() + 'o.bind("SUPER + K", "mine", "kitty")\n')
+        mine = module.read_text()
+        self.update()
+        self.assertEqual(self.check(), 'service')
+        text = self.finished()
+        self.assertIn('holds lines of your own', text)
+        self.assertEqual(module.read_text(), mine)
+        self.assertIn('require("hypr.sunshift")', self.lua.read_text())
+        self.assertEqual(self.check(), '')
+
+    def test_the_file_as_1_9_wrote_it_goes(self):
+        self.install_1_9()
+        self.update()
+        self.finished()
+        self.assertFalse(self.lua.with_name('sunshift.lua').exists())
