@@ -1,0 +1,5 @@
+{
+  "%1 hours": { "one": "%1 hour", "other": "%1 hours" },
+  "%1 minutes earlier": { "one": "%1 minute earlier", "other": "%1 minutes earlier" },
+  "%1 minutes later": { "one": "%1 minute later", "other": "%1 minutes later" }
+}

@@ -176,11 +176,53 @@ def connect(wait=True, retry=True):
     # urllib.request with ssl and email, 17 ms on every suggestion while typing.
     uri = 'file://' + re.sub(r'[%?#]', lambda m: f'%{ord(m[0]):02X}', str(path.resolve())) + '?mode=ro'
     try:
-        return sqlite3.connect(uri, uri=True)
+        db = sqlite3.connect(uri, uri=True)
     except sqlite3.OperationalError:
         if path.exists() or not retry:
             raise
         return connect(wait, retry=False)  # removed by another version's build meanwhile: build it again
+    try:
+        # sqlite opens lazily: a damaged file shows only on the first query (F-002).
+        probe(db)
+        return db
+    except sqlite3.DatabaseError:
+        db.close()
+        if not retry:
+            raise  # built again and still damaged: the caller gets the error, not an empty search
+    if not _discard(path, wait):
+        return None
+    return connect(wait, retry=False)
+
+
+PROBES = ('SELECT 1 FROM places LIMIT 1', 'SELECT 1 FROM names LIMIT 1', 'SELECT 1 FROM postcodes LIMIT 1',
+          'SELECT 1 FROM countries LIMIT 1', 'SELECT 1 FROM areas LIMIT 1', 'SELECT 1 FROM lengths LIMIT 1')
+
+
+def probe(db):
+    """Raises sqlite3.DatabaseError if the index is not whole: each table the search reads must answer (a file that
+    lost a table still opened, and every search then found nothing; release re-audit 13.12., F-002)."""
+    for query in PROBES:
+        db.execute(query).fetchone()
+
+
+def _discard(path, wait):
+    """Removes a damaged index under the lock of the build, unless another process has mended it meanwhile.
+    False if the lock is held and wait is off: typing never waits for a build."""
+    with _open_lock(path.with_name('.index.lock')) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            return False
+        try:
+            check = sqlite3.connect(path)
+            try:
+                probe(check)
+                return True
+            finally:
+                check.close()
+        except sqlite3.DatabaseError:
+            path.unlink(missing_ok=True)
+        return True
 
 
 def _zone(tz, cc, lat, lon):

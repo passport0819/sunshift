@@ -16,6 +16,9 @@ sys.path.insert(0, str(ROOT / 'share'))
 _RUNTIME = tempfile.mkdtemp(prefix='sunshift-run-')
 atexit.register(shutil.rmtree, _RUNTIME, True)
 os.environ['XDG_RUNTIME_DIR'] = _RUNTIME
+# The language picked in Omarchy: none, so the tests read English, whatever this desktop speaks. A test that wants
+# another language points OMARCHY_LANGUAGE_FILE at a file of its own.
+os.environ['OMARCHY_LANGUAGE_FILE'] = str(Path(_RUNTIME) / 'no-language')
 import solar  # noqa: E402
 import sunshift  # noqa: E402
 
@@ -34,10 +37,10 @@ os.environ.pop('PYTHONDONTWRITEBYTECODE', None)
 os.environ.update(PYTHON_ENV)
 
 # Programs that act on the running desktop. A test must never reach the real ones: Omarchy's display would
-# show up on the user's screen, hyprctl and systemctl would change the real night light, nmcli would scan the real
-# Wi-Fi.
-DESKTOP = ('omarchy-osd', 'omarchy-shell', 'omarchy-hw-display', 'hyprctl', 'hyprsunset', 'systemctl',
-           'brightnessctl', 'notify-send', 'nmcli')
+# show up on the user's screen, hyprctl and systemctl would change the real night light, pkill would end the real
+# hyprsunset and uwsm-app start another, nmcli would scan the real Wi-Fi.
+DESKTOP = ('omarchy-osd', 'omarchy-shell', 'omarchy-hw-display', 'omarchy', 'omarchy-restart-hyprsunset', 'hyprctl',
+           'hyprsunset', 'systemctl', 'pgrep', 'pkill', 'uwsm-app', 'brightnessctl', 'notify-send', 'nmcli')
 
 
 class TempCase(unittest.TestCase):

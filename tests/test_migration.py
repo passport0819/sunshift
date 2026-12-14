@@ -1,0 +1,631 @@
+"""The update from Sunshift 1.9.x: a real 1.9.3 install in a made-up home directory (its own install.sh, kept in
+tests/legacy-1.9.3), then the check and the "Finish the update" script of this version, with fake desktop tools."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from common import ROOT
+
+DEFAULTS = ['PasswordlessSudo', 'ScreenRecording', 'RemoteSession', 'Reminder', 'NightLight', 'Dnd', 'StayAwake']
+NEW_MENU = '''{
+  "trigger.toggle": {"label":"Toggle"},
+  "trigger.toggle.nightlight-on": {"label":"Nightlight On","when":"x","action":"omarchy-toggle-nightlight"},
+  "trigger.toggle.nightlight-off": {"label":"Nightlight Off","when":"y","action":"omarchy-toggle-nightlight"},
+}
+'''
+OLD_MENU = '{\n  "trigger.toggle.nightlight": {"label":"Nightlight","action":"omarchy-toggle-nightlight"}\n}\n'
+
+TOOLS = {
+    'omarchy': r'''
+echo "$*" >> "$HOME/omarchy.log"
+S="$HOME/.config/omarchy/shell.json"
+edit() { jq "$@" "$S" > "$S.new" && mv "$S.new" "$S"; }
+case "$1 $2" in
+  "plugin list") echo '[{"id":"sunshift.panel"},{"id":"passport0819.sunshift"}]' ;;
+  "plugin enable") [[ -e $S ]] || echo '{"bar":{"center":[{"id":"omarchy.indicators"},{"id":"omarchy.clock"}]}}' > "$S"; omarchy-shell || exit 1
+    jq -e --arg id "$3" '[.. | objects | select(.id? == $id)] | length > 0' "$S" >/dev/null && exit 0
+    if [[ ${4:-} == --after ]]; then jq -e --arg a "$5" 'any(.bar.center[]; .id == $a)' "$S" >/dev/null || exit 1
+      edit --arg id "$3" --arg a "$5" '.bar.center |= ((map(.id) | index($a)) as $i | .[:$i + 1] + [{"id": $id}] + .[$i + 1:])'
+    else edit --arg id "$3" '.bar.center += [{"id": $id}]'; fi ;;
+  "plugin disable") edit --arg id "$3" '.bar.center |= map(select(.id != $id))' ;;
+  "bar set") omarchy-shell || exit 1; edit --argjson v "$5" '.bar.center |= map(if .id == "omarchy.indicators" then .items = $v else . end)' ;;
+esac''',
+    # Busy for as many calls as the file says, like a bar that is loading a changed plugin.
+    'omarchy-shell': 'n=$(cat "$HOME/busy" 2>/dev/null || echo 0); (( n == 0 )) || { echo $((n - 1)) > "$HOME/busy"; echo "not responding" >&2; exit 1; }',
+    'hyprsunset': '',
+    'hyprctl': '[[ $1 == binds ]] && { cat "$HOME/binds.json" 2>/dev/null || echo "[]"; }; [[ $1 == configerrors ]] && echo "no errors"; exit 0',
+    'systemctl': 'echo "$*" >> "$HOME/systemctl.log"\n# The state is printed unless --quiet, as systemctl does.\nsay() { [[ $* == *--quiet* ]] || echo "$state"; }\n# Without the user\'s bus systemd can say nothing at all.\n[[ -e $HOME/no-bus ]] && { echo "Failed to connect to bus" >&2; exit 1; }\n[[ $* == *is-active*sunshift-setup* ]] && { [[ -e $HOME/setup-running ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n# A service that systemd refuses to stop stays active.\n[[ $* == *stop*sunshift.service* ]] && rm -f "$HOME/service-active"\n[[ $* == *is-active*sunshift.service* ]] && { [[ -e $HOME/stop-fails || -e $HOME/service-active ]] && { state=active; say "$@"; exit 0; }; state=inactive; say "$@"; exit 3; }\n[[ $* == *stop*sunshift.service* && -e $HOME/stop-fails ]] && exit 1\nif [[ $* == *daemon-reload* && -e $HOME/systemctl-fails ]]; then exit 1; fi',
+    'mv': 'echo "$*" >> "$HOME/mv.log"; exec /usr/bin/mv "$@"',
+    'omarchy-toggle-nightlight': 'echo "Omarchy $*"',
+    # Runs the command at once, in the foreground, with the options left out.
+    'systemd-run': 'echo "$*" >> "$HOME/systemd-run.log"; while [[ $1 == -* ]]; do shift; done; "$@"',
+}
+
+
+def strip_comments(text):
+    """What Omarchy's menu does to JSONC before it parses it (comments and trailing commas)."""
+    out, i, string = [], 0, False
+    while i < len(text):
+        if string:
+            out.append(text[i])
+            if text[i] == '\\':
+                i += 1
+                out.append(text[i])
+            elif text[i] == '"':
+                string = False
+        elif text.startswith('//', i):
+            i = text.find('\n', i)
+            if i < 0:
+                break
+            continue
+        elif text.startswith('/*', i):
+            i = text.index('*/', i) + 2
+            continue
+        else:
+            string = text[i] == '"'
+            out.append(text[i])
+        i += 1
+    return re.sub(r',(\s*[}\]])', r'\1', ''.join(out))
+
+
+def omarchy_reads(text):
+    """Omarchy's own, simpler rule (MenuModel.js): lines that start with // and trailing commas."""
+    return json.loads(re.sub(r',(\s*[}\]])', r'\1', re.sub(r'^\s*//[^\n]*(\n|$)', '', text, flags=re.M)))
+
+
+LEGACY = ROOT / 'tests/legacy-1.9.3'
+
+
+def jq_sh(text):
+    """What jq's @sh makes of a string: single quotes, and a quote inside as '\\''."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+# The first line of the shortcut file every install.sh from 1.3 to 1.9.4 wrote.
+SHORTCUTS_1_9 = "-- Written by Sunshift's install.sh, removed by uninstall.sh.\n"
+
+
+def launcher_1_9(data, older=False):
+    """The command ~/.local/bin/sunshift as the install.sh of 1.9.2 to 1.9.4 wrote it, or (older) as 1.3 to 1.9.1 did."""
+    if older:
+        return f'#!/bin/sh\nexec /usr/bin/python3 {jq_sh(f"{data}/sunshift.py")} "$@"\n'
+    code = f'import sys; sys.argv[0] = "sunshift"; sys.path.insert(0, {json.dumps(str(data))}); import sunshift; sunshift.main()'
+    return f'#!/bin/sh\nexec /usr/bin/python3 -P -c {jq_sh(code)} "$@"\n'
+
+
+SHIPPED = shutil.ignore_patterns('.git', '.github', '.claude', '.mcp.json', '.ruff_cache', '__pycache__', 'tests', 'docs')
+
+
+class MigrationCase(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory(prefix='sunshift-migration-')
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name)
+        self.home = self.tmp / 'a home'
+        self.config = self.home / '.config'
+        tools = self.tmp / 'tools'
+        tools.mkdir()
+        for name, body in TOOLS.items():
+            (tools / name).write_text(f'#!/bin/bash\n{body}\n')
+            (tools / name).chmod(0o755)
+        self.omarchy = self.tmp / 'omarchy'
+        widgets = self.omarchy / 'shell/plugins/bar/widgets'
+        widgets.mkdir(parents=True)
+        (widgets / 'Indicators.qml').write_text('Item {\n  readonly property var defaultIndicatorEntries: ' + json.dumps(DEFAULTS) + '\n}\n')
+        (self.omarchy / 'default/omarchy').mkdir(parents=True)
+        (self.omarchy / 'default/omarchy/omarchy-menu.jsonc').write_text(NEW_MENU)
+        (self.config / 'omarchy/extensions').mkdir(parents=True)
+        (self.config / 'hypr').mkdir()
+        self.shell = self.config / 'omarchy/shell.json'
+        self.shell.write_text(json.dumps(dict(bar=dict(center=[dict(id='omarchy.indicators'), dict(id='omarchy.clock')]))))
+        self.menu = self.config / 'omarchy/extensions/omarchy-menu.jsonc'
+        self.lua = self.config / 'hypr/hyprland.lua'
+        self.lua.write_text('require("default.hypr.omarchy")\n')
+        self.sunset = self.config / 'hypr/hyprsunset.conf'
+        self.sunset.write_text('profile { time = 7:00 }\n')
+        self.data = self.home / '.local/share/sunshift'
+        self.units = self.config / 'systemd/user'
+        self.plugin = self.config / 'omarchy/plugins/passport0819.sunshift'
+        self.environment = dict(PATH=f'{tools}:/usr/bin:/bin', HOME=str(self.home), WAYLAND_DISPLAY='test',
+                                OMARCHY_PATH=str(self.omarchy), LC_ALL='C.UTF-8',
+                                XDG_RUNTIME_DIR=str(self.tmp / 'run'))  # never the desktop's own status
+
+    def legacy_source(self, where):
+        """Sunshift 1.9.3 as its repository was: its installer, and a program and panel beside it."""
+        shutil.copytree(LEGACY, where, ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__'))
+        (where / 'share/VERSION').write_text('1.9.3\n')
+        shutil.copy(ROOT / 'Panel.qml', where / 'Panel.qml')
+        manifest = json.loads((ROOT / 'manifest.json').read_text())
+        (where / 'manifest.json').write_text(json.dumps(dict(manifest, version='1.9.3', kinds=['bar-widget'])))
+
+    def install_1_9(self, plugin=False):
+        """./install.sh of 1.9.3 from a checkout, or (plugin) from the plugin's folder as its Set up button ran it."""
+        source = self.plugin if plugin else self.tmp / 'checkout'
+        self.legacy_source(source)
+        if plugin:
+            layout = json.loads(self.shell.read_text())
+            layout['bar']['center'].append(dict(id='passport0819.sunshift'))
+            self.shell.write_text(json.dumps(layout))
+        done = subprocess.run([str(source / 'install.sh')], env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((self.units / 'sunshift.service').exists())
+        (self.home / 'service-active').write_text('')  # it runs
+
+    def update(self):
+        """`omarchy plugin add` or `omarchy plugin update`: the plugin's folder holds this version."""
+        if self.plugin.exists():
+            shutil.rmtree(self.plugin)
+        shutil.copytree(ROOT, self.plugin, ignore=SHIPPED)
+        layout = json.loads(self.shell.read_text())
+        if not any(entry.get('id') == 'passport0819.sunshift' for entry in layout['bar']['center']):
+            layout['bar']['center'].append(dict(id='passport0819.sunshift'))
+            self.shell.write_text(json.dumps(layout))
+
+    def check(self, **env):
+        done = subprocess.run(['bash', str(self.plugin / 'migration/check.sh')], env=self.environment | env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return done.stdout.strip()
+
+    def finish(self, *args, **env):
+        return subprocess.run(['bash', str(self.plugin / 'migration/finish-update.sh'), *args], env=self.environment | env,
+                              capture_output=True, text=True, timeout=60)
+
+    def finished(self, **env):
+        done = self.finish(**env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def bar(self):
+        return [entry['id'] for entry in json.loads(self.shell.read_text())['bar']['center']]
+
+    def indicators(self):
+        return next(e for e in json.loads(self.shell.read_text())['bar']['center'] if e['id'] == 'omarchy.indicators').get('items')
+
+    def log(self, name):
+        try:
+            return (self.home / name).read_text().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def files(self, under=None):
+        skip = ('systemctl.log', 'omarchy.log', 'mv.log', 'systemctl-fails', 'systemd-run.log', 'stop-fails', 'no-bus', 'setup-running', 'service-active', 'busy')
+        return {str(p.relative_to(self.home)): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in (under or self.home).rglob('*') if p.is_file() and p.name not in skip}
+
+    def outside_the_plugin(self):
+        return {name: digest for name, digest in self.files().items() if not name.startswith('.config/omarchy/plugins/passport0819.sunshift/')}
+
+
+class Check(MigrationCase):
+    def test_a_fresh_install_has_nothing_to_finish(self):
+        before = self.files()
+        self.update()
+        self.assertEqual(self.check(), '')
+        self.assertEqual(self.outside_the_plugin(), {k: v for k, v in before.items()} | {'.config/omarchy/shell.json': self.files()['.config/omarchy/shell.json']})
+
+    def test_the_service_of_1_9_is_found(self):
+        for plugin in (False, True):
+            with self.subTest(plugin=plugin):
+                self.setUp()
+                self.install_1_9(plugin)
+                self.update()
+                before = self.files()
+                self.assertEqual(self.check(), 'service')
+                self.assertEqual(self.files(), before)  # it only looks
+
+    def test_a_service_that_still_runs_without_its_file_is_found(self):
+        self.install_1_9()
+        self.update()
+        (self.units / 'sunshift.service').unlink()
+        self.assertEqual(self.check(), 'service')
+        (self.home / 'service-active').unlink()
+        self.assertEqual(self.check(), 'leftovers')
+
+    def test_each_leftover_alone_is_found(self):
+        self.update()
+        self.assertEqual(self.check(), '')
+        places = [self.data / 'sunshift.py', self.home / '.local/bin/sunshift', self.config / 'hypr/sunshift.lua',
+                  self.units / 'hyprsunset.service.d/sunshift.conf', self.home / '.local/state/sunshift/installed',
+                  self.home / '.local/state/sunshift/install-backup/done', self.config / 'omarchy/plugins/sunshift.panel/manifest.json']
+        for place in places:
+            with self.subTest(place=place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_text(launcher_1_9(self.data) if place.name == 'sunshift' and place.parent.name == 'bin'
+                                 else SHORTCUTS_1_9 if place.name == 'sunshift.lua'
+                                 else 'hyprsunset' if place.name == 'sunshift.py' else '')
+                if place.name == 'sunshift.py':  # the program folder counts only with what 1.9 always put into it
+                    (place.parent / 'solar.py').write_text('')
+                    (place.parent / 'VERSION').write_text('1.9.3\n')
+                self.assertEqual(self.check(), 'leftovers')
+                top = place
+                while top.parent.name not in ('.config', '.local', 'hypr', 'user', 'share', 'bin', 'sunshift', 'plugins'):
+                    top = top.parent
+                shutil.rmtree(top) if top.is_dir() else top.unlink()
+                if place.parent.name in ('hyprsunset.service.d', 'install-backup', 'sunshift.panel', 'sunshift') and place.parent.exists():
+                    shutil.rmtree(place.parent)
+                self.assertEqual(self.check(), '', place)
+        # Its line in hyprland.lua, its rows in the menu file, and its place in the bar.
+        self.lua.write_text('require("default.hypr.omarchy")\nrequire("hypr.sunshift") -- Sunshift\n')
+        self.assertEqual(self.check(), 'leftovers')
+        self.lua.write_text('require("default.hypr.omarchy")\n-- require("hypr.sunshift")\n')
+        self.assertEqual(self.check(), '')
+        self.menu.write_text('{\n  // sunshift:begin\n  // sunshift:end\n}\n')
+        self.assertEqual(self.check(), 'leftovers')
+        self.menu.unlink()
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'].append(dict(id='sunshift.panel'))
+        self.shell.write_text(json.dumps(layout))
+        self.assertEqual(self.check(), 'leftovers')
+
+    def test_both_launcher_forms_of_1_9_are_leftovers(self):
+        self.update()
+        command = self.home / '.local/bin/sunshift'
+        command.parent.mkdir(parents=True)
+        for older in (False, True):
+            with self.subTest(older=older):
+                # The folder as it was at install time, which need not be the one of today.
+                command.write_text(launcher_1_9(self.tmp / "elsewhere's data/sunshift", older))
+                self.assertEqual(self.check(), 'leftovers')
+
+    def test_a_launcher_of_the_users_own_in_the_same_form_is_not_a_leftover(self):
+        # Re-audit of the 13.12. review (Codex F-001): two lines that start a program of the user's own are not 1.9's.
+        self.update()
+        command = self.home / '.local/bin/sunshift'
+        command.parent.mkdir(parents=True)
+        for line in ("exec /usr/bin/python3 '/opt/my-tools/sunshift.py' \"$@\"",
+                     "exec /usr/bin/python3 -c 'import sunshift; sunshift.main()' \"$@\""):
+            with self.subTest(line=line):
+                command.write_text(f'#!/bin/sh\n{line}\n')
+                self.assertEqual(self.check(), '')
+
+    def test_an_own_shortcut_file_keeps_the_line_that_loads_it(self):
+        # Re-audit of the 13.12. review (Codex F-008): the line belongs to the file. With a file of the user's own
+        # it is theirs too; without any file it loads nothing and is 1.9's leftover.
+        self.update()
+        self.lua.write_text('require("default.hypr.omarchy")\nrequire("hypr.sunshift")\n')
+        self.assertEqual(self.check(), 'leftovers')
+        (self.config / 'hypr/sunshift.lua').write_text('-- my own keys\n')
+        self.assertEqual(self.check(), '')
+
+    def test_a_foreign_folder_or_shortcut_file_named_sunshift_is_not_a_leftover(self):
+        # Only what 1.9 put there counts: its program folder holds the program, its shortcut file starts with its
+        # note. Anything else with these names is the user's own, and so is a link.
+        self.update()
+        own = self.home / 'own'
+        own.mkdir()
+        (own / 'sunshift.py').write_text('')
+        (own / 'keys.lua').write_text(SHORTCUTS_1_9)
+        for folder in (self.data, self.data.with_name('sunshift.new')):
+            with self.subTest(folder=folder.name):
+                folder.mkdir(parents=True)
+                (folder / 'notes.txt').write_text('mine\n')
+                self.assertEqual(self.check(), '')
+                # Also with a program of the user's own under one of 1.9's file names (re-audit, Codex F-007).
+                (folder / 'solar.py').write_text('print("sunrise")\n')
+                (folder / 'sunshift.py').write_text('print("mine")\n')
+                self.assertEqual(self.check(), '')
+                shutil.rmtree(folder)
+                folder.symlink_to(own)
+                self.assertEqual(self.check(), '')
+                folder.unlink()
+        shortcuts = self.config / 'hypr/sunshift.lua'
+        shortcuts.write_text('-- my own keys\n')
+        self.assertEqual(self.check(), '')
+        shortcuts.unlink()
+        shortcuts.symlink_to(own / 'keys.lua')
+        self.assertEqual(self.check(), '')
+
+    def test_a_foreign_command_named_sunshift_is_not_a_leftover(self):
+        # Only the launcher 1.9 wrote is its: any other file or link of that name is the user's.
+        self.update()
+        command = self.home / '.local/bin/sunshift'
+        command.parent.mkdir(parents=True)
+        own = self.home / 'own-tool'
+        own.write_text('#!/bin/sh\necho my own tool\n')
+        for name, make in (('own script', lambda: command.write_text('#!/bin/sh\necho my own tool\n')),
+                           ('empty file', lambda: command.write_text('')),
+                           ('launcher with a line added', lambda: command.write_text(launcher_1_9(self.data) + 'echo more\n')),
+                           ('link to the launcher', lambda: (own.write_text(launcher_1_9(self.data)), command.symlink_to(own))),
+                           ('link to an own script', lambda: command.symlink_to(own))):
+            with self.subTest(name):
+                command.unlink(missing_ok=True)
+                own.write_text('#!/bin/sh\necho my own tool\n')
+                make()
+                self.assertEqual(self.check(), '')
+
+    def test_settings_state_and_shortcuts_of_this_version_are_no_leftovers(self):
+        self.update()
+        for name in ('.config/sunshift/config.json', '.local/state/sunshift/pause.json', '.cache/sunshift/pycache/x',
+                     '.config/hypr/sunshift_keys.lua'):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text('{}')
+        self.lua.write_text('require("default.hypr.omarchy")\npcall(require, "hypr.sunshift_keys") -- Sunshift: Super + brightness keys\n')
+        self.assertEqual(self.check(), '')
+
+
+class Finish(MigrationCase):
+    def test_everything_outside_the_plugin_is_as_before_the_install(self):
+        for plugin in (False, True):
+            with self.subTest(plugin=plugin):
+                self.setUp()
+                layout = json.loads(self.shell.read_text())
+                layout['bar']['center'][0]['items'] = DEFAULTS
+                self.shell.write_text(json.dumps(layout, indent=2) + '\n')  # as jq writes it
+                self.menu.write_text('// mine {\n{\n  "mine": {"label":"Mine"},\n}\n')
+                before = self.files()
+                self.install_1_9(plugin)
+                self.assertNotEqual(self.lua.read_text(), 'require("default.hypr.omarchy")\n')
+                self.assertNotEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
+                self.assertNotIn('NightLight', self.indicators())
+                self.update()
+                shipped = self.files(self.plugin)
+                out = self.finished()
+                self.assertEqual(self.check(), '')
+                after = self.outside_the_plugin()
+                bar = after.pop('.config/omarchy/shell.json')
+                after.pop('.local/state/sunshift/indicator.json')  # where Omarchy's night-light icon was, below
+                self.assertEqual(after, {k: v for k, v in before.items() if k != '.config/omarchy/shell.json'}, out)
+                self.assertNotEqual(bar, None)
+                # In the bar: this plugin, not the panel of 1.9. Omarchy's night-light icon stays hidden, and its
+                # place is remembered, so the panel's button puts it back there.
+                self.assertEqual(self.bar(), ['omarchy.indicators', 'omarchy.clock', 'passport0819.sunshift'])
+                self.assertEqual(self.indicators(), [n for n in DEFAULTS if n != 'NightLight'])
+                self.assertEqual(self.remembered(), dict(entry='NightLight', index=4))
+                # The plugin's own folder is untouched.
+                self.assertEqual(self.files(self.plugin), shipped)
+                # The service was stopped and disabled, and the plugin enabled once more at the end: that is what
+                # hands Omarchy's own night light over to it.
+                calls = self.log('systemctl.log')
+                self.assertIn('--user stop sunshift.service', calls)
+                self.assertFalse((self.home / 'service-active').exists())
+                self.assertEqual(self.log('omarchy.log')[-1], 'plugin enable passport0819.sunshift')
+                # The panel's button brings the icon back to where it was.
+                self.show_icon()
+                self.assertEqual(self.indicators(), DEFAULTS)
+                self.assertIsNone(self.remembered())
+
+    def test_a_copy_that_fails_midway_leaves_no_partial_file_and_the_next_run_restores_it(self):
+        """Codex release audit 13.12., F-001: a disk that fills up while hyprsunset.conf is put back."""
+        self.install_1_9()
+        self.update()
+        note = self.sunset.read_text()
+        self.assertNotEqual(note, 'profile { time = 7:00 }\n')
+        # A cp that writes half of the file into the place in the hyprsunset.conf family and then fails, like a full disk.
+        cp = self.tmp / 'tools/cp'
+        cp.write_text('#!/bin/bash\nfor last; do :; done\n'
+                      'if [[ -e $HOME/cp-fails && $last == */hyprsunset.conf* ]]; then head -c 5 -- "${@: -2:1}" > "$last"; exit 1; fi\n'
+                      'exec /usr/bin/cp "$@"\n')
+        cp.chmod(0o755)
+        (self.home / 'cp-fails').write_text('')
+        done = self.finish()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        # The old file is still there, whole, and no half-written one lies in the folder.
+        self.assertEqual(self.sunset.read_text(), note)
+        self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')), ['hyprsunset.conf'])
+        (self.home / 'cp-fails').unlink()
+        self.finished()
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')), ['hyprsunset.conf'])
+
+    def test_a_file_with_the_name_of_a_temporary_copy_is_left_alone(self):
+        """Codex re-audit 13.12., F-011: the copy put back took a fixed name and removed a file of that name first."""
+        self.install_1_9()
+        self.update()
+        own = self.sunset.with_name('hyprsunset.conf.sunshift-tmp')
+        own.write_text('mine\n')
+        self.finished()
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(own.read_text(), 'mine\n')
+        self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')),
+                         ['hyprsunset.conf', 'hyprsunset.conf.sunshift-tmp'])
+
+    def remembered(self):
+        try:
+            return json.loads((self.home / '.local/state/sunshift/indicator.json').read_text())
+        except FileNotFoundError:
+            return None
+
+    def show_icon(self):
+        """The panel's button "Show Omarchy's night-light icon": the plugin's own program, as the panel runs it."""
+        done = subprocess.run(['/usr/bin/python3', '-P', str(self.plugin / 'share/run.py'), 'indicator', 'show'],
+                              env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(done.stdout)['indicator'], 'shown', done.stdout + done.stderr)
+
+    def test_an_indicator_with_settings_of_its_own_is_remembered_with_them(self):
+        entry = dict(id='NightLight', size=2)
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0]['items'] = ['Dnd', entry, 'StayAwake']
+        self.shell.write_text(json.dumps(layout))
+        self.install_1_9()
+        self.assertEqual(self.indicators(), ['Dnd', 'StayAwake'])
+        self.update()
+        self.finished()
+        self.assertEqual(self.indicators(), ['Dnd', 'StayAwake'])
+        self.assertEqual(self.remembered(), dict(entry=entry, index=1))
+        # Run again: nothing left to undo, and the memory stays as it was.
+        self.finished()
+        self.assertEqual(self.remembered(), dict(entry=entry, index=1))
+        self.show_icon()
+        self.assertEqual(self.indicators(), ['Dnd', entry, 'StayAwake'])
+
+    def test_nothing_is_remembered_when_the_icon_is_already_back_or_was_never_hidden(self):
+        # Put back by hand before the update was finished: nothing left to bring back.
+        self.install_1_9()
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'][0]['items'] = ['NightLight', 'Dnd']
+        self.shell.write_text(json.dumps(layout))
+        self.update()
+        self.finished()
+        self.assertEqual(self.indicators(), ['NightLight', 'Dnd'])
+        self.assertIsNone(self.remembered())
+        # No indicators in the bar at the install, so 1.9 hid nothing; a list made since is the user's.
+        self.setUp()
+        self.shell.write_text(json.dumps(dict(bar=dict(center=[dict(id='omarchy.clock')]))))
+        self.install_1_9()
+        layout = json.loads(self.shell.read_text())
+        layout['bar']['center'].insert(0, dict(id='omarchy.indicators', items=['Dnd']))
+        self.shell.write_text(json.dumps(layout))
+        self.update()
+        self.finished()
+        self.assertEqual(self.indicators(), ['Dnd'])
+        self.assertIsNone(self.remembered())
+
+    def test_settings_state_and_cache_stay(self):
+        # Unlike the uninstall.sh of 1.9.3, which removed the state: the plugin goes on using all three.
+        self.install_1_9()
+        kept = {'.config/sunshift/config.json': '{"night": 3000}', '.local/state/sunshift/pause.json': '{"until": -1}',
+                '.local/state/sunshift/search-cache.json': '{}', '.local/state/sunshift/calendars/x/y': 'z',
+                '.cache/sunshift/places.sqlite': 'index'}
+        for name, text in kept.items():
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text(text)
+        self.update()
+        self.finished()
+        for name, text in kept.items():
+            self.assertEqual((self.home / name).read_text(), text, name)
+        state = self.home / '.local/state/sunshift'
+        self.assertFalse((state / 'install-backup').exists())
+        self.assertFalse((state / 'installed').exists())
+        self.assertFalse(self.data.exists())
+        self.assertFalse((self.home / '.local/bin/sunshift').exists())
+
+    def test_it_can_be_run_again(self):
+        self.install_1_9()
+        self.update()
+        self.finished()
+        after = self.files()
+        (self.home / 'systemctl.log').write_text('')
+        out = self.finished()
+        self.assertEqual(self.files(), after)
+        self.assertIn('No install backup found', out)
+        # No service files of 1.9 any more: systemd and the user's own hyprsunset are left alone.
+        self.assertEqual([call for call in self.log('systemctl.log') if 'hyprsunset' in call or 'daemon-reload' in call], [])
+        self.assertEqual(self.log('omarchy.log')[-1], 'plugin enable passport0819.sunshift')
+
+    def test_takeover_alone_changes_nothing_but_enables_the_plugin(self):
+        # A fresh install where Omarchy's own night light still answers the key: the same button, nothing to undo.
+        # A command of the user's own that happens to be named sunshift stays too.
+        self.update()
+        (self.home / '.local/bin').mkdir(parents=True)
+        (self.home / '.local/bin/sunshift').write_text('#!/bin/sh\necho my own tool\n')
+        before = self.files()
+        self.finished()
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.log('omarchy.log'), ['plugin enable passport0819.sunshift'])
+        self.assertEqual([call for call in self.log('systemctl.log') if 'hyprsunset' in call or 'daemon-reload' in call], [])
+
+    def test_a_foreign_command_named_sunshift_stays(self):
+        self.install_1_9()
+        command = self.home / '.local/bin/sunshift'
+        command.write_text('#!/bin/sh\necho my own tool\n')
+        self.update()
+        out = self.finished()
+        self.assertEqual(command.read_text(), '#!/bin/sh\necho my own tool\n')
+        self.assertIn('is not the command Sunshift 1.9 made', out)
+        self.assertFalse(self.data.exists())  # the rest of 1.9 is still taken away
+
+    def test_a_foreign_folder_and_shortcut_file_named_sunshift_stay(self):
+        self.install_1_9()
+        shutil.rmtree(self.data)
+        self.data.mkdir()
+        (self.data / 'notes.txt').write_text('mine\n')
+        (self.data / 'solar.py').write_text('print("sunrise")\n')
+        shortcuts = self.config / 'hypr/sunshift.lua'
+        shortcuts.write_text('-- my own keys\n')
+        self.update()
+        loads = 'require("hypr.sunshift")'
+        self.assertIn(loads, self.lua.read_text())  # as 1.9 left it; with the user's own file it is theirs
+        out = self.finished()
+        self.assertIn(loads, self.lua.read_text())
+        self.assertTrue((self.data / 'solar.py').exists())
+        self.assertEqual((self.data / 'notes.txt').read_text(), 'mine\n')
+        self.assertEqual(shortcuts.read_text(), '-- my own keys\n')
+        self.assertIn(f'{self.data} is not the program Sunshift 1.9 installed', out)
+        self.assertIn(f'{shortcuts} is not the shortcut file Sunshift 1.9 wrote', out)
+        self.assertFalse((self.units / 'sunshift.service').exists())  # the rest of 1.9 is still taken away
+        self.assertEqual(self.check(), '')
+
+    def test_a_service_that_will_not_stop_is_reported_and_nothing_is_removed(self):
+        # F-005 of the 1.8.1 audit: nothing is removed while the old process keeps running.
+        self.install_1_9()
+        self.update()
+        before = self.files()
+        (self.home / 'stop-fails').write_text('')
+        done = self.finish()
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn('did not stop the service of Sunshift 1.9', done.stderr)
+        # Review of U13: after an error the panel's button says "Try again", not "Finish the update"; the
+        # message must name what the user sees, so it says it neutrally.
+        self.assertIn('then try again', done.stderr)
+        self.assertNotIn('Finish the update', done.stderr)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.check(), 'service')
+        (self.home / 'stop-fails').unlink()
+        self.finished()
+        self.assertEqual(self.check(), '')
+
+    def test_without_the_session_bus_nothing_is_changed(self):
+        self.install_1_9()
+        self.update()
+        before = self.files()
+        (self.home / 'no-bus').write_text('')
+        done = self.finish()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('could not confirm', done.stderr)
+        self.assertIn('Try again in your desktop session', done.stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_a_bar_that_does_not_answer_is_said_and_mended_by_a_second_click(self):
+        self.install_1_9()
+        self.update()
+        (self.home / 'busy').write_text('99')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='2')
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertTrue(done.stderr.strip().splitlines()[-1].startswith('Error: '), done.stderr)
+        self.assertIn('Try again, or run: omarchy plugin enable', done.stderr)
+        (self.home / 'busy').write_text('0')
+        self.finished()
+        self.assertEqual(self.check(), '')
+        self.assertNotIn('sunshift.panel', self.bar())
+
+    def test_a_hyprsunset_conf_changed_since_the_install_stays(self):
+        self.install_1_9()
+        self.sunset.write_text('profile { time = 6:00 }\n')
+        self.update()
+        self.finished()
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 6:00 }\n')
+
+    def test_the_shortcuts_of_this_version_stay(self):
+        # Added with the panel's button before the update was finished: not Sunshift 1.9's line, so it stays.
+        self.install_1_9()
+        self.update()
+        line = 'pcall(require, "hypr.sunshift_keys") -- Sunshift: Super + brightness keys\n'
+        self.lua.write_text(self.lua.read_text() + line)
+        (self.config / 'hypr/sunshift_keys.lua').write_text('-- keys\n')
+        self.finished()
+        self.assertEqual(self.lua.read_text().replace('\n\n', '\n'), 'require("default.hypr.omarchy")\n' + line)
+        self.assertTrue((self.config / 'hypr/sunshift_keys.lua').exists())
+        self.assertFalse((self.config / 'hypr/sunshift.lua').exists())
+
+    def test_it_takes_no_arguments(self):
+        self.update()
+        done = self.finish('--purge')
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(self.log('omarchy.log'), [])
+
+    def test_the_scripts_ship_with_the_plugin_and_nothing_of_the_installer_does(self):
+        self.update()
+        names = sorted(p.name for p in (self.plugin / 'migration').iterdir())
+        self.assertEqual(names, ['check.sh', 'common.sh', 'finish-update.sh', 'menu.py'])
+        for gone in ('install.sh', 'uninstall.sh', 'installer', 'systemd', 'bin'):
+            self.assertFalse((self.plugin / gone).exists(), gone)
+
+
+if __name__ == '__main__':
+    unittest.main()

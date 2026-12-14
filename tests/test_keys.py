@@ -1,0 +1,221 @@
+"""The optional Super + brightness shortcuts (share/keys.py), in a made-up settings folder with a fake hyprctl."""
+import contextlib
+import io
+import json
+import sys
+import unittest
+from unittest import mock
+
+from common import ROOT, TempCase, sunshift
+import keys
+
+MAIN = 'require("default.hypr.omarchy")\n-- mine\nhl.bind("SUPER + X", "x")\n'
+
+
+class Keys(TempCase):
+    def setUp(self):
+        super().setUp()
+        self.hypr = self.tmp / 'xdg-config/hypr'
+        self.hypr.mkdir(parents=True)
+        self.main = self.hypr / 'hyprland.lua'
+        self.main.write_text(MAIN)
+        self.file = self.hypr / 'sunshift_keys.lua'
+        fake = self.tmp / 'keys-bin'
+        fake.mkdir()
+        (fake / 'hyprctl').write_text(f'''#!/bin/bash
+echo "$*" >> "{self.tmp}/hyprctl-calls"
+case $1 in
+  binds) cat "{self.tmp}/binds.json" 2>/dev/null || exit 1 ;;
+  configerrors) cat "{self.tmp}/errors" 2>/dev/null || echo "no errors" ;;
+esac
+exit 0
+''')
+        (fake / 'hyprctl').chmod(0o755)
+        self.env(PATH=self.path(fake))
+        self.binds([])
+
+    def binds(self, binds):
+        (self.tmp / 'binds.json').write_text(json.dumps(binds))
+
+    def calls(self):
+        try:
+            return (self.tmp / 'hyprctl-calls').read_text().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def test_add_writes_one_file_and_one_line(self):
+        self.assertFalse(keys.installed())
+        self.assertEqual(keys.add(), dict(shortcuts=True, note='Super + brightness keys added'))
+        self.assertTrue(keys.installed())
+        self.assertEqual(self.main.read_text(), MAIN + '\n' + keys.LINE + '\n')
+        text = self.file.read_text()
+        # Through the bar, quietly: without the plugin the keys do nothing and say nothing.
+        call = 'omarchy-shell -q passport0819.sunshift brightness'
+        for line in (f'o.bind("SUPER + XF86MonBrightnessUp", "Sunshift: brighter", "{call} up", {{ locked = true, repeating = true }})',
+                     f'o.bind("SUPER + XF86MonBrightnessDown", "Sunshift: darker", "{call} down", {{ locked = true, repeating = true }})',
+                     f'o.bind("XF86MonBrightnessUp", "Sunshift: end the dimming at full brightness", "{call} key", {{ locked = true }})'):
+            self.assertIn(line, text)
+        self.assertEqual(len([line for line in text.splitlines() if line.startswith('o.bind(')]), 3)
+        self.assertEqual(self.calls(), ['binds -j', 'configerrors', 'reload', 'configerrors'])
+        self.assertEqual({path.name for path in self.hypr.iterdir()}, {'hyprland.lua', 'sunshift_keys.lua'})
+
+    def test_the_line_ignores_a_missing_file(self):
+        # Removing the plugin without pressing the button leaves the line: pcall keeps Hyprland's settings loading.
+        self.assertRegex(keys.LINE, r'^pcall\(require, "hypr\.sunshift_keys"\)')
+        self.assertIn('omarchy-shell -q ', keys.COMMAND)
+        readme = (ROOT / 'docs/DETAILS.md').read_text()
+        self.assertIn("sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua", readme)
+
+    def test_remove_leaves_the_settings_as_they_were(self):
+        keys.add()
+        self.assertEqual(keys.remove(), dict(shortcuts=False, note='Super + brightness keys removed'))
+        self.assertEqual(self.main.read_text(), MAIN)
+        self.assertFalse(self.file.exists())
+        self.assertFalse(keys.installed())
+        self.assertEqual(self.calls()[-1], 'reload')
+        # Again, and with nothing there: no error, nothing written.
+        keys.remove()
+        self.assertEqual(self.main.read_text(), MAIN)
+
+    def test_add_twice_writes_the_line_once(self):
+        keys.add()
+        keys.add()
+        self.assertEqual(self.main.read_text().count('hypr.sunshift_keys'), 1)
+        # The line edited by hand still counts.
+        self.main.write_text(MAIN + "pcall( require , 'hypr.sunshift_keys' ) ; -- my note\n")
+        keys.add()
+        self.assertEqual(self.main.read_text().count('hypr.sunshift_keys'), 1)
+        keys.remove()
+        self.assertNotIn('hypr.sunshift_keys', self.main.read_text())
+
+    def test_a_line_in_a_comment_does_not_count(self):
+        self.main.write_text(MAIN + '-- ' + keys.LINE + '\n')
+        self.file.write_text(keys.KEYS)
+        self.assertFalse(keys.installed())
+        keys.add()
+        self.assertTrue(keys.installed())
+        self.assertEqual(self.main.read_text().count('hypr.sunshift_keys'), 2)
+        keys.remove()
+        self.assertEqual(self.main.read_text().rstrip('\n'), (MAIN + '-- ' + keys.LINE).rstrip('\n'))
+
+    def test_keys_in_use_are_left_to_their_owner(self):
+        taken = [
+            [dict(modmask=64, key='XF86MonBrightnessUp', description='Mine')],
+            [dict(modmask=64, key='SUPER + XF86MonBrightnessDown', description='')],  # Carbon on 1.9.2 (F-001)
+            [dict(modmask=64, key='xf86monbrightnessdown')],
+        ]
+        free = [
+            [dict(modmask=64, key='XF86MonBrightnessUp', description='Sunshift: brighter')],  # its own, from before
+            [dict(modmask=0, key='XF86MonBrightnessUp', description='Brightness up')],        # Omarchy's own key
+            [dict(modmask=65, key='XF86MonBrightnessUp', description='Mine')],                # Super + Shift
+            [dict(modmask=64, key='XF86AudioMute', description='Mine')],
+            ['odd', None, dict()],
+        ]
+        for binds in taken:
+            with self.subTest(binds=binds):
+                self.assertTrue(keys.taken(binds))
+                self.binds(binds)
+                with self.assertRaisesRegex(ValueError, 'already used'):
+                    keys.add()
+                self.assertEqual(self.main.read_text(), MAIN)
+                self.assertFalse(self.file.exists())
+        for binds in free:
+            with self.subTest(binds=binds):
+                self.assertFalse(keys.taken(binds))
+
+    def test_without_an_answer_about_the_keys_they_are_added_and_that_is_said(self):
+        # Hyprland 0.56.0 gave invalid JSON for its shortcuts.
+        for answer in ('{"half', '{}', None):
+            with self.subTest(answer=answer):
+                if answer is None:
+                    (self.tmp / 'binds.json').unlink()
+                else:
+                    (self.tmp / 'binds.json').write_text(answer)
+                self.assertEqual(keys.add()['note'], 'Super + brightness keys added · could not check whether they were already in use')
+                keys.remove()
+
+    def test_a_settings_error_takes_them_out_again(self):
+        # Hyprland reads the file only at the reload: an error then would show at every start of the desktop.
+        (self.tmp / 'hyprctl-calls').write_text('')
+        hyprctl = self.tmp / 'keys-bin/hyprctl'
+        broken = (f'configerrors) grep -q reload "{self.tmp}/hyprctl-calls" && [[ -e "{self.file}" ]] && '
+                  '{ echo "sunshift_keys.lua:4: attempt to call a nil value"; exit 0; }; ')
+        hyprctl.write_text(hyprctl.read_text().replace('configerrors) ', broken))
+        with self.assertRaisesRegex(ValueError, r'taken out again: sunshift_keys\.lua:4'):
+            keys.add()
+        self.assertEqual(self.main.read_text(), MAIN)
+        self.assertFalse(self.file.exists())
+
+    def test_an_error_that_was_there_before_is_not_sunshifts(self):
+        (self.tmp / 'errors').write_text('hyprland.lua:3: something of the user\n')
+        self.assertEqual(keys.add()['shortcuts'], True)
+        self.assertTrue(keys.installed())
+
+    def test_without_hyprland_lua_nothing_is_written(self):
+        self.main.unlink()
+        with self.assertRaisesRegex(ValueError, 'changed nothing'):
+            keys.add()
+        self.assertEqual(list(self.hypr.iterdir()), [])
+        self.assertFalse(keys.installed())
+
+    def test_a_link_in_place_of_the_file_is_replaced_not_followed(self):
+        target = self.tmp / 'elsewhere.lua'
+        target.write_text('-- mine\n')
+        self.file.symlink_to(target)
+        keys.add()
+        self.assertFalse(self.file.is_symlink())
+        self.assertEqual(target.read_text(), '-- mine\n')
+
+    def test_a_file_that_is_not_utf8_or_unreadable_is_never_replaced(self):
+        # release re-audit 13.12.: Codex F-006, a file that cannot be read as text counted as Sunshift's own
+        self.file.write_bytes(b'-- m\xe9ine\n')
+        with self.assertRaisesRegex(ValueError, 'is not Sunshift.s own'):
+            keys.add()
+        keys.remove()
+        self.assertEqual(self.file.read_bytes(), b'-- m\xe9ine\n')
+
+    def test_a_file_of_the_user_is_never_replaced(self):
+        # release audit 13.12.: Codex F-006
+        self.file.write_text('-- mine\n')
+        with self.assertRaisesRegex(ValueError, 'is not Sunshift.s own.*changed nothing'):
+            keys.add()
+        self.assertEqual(self.file.read_text(), '-- mine\n')
+        self.assertEqual(self.main.read_text(), MAIN)
+        self.assertNotIn('reload', self.calls())
+
+    def test_remove_leaves_a_file_of_the_user_but_takes_out_the_line(self):
+        self.file.write_text('-- mine\n')
+        self.main.write_text(MAIN + '\n' + keys.LINE + '\n')
+        keys.remove()
+        self.assertEqual(self.file.read_text(), '-- mine\n')
+        self.assertEqual(self.main.read_text(), MAIN)
+
+    def test_a_file_with_sunshifts_header_is_replaced(self):
+        self.file.write_text('-- Written by Sunshift (older text)\no.bind("x")\n')
+        keys.add()
+        self.assertEqual(self.file.read_text(), keys.KEYS)
+        keys.remove()
+        self.assertFalse(self.file.exists())
+
+    def test_the_command_and_the_panel_data(self):
+        def command(*words):
+            out = io.StringIO()
+            with mock.patch.object(sys, 'argv', ['sunshift', *words]), contextlib.redirect_stdout(out):
+                try:
+                    sunshift.main()
+                except SystemExit as done:
+                    return done.code, json.loads(out.getvalue())
+            return 0, json.loads(out.getvalue())
+        self.assertEqual(command('keys', 'status'), (0, dict(ok=True, shortcuts=False)))
+        self.assertIs(sunshift.shortcuts_installed(), False)
+        self.assertEqual(command('keys', 'add'), (0, dict(ok=True, shortcuts=True, note='Super + brightness keys added')))
+        self.assertIs(sunshift.shortcuts_installed(), True)
+        self.assertEqual(command('keys', 'status'), (0, dict(ok=True, shortcuts=True)))
+        self.binds([dict(modmask=64, key='XF86MonBrightnessUp', description='Mine')])
+        code, answer = command('keys', 'add')
+        self.assertEqual((code, answer['ok'], answer['error']), (1, False, keys.TAKEN))
+        self.assertEqual(command('keys', 'remove')[1]['shortcuts'], False)
+
+
+if __name__ == '__main__':
+    unittest.main()

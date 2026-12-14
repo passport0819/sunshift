@@ -1,0 +1,283 @@
+.pragma library
+
+// What Sunshift's service in the bar (Service.qml) decides, kept free of QML so the tests can run it with node:
+// how the status file reads, what Omarchy's night-light commands mean for Sunshift, when the background process is
+// started again, and how the commands sent through the bar map onto the program's own.
+
+var PLUGIN_ID = "passport0819.sunshift"
+var NOT_RUNNING = "Sunshift is not running."
+var NOT_NEUTRAL = "colours not reset; run: omarchy-restart-hyprsunset"  // as the program says it (NOT_NEUTRAL)
+var STALE_AFTER = 12        // seconds: Sunshift 1.9 writes its status every 5 at least; 2.0 only when it changes
+var LOCKED = 3              // the program's exit code when another Sunshift already runs
+var UPDATED = 75            // the program's exit code when a newer version of it is on disk: started again at once
+var STEADY_AFTER = 60000    // ms: a run this long was no failed start
+var USE = "Use: omarchy-shell " + PLUGIN_ID + " "
+var NIGHT = { minimum: 1000, maximum: 6500, step: 100 }  // the evening colour's slider, as the program checks it (hyprsunset's lowest)
+var MAX_STEPS = (NIGHT.maximum - NIGHT.minimum) / NIGHT.step  // the most wheel steps the program takes at once (MAX_NIGHT_STEPS)
+
+function parse(text) {
+  try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null }
+}
+
+// Whether the status counts as the word of a running program: the bar's own process runs (alive; the status is
+// written only when it changes, so its age says nothing then), or it was written within the last STALE_AFTER seconds
+// (by Sunshift 1.9's service, or just before the process ended).
+function current(s, now, alive) {
+  return !s.stopped && (alive === true || s.updated !== undefined && now - Number(s.updated) <= STALE_AFTER)
+}
+
+// The status file as the service needs it. now: seconds since 1970; alive: the bar's own process runs.
+function view(text, now, alive) {
+  var s = parse(text)
+  if (!s || typeof s !== "object") s = {}
+  var stopped = !!s.stopped
+  var fresh = current(s, now, alive)
+  return {
+    stopped: stopped,                       // quit by the user
+    running: fresh,                         // the background process is alive
+    paused: fresh && !!s.paused,
+    temperature: fresh && s.temperature !== undefined && s.temperature !== null ? Number(s.temperature) : null,
+    brightness: fresh && s.brightness !== undefined && s.brightness !== null ? Number(s.brightness) : 100,
+    error: stopped ? String(s.error || "") : !fresh ? NOT_RUNNING : String(s.error || "")
+  }
+}
+
+// What `status` answers: the status file's content, as the program's own `status` command gives it.
+function statusAnswer(text, now, alive) {
+  var s = parse(text)
+  if (!s || typeof s !== "object") s = {}
+  if (s.stopped) return { stopped: true, error: typeof s.error === "string" && s.error ? s.error : null }
+  if (!current(s, now, alive)) s.error = NOT_RUNNING
+  return s
+}
+
+// What `omarchy-shell nightlight status` answers. Omarchy's own night light means "the screen is warm now"; for
+// Sunshift "enabled" is: it runs and is not paused, also by day when the screen is neutral.
+function nightlightStatus(v) {
+  return { enabled: v.running && !v.paused, temperature: v.temperature }
+}
+
+// Omarchy's `nightlight toggle`, `enable` and `disable`: pause and resume, as the night-light key does. Returns what
+// to answer at once, the program's command to run (or null), and whether to start Sunshift first (after Quit, or when
+// its process died). legacy: the service of Sunshift 1.9 is still in charge, and this one stays out of its way.
+function nightlightAction(action, v, legacy) {
+  var on = v.running && !v.paused
+  var word = function(enabled) { return enabled ? "enabled" : "disabled" }
+  if (legacy) return { answer: word(on), run: null, start: false }
+  if (action === "toggle") action = on ? "disable" : "enable"
+  if (action === "enable") {
+    if (!v.running) return { answer: "enabled", run: ["resume"], start: true }
+    return { answer: "enabled", run: v.paused ? ["resume"] : null, start: false }
+  }
+  if (action === "disable") {
+    // The key's own length: an hour. Off for longer is the panel's pause, or Quit.
+    return { answer: "disabled", run: on ? ["pause", "--minutes", "60"] : null, start: false }
+  }
+  return { answer: word(on), run: null, start: false }
+}
+
+// How long to wait before the background process is started again: 1, 2, 4 ... seconds, a minute at most.
+function backoffMs(failures) {
+  var n = Math.max(0, Math.min(6, Number(failures) || 0))
+  return Math.min(60000, 1000 * Math.pow(2, n))
+}
+
+// The background process ended. code: its exit code, -1 when a signal ended it. wanted: the service still wants it
+// (the plugin is on, no Sunshift 1.9 is in charge). Asked to end (0: Quit, or the service stopped it) it stays off;
+// after anything else it is started again, later each time it fails in a row. A newer version on disk (UPDATED) is
+// started at once and is no failure.
+function afterExit(o) {
+  var failures = Number(o.failures) || 0
+  if (Number(o.ranMs) >= STEADY_AFTER) failures = 0
+  if (!o.wanted || o.code === 0) return { restart: false, delayMs: 0, failures: 0 }
+  if (o.code === UPDATED) return { restart: true, delayMs: 0, failures: failures }
+  return { restart: true, delayMs: backoffMs(failures), failures: failures + 1 }
+}
+
+// What migration/check.sh said: with the service of Sunshift 1.9 still set up, the bar's own process is not started
+// beside it.
+function mayStart(check) { return String(check || "").trim() !== "service" }
+
+// What the panel shows at its top: "restart" (the panel is newer than the running bar: no service yet), "finishing",
+// "failed", "legacy" (Sunshift 1.9 is still installed), "takeover" (Omarchy's own night light still answers the key),
+// or "" when all is done.
+function updateState(o) {
+  if (!o.service) return "restart"
+  if (o.finishing) return "finishing"
+  if (o.error) return "failed"
+  var check = String(o.check || "").trim()
+  if (check === "service" || check === "leftovers") return "legacy"
+  if (o.checked && !o.ownsNightlight) return "takeover"
+  return ""
+}
+
+function whole(text) { return /^[0-9]{1,9}$/.test(String(text)) }
+
+// A command sent through the bar (omarchy-shell passport0819.sunshift <name> <arguments>), as the program's own
+// arguments: { args: [...] }, or { error: "Use: ..." } when the arguments do not fit. The bar's commands take a fixed
+// number of arguments, so each of the program's optional ones has a command of its own.
+function command(name, a) {
+  a = (a || []).map(String)
+  var use = function(text) { return { error: USE + text } }
+  switch (name) {
+  case "toggle": case "resume": case "evening": case "tomorrow": case "quit":
+    return { args: [name] }
+  case "pause":
+    return whole(a[0]) ? { args: ["pause", "--minutes", a[0]] } : use("pause <minutes>   (0: until you resume)")
+  case "extend":
+    return whole(a[0]) ? { args: ["extend", "--minutes", a[0]] } : use("extend <minutes>")
+  case "brightness":
+    return ["up", "down", "key"].indexOf(a[0]) !== -1 ? { args: ["brightness", a[0]] } : use("brightness up|down|key")
+  case "profile":
+    return /^[a-z][a-z-]{0,30}$/.test(a[0]) ? { args: ["profile", a[0]] } : use("profile reading|movie|candlelight|late-night|off")
+  case "hold":
+    if (whole(a[0]) && whole(a[1])) return { args: ["hold", a[0], "--minutes", a[1]] }
+    if (whole(a[0]) && (a[1] === "evening" || a[1] === "tomorrow")) return { args: ["hold", a[0], "--until", a[1]] }
+    return use("hold <Kelvin> <minutes>|evening|tomorrow   (0 minutes: until you let go)")
+  case "holdExtend":
+    return whole(a[0]) ? { args: ["hold", "extend", "--minutes", a[0]] } : use("holdExtend <minutes>")
+  case "holdColour":
+    return whole(a[0]) ? { args: ["hold", "colour", a[0]] } : use("holdColour <Kelvin>")
+  case "holdOff":
+    return { args: ["hold", "off"] }
+  case "set":
+    return parse(a[0]) && typeof parse(a[0]) === "object" ? { args: ["set", a[0]] } : use("set '<JSON object of settings>'")
+  case "appAdd":
+    return { args: ["app", "add"] }
+  case "appList":
+    return { args: ["app", "list"] }
+  case "appRemove":
+    return a[0] && a[0].trim() ? { args: ["app", "remove", "--", a[0]] } : use("appRemove <window class>")
+  case "locate":
+    return a[0] && a[0].trim() ? { args: ["locate", "--offline", "--", a[0]] } : use("locate <town or postal code>")
+  case "locateOnline":
+    return a[0] && a[0].trim() ? { args: ["locate", "--online", "--", a[0]] } : use("locateOnline <town or postal code>")
+  case "forgetSearches":
+    return { args: ["locate", "--forget"] }
+  case "keys":
+    return ["add", "remove", "status"].indexOf(a[0]) !== -1 ? { args: ["keys", a[0]] } : use("keys add|remove|status")
+  case "indicator":
+    return ["hide", "show", "status"].indexOf(a[0]) !== -1 ? { args: ["indicator", a[0]] } : use("indicator hide|show|status")
+  case "preview":
+    return whole(a[0]) || a[0] === "off" ? { args: ["preview", a[0]] } : use("preview <Kelvin>|off   (shows the colour for 10 seconds)")
+  case "warmer": case "cooler":
+    return { args: [name] }
+  case "screen":
+    // A screen's name as Hyprland gives it (DP-1, HDMI-A-1), never an option of the program's.
+    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(a[0]) && (a[1] === "follow" || a[1] === "neutral")
+      ? { args: ["screen", a[0], a[1]] } : use("screen <name> follow|neutral   (the names: screens)")
+  case "screens":
+    return { args: ["screens"] }
+  }
+  return use("<command>   (see the README's command list)")
+}
+
+// What a finished command leaves for `result`: its output, the last line of its error text, and its exit code.
+function result(name, out, err, code) {
+  var lines = String(err || "").trim().split("\n")
+  var answer = parse(out)
+  var failed = code !== 0 || (answer && answer.ok === false)
+  return {
+    command: name,
+    ok: !failed,
+    code: code,
+    output: answer !== null ? answer : String(out || "").trim(),
+    error: failed ? (answer && answer.error ? String(answer.error) : lines[lines.length - 1].replace(/^sunshift: /, "")) : ""
+  }
+}
+
+// The last line of what "Finish the update" printed when it failed, without its "Error: ".
+function lastError(text) {
+  var lines = String(text || "").trim().split("\n").filter(function(line) { return line.trim() })
+  return lines.length ? lines[lines.length - 1].replace(/^Error: /, "") : "The update did not finish."
+}
+
+// The wheel over the bar icon, as Omarchy's own bar widgets count it (Util.wheelSteps): whole notches of 120. A
+// touchpad's small deltas add up instead of each making a step; a turn the other way starts afresh; a mouse that
+// reports more than 120 for one notch still makes one step. Returns the steps (up: positive) and what is left over.
+function wheelSteps(rest, delta) {
+  delta = Math.max(-120, Math.min(120, Number(delta) || 0))
+  rest = Number(rest) || 0
+  if (rest * delta < 0) rest = 0
+  var total = rest + delta
+  var steps = total < 0 ? Math.ceil(total / 120) : Math.floor(total / 120)
+  return { steps: steps, remainder: total - steps * 120 }
+}
+
+// The evening colour so many steps warmer (negative: cooler), within its slider's range and never cooler than the
+// day (0: not known). The program decides the same; this is what the bar's tooltip shows until it has.
+function stepNight(night, steps, day) {
+  var top = Math.min(NIGHT.maximum, Number(day) > 0 ? Number(day) : NIGHT.maximum)
+  return Math.max(NIGHT.minimum, Math.min(top, Number(night) - steps * NIGHT.step))
+}
+
+// What the wheel over the bar icon makes of so many steps, as the program decides it (sunshift.py, night_step), for the
+// value beside the icon until the program has: mode is what the status says the wheel changes ("hold" by day, else
+// "evening"); value what this turn of the wheel chose so far (0: nothing yet). By day it is a held colour, from the one
+// held now (held, 0: none) or the day colour, on the hold's 100 K steps; at the day colour or cooler the hold lets go,
+// and the day colour is what shows.
+function stepWheel(mode, value, steps, night, day, held) {
+  if (mode !== "hold") return stepNight(Number(value) || night, steps, day)
+  var top = Number(day) > 0 ? Number(day) : NIGHT.maximum
+  var start = Math.ceil((Number(value) || Number(held) || top) / NIGHT.step) * NIGHT.step
+  var next = Math.max(NIGHT.minimum, Math.min(NIGHT.maximum, start - steps * NIGHT.step))
+  return next >= top ? top : next
+}
+
+// One turn of the wheel over the bar icon: whether it goes to the program (send), and what the panel then shows
+// beside the icon (mode and value, as stepWheel works them out). o: steps, service (there is one), stopped (quit on
+// purpose), night, day, held and wheel from the status, mode and value from the turns before.
+// After Quit the status names no evening colour: the turn still goes to the program, which saves the evening colour
+// then, and the value to show comes with its answer (wheelSettled; Codex on 2.0, F-005).
+function wheelTurn(o) {
+  var same = { send: false, mode: String(o.mode || ""), value: Number(o.value) || 0 }
+  if (!o.steps || !o.service) return same
+  if (!(Number(o.night) > 0)) { same.send = !!o.stopped; return same }
+  var value = o.mode !== o.wheel ? 0 : same.value
+  return { send: true, mode: String(o.wheel), value: stepWheel(o.wheel, value, o.steps, o.night, o.day, o.held) }
+}
+
+// The colour a wheel step led to, as the program answered it, once no more steps wait behind it (next: what dequeue
+// said after it); 0 for a step that failed or has others behind it.
+function wheelSettled(result, next) {
+  if (!next || next.send !== null || !result || !result.ok || !result.output) return 0
+  var kelvin = Number(result.output.kelvin)
+  return kelvin > 0 ? kelvin : 0
+}
+
+// Commands that may come many times a second (a dragged slider's preview, the wheel's steps) run one at a time.
+// What arrives while one runs waits: only the latest value (sum false), or the steps added up (sum true) while they
+// go the same way. A turn back is a command of its own: at the end of the range the program stops where the icon's
+// value stopped, and steps that cancelled out before they reached it left the two apart (Codex on 2.0, F-006).
+// A run of steps stops at MAX_STEPS: the program refuses more at once, and that many cross the whole range, so more
+// would end at the same edge (review of 13.12., Antigravity F-004).
+// waiting: null, the latest value, or the runs of steps in their order. send: what to run now, null for nothing.
+function idle() { return { busy: false, waiting: null } }
+function withinSteps(steps) { return Math.max(-MAX_STEPS, Math.min(MAX_STEPS, steps)) }
+function enqueue(q, value, sum) {
+  if (sum) value = withinSteps(value)
+  if (!q.busy) return { q: { busy: true, waiting: null }, send: value }
+  if (!sum) return { q: { busy: true, waiting: value }, send: null }
+  var runs = Array.isArray(q.waiting) ? q.waiting.slice() : []
+  if (runs.length && runs[runs.length - 1] * value > 0) runs[runs.length - 1] = withinSteps(runs[runs.length - 1] + value)
+  else runs.push(value)
+  return { q: { busy: true, waiting: runs }, send: null }
+}
+// The value waiting goes, the one running stays: its end still has to be counted.
+function drop(q) { return { busy: q.busy, waiting: null } }
+// The commands that end a preview in the program (the panel's run() names them by their first word).
+function endsPreview(name) { return ["pause", "resume", "evening", "tomorrow", "profile", "hold", "quit", "toggle"].indexOf(name) >= 0 }
+// The one running has ended: the next to run, if any.
+function dequeue(q) {
+  if (q.waiting === null) return { q: idle(), send: null }
+  if (!Array.isArray(q.waiting)) return { q: { busy: true, waiting: null }, send: q.waiting }
+  return { q: { busy: true, waiting: q.waiting.length > 1 ? q.waiting.slice(1) : null }, send: q.waiting[0] }
+}
+
+// For the tests, which load this file with node; QML ignores it.
+if (typeof module !== "undefined") {
+  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
+    nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
+    mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
+    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
+}

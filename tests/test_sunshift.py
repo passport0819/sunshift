@@ -6,8 +6,10 @@ import itertools
 import inspect
 import json
 import os
+import sqlite3
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
@@ -55,7 +57,7 @@ class Settings(TempCase):
         # T-03 (29.11.): each limit the panel and the README name is valid, one step beyond it is not.
         for changes, valid in ((dict(day=2500, night=1800), True), (dict(day=2499, night=1800), False),
                                (dict(day=6500), True), (dict(day=6501), False),
-                               (dict(night=1800), True), (dict(night=1799), False),
+                               (dict(night=1000), True), (dict(night=999), False),
                                (dict(night=6500), True), (dict(night=6501, day=6500), False),
                                (dict(transition=5), True), (dict(transition=4), False),
                                (dict(transition=180), True), (dict(transition=181), False),
@@ -352,6 +354,23 @@ class LocateCommand(TempCase):
             sunshift.main()
         return json.loads(out.getvalue())
 
+    def test_preparing_an_incomplete_place_list_fails(self):
+        # Codex on 2.0, F-005: with a file of the shipped place list missing, --prepare said ok, the panel unlocked
+        # Use, and the suggestion fell back to the nearest main city's time zone, an hour off near a zone border.
+        import places
+        out = io.StringIO()
+        with mock.patch.object(places, 'DATA', self.tmp / 'missing'), mock.patch.object(places, 'connect') as connect, \
+                mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--prepare']), contextlib.redirect_stdout(out), \
+                self.assertRaises(SystemExit) as failed:
+            sunshift.main()
+        self.assertEqual(failed.exception.code, 1)
+        self.assertEqual(json.loads(out.getvalue()),
+                         dict(ok=False, error='The place list that comes with Sunshift is incomplete. Reinstall Sunshift.'))
+        connect.assert_not_called()
+        with mock.patch.object(places, 'connect') as connect:
+            self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
+        connect.assert_called_once()
+
     def test_openstreetmap_follows_the_setting_and_online_the_flag(self):
         # F-004: Nominatim is off unless switched on, and switching needs no update.
         self.assertIs(sunshift.load_config()['osm_search'], False)
@@ -389,6 +408,23 @@ class LocateCommand(TempCase):
         with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
             self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
         self.assertTrue(path.exists())
+
+    def test_preparing_a_damaged_index_builds_it_again_or_fails(self):
+        # Codex on 2.0, F-002: garbage at the index path said ok, and the panel unlocked Use over an empty search.
+        import places
+        path = self.tmp / 'index-damaged.sqlite'
+        path.write_bytes(os.urandom(700))
+        with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
+            self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
+            self.assertEqual(sqlite3.connect(path).execute('SELECT count(*) > 0 FROM places').fetchone(), (1,))
+            path.write_bytes(os.urandom(700))
+            out = io.StringIO()
+            with mock.patch.object(places, 'build', side_effect=OSError('No space left on device')), \
+                    mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--prepare']), \
+                    contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as failed:
+                sunshift.main()
+        self.assertEqual(failed.exception.code, 1)
+        self.assertFalse(json.loads(out.getvalue())['ok'])
 
     def test_a_broken_other_setting_does_not_stop_the_search(self):
         # CodeRabbit 01.12.: the search read the whole settings, so a bad saved location blocked finding a new one.
@@ -499,6 +535,14 @@ class Schedule(TempCase):
     def test_the_panel_gets_dawn_and_dusk(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH, twilight=True))
         self.assertEqual(set(sunshift.panel_data()['sun']), {'sunrise', 'sunset', 'dawn', 'dusk'})
+
+    def test_saving_a_place_answers_with_the_evening_start(self):
+        # UX C2: after the first place the panel names the new evening time; it is the one "Evening starts" shows.
+        done = sunshift.set_answer(dict(location=ZURICH, mode='solar'))
+        self.assertEqual(done['config']['location'], ZURICH)
+        self.assertRegex(done['evening'], r'^\d\d:\d\d$')
+        self.assertEqual(done['evening'], sunshift.panel_data()['schedule']['evening'])
+        self.assertNotIn('evening', sunshift.set_answer(dict(night=3400)))  # other changes answer as before
 
     def test_the_panel_says_how_long_twilight_lasts_today(self):
         # FEAT-001 (review 04.12., chosen by the user): "twilight · 41 min today", or none in white nights.
@@ -700,7 +744,7 @@ class ZoneHint(TempCase):
             with self.subTest(zone=zone):
                 self.assertTrue(sunshift.until_clock(end, ZoneInfo(zone)).endswith(
                     dt.datetime.fromtimestamp(end, ZoneInfo(zone)).strftime('%H:%M')))
-        self.assertIn("'Paused · until ' + until_clock(until, tz)", inspect.getsource(sunshift.status_text))
+        self.assertIn("tr('Paused · until %1', until_clock(until, tz))", inspect.getsource(sunshift.status_text))
 
     def test_one_reading_of_the_panel_is_one_moment(self):
         # Carbon on 1.9.2 (F-008): the panel's data took the time once and the date again from the clock, so a
@@ -1327,7 +1371,7 @@ class Hold(TempCase):
         self.assertIsNone(sunshift.active_profile(now))
 
     def test_values_outside_the_slider_are_refused(self):
-        for kelvin, minutes, until in ((1700, 60, None), (6600, 60, None), (4050, 60, None), ('4000', 60, None),
+        for kelvin, minutes, until in ((900, 60, None), (6600, 60, None), (4050, 60, None), ('4000', 60, None),
                                        (True, 60, None), (4000, -1, None), (4000, 7 * 1440 + 1, None),
                                        (4000, 60, 'week')):
             with self.subTest(kelvin=kelvin, minutes=minutes, until=until), self.assertRaises(ValueError):
@@ -1356,7 +1400,7 @@ class Hold(TempCase):
                          ('hold', 3700, -1))
         self.assertEqual(data['profile']['until_text'], 'until you let go')
         self.assertEqual(data['status'], 'Hold 3700 K · until you let go')
-        self.assertEqual(data['hold'], dict(minimum=1800, maximum=6500, step=100))
+        self.assertEqual(data['hold'], dict(minimum=1000, maximum=6500, step=100))  # hyprsunset's lowest
         sunshift.hold_action(3700, 60, None, now)
         self.assertRegex(sunshift.panel_data()['status'], r'^Hold 3700 K · until (tomorrow )?\d\d:\d\d$')
         self.assertGreater(sunshift.panel_data()['profile']['remaining'], 3500)
@@ -1397,7 +1441,7 @@ class Hold(TempCase):
         self.assertEqual(state()['temperature'], 3300)
         run('off')
         self.assertEqual(state(), {})
-        self.assertIn('1800', run('9000', ok=False).stderr)
+        self.assertIn('1000', run('9000', ok=False).stderr)
         run('4200', '--until', 'week', ok=False)
         # Review 04.12. (F-007): options that do not fit are refused, as with a pause, not passed over.
         for words in (('4200', '--minutes', '15', '--until', 'evening'), ('extend', '--until', 'evening'),
@@ -1734,18 +1778,31 @@ class PanelDevice(TempCase):
         self.assertIsNone(sunshift.panel_device())  # not Omarchy, or an older one
 
 
-class WaitForScreens(unittest.TestCase):
-    def test_check_ends_the_wait(self):
+class Sleeping(TempCase):
+    """Where the daemon sleeps (gate N3): until something is due, or until something happens."""
+
+    def sleeper(self, **changes):
+        self.patch(sunshift, 'SHARE', self.tmp / 'share')
+        (self.tmp / 'share').mkdir(exist_ok=True)
+        (self.tmp / 'share/VERSION').write_text('2.0.0\n')
+        sleeper = sunshift.Sleeper(sunshift.watched_names(), **changes)
+        self.addCleanup(sleeper.close)
+        return sleeper
+
+    def test_without_inotify_the_files_are_compared(self):
         ours, theirs = socket.socketpair()
         self.addCleanup(theirs.close)
         self.addCleanup(ours.close)
+        sleeper = self.sleeper()
+        sleeper.fd = None
+        self.assertFalse(sleeper.watching)
         for sock in (None, ours):
             with self.subTest(sock=sock):
                 calls = []
                 started = time.monotonic()
-                sunshift.wait_for_screens(sock, 30, sunshift.Watch(), lambda: calls.append(1) or len(calls) > 2)
+                found = sleeper.wait(sock, 30, sunshift.Watch(), lambda: calls.append(1) or len(calls) > 2)  # noqa: B023
                 self.assertLess(time.monotonic() - started, 10)
-                self.assertEqual(len(calls), 3)
+                self.assertEqual((len(calls), found[2]), (3, 'files'))
 
     def test_focus_change_ends_the_wait(self):
         ours, theirs = socket.socketpair()
@@ -1753,38 +1810,141 @@ class WaitForScreens(unittest.TestCase):
         self.addCleanup(ours.close)
         theirs.sendall(b'activewindow>>mpv,film\n')
         started = time.monotonic()
-        sock, added = sunshift.wait_for_screens(ours, 30, sunshift.Watch())
+        sock, added, why = self.sleeper().wait(ours, 30, sunshift.Watch())
         self.assertLess(time.monotonic() - started, 10)
         self.assertIs(sock, ours)
-        self.assertFalse(added)
+        self.assertEqual((added, why), (False, 'window'))
+
+    def test_a_screen_plugged_in_ends_the_wait(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+        self.addCleanup(ours.close)
+        theirs.sendall(b'monitoraddedv2>>2,HDMI-A-1,TV\n')
+        self.assertEqual(self.sleeper().wait(ours, 30, sunshift.Watch())[1:], (True, 'screen'))
 
     def test_closed_socket(self):
         ours, theirs = socket.socketpair()
         theirs.close()
-        self.assertEqual(sunshift.wait_for_screens(ours, .05, sunshift.Watch()), (None, False))
+        self.assertEqual(self.sleeper().wait(ours, 30, sunshift.Watch()), (None, False, 'screen'))
+
+    def test_nothing_happening_is_a_whole_sleep(self):
+        started = time.monotonic()
+        self.assertEqual(self.sleeper().wait(None, .05, sunshift.Watch()), (None, False, 'time'))
+        self.assertGreaterEqual(time.monotonic() - started, .05)
+
+    def test_a_saved_setting_pause_profile_or_request_wakes_it_at_once(self):
+        sunshift.STATE.mkdir(parents=True)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        changes = dict(settings=lambda: sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=60)),
+                       pause=lambda: sunshift.pause_action('pause'),
+                       profile=lambda: sunshift.profile_action('reading'),
+                       hold=lambda: sunshift.hold_action(3000),
+                       key=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.TOGGLE_REQUEST, {}),
+                       brightness_key=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.UNDIM_REQUEST, {}),
+                       quit=lambda: sunshift.atomic_json(sunshift.RUNTIME / sunshift.QUIT, {}),
+                       late_brightness=lambda: sunshift.atomic_json(sunshift.STATE / sunshift.LATE_BRIGHTNESS,
+                                                                    dict(until=time.time() + 3600)),
+                       hand_edit=lambda: (sunshift.CONFIG / 'config.json').write_text(json.dumps(config(night=3000))),
+                       removed=lambda: (sunshift.STATE / 'pause.json').unlink())
+        sleeper = self.sleeper()
+        self.assertTrue(sleeper.watching)
+        for name, change in changes.items():
+            with self.subTest(name):
+                change()
+                started = time.monotonic()
+                self.assertEqual(sleeper.wait(None, 30, sunshift.Watch())[2], 'files')
+                self.assertLess(time.monotonic() - started, 10)
+
+    def test_its_own_status_and_the_lock_files_do_not_wake_it(self):
+        sunshift.STATE.mkdir(parents=True)
+        sleeper = self.sleeper()
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(temperature=4000))
+        with sunshift.config_lock():
+            pass
+        sunshift.atomic_json(sunshift.STATE / 'locate.json', {})
+        self.assertEqual(sleeper.wait(None, .05, sunshift.Watch())[2], 'time')
+
+    def test_a_folder_made_later_is_watched_too(self):
+        # No settings saved yet: the settings folder does not exist when the daemon starts.
+        sunshift.STATE.mkdir(parents=True)
+        sleeper = self.sleeper()
+        self.assertFalse((sunshift.CONFIG).exists())
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        self.assertEqual(sleeper.wait(None, 30, sunshift.Watch())[2], 'files')
+        self.assertTrue(sleeper.watching)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000))
+        self.assertEqual(sleeper.wait(None, 30, sunshift.Watch())[2], 'files')
+
+    def test_a_new_version_on_disk_wakes_it(self):
+        sleeper = self.sleeper()
+        (self.tmp / 'share/VERSION').unlink()  # as git replaces a file: away, then a new one
+        (self.tmp / 'share/VERSION').write_text('2.0.1\n')
+        self.assertEqual(sleeper.wait(None, 30, sunshift.Watch())[2], 'version')
+        self.assertEqual(sunshift.code_version(self.tmp / 'share'), '2.0.1')
+
+    def test_a_signal_ends_the_wait(self):
+        sleeper = self.sleeper()
+        old = signal.signal(signal.SIGUSR1, lambda *_: None)
+        self.addCleanup(signal.signal, signal.SIGUSR1, old)
+        os.kill(os.getpid(), signal.SIGUSR1)
+        self.assertEqual(sleeper.wait(None, 30, sunshift.Watch())[2], 'signal')
+
+    @unittest.skipUnless(hasattr(os, 'timerfd_create'), 'no timerfd in this Python')
+    def test_the_timer_runs_on_the_wall_clock_through_a_suspend(self):
+        # The monotonic clock stands still while the computer sleeps; the timer is set on the wall clock, absolute,
+        # and is cancelled when the clock is set, so a resume or a clock change wakes the daemon at once.
+        sleeper = self.sleeper()
+        self.assertIsNotNone(sleeper.timer)
+        with mock.patch.object(os, 'timerfd_settime', wraps=os.timerfd_settime) as settime:
+            sleeper.arm(100)
+        self.assertEqual(settime.call_args.kwargs['flags'], os.TFD_TIMER_ABSTIME | os.TFD_TIMER_CANCEL_ON_SET)
+        self.assertAlmostEqual(settime.call_args.kwargs['initial'], time.time() + 100, delta=5)
+        self.assertAlmostEqual(os.timerfd_gettime(sleeper.timer)[0], 100, delta=5)
+
+    def test_the_end_of_the_bar_or_a_lookup_ends_the_wait(self):
+        for role in ('parent', 'child'):
+            with self.subTest(role):
+                process = subprocess.Popen(['cat'], stdin=subprocess.PIPE)
+                self.addCleanup(process.wait)
+                fd = sunshift.pidfd(process.pid)
+                self.addCleanup(sunshift.close_fd, fd)
+                sleeper = self.sleeper(parent=process.pid) if role == 'parent' else self.sleeper()
+                process.stdin.close()  # cat ends
+                self.assertEqual(sleeper.wait(None, 30, sunshift.Watch(), children=(fd,))[2], role)
 
 
 class Daemon(TempCase):
-    """The real daemon process, with fake hyprctl, systemctl and nmcli."""
+    """The real daemon process, started as the bar starts it (share/run.py), with stand-ins for hyprctl, nmcli and
+    the programs that look for, end and start hyprsunset."""
 
     def tearDownDaemon(self):
         """Lets one test start the daemon again with fresh stand-ins."""
-        for name in ('bin', 'calls', 'st', 'cfg'):
+        for name in ('bin', 'calls', 'st', 'cfg', 'sunset-gone', 'kelvin'):
             shutil.rmtree(self.tmp / name, ignore_errors=True)
             (self.tmp / name).unlink(missing_ok=True)
 
-    def start(self, gamma_reply='100', prepare=None, **changes):
+    def start(self, gamma_reply='100', prepare=None, arguments=(), remembers=False, environment=None, **changes):
+        """remembers: hyprsunset answers with the colour it was given last, as the real one does; otherwise it
+        always says 6000."""
         fake, self.log = self.tmp / 'bin', self.tmp / 'calls'
-        fake.mkdir()
+        fake.mkdir(exist_ok=True)
         self.log.touch()
+        kelvin = self.tmp / 'kelvin'
+        answer = f'cat {kelvin} 2>/dev/null || echo 6000' if remembers else 'echo 6000'
         tools = dict(
-            hyprctl=f'''echo "$*" >> {self.log}
+            # A colour is set before the call is logged: a test that waits for the call then finds it on the screen.
+            hyprctl=f'''(( $# == 3 )) && [[ $2 == temperature ]] && echo "$3" > {kelvin}
+echo "$*" >> {self.log}
 [[ $1 == activewindow ]] && {{ cat {self.tmp}/window 2>/dev/null || echo '{{}}'; exit; }}
 [[ $* == "monitors -j" ]] && {{ echo '[{{"name": "eDP-1", "focused": true}}]'; exit; }}
-(( $# == 2 )) && [[ $2 == temperature ]] && echo 6000
+(( $# == 2 )) && [[ $2 == temperature ]] && {{ {answer}; }}
 (( $# == 2 )) && [[ $2 == gamma ]] && echo {gamma_reply}
 [[ $* == "hyprsunset identity get" ]] && echo true
 exit 0''',
+            # hyprsunset is there until pkill ended it, and again once uwsm-app started it.
+            pgrep=f'[[ ! -e {self.tmp}/sunset-gone ]]',
+            pkill=f'echo "pkill $*" >> {self.log}; touch {self.tmp}/sunset-gone',
+            **{'uwsm-app': f'echo "uwsm-app $*" >> {self.log}; rm -f {self.tmp}/sunset-gone'},
             systemctl=f'echo "systemctl $*" >> {self.log}',
             # Its parent is the Wi-Fi lookup process the daemon started.
             nmcli=f'echo $PPID > {self.tmp}/lookup.new; mv {self.tmp}/lookup.new {self.tmp}/lookup; exec sleep 60')
@@ -1797,15 +1957,23 @@ exit 0''',
         env = dict(PATH=self.path(fake), HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
                    HYPRLAND_INSTANCE_SIGNATURE='test', **PYTHON_ENV,
-                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20')
+                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20', **(environment or {}))
         self.daemon_env = env
-        process = subprocess.Popen([sys.executable, str(ROOT / 'share/sunshift.py'), 'daemon'], env=env)
+        # A group of its own: at the end the stand-ins it started go with it, so none of them writes into the test's
+        # folder while that is removed (seen under the load of a parallel run).
+        process = subprocess.Popen([sys.executable, '-P', str(ROOT / 'share/run.py'), 'daemon', *arguments], env=env,
+                                   process_group=0)
         self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
+        self.addCleanup(self.end_group, process)
         return process
 
+    @staticmethod
+    def end_group(process):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
     def stop(self, process):
-        """Ends the daemon as systemd does; it must clean up and exit cleanly (T-07)."""
+        """Ends the daemon as the bar's service does; it must clean up and exit cleanly (T-07)."""
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(15), 0)
 
@@ -1862,6 +2030,23 @@ exit 0''',
         self.assertEqual(set(self.calls()[-2:]), {'hyprsunset identity', 'hyprsunset gamma 100'})
         self.assertTrue(self.status()['stopped'])
 
+    def test_handing_over_leaves_the_colours(self):
+        # SIGUSR1 from the bar's service as it goes (a reload of its settings): the next process goes on from the
+        # colours, so the screen does not go neutral and fade back. The service resets them should none take over.
+        process = self.start(**self.night(), brightness=70)
+        self.until(lambda: self.status().get('target') == 4000 and 'hyprsunset gamma 70' in self.calls())
+        before = len(self.calls())
+        process.send_signal(signal.SIGUSR1)
+        self.assertEqual(process.wait(15), 0)
+        self.assertNotIn('hyprsunset identity', self.calls()[before:])
+        self.assertNotIn('hyprsunset gamma 100', self.calls()[before:])
+        self.assertFalse(self.status().get('stopped'))
+        # The next one takes the lock at once.
+        (self.tmp / 'run/sunshift/status.json').unlink()
+        second = self.start(**self.night(), brightness=70)
+        self.until(lambda: self.status().get('target') == 4000)
+        self.stop(second)
+
     def test_a_stop_that_could_not_reset_the_screens_says_so(self):
         # Review of 1.9.2: stopped by systemd while hyprsunset did not answer, the daemon still said "all screens
         # neutral"; `sunshift quit` already said the truth (F-009).
@@ -1880,6 +2065,99 @@ exit 0''',
                 self.stop(process)
                 self.tearDownDaemon()
 
+    def run_command(self, *words):
+        """A command of the program, as the bar's service and panel run it."""
+        return subprocess.run([sys.executable, '-P', str(ROOT / 'share/run.py'), *words], env=self.daemon_env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_a_second_daemon_says_that_one_runs(self):
+        # Its own exit code, so the bar's service can tell it from a crash; also beside the service of Sunshift 1.9.
+        process = self.start()
+        self.until(lambda: self.status().get('updated'))
+        second = self.run_command('daemon')
+        self.assertEqual(second.returncode, sunshift.LOCKED)
+        self.assertIsNone(process.poll())
+        self.stop(process)
+
+    def test_quit_ends_the_daemon_until_it_is_started_again(self):
+        process = self.start(**self.night(), day=6500, night=4000, brightness=60)
+        self.until(lambda: self.status().get('brightness') == 60)
+        done = self.run_command('quit')
+        self.assertEqual((done.returncode, json.loads(done.stdout)), (0, dict(ok=True)))
+        self.assertEqual(process.wait(15), 0)  # asked to end: the service does not start it again
+        self.assertEqual(self.status(), dict(self.status(), stopped=True, error=None))
+        calls = self.calls()
+        # hyprsunset afresh (every screen neutral, also one it no longer reaches), then neutral said once more.
+        restart = calls.index(f'pkill -x -u {os.getuid()} hyprsunset')
+        self.assertIn('uwsm-app -- hyprsunset', calls[restart:])
+        self.assertIn('hyprsunset identity', calls[restart:])
+        self.assertIn('hyprsunset gamma 100', calls[restart:])
+        # The bar restarts: its service starts the daemon, which ends at once and stays off.
+        again = self.run_command('daemon', '--child')
+        self.assertEqual(again.returncode, 0)
+        self.assertTrue(self.status()['stopped'])
+        # Start (the panel, the key, a right-click): the mark no longer counts.
+        process = self.start(arguments=('--resume',), **self.night(), day=6500, night=4000)
+        self.until(lambda: not self.status().get('stopped') and self.status().get('temperature'))
+        self.assertFalse((self.tmp / 'run/sunshift/quit').exists())
+        self.stop(process)
+
+    def test_the_night_light_key_pauses_and_resumes(self):
+        process = self.start(remembers=True, **self.night(), day=6500, night=4000)
+        self.until(lambda: self.status().get('temperature') == 4000)
+        # Someone asks (the bar after a restart): the screen shows Sunshift's own colour, and nothing changes.
+        sends = self.calls().count('hyprsunset temperature 4000')
+        self.assertEqual(json.loads(self.run_command('nightlight', 'refresh').stdout), dict(ok=True, start=False))
+        # The refresh has Sunshift set its colour again in the round that takes the request: the key below comes only
+        # once that colour is sent, or the daemon would overwrite the key's colour, and a slow machine
+        # could take more than KEY_WINDOW until the key's own refresh (CI on 14.12.).
+        self.until(lambda: self.calls().count('hyprsunset temperature 4000') > sends)
+        self.assertFalse((self.tmp / 'run/sunshift/toggle-request').exists())
+        self.assertFalse(self.status().get('paused'))
+        # Omarchy's key: its script sets the screen neutral itself, then says refresh.
+        (self.tmp / 'kelvin').write_text('6500\n')
+        self.run_command('nightlight', 'refresh')
+        self.until(lambda: self.status().get('paused') and self.status().get('temperature') == 6500)
+        pause = sunshift.read_json(self.tmp / 'st/sunshift/pause.json', {})
+        self.assertAlmostEqual(pause['until'] - time.time(), 3600, delta=120)  # the key's hour
+        # The key again: its script sets 4000 K over the neutral screen.
+        (self.tmp / 'kelvin').write_text('4000\n')
+        self.run_command('nightlight', 'refresh')
+        self.until(lambda: not self.status().get('paused') and self.status().get('temperature') == 4000)
+        self.stop(process)
+
+    def test_the_daemon_ends_with_the_bar_that_started_it(self):
+        # --child: the bar crashed without stopping it. It ends and sets the screens neutral, instead of running on
+        # beside the daemon of the next bar.
+        first = self.start(**self.night(), day=6500, night=4000)  # for the stand-ins and settings
+        self.until(lambda: self.status().get('temperature') == 4000)
+        self.stop(first)
+        self.log.write_text('')
+        (self.tmp / 'run/sunshift/status.json').unlink()
+        # The daemon as the child of a parent that is then killed.
+        script = f'{sys.executable} -P {ROOT}/share/run.py daemon --child & echo $! > {self.tmp}/pid; read -r _; kill -KILL $$'
+        parent = subprocess.Popen(['/bin/bash', '-c', script], env=self.daemon_env, stdin=subprocess.PIPE)
+        self.addCleanup(parent.wait)
+        self.addCleanup(parent.kill)
+        self.until(lambda: (self.tmp / 'pid').exists() and self.status().get('temperature') == 4000)
+        pid = int((self.tmp / 'pid').read_text())
+
+        def gone():
+            try:
+                return Path(f'/proc/{pid}/stat').read_text().split()[2] == 'Z'
+            except OSError:
+                return True
+
+        def end():
+            if not gone():
+                os.kill(pid, signal.SIGKILL)
+        self.addCleanup(end)
+        parent.stdin.close()
+        parent.wait(15)
+        self.until(gone)
+        self.assertEqual(self.calls()[-1], 'hyprsunset identity')
+        self.assertTrue(sunshift.read_json(self.tmp / 'run/sunshift/status.json', {}).get('updated'))
+
     def test_pause_after_a_dimmed_night_never_flashes(self):
         for night, restarts in ((5500, 1), (6500, 1)):
             with self.subTest(night=night):
@@ -1887,9 +2165,9 @@ exit 0''',
                 self.until(lambda: self.status().get('brightness') == 40)
                 sunshift.atomic_json(self.tmp / 'st/sunshift/pause.json', dict(until=-1))
                 self.until(lambda: self.status().get('brightness') == 100 and self.status().get('temperature') == 6500)
-                self.until(lambda: len([c for c in self.calls() if c.startswith('systemctl')]) >= restarts)
+                self.until(lambda: len([c for c in self.calls() if c.startswith('uwsm-app')]) >= restarts)
                 calls = self.calls()
-                restart = next(i for i, c in enumerate(calls) if c.startswith('systemctl'))
+                restart = next(i for i, c in enumerate(calls) if c.startswith('pkill'))
                 # Only once the screen is fully back: no dimming sent after the restart.
                 self.assertEqual([c for c in calls[restart:] if c.startswith('hyprsunset gamma ') and c != 'hyprsunset gamma 100'], [])
                 self.assertIn('hyprsunset gamma 100', calls[:restart])
@@ -1998,7 +2276,7 @@ exit 0''',
                    and self.status().get('temperature', 6500) < 6000)
         connection.sendall(b'activewindow>>mpv,film\n')
         self.until(lambda: self.status().get('app') == 'mpv' and self.status().get('temperature') == 6500)
-        self.assertEqual([c for c in self.calls() if c.startswith('systemctl')], [])  # no hyprsunset restart
+        self.assertEqual([c for c in self.calls() if c.startswith(('pkill', 'uwsm-app', 'systemctl'))], [])  # no hyprsunset restart
 
     def test_profile_is_followed_and_ends(self):
         def reading():
@@ -2183,6 +2461,131 @@ exit 0''',
         self.assertLessEqual(writes, 1)
 
 
+    def each_screen(self, fail_first=0):
+        """A stand-in pywayland, so screens of their own are offered, and a stand-in helper that notes its start and
+        its end, and ends at once by accident for its first fail_first starts."""
+        site = self.tmp / 'site'
+        (site / 'pywayland').mkdir(parents=True, exist_ok=True)
+        (site / 'pywayland/__init__.py').write_text('')
+        helper, starts = self.tmp / 'helper.py', self.tmp / 'helper-starts'
+        helper.write_text(f"""import signal, sys, threading
+from pathlib import Path
+log, starts = Path({str(self.tmp / 'calls')!r}), Path({str(starts)!r})
+done = threading.Event()
+signal.signal(signal.SIGTERM, lambda *_: done.set())  # before it says it started: a test may end it then
+count = len(starts.read_text()) if starts.exists() else 0
+starts.write_text('x' * (count + 1))
+with log.open('a') as f:
+    f.write('helper ' + ' '.join(sys.argv[1:]) + '\\n')
+if count < {fail_first}:
+    sys.exit(1)
+while not done.wait(.05):
+    pass
+with log.open('a') as f:
+    f.write('helper end\\n')
+""")
+        return dict(PYTHONPATH=str(site), SUNSHIFT_CTM_HELPER=str(helper))
+
+    def test_screens_of_their_own_run_the_helper_in_hyprsunsets_place(self):
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=self.each_screen())
+        def started():
+            return [c for c in self.calls() if c.startswith('helper --config')]
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000 and started())
+        started = started()
+        self.assertEqual(len(started), 1)
+        self.assertIn(f'--parent {process.pid}', started[0])
+        # The colour still goes to hyprsunset's socket, which the helper answers.
+        mark = len(self.calls())
+        self.until(lambda: 'hyprsunset temperature 4000' in self.calls()[mark:])
+        # No screens to keep neutral: the helper ends and hyprsunset is in charge again.
+        sunshift.atomic_json(self.tmp / 'cfg/sunshift/config.json', config(**self.night()))
+        self.until(lambda: self.status().get('each_screen') is False and 'helper end' in self.calls())
+        self.stop(process)
+        self.assertEqual(set(self.calls()[-2:]), {'hyprsunset identity', 'hyprsunset gamma 100'})
+
+    def test_a_helper_that_ends_by_accident_is_started_again(self):
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=self.each_screen(fail_first=1))
+        self.until(lambda: len([c for c in self.calls() if c.startswith('helper --config')]) == 2
+                   and self.status().get('each_screen') is True, seconds=30)
+        self.assertIsNone(self.status().get('screens_error'))
+        # Stopped by the bar: the helper ends, which sets every screen neutral; nothing is asked of hyprsunset then.
+        mark = len(self.calls())
+        self.stop(process)
+        self.assertEqual(self.calls()[mark:], ['helper end'])
+        self.assertTrue(self.status()['stopped'])
+        self.assertIsNone(self.status()['error'])
+
+    def test_quit_hands_the_screens_back_to_hyprsunset(self):
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=self.each_screen())
+        self.until(lambda: self.status().get('each_screen') is True and any(c.startswith('helper --config') for c in self.calls()))
+        done = self.run_command('quit')
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(process.wait(15), 0)
+        calls = self.calls()
+        restart = calls.index(f'pkill -x -u {os.getuid()} hyprsunset')
+        self.assertLess(calls.index('helper end'), restart)
+        self.assertIn('uwsm-app -- hyprsunset', calls[restart:])
+        self.assertIn('hyprsunset identity', calls[restart:])
+
+    def real_helper(self):
+        """The helper itself (share/ctm.py: its socket, its requests, whose it is), with a stand-in for Wayland only,
+        which notes when the screens' colours are let go of."""
+        environment = self.each_screen()
+        helper = self.tmp / 'helper.py'
+        helper.write_text(f"""import os, sys
+from pathlib import Path
+sys.path.insert(0, {str(ROOT / 'share')!r})
+import ctm
+log = Path({str(self.tmp / 'calls')!r})
+def say(text):
+    with log.open('a') as f:
+        f.write(text + '\\n')
+class Screens:
+    manager, blocked = object(), False
+    def __init__(self, *_):
+        self.pipe = os.pipe()
+    def fileno(self):
+        return self.pipe[0]
+    def apply(self, plan):
+        pass
+    def pending(self):
+        pass
+    def read(self):
+        return True
+    def close(self):
+        say('helper end')
+ctm.load_protocol, ctm.Wayland, ctm.stop_hyprsunset = lambda cache: None, Screens, lambda: True
+say('helper ' + ' '.join(sys.argv[1:]))
+sys.exit(ctm.main())
+""")
+        return environment
+
+    def test_a_reload_of_the_bar_keeps_the_colours_of_screens_of_their_own(self):
+        # Codex on 2.0, F-002: with a screen that stays neutral the helper holds the colours, and ending it with the
+        # old daemon set every screen neutral until the next daemon had started its own.
+        environment = self.real_helper()
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=environment)
+
+        def helpers():
+            return [c for c in self.calls() if c.startswith('helper --config')]
+        # Until the helper answers its socket: asked to stay before that, it is ended as before.
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000 and helpers()
+                   and (self.tmp / 'run/hypr/test/.hyprsunset.sock').exists())
+        process.send_signal(signal.SIGUSR1)
+        self.assertEqual(process.wait(15), 0)
+        self.assertNotIn('helper end', self.calls())
+        (self.tmp / 'run/sunshift/status.json').unlink()
+        second = self.start(**self.night(), neutral_screens=['DP-1'], environment=environment)
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000)
+        self.assertNotIn('helper end', self.calls())
+        # It now ends with the second daemon, which started none of its own, and no hyprsunset beside it.
+        self.stop(second)
+        self.until(lambda: 'helper end' in self.calls())
+        self.assertEqual(len(helpers()), 1)
+        self.assertEqual(self.calls().count('helper end'), 1)
+        self.assertFalse([c for c in self.calls() if c.startswith('uwsm-app')])
+        self.assertTrue(self.status()['stopped'])
+
 class Runtime(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
 
@@ -2241,10 +2644,6 @@ class OpenPanel(TempCase):
         # the widgets on all monitors.
         self.assertEqual(self.open({'passport0819.sunshift': 'ok'}), (0, ['shell summon passport0819.sunshift ']))
 
-    def test_the_panel_of_install_sh_and_the_old_route_follow(self):
-        self.assertEqual(self.open({'passport0819.sunshift': 'unknown', 'sunshift.panel': 'ok'}),
-                         (0, ['shell summon passport0819.sunshift ', 'shell summon sunshift.panel ']))
-
     def test_without_omarchy_shell_there_is_a_message_not_a_traceback(self):
         # Neon on 1.9.2 (F-009).
         self.env(PATH=str(self.tmp / 'nothing'))
@@ -2256,6 +2655,24 @@ class OpenPanel(TempCase):
         code, calls = self.open({})
         self.assertEqual(calls[-1], 'sunshift open')
         self.assertEqual(code, 0)
+
+
+def sleeping(wait):
+    """A stand-in for the daemon's Sleeper that calls wait(sock, seconds, watch, check) instead of sleeping, as if
+    inotify were missing (check is then what the daemon compares)."""
+    class Sleeper:
+        fd, version_changed, watching = None, False, False
+
+        def __init__(self, folders, parent=None):
+            self.folders = folders
+
+        def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
+            found = wait(sock, seconds, watch, check)
+            return (*found, 'time') if len(found) == 2 else found
+
+        def close(self):
+            pass
+    return Sleeper
 
 
 class DaemonRound(TempCase):
@@ -2271,6 +2688,7 @@ class DaemonRound(TempCase):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         self.patch(sunshift, 'hyprland_events', lambda: None)
         self.patch(sunshift, 'restart_colors', lambda: None)
+        self.patch(sunshift, 'ensure_hyprsunset', lambda: True)
         self.patch(sunshift, 'ipc', hyprctl)
         for number in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
@@ -2279,7 +2697,7 @@ class DaemonRound(TempCase):
         def wait(sock, seconds, watch, check=None):
             checks.append(check)
             raise self.Stop
-        self.patch(sunshift, 'wait_for_screens', wait)
+        self.patch(sunshift, 'Sleeper', sleeping(wait))
         # The daemon keeps its lock file open for its lifetime; here it ends with the round, so close it.
         locks, flock = [], sunshift.fcntl.flock
         self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
@@ -2318,6 +2736,40 @@ class DaemonRound(TempCase):
         self.screen(80)
         self.assertFalse(check())  # nothing to undim: the backlight is not read five times a second
 
+    LATE = dict(morning='07:00', evening='20:00', transition=60, bedtime=True, bedtime_start='23:00',
+                bedtime_brightness=60, brightness=100)
+
+    def test_in_the_late_stage_the_screen_matters_too(self):
+        # Antigravity on 2.0, F-001: with the slider at 100 % the late stage still dims, and turning the screen up
+        # ends that; the backlight is read for it.
+        self.patch(sunshift.time, 'time', lambda: dt.datetime(2026, 6, 1, 23, 45).timestamp())
+        self.screen(30)
+        check = self.round(**self.LATE)
+        self.screen(80)
+        self.assertTrue(check())
+
+    def test_without_a_laptop_screen_the_late_stage_is_not_looked_at(self):
+        # Only a laptop's own backlight can be turned up: without one, the late stage does not wake the daemon every
+        # two seconds to read it.
+        self.patch(sunshift.time, 'time', lambda: dt.datetime(2026, 6, 1, 23, 45).timestamp())
+        check = self.round(**self.LATE)
+        self.screen(80)
+        self.assertFalse(check())
+
+    def test_turning_the_screen_up_ends_the_late_dimming_also_with_the_slider_at_full(self):
+        # Antigravity on 2.0, F-001: the slider already stands at 100 %, so undimming saved nothing, and nothing noted
+        # that the user wants it bright: the late stage kept the screen at 60 %. Now it counts as choosing Brightness,
+        # at once and until the next evening.
+        night = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        self.patch(sunshift.time, 'time', lambda: night)
+        self.patch(sunshift, 'undim_on_request', lambda: True)  # the brightness key at full, the slider at 100 %
+        calls = []
+        self.round(lambda *args: (calls.append(args), '60' if args == ('gamma',) else '')[1], **self.LATE)
+        self.assertIn(('gamma', 100), calls)
+        self.assertNotIn(('gamma', 60), calls)
+        self.assertTrue(sunshift.late_brightness_set(night))
+        self.assertEqual(sunshift.load_config()['brightness'], 100)
+
     def test_after_a_suspend_the_screen_fades_quickly(self):
         # IMP-07: closed by day, opened in the evening: a jerk of 150 K a second for half a minute before. Now the
         # quick fade (ten steps a second) runs when the laptop slept between two rounds and the goal is far off.
@@ -2337,7 +2789,7 @@ class DaemonRound(TempCase):
             if len(waits) == 2:
                 raise self.Stop
             return sock, False
-        self.patch(sunshift, 'wait_for_screens', wait)
+        self.patch(sunshift, 'Sleeper', sleeping(wait))
         locks, flock = [], sunshift.fcntl.flock
         self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
         try:
@@ -2383,7 +2835,7 @@ class DaemonRound(TempCase):
             except StopIteration:
                 raise self.Stop from None
             return sock, False
-        self.patch(sunshift, 'wait_for_screens', wait)
+        self.patch(sunshift, 'Sleeper', sleeping(wait))
         self.patch(sunshift, 'status_due', lambda *args: True)
         locks, flock = [], sunshift.fcntl.flock
         self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
@@ -2419,6 +2871,307 @@ class DaemonRound(TempCase):
         self.assertEqual(status['updated'], at_write)
 
 
+class Asleep(TempCase):
+    """Gate N3: the daemon over a simulated hour, on a clock of its own that jumps to whenever the daemon asks to be
+    woken (nothing real waits). hyprsunset is a stand-in that remembers what it was told; every hyprctl call and
+    every other program the daemon starts is counted."""
+
+    class Stop(Exception):
+        pass
+
+    def live(self, start, seconds=3600, happen=(), share_version='2.0.0', **changes):
+        """Runs the daemon from start (a local time) for seconds. happen: (seconds after start, what, wakes) where
+        wakes is how the daemon notices ('files', 'version', ...; None: it does not). Returns the record."""
+        self.clock = [start]
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(**changes))
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.patch(sunshift, 'SHARE', self.tmp / 'share')
+        (self.tmp / 'share').mkdir(exist_ok=True)
+        (self.tmp / 'share/VERSION').write_text(share_version + '\n')
+        ours, theirs = socket.socketpair()  # Hyprland's event socket, quiet: nobody touches the computer
+        self.addCleanup(theirs.close)
+        self.addCleanup(ours.close)
+        self.patch(sunshift, 'hyprland_events', lambda: ours)
+        night = sunshift.schedule_temperature(sunshift.load_config(), start) < 6500
+        self.screen = dict(temperature=4000 if night else 6500, identity=not night, gamma=100)
+        record = types.SimpleNamespace(wakeups=[], hyprctl=[], programs=[], writes=[], stopped=False)
+        self.record = record
+        tick = [1000.]
+
+        def now():
+            return self.clock[0]
+
+        def later(seconds):
+            self.clock[0] += seconds
+            tick[0] += seconds
+        self.patch(sunshift, 'time', types.SimpleNamespace(time=now, monotonic=lambda: tick[0], tzset=time.tzset,
+                                                            localtime=time.localtime, sleep=later))
+
+        def hyprctl(*args):
+            if record.stopped:
+                return ''
+            record.hyprctl.append((now() - start, args))
+            words = [str(a) for a in args]
+            if words == ['temperature']:
+                return str(self.screen['temperature'])
+            if words[0] == 'temperature':
+                self.screen.update(temperature=int(words[1]), identity=False)
+            elif words == ['identity']:
+                self.screen['identity'] = True
+            elif words == ['identity', 'get']:
+                return 'true' if self.screen['identity'] else 'false'
+            elif words == ['gamma']:
+                return str(self.screen['gamma'])
+            elif words[0] == 'gamma':
+                self.screen['gamma'] = int(words[1])
+            return ''
+        self.patch(sunshift, 'ipc', hyprctl)
+
+        class Program:
+            pid, returncode = os.getpid(), None
+
+            def __init__(self, args, **_):
+                record.programs.append((now() - start, args))
+
+            def poll(self):
+                self.returncode = 1  # a Wi-Fi lookup that found nothing
+                return 1
+        self.patch(subprocess, 'Popen', Program)
+        self.patch(subprocess, 'run', lambda args, **_: (record.programs.append((now() - start, args)),
+                                                         subprocess.CompletedProcess(args, 1, '', ''))[1])
+        real = sunshift.atomic_json
+        self.patch(sunshift, 'atomic_json', lambda path, data: (record.stopped or record.writes.append((now() - start, path.name)),
+                                                                real(path, data))[1])
+        coming = sorted(happen, key=lambda item: item[0])
+        test = self
+
+        class Sleeper:
+            fd, version_changed, watching = 3, False, True
+
+            def __init__(self, folders, parent=None):
+                pass
+
+            def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
+                record.wakeups.append((now() - start, seconds))
+                if children:
+                    seconds = min(seconds, 5)  # a Wi-Fi lookup takes five seconds and its end wakes the daemon
+                    why = 'child'
+                else:
+                    why = 'time'
+                while coming and coming[0][0] <= now() - start + seconds:
+                    at, what, wakes = coming.pop(0)
+                    seconds -= at - (now() - start)
+                    later(at - (now() - start))
+                    what()
+                    if wakes:
+                        return sock, False, wakes
+                if now() - start + seconds > test.end:
+                    record.stopped = True
+                    raise test.Stop
+                later(seconds)
+                return sock, False, why
+
+            def close(self):
+                pass
+        self.end = seconds
+        self.patch(sunshift, 'Sleeper', Sleeper)
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        locks, flock = [], sunshift.fcntl.flock
+        self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
+        try:
+            with self.assertRaises(self.Stop):
+                sunshift.daemon()
+        finally:
+            for lock in locks:
+                lock.close()
+        return record
+
+    def sent(self, record, after=0):
+        """The colours set on the screen, with when."""
+        return [(when, args[1]) for when, args in record.hyprctl if args[0] == 'temperature' and len(args) == 2
+                and when >= after]
+
+    @staticmethod
+    def local(*when):
+        return dt.datetime(*when).timestamp()
+
+    def test_an_idle_hour_by_day_and_by_night(self):
+        # Sunshift 1.9.3 and 2.0.0 before this: a round every second and a look at the files five times a second
+        # (20551 wakeups an hour), the colour set again every 10 seconds (1083 programs by day, 723 at night), the
+        # status written every 5 seconds (720 writes).
+        for name, start in (('day', self.local(2026, 6, 1, 12, 30)), ('night', self.local(2026, 6, 1, 23, 30))):
+            with self.subTest(name):
+                record = self.live(start)
+                rounds = 3600 // sunshift.REASSERT_EVERY + 1  # the first round, and one at each reassertion
+                self.assertEqual(len(record.wakeups), rounds)
+                # Four calls to start with; then a look at the screen and the colour (and neutral by day) each time.
+                self.assertLessEqual(len(record.hyprctl), 4 + 3 * rounds)
+                self.assertEqual(record.programs, [])
+                self.assertEqual([name for _, name in record.writes], ['status.json'])  # the first status only
+                self.assertEqual(self.screen['temperature'], 6500 if name == 'day' else 4000)
+
+    def test_it_sleeps_until_the_evening_and_follows_its_fade(self):
+        record = self.live(self.local(2026, 6, 1, 19, 30), seconds=7200)
+        c = sunshift.load_config()
+        start = self.local(2026, 6, 1, 19, 30)
+        evening = self.local(2026, 6, 1, 20, 0) - start
+        # Asleep until the evening starts: the reassertions only.
+        self.assertLessEqual(len([w for w, _ in record.wakeups if w < evening]), 1800 // sunshift.REASSERT_EVERY + 1)
+        self.assertIn(evening, [w + s for w, s in record.wakeups])
+        sent = self.sent(record, after=evening)
+        self.assertGreater(len(sent), 100)  # small steps, as before
+        for when, kelvin in sent:
+            self.assertLessEqual(abs(kelvin - sunshift.schedule_temperature(c, start + when)), 8, when)
+        self.assertEqual(sent[-1][1], 4000)
+        self.assertEqual(self.screen['temperature'], 4000)
+        # Fewer rounds than sends would be impossible; a round every second (3600 in the fade's hour) would be wasteful.
+        self.assertLess(len(record.wakeups), 2 * len(sent) + 30)
+
+    def test_it_sleeps_until_the_bedtime_and_follows_its_fade(self):
+        start = self.local(2026, 6, 1, 22, 30)
+        record = self.live(start, seconds=4200, bedtime=True, bedtime_start='23:00', bedtime_night=2500, bedtime_brightness=60)
+        c = sunshift.load_config()
+        bedtime = self.local(2026, 6, 1, 23, 0) - start
+        self.assertLessEqual(len([w for w, _ in record.wakeups if w < bedtime]), 1800 // sunshift.REASSERT_EVERY + 1)
+        self.assertIn(bedtime, [w + s for w, s in record.wakeups])  # woken when the late fade begins
+        sent = self.sent(record, after=bedtime)
+        self.assertGreater(len(sent), 50)  # small steps, as in the evening
+        for when, kelvin in sent:
+            self.assertLessEqual(abs(kelvin - sunshift.schedule_temperature(c, start + when)), 8, when)
+        self.assertEqual(self.screen['temperature'], 2500)
+        self.assertEqual(self.screen['gamma'], 60)
+        dims = [when for when, args in record.hyprctl if args[0] == 'gamma' and len(args) == 2]
+        self.assertGreater(len(dims), 20)  # darker step by step with the colour, not at once
+        self.assertGreaterEqual(min(dims), bedtime)
+        self.assertLess(len(record.wakeups), 2 * (len(sent) + len(dims)) + 30)
+
+    def test_a_preview_shows_at_once_and_ends_on_time_while_it_sleeps(self):
+        start = self.local(2026, 6, 1, 12, 30)
+
+        def preview():
+            sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW, dict(temperature=3000, until=start + 600 + 10))
+        record = self.live(start, seconds=1200, happen=[(600, preview, 'files')])
+        sent = self.sent(record, after=600)
+        self.assertEqual(sent[0], (600, 3000))  # at once, when the file changes
+        back = [when for when, kelvin in sent if kelvin == 6500]
+        self.assertTrue(back)
+        self.assertLessEqual(back[0], 610 + 3)  # the quick way back starts when the ten seconds are over
+        self.assertIn(610, [round(w + s, 3) for w, s in record.wakeups])
+        self.assertEqual(self.screen['temperature'], 6500)
+
+    def test_what_the_schedule_and_hyprsunset_make_due(self):
+        c = config()
+        noon, evening = self.local(2026, 6, 1, 12, 0), self.local(2026, 6, 1, 20, 0)
+        self.assertEqual(sunshift.schedule_wait(c, noon), evening - noon)  # nothing moves until the evening
+        # Mid-fade 2500 K in an hour move about 1 K a second: of the steps tried (1, 2, 4 ... seconds), the last below 4 K.
+        self.assertEqual(sunshift.schedule_wait(c, evening + 1800), 2)
+        self.assertEqual(sunshift.schedule_wait(c, evening), 60)  # the fade's slow start
+        self.assertEqual(sunshift.profile_wait([7 * 60], self.local(2026, 6, 1, 6, 0)), 3600.5)
+        self.assertEqual(sunshift.profile_wait([7 * 60], self.local(2026, 6, 1, 7, 0, 2)), 1)
+        self.assertEqual(sunshift.profile_wait([7 * 60], self.local(2026, 6, 1, 7, 1)), 86340.5)
+        self.assertIsNone(sunshift.profile_wait([], noon))
+        self.assertEqual(sunshift.next_wait(a=300, b=None, c=12.5), 12.5)
+        self.assertEqual(sunshift.next_wait(a=-3), .05)  # overdue: at once, but never a busy loop
+
+    def test_a_foreign_colour_is_corrected(self):
+        # Someone sets a colour without telling Sunshift (hyprctl by hand): it is put right at the next reassertion.
+        record = self.live(self.local(2026, 6, 1, 23, 30),
+                           happen=[(100, lambda: self.screen.update(temperature=5000), None)])
+        corrected = [when for when, kelvin in self.sent(record, after=100) if kelvin == 4000]
+        self.assertTrue(corrected)
+        self.assertLessEqual(corrected[0], 100 + sunshift.REASSERT_EVERY)
+        self.assertEqual(self.screen['temperature'], 4000)
+
+    def test_hyprsunsets_own_morning_profile_is_overridden_at_once(self):
+        # Omarchy's hyprsunset.conf sets the screen neutral at 07:00; with a later morning Sunshift sets its colour
+        # right after, not minutes later.
+        conf = sunshift.hyprsunset_conf()
+        conf.parent.mkdir(parents=True)
+        conf.write_text('profile {\n    time = 7:00\n    identity = true\n}\n')
+        start = self.local(2026, 6, 1, 6, 30)
+        seven = self.local(2026, 6, 1, 7, 0) - start
+        record = self.live(start, morning='08:00', happen=[(seven, lambda: self.screen.update(temperature=6000, identity=True), None)])
+        again = [when for when, kelvin in self.sent(record, after=seven) if kelvin == 4000]
+        self.assertTrue(again)
+        self.assertLess(again[0] - seven, sunshift.REASSERT_AFTER_PROFILE)
+
+    def test_a_refresh_is_handled_at_once(self):
+        night = self.local(2026, 6, 1, 23, 30)
+
+        def key():
+            # Omarchy's night-light key: its script sets 6500 K over the warm screen, then says `refresh`.
+            self.screen.update(temperature=6500)
+            sunshift.atomic_json(sunshift.RUNTIME / sunshift.TOGGLE_REQUEST, {})
+        record = self.live(night, seconds=600, happen=[(100, key, 'files')])
+        self.assertTrue(sunshift.paused(sunshift.read_pause(), night + 101))
+        self.assertIn((100, 6500), self.sent(record))
+        self.doCleanups()
+        self.setUp()
+        # A refresh that finds Sunshift's own colour is no key press, but the colour is set again at once all the same.
+        record = self.live(night, seconds=600, happen=[(100, lambda: sunshift.atomic_json(
+            sunshift.RUNTIME / sunshift.TOGGLE_REQUEST, {}), 'files')])
+        self.assertFalse(sunshift.paused(sunshift.read_pause(), night + 101))
+        self.assertIn((100, 4000), self.sent(record))
+
+    def test_the_end_of_a_pause_or_profile_is_kept_to_the_second(self):
+        night = self.local(2026, 6, 1, 23, 30)
+        for name, begin in (('pause', lambda: sunshift.pause_action('pause', 30)),
+                            ('hold', lambda: sunshift.hold_action(3000, 30))):
+            with self.subTest(name):
+                record = self.live(night, happen=[(0, begin, None)])
+                self.assertIn(1800, [w + s for w, s in record.wakeups])
+                self.assertEqual(self.sent(record, after=1800)[0][0], 1800)
+                self.assertEqual(self.screen['temperature'], 4000)
+                self.doCleanups()
+                self.setUp()
+
+    def test_wifi_location_is_tried_again_after_a_failure(self):
+        record = self.live(self.local(2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
+        lookups = [when for when, args in record.programs if 'relocate' in args]
+        self.assertEqual(lookups, [0, 905, 1810, 2715])  # its end wakes the daemon; again RELOCATE_RETRY later
+        self.assertLessEqual(len(record.wakeups), 3600 // sunshift.REASSERT_EVERY + 2 * len(lookups) + 2)
+
+    def test_the_wifi_lookup_starts_through_run_py_so_no_bytecode_lands_in_the_plugin_folder(self):
+        # Codex on 2.0, F-008: the child ran sunshift.py directly, with no pycache prefix, so __pycache__ could appear in
+        # the plugin's folder. run.py sets the prefix, as for every other start.
+        record = self.live(self.local(2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
+        argv = [args for _, args in record.programs if 'relocate' in args][0]
+        self.assertEqual(argv[1:], ['-P', str(Path(sunshift.__file__).resolve().with_name('run.py')), 'relocate'])
+
+    def test_a_new_version_on_disk_restarts_the_daemon_without_resetting_the_screen(self):
+        def update():
+            (self.tmp / 'share/VERSION').write_text('2.0.1\n')
+        with self.assertRaises(SystemExit) as ended:
+            self.live(self.local(2026, 6, 1, 23, 30), happen=[(100, update, 'version')])
+        self.assertEqual(ended.exception.code, sunshift.UPDATED)
+        self.assertEqual(self.screen, dict(temperature=4000, identity=False, gamma=100))  # left as it was
+        self.assertLessEqual(self.clock[0] - self.local(2026, 6, 1, 23, 30), 100 + sunshift.SETTLE + 1)
+        self.assertNotIn('stopped', sunshift.read_json(sunshift.RUNTIME / 'status.json', {}))
+
+    def test_an_update_rolled_back_in_time_changes_nothing(self):
+        # omarchy plugin update puts the old version back when the new one fails its check.
+        share = self.tmp / 'share'
+        record = self.live(self.local(2026, 6, 1, 23, 30), seconds=600,
+                           happen=[(100, lambda: (share / 'VERSION').write_text('2.0.1\n'), 'version'),
+                                   (101, lambda: (share / 'VERSION').write_text('2.0.0\n'), 'version')])
+        self.assertEqual(self.screen['temperature'], 4000)
+        self.assertFalse(record.writes[1:])
+
+
+class Snapshot(TempCase):
+    def test_an_old_status_counts_while_the_daemon_holds_its_lock(self):
+        # Gate N3: the status is written only when it changes; whether the daemon runs is its lock's to say.
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(temperature=4000, error=None, updated=time.time() - 7200))
+        self.assertEqual(sunshift.snapshot()['error'], sunshift.NOT_RUNNING)
+        with sunshift.open_lock(sunshift.STATE / 'daemon.lock') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(sunshift.snapshot(), dict(temperature=4000, error=None, updated=mock.ANY))
+            # The night-light key then asks the running daemon, instead of starting Sunshift.
+            self.assertEqual(sunshift.nightlight_refresh(), dict(start=False))
+            self.assertTrue((sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).exists())
+
+
 class Robustness(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
 
@@ -2432,7 +3185,7 @@ class Robustness(TempCase):
     def test_the_last_status_cannot_fail_the_shutdown(self):
         # Neon on 1.9.2 (F-009): the status written when the daemon ends was the one write without a guard.
         end = inspect.getsource(sunshift.daemon).split('    finally:')[-1]
-        self.assertIn("with contextlib.suppress(OSError):\n            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
+        self.assertIn("with contextlib.suppress(OSError):\n                atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
 
     def cli(self, *args):
         env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))
@@ -2472,8 +3225,13 @@ class Robustness(TempCase):
             sunshift.add_front_app()
         self.assertEqual(path.read_text(), broken)
         sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time(), error=None))
-        self.assertIn('config.json', sunshift.panel_data()['error'])
+        data = sunshift.panel_data()
+        self.assertIn('config.json', data['error'])
+        # UX K1: the panel must not take the defaults for a first start, nor suggest a place over the user's.
+        self.assertTrue(data['config_unreadable'])
+        self.assertIsNone(data['suggestion'])
         path.unlink()  # no file at all is the first start: the defaults
+        self.assertFalse(sunshift.panel_data()['config_unreadable'])
         self.assertEqual(sunshift.load_config(), sunshift.DEFAULT)
 
     def test_odd_web_answers_give_a_clean_error(self):
@@ -2586,23 +3344,6 @@ class Robustness(TempCase):
         path.chmod(0o600)
         self.assertEqual(path.read_bytes(), saved)
 
-    def test_systemctl_failures_are_messages(self):
-        # T-06 (29.11.): a failed or hanging systemctl is said, not taken for done.
-        with self.assertRaisesRegex(ValueError, '^Could not start Sunshift.$'):
-            sunshift.service('start')  # the stand-in fails without a word
-        fake = self.tmp / 'bin'
-        fake.mkdir()
-        (fake / 'systemctl').write_text('#!/bin/bash\necho "Unit sunshift.service not found." >&2\nexit 5\n')
-        (fake / 'systemctl').chmod(0o755)
-        self.env(PATH=self.path(fake))
-        with self.assertRaisesRegex(ValueError, '^Unit sunshift.service not found.$'):
-            sunshift.service('stop')
-        (fake / 'systemctl').write_text('#!/bin/bash\nexit 0\n')
-        self.assertIsNone(sunshift.service('start'))
-        with mock.patch.object(sunshift.subprocess, 'run', side_effect=subprocess.TimeoutExpired('systemctl', 30)), \
-                self.assertRaisesRegex(ValueError, 'did not stop in time'):
-            sunshift.service('stop')
-
     def test_hyprsunset_errors_are_found_in_its_answer(self):
         # T-06 (29.11.): hyprctl says 'ok' by its exit code also when hyprsunset refused.
         fake = self.tmp / 'bin'
@@ -2621,89 +3362,200 @@ class Robustness(TempCase):
                 else:
                     self.assertEqual(sunshift.ipc('temperature'), answer)
 
-    def test_start_waits_for_the_first_status(self):
-        # T-06 (29.11.): so the panel shows Sunshift running when the command returns.
-        clock, naps = itertools.count(), []
-
-        def nap(_):
-            naps.append(1)
-            if len(naps) == 3:
-                sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time(), error=None))
-        self.patch(sunshift, 'service', lambda action: None)
-        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=nap))
-        self.assertEqual(sunshift.start_sunshift(), {})
-        self.assertEqual(len(naps), 3)
-
-    def test_a_status_from_before_the_start_does_not_count(self):
-        # F-021: a daemon that died seconds ago left a status that still looked fresh.
-        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time() - 3, error=None))
-        clock = itertools.count()
-        self.patch(sunshift, 'service', lambda action: None)
-        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
-        with self.assertRaisesRegex(ValueError, 'journalctl --user -u sunshift'):
-            sunshift.start_sunshift()
-
-    def test_start_says_so_when_sunshift_does_not_come_up(self):
-        # P-5 (29.11.): after five seconds without a status it said nothing, and the panel showed "on again".
-        clock = itertools.count()
-        self.patch(sunshift, 'service', lambda action: None)
-        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
-        with self.assertRaisesRegex(ValueError, 'journalctl --user -u sunshift'):
-            sunshift.start_sunshift()
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
-            sunshift.answer(sunshift.start_sunshift)
-        self.assertIs(json.loads(out.getvalue())['ok'], False)
+    def quit_with(self, **stand_ins):
+        """Quit with no daemon running, so the command itself sets the screens neutral."""
+        with mock.patch.multiple(sunshift, daemon_runs=lambda: False, **stand_ins):
+            return sunshift.quit_sunshift()
 
     def test_quit_leaves_the_stopped_state_even_if_the_daemon_was_dead(self):
         # Carbon F-013
         sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time() - 500, error=None))
         self.assertEqual(sunshift.snapshot()['error'], 'Sunshift is not running.')
-        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors', return_value=True), \
-                mock.patch.object(sunshift, 'ipc', return_value='ok'):
-            sunshift.quit_sunshift()
+        self.quit_with(restart_colors=lambda: True, ipc=lambda *a: 'ok')
         self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=None))
+        self.assertTrue(sunshift.quit_marked())  # the bar's service does not start it again
 
     def test_quit_says_neutral_only_when_hyprsunset_confirmed_it(self):
         # F-008: "all screens neutral" showed even when hyprsunset did not come back.
         asked = []
-        with mock.patch.object(sunshift, 'service'), mock.patch.object(sunshift, 'restart_colors', return_value=True), \
-                mock.patch.object(sunshift, 'ipc', side_effect=lambda *a: asked.append(a) or 'ok'):
-            self.assertEqual(sunshift.quit_sunshift(), {})
+        self.assertEqual(self.quit_with(restart_colors=lambda: True, ipc=lambda *a: asked.append(a) or 'ok'), {})
         self.assertEqual(asked, [('identity',), ('gamma', 100)])
-        for restarted, ipc in ((False, 'ok'), (True, RuntimeError('Cannot reach the color service.'))):
-            with self.subTest(restarted=restarted), mock.patch.object(sunshift, 'service'), \
-                    mock.patch.object(sunshift, 'restart_colors', return_value=restarted), \
-                    mock.patch.object(sunshift, 'ipc', side_effect=ipc if isinstance(ipc, Exception) else None), \
+
+        def unreachable(*_):
+            raise RuntimeError('Cannot reach the color service.')
+        for restarted, ipc in ((False, lambda *a: 'ok'), (True, unreachable)):
+            with self.subTest(restarted=restarted), \
                     self.assertRaisesRegex(ValueError, r'^Sunshift stopped, but the screen colours could not be reset\.'):
-                sunshift.quit_sunshift()
+                self.quit_with(restart_colors=lambda restarted=restarted: restarted, ipc=ipc)
             # Stopped all the same, and the status keeps saying the colours were not reset (review of 1.9.2, F-009).
             self.assertEqual(sunshift.snapshot(), dict(stopped=True, error=sunshift.NOT_NEUTRAL))
             self.assertEqual(sunshift.status_text(sunshift.snapshot()), 'Off · ' + sunshift.NOT_NEUTRAL)
         self.assertEqual(sunshift.status_text(dict(stopped=True, error=None)), 'Off · all screens neutral')
 
-    def test_restart_colors_reports_a_failed_restart(self):
-        failed = subprocess.CompletedProcess([], 1, b'', b'Job failed')
-        with mock.patch.object(sunshift.subprocess, 'run', return_value=failed):
-            self.assertFalse(sunshift.restart_colors())
-        done = subprocess.CompletedProcess([], 0, b'', b'')
-        with mock.patch.object(sunshift.subprocess, 'run', return_value=done), \
-                mock.patch.object(sunshift, 'ipc', return_value='6000'):
-            self.assertTrue(sunshift.restart_colors())
+    def test_quit_takes_the_daemons_word_for_the_screens(self):
+        # The daemon ends for the mark, sets the screens neutral itself and says in its last status how that went.
+        for error in (None, sunshift.NOT_NEUTRAL):
+            with self.subTest(error=error):
+                (sunshift.RUNTIME / sunshift.QUIT).unlink(missing_ok=True)
+                answers = iter([True, True, False])
 
-    def test_toggle_starts_sunshift_that_is_not_running(self):
-        # Carbon F-013: the shortcut and the right click start the service when the panel says it is not running.
-        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time() - 500, error=None))
-        with mock.patch.object(sys, 'argv', ['sunshift', 'toggle']), mock.patch.object(sunshift, 'start_sunshift', return_value={}) as start, \
-                mock.patch.object(sunshift, 'pause_action') as pause, contextlib.redirect_stdout(io.StringIO()):
-            sunshift.main()
-        start.assert_called_once()
-        pause.assert_not_called()
-        sunshift.atomic_json(sunshift.STATE / 'status.json', dict(temperature=4000, updated=time.time(), error=None))
-        with mock.patch.object(sys, 'argv', ['sunshift', 'toggle']), mock.patch.object(sunshift, 'start_sunshift', return_value={}) as start, \
-                mock.patch.object(sunshift, 'pause_action') as pause:
-            sunshift.main()
-        start.assert_not_called()
+                def runs(error=error):
+                    alive = next(answers)
+                    if not alive:
+                        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=time.time() + 1, stopped=True, error=error))
+                    return alive
+                self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=lambda _: None))
+                with mock.patch.multiple(sunshift, daemon_runs=runs, restart_colors=mock.DEFAULT, ipc=mock.DEFAULT) as used:
+                    if error:
+                        with self.assertRaisesRegex(ValueError, 'omarchy-restart-hyprsunset'):
+                            sunshift.quit_sunshift()
+                    else:
+                        self.assertEqual(sunshift.quit_sunshift(), {})
+                used['restart_colors'].assert_not_called()  # the daemon did it
+                used['ipc'].assert_not_called()
+
+    def test_quit_that_is_not_obeyed_leaves_no_mark(self):
+        # Left behind, the mark would keep Sunshift off after the next start of the bar with nothing said.
+        clock = itertools.count()
+        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
+        with mock.patch.object(sunshift, 'daemon_runs', return_value=True), \
+                self.assertRaisesRegex(ValueError, 'did not stop in time'):
+            sunshift.quit_sunshift()
+        self.assertFalse(sunshift.quit_marked())
+
+    def test_daemon_runs_reads_the_lock(self):
+        self.assertIs(sunshift.daemon_runs(), False)
+        sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        with sunshift.open_lock(sunshift.STATE / 'daemon.lock') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIs(sunshift.daemon_runs(), True)
+        self.assertIs(sunshift.daemon_runs(), False)
+
+    def hyprsunset(self, pgrep, pkill='exit 0', launcher='exit 0'):
+        """Stand-ins for the programs that look for, end and start hyprsunset; each call is noted."""
+        fake = self.tmp / 'sunset'
+        fake.mkdir(exist_ok=True)
+        for name, body in (('pgrep', pgrep), ('pkill', pkill), ('uwsm-app', launcher)):
+            (fake / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.tmp}/sunset-calls"\n{body}\n')
+            (fake / name).chmod(0o755)
+        (self.tmp / 'sunset-calls').write_text('')
+        self.env(PATH=self.path(fake))
+        def calls():
+            for process in sunshift._started:  # the launcher is not waited for by the program itself
+                process.wait()
+            return (self.tmp / 'sunset-calls').read_text().splitlines()
+        self.addCleanup(calls)
+        return calls
+
+    def test_restart_colors_ends_hyprsunset_before_it_starts_a_new_one(self):
+        # Without systemd: pkill, wait until it is gone, then start it the way Omarchy does.
+        gone = self.tmp / 'gone'
+        calls = self.hyprsunset(f'[[ ! -e {gone} ]]', f'touch {gone}', f'rm {gone}')
+        with mock.patch.object(sunshift, 'ipc', return_value='6000'):
+            self.assertTrue(sunshift.restart_colors())
+        uid = os.getuid()
+        self.assertEqual(calls()[0], f'pkill -x -u {uid} hyprsunset')
+        self.assertEqual(calls()[-1], 'uwsm-app -- hyprsunset')
+        self.assertEqual(set(calls()[1:-1]), {f'pgrep -x -u {uid} hyprsunset'})
+
+    def test_restart_colors_reports_a_failed_restart(self):
+        clock = itertools.count()
+        self.patch(sunshift, 'time', types.SimpleNamespace(time=time.time, monotonic=lambda: next(clock), sleep=lambda _: None))
+        # It does not end: no second one is started beside it.
+        calls = self.hyprsunset('exit 0')
+        self.assertFalse(sunshift.restart_colors())
+        self.assertNotIn('uwsm-app -- hyprsunset', calls())
+        # It ended, but the new one never answers.
+        calls = self.hyprsunset('exit 1')
+        with mock.patch.object(sunshift, 'ipc', side_effect=RuntimeError('Cannot reach the color service.')):
+            self.assertFalse(sunshift.restart_colors())
+        self.assertIn('uwsm-app -- hyprsunset', calls())
+
+    def test_hyprsunset_is_started_only_when_none_runs(self):
+        # Omarchy starts hyprsunset on demand, not at login: Sunshift starts one when none is there.
+        calls = self.hyprsunset('exit 0')
+        with mock.patch.object(sunshift, 'ipc', return_value='6000'):
+            self.assertTrue(sunshift.ensure_hyprsunset())
+        self.assertEqual(calls(), [])  # it answers: nothing is looked up or started
+        answers = iter([RuntimeError('Cannot reach the color service.'), '6000'])
+
+        def ipc(*_):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(sunshift, 'ipc', side_effect=ipc):
+            self.assertTrue(sunshift.ensure_hyprsunset())
+        self.assertEqual(len(calls()), 1)  # one runs and was still starting: no second one beside it
+        calls = self.hyprsunset('exit 1')
+        answers = iter([RuntimeError('Cannot reach the color service.'), '6000'])
+        with mock.patch.object(sunshift, 'ipc', side_effect=ipc):
+            self.assertTrue(sunshift.ensure_hyprsunset())
+        self.assertEqual(calls()[-1], 'uwsm-app -- hyprsunset')
+
+    def test_the_night_light_key_is_told_from_a_question(self):
+        # Omarchy's key sets 4000 K or 6500 K itself and then says `refresh`: the screen shows a colour Sunshift
+        # did not set. A refresh that finds Sunshift's own colour is no key.
+        self.assertTrue(sunshift.key_pressed(6500, 3400, None))   # warm evening, key: neutral
+        self.assertTrue(sunshift.key_pressed(4000, 6500, None))   # paused or day, key: warm
+        self.assertFalse(sunshift.key_pressed(3400, 3400, None))  # a question
+        self.assertFalse(sunshift.key_pressed(None, 3400, None))  # hyprsunset does not say
+        self.assertFalse(sunshift.key_pressed(4000, None, None))  # nothing set yet
+        # The key's colour was overwritten by a regular send just before its refresh arrived.
+        self.assertTrue(sunshift.key_pressed(3400, 3400, 1.5))
+        self.assertFalse(sunshift.key_pressed(3400, 3400, sunshift.KEY_WINDOW + 1))
+
+    def test_refresh_asks_the_daemon_or_says_start(self):
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(temperature=4000, updated=time.time(), error=None))
+        self.assertEqual(sunshift.nightlight_refresh(), dict(start=False))
+        self.assertTrue((sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).exists())
+        (sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).unlink()
+        # Off: the key starts Sunshift again when it turned the night light on, not when it turned it off.
+        for state in (dict(updated=time.time(), stopped=True, error=None), dict(updated=time.time() - 500, error=None)):
+            sunshift.atomic_json(sunshift.RUNTIME / 'status.json', state)
+            for seen, start in (('4000', True), ('6500', False), ('', False)):
+                with self.subTest(state=state, seen=seen), mock.patch.object(sunshift, 'ipc', return_value=seen):
+                    self.assertEqual(sunshift.nightlight_refresh(), dict(start=start))
+            self.assertFalse((sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).exists())
+
+    def test_hyprsunsets_own_profile_times_are_read(self):
+        text = 'max-gamma = 150\nprofile {\n    time = 07:00\n    identity = true\n}\nprofile {\n  time=20:30 # evening\n}\n# time = 03:00\ntime = 25:00\n'
+        self.assertEqual(sunshift.profile_times(text), [420, 1230])
+        self.assertEqual(sunshift.profile_times(''), [])
+        at = lambda clock: time.mktime(time.strptime('2026-12-10 ' + clock, '%Y-%m-%d %H:%M:%S'))  # noqa: E731
+        self.assertTrue(sunshift.after_profile_time([420], at('07:00:00')))
+        self.assertTrue(sunshift.after_profile_time([420], at('07:00:04')))
+        self.assertFalse(sunshift.after_profile_time([420], at('07:00:05')))
+        self.assertFalse(sunshift.after_profile_time([420], at('06:59:59')))
+        self.assertFalse(sunshift.after_profile_time([], at('07:00:00')))
+        self.assertEqual(sunshift.read_profile_times(), [])  # no file
+        path = sunshift.hyprsunset_conf()
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+        self.assertEqual(sunshift.read_profile_times(), [420, 1230])
+
+    def command(self, *words):
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', *words]), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                sunshift.main()
+            except SystemExit as done:
+                return done.code, out.getvalue()
+        return 0, out.getvalue()
+
+    def test_commands_of_the_installed_program_are_gone_or_new(self):
+        self.assertEqual(self.command('start')[0], 2)  # the bar's service starts Sunshift
+        self.assertEqual(self.command('nightlight', 'status')[0], 2)
+        self.assertEqual(self.command('keys', 'press')[0], 2)
+        with mock.patch.object(sunshift, 'daemon') as daemon:
+            self.command('daemon', '--resume', '--child')
+            self.command('daemon')
+        self.assertEqual(daemon.call_args_list, [mock.call(resume=True, child=True), mock.call(resume=False, child=False)])
+        with mock.patch.object(sunshift, 'pause_action') as pause:
+            # After Quit, `toggle` no longer starts anything itself: the bar's service does, before it runs this.
+            sunshift.atomic_json(sunshift.STATE / 'status.json', dict(updated=time.time() - 500, error=None))
+            self.command('toggle')
         pause.assert_called_once()
 
     def test_a_changed_time_zone_is_noticed(self):
@@ -2724,14 +3576,13 @@ class Robustness(TempCase):
             self.assertNotEqual(sunshift.notice_zone_change(known), known)
             tzset.assert_called_once()
 
-    def test_status_is_written_when_it_changes_or_as_a_heartbeat(self):
-        # Neon F-003 and others: the panel calls a status older than 12 seconds "not running".
+    def test_status_is_written_only_when_it_changes(self):
+        # Gate N3: no heartbeat any more. Whether the daemon runs is told by its lock and its process.
         status = dict(temperature=4000, error=None)
         self.assertTrue(sunshift.status_due(None, status, 0, 100))
         self.assertFalse(sunshift.status_due(status, dict(status), 100, 102))
-        self.assertTrue(sunshift.status_due(status, dict(status), 100, 100 + sunshift.HEARTBEAT))
+        self.assertFalse(sunshift.status_due(status, dict(status), 100, 100 + 3600))
         self.assertTrue(sunshift.status_due(status, status | dict(temperature=3999), 100, 100.1))
-        self.assertLess(sunshift.HEARTBEAT, 12 / 2)
 
     def test_small_colour_steps_wait_during_a_slow_fade(self):
         # Fable R-008: one hyprctl call per Kelvin in a scheduled fade. Quick changes are exact; the goal of a slow
@@ -2762,10 +3613,606 @@ class Robustness(TempCase):
 
     def test_the_backlight_matters_only_with_something_to_undim(self):
         # Fewer sysfs reads: only a dimmed slider or a profile's own brightness can be ended by turning the screen up.
-        self.assertFalse(sunshift.dimming_to_end(config(), None))
-        self.assertTrue(sunshift.dimming_to_end(config(brightness=70), None))
-        self.assertTrue(sunshift.dimming_to_end(config(), dict(brightness=60)))
-        self.assertFalse(sunshift.dimming_to_end(config(), dict(brightness=None)))
+        noon = dt.datetime(2026, 6, 1, 12, 0).timestamp()
+        self.assertFalse(sunshift.dimming_to_end(config(), None, noon))
+        self.assertTrue(sunshift.dimming_to_end(config(brightness=70), None, noon))
+        self.assertTrue(sunshift.dimming_to_end(config(), dict(brightness=60), noon))
+        self.assertFalse(sunshift.dimming_to_end(config(), dict(brightness=None), noon))
+        # The late stage dims with the slider at 100 % too (Antigravity on 2.0, F-001), until the user sets Brightness.
+        night = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        late = config(morning='07:00', evening='20:00', transition=60, bedtime=True, bedtime_start='23:00',
+                      bedtime_brightness=60)
+        self.assertTrue(sunshift.dimming_to_end(late, None, night))
+        self.assertTrue(sunshift.dimming_to_end(late, None, night, sunshift.schedule_events(late, night)))
+        self.assertFalse(sunshift.dimming_to_end(late, None, noon))
+        self.assertFalse(sunshift.dimming_to_end(late | dict(bedtime_brightness=100), None, night))
+        sunshift.note_late_brightness(late, night)
+        self.assertFalse(sunshift.dimming_to_end(late, None, night))
+
+
+def running(**values):
+    """A status as the daemon writes it, fresh: by day, following the schedule."""
+    sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(
+        updated=time.time(), temperature=6500, target=6500, paused=False, app=None, profile=None, phase='day', error=None,
+        night=4000, day=6500, preview=None) | values)
+
+
+class Preview(TempCase):
+    """A colour shown for ten seconds after a slider moved (N5): by day the evening colour is not on the screen."""
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        self.now = time.time()
+        running()
+
+    def test_shows_the_colour_for_ten_seconds(self):
+        self.assertEqual(sunshift.preview_action(3000, now=self.now), dict(temperature=3000, until=self.now + 10))
+        self.assertEqual(sunshift.active_preview(self.now + 9.9), dict(temperature=3000, until=self.now + 10))
+        self.assertIsNone(sunshift.active_preview(self.now + 10))
+
+    def test_ten_seconds_after_the_last_move(self):
+        sunshift.preview_action(3000, now=self.now)
+        sunshift.preview_action(3100, now=self.now + 6)
+        self.assertEqual(sunshift.active_preview(self.now + 15)['temperature'], 3100)
+        self.assertIsNone(sunshift.active_preview(self.now + 16))
+
+    def test_a_clock_set_back_does_not_keep_it_for_long(self):
+        # A wall clock stepped back an hour would otherwise show the colour for an hour and ten seconds.
+        sunshift.atomic_json(sunshift.RUNTIME / 'preview.json', dict(temperature=3000, until=self.now + 3600))
+        self.assertIsNone(sunshift.active_preview(self.now))
+
+    def test_a_broken_file_is_no_preview(self):
+        path = sunshift.RUNTIME / 'preview.json'
+        for text in ('{', '[]', '{"temperature": 3000}', '{"temperature": "3000", "until": 1e12}',
+                     json.dumps(dict(temperature=900, until=self.now + 5)), json.dumps(dict(temperature=True, until=self.now + 5)),
+                     json.dumps(dict(temperature=3000, until='soon'))):
+            with self.subTest(text=text):
+                path.write_text(text)
+                self.assertIsNone(sunshift.active_preview(self.now))
+
+    def test_values_outside_the_sliders_are_refused(self):
+        for value in (900, 999, 6600, '3000', True, 3000.5, None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                sunshift.preview_action(value, now=self.now)
+        self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
+        sunshift.preview_action(1000, now=self.now)
+        sunshift.preview_action(6500, now=self.now)
+        sunshift.preview_action(3450, now=self.now)  # any Kelvin of the range, not only the sliders' steps
+
+    def test_off_ends_it(self):
+        sunshift.preview_action(3000, now=self.now)
+        self.assertEqual(sunshift.preview_action('off', now=self.now), {})
+        self.assertIsNone(sunshift.active_preview(self.now))
+        self.assertEqual(sunshift.preview_action('off', now=self.now), {})  # nothing to end is no error
+
+    def test_nothing_to_show_on_while_sunshift_is_off(self):
+        for status in (dict(stopped=True, updated=time.time()), dict(updated=time.time() - 60, error=None), {}):
+            with self.subTest(status=status):
+                sunshift.atomic_json(sunshift.RUNTIME / 'status.json', status)
+                with self.assertRaisesRegex(ValueError, 'not running'):
+                    sunshift.preview_action(3000, now=self.now)
+                self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
+
+    def test_a_pause_profile_hold_or_key_ends_it(self):
+        # Whatever the user does next decides what the screen shows; the preview does not linger over it.
+        sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3300, until=-1))
+        actions = dict(pause=lambda: sunshift.pause_action('pause', 30), resume=lambda: sunshift.pause_action('resume'),
+                       toggle=lambda: sunshift.pause_action('toggle'), evening=lambda: sunshift.pause_action('evening'),
+                       profile=lambda: sunshift.profile_action('reading'), profile_off=lambda: sunshift.profile_action('off'),
+                       hold=lambda: sunshift.hold_action(3000, 60), hold_colour=lambda: sunshift.hold_colour(3200),
+                       hold_extend=lambda: sunshift.hold_extend(5), hold_off=lambda: sunshift.hold_action(None))
+        for name, action in actions.items():
+            with self.subTest(name):
+                if name.startswith('hold_'):
+                    sunshift.hold_action(3000, 60)
+                sunshift.preview_action(3000)
+                action()
+                self.assertIsNone(sunshift.active_preview(time.time()))
+
+    def test_saving_a_setting_or_a_brightness_key_keeps_it(self):
+        # The evening slider saves when it is let go: by day the colour stays in view for its ten seconds.
+        sunshift.preview_action(3000)
+        sunshift.set_config(dict(night=3000))
+        sunshift.step_brightness('down')
+        self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3000)
+
+    def test_quit_ends_it(self):
+        self.patch(sunshift, 'restart_colors', lambda: True)
+        self.patch(sunshift, 'ipc', lambda *args: '')
+        sunshift.preview_action(3000)
+        sunshift.quit_sunshift(patience=1)
+        self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
+
+    def test_a_preview_wakes_the_daemon(self):
+        before = sunshift.watched_files()
+        sunshift.preview_action(3000)
+        self.assertNotEqual(sunshift.watched_files(), before)
+        # With inotify the file's change itself wakes it (gate N3), not a look every second.
+        self.assertIn(sunshift.PREVIEW, sunshift.watched_names()[str(sunshift.RUNTIME)])
+
+    def test_every_file_it_polls_for_also_wakes_it_by_itself(self):
+        # Without inotify the daemon compares watched_files(); with inotify only watched_names() wakes it. A file in
+        # one list but not the other wakes it in one mode and is missed in the other.
+        stamped = []
+        self.patch(sunshift, 'file_stamp', lambda path: stamped.append(path))
+        sunshift.watched_files()
+        names = sunshift.watched_names()
+        for path in stamped:
+            with self.subTest(path.name):
+                self.assertIn(path.name, names.get(str(path.parent), set()))
+
+    def test_command(self):
+        def command(*args):
+            with mock.patch.object(sys, 'argv', ['sunshift', *args]), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    sunshift.main()
+                    code = 0
+                except SystemExit as done:
+                    code = done.code
+            return code, out.getvalue()
+        code, out = command('preview', '3400')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)['temperature'], 3400)
+        self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3400)
+        self.assertEqual(command('preview', 'off')[0], 0)
+        self.assertIsNone(sunshift.active_preview(time.time()))
+        code, out = command('preview', '9000')
+        self.assertEqual((code, json.loads(out)['ok']), (1, False))
+        self.assertEqual(command('preview')[0], 2)
+        self.assertEqual(command('preview', '3000', '4000')[0], 2)
+        self.assertEqual(command('preview', '3000', '--minutes', '5')[0], 2)
+        self.assertEqual(command('warmer', '--minutes', '5')[0], 2)
+
+
+class EveningSteps(TempCase):
+    """The wheel over the bar icon from the evening on: the evening colour 100 K warmer or cooler a step (N6)."""
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6000))
+        running(phase='night')
+        self.now = dt.datetime(2026, 6, 1, 23, 30).timestamp()  # at night: the evening colour
+
+    def night(self):
+        return sunshift.load_config()['night']
+
+    def step(self, steps):
+        return sunshift.night_step(steps, now=self.now)
+
+    def test_warmer_and_cooler_in_steps_of_100_kelvin(self):
+        self.assertEqual(self.step(1)['night'], 3900)
+        self.assertEqual(self.step(3)['night'], 3600)
+        self.assertEqual(self.step(-5)['night'], 4100)
+        self.assertEqual(self.night(), 4100)
+        answer = self.step(1)
+        self.assertEqual((answer['step'], answer['kelvin'], answer['note']), ('evening', 4000, 'Evening colour 4000 K'))
+
+    def test_kept_within_the_sliders_range_and_below_the_day(self):
+        self.assertEqual(self.step(sunshift.MAX_NIGHT_STEPS)['night'], sunshift.HOLD['minimum'])
+        self.assertEqual(self.step(1)['night'], sunshift.HOLD['minimum'])
+        self.assertEqual(self.step(-sunshift.MAX_NIGHT_STEPS)['night'], 6000)  # the evening is never cooler than the day
+        self.assertEqual(self.night(), 6000)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4050, day=6500))
+        self.assertEqual(self.step(-1)['night'], 4150)  # a value set by hand steps on from where it is
+
+    def test_at_night_the_screen_shows_it_at_once(self):
+        # Left to the schedule, the screen fades to the new colour and trails behind the wheel.
+        running(phase='night', temperature=4000, target=4000)
+        answer = self.step(2)
+        self.assertTrue(answer['preview'])
+        self.assertEqual(sunshift.active_preview(self.now)['temperature'], 3800)
+        self.assertEqual(self.night(), 3800)
+        self.assertEqual(sunshift.read_json(sunshift.STATE / 'profile.json', {}), {})  # nothing held
+
+    def test_from_the_evening_fade_on_and_in_the_morning_fade_it_is_the_evening_colour(self):
+        for when in ((2026, 6, 1, 20, 0, 30), (2026, 6, 1, 20, 30), (2026, 6, 2, 3, 0), (2026, 6, 2, 7, 30),
+                     (2026, 6, 2, 7, 59)):
+            with self.subTest(when=when):
+                self.now = dt.datetime(*when).timestamp()
+                self.assertEqual(self.step(1)['step'], 'evening')
+                self.assertEqual(sunshift.read_json(sunshift.STATE / 'profile.json', {}), {})
+
+    def test_a_pause_an_app_or_a_profile_keeps_the_evening_colour_by_day_too(self):
+        self.now = dt.datetime(2026, 6, 1, 12, 0).timestamp()
+        cases = (('pause', lambda: sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1)), {}),
+                 ('app', lambda: None, dict(app='mpv', paused=True)),
+                 ('profile', lambda: sunshift.atomic_json(sunshift.STATE / 'profile.json',
+                                                          dict(key='reading', until=self.now + 3600, started=self.now)), {}))
+        for name, prepare, status in cases:
+            with self.subTest(name):
+                sunshift.atomic_json(sunshift.STATE / 'pause.json', {})
+                sunshift.atomic_json(sunshift.STATE / 'profile.json', {})
+                prepare()
+                running(phase='day', **status)
+                answer = self.step(1)
+                self.assertEqual((answer['step'], answer['preview']), ('evening', True))
+                self.assertNotEqual(sunshift.read_json(sunshift.STATE / 'profile.json', {}).get('key'), 'hold')
+
+    def test_while_sunshift_is_off_it_is_only_saved(self):
+        for when in ((2026, 6, 1, 12, 0), (2026, 6, 1, 23, 30)):  # by day too: no hold while it is off
+            with self.subTest(when=when):
+                self.now = dt.datetime(*when).timestamp()
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6000))
+                sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(stopped=True, updated=time.time()))
+                answer = self.step(1)
+                self.assertEqual((answer['step'], answer['night'], answer['preview']), ('evening', 3900, False))
+                self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
+                self.assertFalse((sunshift.STATE / 'profile.json').exists())
+
+    def test_steps_that_make_no_sense_are_refused(self):
+        for steps in (0, sunshift.MAX_NIGHT_STEPS + 1, -sunshift.MAX_NIGHT_STEPS - 1, '1', True, 1.0):
+            with self.subTest(steps=steps), self.assertRaises(ValueError):
+                self.step(steps)
+        self.assertEqual(self.night(), 4000)
+
+    def test_a_broken_settings_file_is_not_overwritten(self):
+        path = sunshift.CONFIG / 'config.json'
+        path.write_text('{"night": 7000}')
+        for when in ((2026, 6, 1, 12, 0), (2026, 6, 1, 23, 30)):
+            with self.subTest(when=when), self.assertRaisesRegex(ValueError, 'night'):
+                self.now = dt.datetime(*when).timestamp()
+                self.step(1)
+        self.assertEqual(path.read_text(), '{"night": 7000}')
+
+    def command(self, *args):
+        with mock.patch.object(sys, 'argv', ['sunshift', *args]), contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()), mock.patch.object(sunshift.time, 'time', lambda: self.now):
+            running(phase='night')
+            try:
+                sunshift.main()
+                code = 0
+            except SystemExit as done:
+                code = done.code
+        return code, out.getvalue()
+
+    def test_command(self):
+        code, out = self.command('warmer')
+        self.assertEqual((code, json.loads(out)['night'], json.loads(out)['step']), (0, 3900, 'evening'))
+        code, out = self.command('cooler', '3')
+        self.assertEqual((code, json.loads(out)['night']), (0, 4200))
+        self.assertEqual(self.command('warmer', 'x')[0], 2)
+        code, out = self.command('cooler', '0')
+        self.assertEqual((code, json.loads(out)['ok']), (1, False))
+        self.assertEqual(self.night(), 4200)
+
+
+class WheelByDay(TempCase):
+    """The wheel over the bar icon by day: a colour of its own on the screen at once, held until the evening starts."""
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6000))
+        running(phase='day', day=6000)
+        self.now = dt.datetime(2026, 6, 1, 12, 0).timestamp()
+        self.evening = dt.datetime(2026, 6, 1, 20, 0).timestamp()
+
+    def step(self, steps, now=None):
+        return sunshift.night_step(steps, now=self.now if now is None else now)
+
+    def held(self):
+        return sunshift.read_json(sunshift.STATE / 'profile.json', {})
+
+    def test_holds_a_warmer_colour_until_the_evening(self):
+        answer = self.step(2)
+        self.assertEqual((answer['step'], answer['kelvin'], answer['until'], answer['preview']), ('hold', 5800, self.evening, False))
+        self.assertEqual(answer['note'], 'Holding 5800 K until the evening')
+        state = self.held()
+        self.assertEqual((state['key'], state['temperature'], state['mode'], state['until'], state['wheel']),
+                         ('hold', 5800, 'evening', self.evening, True))
+        self.assertEqual(sunshift.load_config()['night'], 4000)  # the evening colour stays
+        self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())  # held, not previewed
+        # Then the schedule again, with its evening.
+        self.assertEqual(sunshift.active_profile(self.evening - 1)['temperature'], 5800)
+        self.assertIsNone(sunshift.active_profile(self.evening))
+
+    def test_further_steps_change_the_held_colour_not_its_end(self):
+        self.step(2)
+        answer = self.step(3, now=self.now + 600)
+        self.assertEqual((answer['kelvin'], answer['until']), (5500, self.evening))
+        self.assertEqual((self.held()['temperature'], self.held()['started']), (5500, self.now))
+        self.assertEqual(self.step(-1, now=self.now + 700)['kelvin'], 5600)
+
+    def test_a_hold_from_the_panel_changes_its_colour_and_keeps_its_length(self):
+        sunshift.hold_action(3000, 60, now=self.now)
+        answer = self.step(-4, now=self.now + 60)  # cooler
+        self.assertEqual((answer['step'], answer['kelvin'], answer['until']), ('hold', 3400, self.now + 3600))
+        self.assertEqual(answer['note'], 'Holding 3400 K')
+        self.assertNotIn('mode', self.held())
+        self.assertNotIn('wheel', self.held())
+
+    def test_back_at_the_day_colour_it_lets_go(self):
+        self.step(2)
+        self.assertEqual(self.step(-1)['step'], 'hold')
+        answer = self.step(-1)
+        self.assertEqual((answer['step'], answer['kelvin'], answer['note']), ('day', 6000, 'Back to your schedule'))
+        self.assertEqual(self.held(), {})
+        self.assertEqual(self.step(-3)['step'], 'day')  # cooler than the day: nothing to hold
+        self.assertEqual(self.held(), {})
+        sunshift.hold_action(5000, 0, now=self.now)  # also one from the panel, turned past the day colour
+        self.assertEqual(self.step(-20)['step'], 'day')
+        self.assertEqual(self.held(), {})
+
+    def test_a_day_colour_between_the_steps_counts_as_the_step_above(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4000, day=6450))
+        self.assertEqual(self.step(1)['kelvin'], 6400)
+        self.assertEqual(self.step(-1)['step'], 'day')
+
+    def test_kept_within_the_holds_range(self):
+        self.assertEqual(self.step(sunshift.MAX_NIGHT_STEPS)['kelvin'], sunshift.HOLD['minimum'])
+        self.assertEqual(self.step(1)['kelvin'], sunshift.HOLD['minimum'])
+
+    def test_only_once_the_morning_fade_is_over(self):
+        for when, kind in (((2026, 6, 1, 7, 59, 59), 'evening'), ((2026, 6, 1, 8, 0, 1), 'hold'),
+                           ((2026, 6, 1, 19, 59, 59), 'hold'), ((2026, 6, 1, 20, 0, 0), 'evening')):
+            with self.subTest(when=when):
+                sunshift.atomic_json(sunshift.STATE / 'profile.json', {})
+                self.assertEqual(self.step(1, now=dt.datetime(*when).timestamp())['step'], kind)
+
+    def test_with_sun_times_and_twilight(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH, twilight=True))
+        noon = at('Europe/Zurich', 2026, 6, 1, 13, 0)
+        answer = self.step(1, now=noon)
+        self.assertEqual(answer['step'], 'hold')
+        self.assertEqual(answer['until'], sunshift.next_evening(noon, sunshift.load_config()))
+        self.assertEqual(self.step(1, now=at('Europe/Zurich', 2026, 6, 1, 23, 0))['step'], 'evening')
+
+    def test_the_mode_rules(self):
+        c = config()
+        noon, night = self.now, self.evening + 3 * 3600
+        self.assertTrue(sunshift.full_day(c, noon))
+        self.assertFalse(sunshift.full_day(c, night))
+        self.assertFalse(sunshift.full_day(c, self.evening + 30))  # the phase still says "day" there
+        self.assertEqual(sunshift.phase(c, self.evening + 30), 'day')
+        hold = dict(key='hold', temperature=3000)
+        reading = dict(key='reading', temperature=3400)
+        self.assertEqual([sunshift.wheel_mode(c, noon, *case) for case in
+                          ((False, None, None), (False, None, hold), (True, None, None), (False, 'mpv', None),
+                           (False, None, reading))], ['hold', 'hold', 'evening', 'evening', 'evening'])
+        self.assertEqual(sunshift.wheel_mode(c, night, False, None, hold), 'evening')
+
+    def test_command(self):
+        with mock.patch.object(sys, 'argv', ['sunshift', 'warmer', '2']), contextlib.redirect_stdout(io.StringIO()) as out, \
+                mock.patch.object(sunshift.time, 'time', lambda: self.now):
+            running(phase='day')
+            sunshift.main()
+        answer = json.loads(out.getvalue())
+        self.assertEqual((answer['step'], answer['kelvin']), ('hold', 5800))
+
+
+class DaemonPreview(TempCase):
+    """The daemon with the clock and hyprctl as stand-ins: what the screen shows during a preview and after it."""
+
+    class Stop(Exception):
+        pass
+
+    def run_daemon(self, steps, prepare=None, **changes):
+        """Runs the daemon by day; after each round one of steps runs (with the clock as argument). Returns, for each
+        round, the status written and how long the daemon then waits."""
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00', **changes))
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.patch(sunshift, 'hyprland_events', lambda: None)
+        self.patch(sunshift, 'restart_colors', lambda: True)
+        self.patch(sunshift, 'ensure_hyprsunset', lambda: True)
+        self.sent = []
+        self.patch(sunshift, 'ipc', lambda *args: self.sent.append(args) or ('6500' if args == ('temperature',) else ''))
+        self.patch(sunshift, 'status_due', lambda *args: True)
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        clock = [dt.datetime(2026, 6, 1, 12, 0).timestamp()]
+        rounds, steps = [], iter(steps)
+
+        def wait(sock, seconds, watch, check=None):
+            rounds.append((json.loads((sunshift.RUNTIME / 'status.json').read_text()), seconds))
+            try:
+                next(steps)(clock)
+            except StopIteration:
+                raise self.Stop from None
+            return sock, False
+        self.patch(sunshift, 'Sleeper', sleeping(wait))
+        locks, flock = [], sunshift.fcntl.flock
+        self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
+        try:
+            with mock.patch.object(sunshift.time, 'time', lambda: clock[0]), self.assertRaises(self.Stop):
+                if prepare:
+                    prepare(clock)
+                sunshift.daemon()
+        finally:
+            for lock in locks:
+                lock.close()
+        return rounds
+
+    @staticmethod
+    def later(seconds):
+        def step(clock):
+            clock[0] += seconds
+        return step
+
+    def test_a_hold_that_ends_glides_back_over_a_minute(self):
+        # The user's choice (10.12.): the end of a hold, which comes unasked at its time, is a glide of about a minute
+        # back to the schedule, not the quick fade of a pause (350 K a second) or a jump.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        def let_go(clock):
+            sunshift.hold_action(None)
+            second(clock)
+        rounds = self.run_daemon([lambda clock: sunshift.hold_action(3500, wheel=True), *[second] * 3, let_go,
+                                  *[second] * 70])
+        shown = [r['temperature'] for r, _ in rounds]
+        start = shown.index(3500, 1)
+        self.assertEqual(shown[start:start + 4], [3500] * 4)  # held, shown at once (wheel)
+        after = shown[start + 4:]
+        steps = [b - a for a, b in itertools.pairwise(after)]
+        self.assertTrue(all(0 <= s <= 60 for s in steps), steps)  # 3000 K over 60 s: 50 K a second
+        self.assertEqual(after[-1], 6500)
+        self.assertGreater(len([v for v in after if v < 6500]), 50)  # about a minute on the way
+
+    def test_by_day_the_colour_shows_at_once_and_ten_seconds_later_the_schedule_again(self):
+        rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000), self.later(4), self.later(5.5),
+                                  self.later(.6)])
+        (first, _), (shown, wait), (still, _), (end, short), (back, _) = rounds
+        self.assertEqual((first['temperature'], first['preview']), (6500, None))
+        self.assertEqual(shown['temperature'], 3000)  # at once, not a fade of several seconds
+        self.assertEqual(shown['preview']['temperature'], 3000)
+        self.assertEqual(shown['target'], 3000)
+        self.assertAlmostEqual(wait, 10)  # asleep until the preview ends (gate N3), not a round every second
+        self.assertEqual(still['temperature'], 3000)
+        self.assertAlmostEqual(short, .5)  # it wakes when the ten seconds are over, not up to a second later
+        self.assertEqual(end['temperature'], 3000)
+        self.assertIsNone(back['preview'])
+        self.assertEqual(back['target'], 6500)
+        self.assertIn(('temperature', 3000), self.sent)
+
+    def test_status_names_the_evening_and_day_colours(self):
+        (status, _), = self.run_daemon([], night=3300, day=6000)
+        self.assertEqual((status['night'], status['day']), (3300, 6000))
+
+    def test_a_preview_left_from_before_a_restart_of_the_bar_ends(self):
+        def left(clock):
+            sunshift.atomic_json(sunshift.RUNTIME / 'preview.json', dict(temperature=3000, until=clock[0] + 8))
+        (status, _), = self.run_daemon([], prepare=left)
+        self.assertIsNone(status['preview'])
+        self.assertEqual(status['temperature'], 6500)
+        self.assertFalse((sunshift.RUNTIME / 'preview.json').exists())
+
+    def test_it_shows_over_a_pause_and_the_pause_goes_on_after_it(self):
+        def paused(clock):
+            sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+        rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000), self.later(10)], prepare=paused, night=3000)
+        (first, _), (shown, _), (after, _) = rounds
+        self.assertTrue(first['paused'])
+        self.assertEqual((shown['temperature'], shown['paused']), (3000, True))
+        self.assertEqual((after['target'], after['paused'], after['preview']), (6500, True, None))
+
+    def test_it_shows_over_a_hold_and_the_hold_comes_back(self):
+        def hold(clock):
+            sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3300, until=-1))
+        rounds = self.run_daemon([lambda clock: sunshift.preview_action(2500), self.later(11)], prepare=hold)
+        self.assertEqual([status['target'] for status, _ in rounds], [3300, 2500, 3300])
+
+    def test_by_day_the_wheel_holds_its_colour_on_the_screen_at_once(self):
+        # A fade, even the quick one, would leave the screen trailing behind a turning wheel.
+        rounds = self.run_daemon([lambda clock: sunshift.night_step(3, now=clock[0]),
+                                  lambda clock: sunshift.night_step(2, now=clock[0]),
+                                  lambda clock: sunshift.night_step(5, now=clock[0])])
+        self.assertEqual([(status['temperature'], status['held'], status['wheel']) for status, _ in rounds],
+                         [(6500, None, 'hold'), (6200, 6200, 'hold'), (6000, 6000, 'hold'), (5500, 5500, 'hold')])
+        self.assertEqual(sunshift.load_config()['night'], 4000)
+        self.assertIn(('temperature', 6200), self.sent)
+
+    def test_a_held_colour_that_changes_shows_at_once_but_a_new_one_from_the_panel_fades_in(self):
+        rounds = self.run_daemon([lambda clock: sunshift.hold_action(3300, 60, now=clock[0]),
+                                  lambda clock: sunshift.hold_colour(3100, now=clock[0])])
+        (_, _), (fading, _), (changed, _) = rounds
+        self.assertEqual(fading['target'], 3300)
+        self.assertGreater(fading['temperature'], 3300)  # the quick fade, as before
+        self.assertEqual(changed['temperature'], 3100)
+
+    def test_after_the_restart_at_the_neutral_colour_neutral_is_sent_again(self):
+        # Review F-001: a fresh hyprsunset applies its own profile (warm in the evening); the daemon must send 6500 and
+        # identity again in the next round, not only at the next reassert minutes later.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        def prepare(clock):
+            self.patch(sunshift, 'restart_colors', lambda: self.sent.append(('restart',)) or True)
+        self.run_daemon([lambda clock: sunshift.preview_action(3000), second, lambda clock: (
+            clock.__setitem__(0, clock[0] + 11), mono.__setitem__(0, mono[0] + 11)), *[second] * 8], prepare=prepare)
+        self.assertIn(('restart',), self.sent)
+        after = self.sent[len(self.sent) - 1 - self.sent[::-1].index(('restart',)):]
+        self.assertIn(('temperature', 6500), after)
+        self.assertIn(('identity',), after[after.index(('temperature', 6500)):])
+
+    def test_a_slow_restart_at_the_neutral_colour_is_not_repeated(self):
+        # CodeRabbit 14.12.: a new hyprsunset that does not answer within three seconds made the send after the restart
+        # fail before warm_sent was cleared, so the next round ended the one still starting and restarted it again.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        starting = [False]  # the new hyprsunset does not answer yet: the first send after the restart fails
+
+        def restart():
+            self.sent.append(('restart',))
+            starting[0] = True
+            return False
+
+        def ipc(*args):
+            self.sent.append(args)
+            if starting[0] and len(args) == 2:
+                starting[0] = False
+                raise RuntimeError('Cannot reach the color service.')
+            return '6500' if args == ('temperature',) else ''
+
+        def prepare(clock):
+            self.patch(sunshift, 'restart_colors', restart)
+            self.patch(sunshift, 'ipc', ipc)
+        self.run_daemon([lambda clock: sunshift.preview_action(3000), second, lambda clock: (
+            clock.__setitem__(0, clock[0] + 11), mono.__setitem__(0, mono[0] + 11)), *[second] * 8], prepare=prepare)
+        self.assertEqual(self.sent.count(('restart',)), 1)
+        after = self.sent[self.sent.index(('restart',)):]
+        self.assertIn(('temperature', 6500), after[after.index(('restart',)) + 2:])  # again once it answers
+
+    def test_a_reassert_does_not_make_a_held_wheel_colour_jump(self):
+        # Review F-003: the reassert's reading of the screen overwrote the variable that tracks the hold's start, so
+        # after a pause the wheel's colour was taken for a new one and shown at once instead of fading in.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        def reassert_later(clock):
+            clock[0] += 400
+            mono[0] += 400
+
+        def resume(clock):
+            (sunshift.STATE / 'pause.json').unlink()
+            second(clock)
+
+        def paused(clock):
+            sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3000, until=-1,
+                                                                        started=clock[0], wheel=True))
+            sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+        rounds = self.run_daemon([second, reassert_later, resume, second, second], prepare=paused)
+        shown = [r['temperature'] for r, _ in rounds]
+        self.assertEqual(shown[:3], [6500] * 3)  # paused, also over the reassert
+        self.assertGreater(shown[3], 3000, shown)  # fading in, not at once
+        self.assertEqual(shown[-1] < shown[3], True, shown)
+
+    def test_status_says_what_the_wheel_changes(self):
+        (status, _), = self.run_daemon([], prepare=lambda clock: sunshift.atomic_json(
+            sunshift.STATE / 'profile.json', dict(key='reading', until=clock[0] + 3600, started=clock[0])))
+        self.assertEqual((status['wheel'], status['held']), ('evening', None))
+
+    def test_status_names_the_late_stage_unless_a_pause_or_hold_rules(self):
+        def late(clock):
+            clock[0] = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        rounds = self.run_daemon([lambda clock: sunshift.hold_action(3300, 60, now=clock[0]),
+                                  lambda clock: sunshift.pause_action('pause', 30)], prepare=late,
+                                 bedtime=True, bedtime_start='23:00', bedtime_night=2500)
+        self.assertEqual([(status['late'], status['target']) for status, _ in rounds],
+                         [(True, 2500), (False, 3300), (False, 6500)])
+
+    def test_a_pause_during_it_wins_at_once(self):
+        rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000),
+                                  lambda clock: sunshift.pause_action('pause', 30)])
+        self.assertEqual([(status['target'], status['paused']) for status, _ in rounds],
+                         [(6500, False), (3000, False), (6500, True)])
 
 
 class Version(unittest.TestCase):
@@ -2891,5 +4338,561 @@ class PolarTransitions(TempCase):
                             self.assertEqual(round(sunshift.schedule_temperature(c, midnight)), 3000, date)
 
 
+class FakeHelper:
+    """A stand-in for the helper's process."""
+
+    def __init__(self):
+        self.returncode, self.signals = None, []
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.signals.append('TERM')
+        self.returncode = 0
+
+    def kill(self):
+        self.signals.append('KILL')
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class EachScreen(TempCase):
+    """When the daemon runs the helper for screens of their own (share/ctm.py), and when hyprsunset instead."""
+
+    def setUp(self):
+        super().setUp()
+        import ctm
+        self.ctm = ctm
+        self.helpers = []
+        self.offered = True
+        self.patch(ctm, 'available', lambda: self.offered)
+
+    def spawn(self):
+        self.helpers.append(FakeHelper())
+        return self.helpers[-1]
+
+    def test_the_helper_runs_only_for_a_neutral_screen_and_with_pywayland(self):
+        each = sunshift.EachScreen(self.spawn)
+        self.assertFalse(each.step([], 0))
+        self.offered = False
+        self.assertFalse(each.step(['DP-1'], 0))
+        self.assertEqual(self.helpers, [])
+        self.offered = True
+        self.assertTrue(each.step(['DP-1'], 1))  # the colours changed hands: send them again
+        self.assertTrue(each.active)
+        self.assertFalse(each.step(['DP-1'], 2))
+        self.assertTrue(each.step([], 3))
+        self.assertFalse(each.active)
+        self.assertEqual(self.helpers[0].signals, ['TERM'])
+        self.assertEqual(len(self.helpers), 1)
+
+    def test_after_repeated_failures_hyprsunset_is_in_charge_and_the_panel_is_told(self):
+        each, now = sunshift.EachScreen(self.spawn), 0
+        each.step(['DP-1'], now)
+        for _ in range(self.ctm.Guard.TRIES):
+            self.helpers[-1].returncode = 1
+            now += 1
+            self.assertTrue(each.step(['DP-1'], now))  # ended: hyprsunset takes over
+            self.assertFalse(each.active)
+            now += 100
+            each.step(['DP-1'], now)
+        self.assertEqual(len(self.helpers), self.ctm.Guard.TRIES)
+        self.assertFalse(each.active)
+        self.assertIn('hyprsunset', each.error)
+        # A new choice in the panel tries again.
+        self.assertTrue(each.step(['DP-1', 'HDMI-A-1'], now))
+        self.assertTrue(each.active)
+        self.assertIsNone(each.error)
+
+    def test_a_helper_that_no_longer_answers_counts_as_failed(self):
+        each = sunshift.EachScreen(self.spawn)
+        each.step(['DP-1'], 0)
+        self.assertFalse(each.unanswered(1))
+        each.answered()
+        self.assertFalse(each.unanswered(2))
+        self.assertFalse(each.unanswered(3))
+        self.assertTrue(each.unanswered(4))
+        self.assertFalse(each.active)
+        self.assertEqual(self.helpers[0].signals, ['TERM'])
+        self.assertFalse(each.step(['DP-1'], 5))  # later, not at once
+        self.assertTrue(each.step(['DP-1'], 4 + self.ctm.Guard.DELAYS[0]))
+
+    def test_a_helper_that_cannot_start_counts_as_failed(self):
+        def broken():
+            raise OSError('no python')
+        each = sunshift.EachScreen(broken)
+        self.assertFalse(each.step(['DP-1'], 0))
+        self.assertFalse(each.active)
+
+    def test_a_hyprsunset_the_helper_ended_is_collected(self):
+        # The helper ends a hyprsunset this daemon started; until it is collected, pgrep still finds it, and the
+        # daemon would never start hyprsunset again once the helper is gone.
+        ended = subprocess.Popen([sys.executable, '-c', 'pass'])
+        os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)
+        self.patch(sunshift, '_started', [ended])
+        sunshift.hyprsunset_runs()
+        self.assertEqual(sunshift._started, [])
+        self.assertEqual(ended.returncode, 0)
+
+    def test_the_sleeping_daemon_knows_when_a_helper_starts_again(self):
+        each, now = sunshift.EachScreen(self.spawn), 100
+        self.assertIsNone(each.due(now))  # no screen stays neutral
+        each.step(['DP-1'], now)
+        self.assertIsNone(each.due(now))  # it runs
+        self.helpers[-1].returncode = 1
+        each.step(['DP-1'], now + 1)
+        self.assertEqual(each.due(now + 1), self.ctm.Guard.DELAYS[0])
+        self.assertEqual(each.due(now + 5), 0)
+        each.step(['DP-1'], now + 5)
+        self.assertIsNone(each.due(now + 5))  # started again
+        self.helpers[-1].returncode = self.ctm.EXIT_BLOCKED
+        each.step(['DP-1'], now + 6)
+        self.assertIsNone(each.due(now + 6))  # blocked: hyprsunset stays in charge, nothing to wait for
+
+    def test_the_end_of_a_helper_wakes_the_sleeping_daemon(self):
+        started = []
+
+        def spawn():
+            started.append(subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE))
+            self.addCleanup(started[-1].stdin.close)
+            return started[-1]
+        each = sunshift.EachScreen(spawn)
+        each.step(['DP-1'], 0)
+        self.addCleanup(each.stop)
+        first = each.fd
+        self.assertIsNotNone(first)
+        self.assertEqual(select.select([first], [], [], 0)[0], [])
+        started[0].stdin.close()  # the helper ends
+        self.assertEqual(select.select([first], [], [], 30)[0], [first])
+        self.assertTrue(each.step(['DP-1'], 1))  # noticed; it ended without a failure, so a new one starts at once
+        self.assertEqual(len(started), 2)
+        self.assertEqual(select.select([each.fd], [], [], 0)[0], [])  # the new helper's end is watched now
+
+    def test_stop_says_whether_the_helper_held_the_screens(self):
+        each = sunshift.EachScreen(self.spawn)
+        self.assertFalse(each.stop())
+        each.step(['DP-1'], 0)
+        self.assertTrue(each.stop())
+        self.assertFalse(each.active)
+
+    def test_a_reload_of_the_bar_leaves_the_helper_to_the_next_daemon(self):
+        # Codex on 2.0, F-002: ending the helper sets every screen neutral, so across a reload of the bar it is asked
+        # to stay, and the next daemon takes it over instead of starting its own.
+        asked = []
+
+        def ask(request):
+            asked.append(request)
+            return 'ok'
+        each = sunshift.EachScreen(self.spawn, ask)
+        each.step(['DP-1'], 0)
+        asked.clear()
+        self.assertTrue(each.hand_over())
+        self.assertEqual(asked, ['sunshift handover'])
+        self.assertEqual(self.helpers[0].signals, [])  # not ended
+        self.assertFalse(each.active)
+        self.assertFalse(each.hand_over())  # none runs: nothing was handed over
+
+    def test_a_helper_that_does_not_take_the_handover_is_ended(self):
+        for answer in (None, 'invalid command'):
+            with self.subTest(answer=answer):
+                each = sunshift.EachScreen(self.spawn, lambda request: answer)  # noqa: B023
+                each.step(['DP-1'], 0)
+                self.assertTrue(each.hand_over())
+                self.assertEqual(self.helpers[-1].signals, ['TERM'])
+                self.assertFalse(each.active)
+
+    def test_the_next_daemon_takes_a_waiting_helper_over(self):
+        waiting = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE)
+        self.addCleanup(waiting.wait)
+        self.addCleanup(waiting.stdin.close)
+        asked = []
+
+        def ask(request):
+            asked.append(request)
+            return f'ok {waiting.pid}'
+        each = sunshift.EachScreen(self.spawn, ask)
+        self.assertTrue(each.step(['DP-1'], 0))  # the daemon sends its colour to it
+        self.assertEqual(asked, [f'sunshift keeper {os.getpid()}'])
+        self.assertEqual(self.helpers, [])  # none of its own was started
+        self.assertTrue(each.active)
+        self.assertEqual(each.process.pid, waiting.pid)
+        self.assertIsNotNone(each.fd)  # its end wakes the daemon
+        self.assertFalse(each.step(['DP-1'], 1))
+        self.assertEqual(asked, [f'sunshift keeper {os.getpid()}'])  # asked once, when it had none
+        # No screen stays neutral any more: it is ended like one of the daemon's own.
+        self.assertTrue(each.step([], 2))
+        self.assertFalse(each.active)
+        self.assertEqual(waiting.wait(10), -signal.SIGTERM)
+
+    def test_a_waiting_helper_nobody_needs_is_ended_at_the_start(self):
+        # The neutral screen was taken out of the settings during the reload: the helper left waiting would end on
+        # its own seconds later and leave the screens neutral without a hyprsunset.
+        waiting = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE)
+        self.addCleanup(waiting.wait)
+        self.addCleanup(waiting.stdin.close)
+        answers = [f'ok {waiting.pid}']
+        each = sunshift.EachScreen(self.spawn, lambda request: answers.pop() if answers else None)
+        self.assertTrue(each.step([], 0))  # the colours changed hands: hyprsunset is started and gets them
+        self.assertFalse(each.active)
+        self.assertEqual(waiting.wait(10), -signal.SIGTERM)
+        self.assertFalse(each.step([], 1))
+        # With pywayland gone the same.
+        self.assertEqual(sunshift.EachScreen(self.spawn, lambda request: None).step([], 0), False)
+
+    def test_a_helper_taken_over_that_ended_is_started_again(self):
+        gone = subprocess.Popen([sys.executable, '-c', 'pass'])
+        gone.wait()
+        taken = sunshift.Adopted(gone.pid)
+        self.assertEqual(taken.poll(), 1)  # how it ended is not known: it counts as an accident
+        self.assertEqual(taken.wait(1), 1)
+        taken.terminate()  # no error for one that is gone
+        taken.kill()
+        answers = [f'ok {gone.pid}']
+        each = sunshift.EachScreen(self.spawn, lambda request: answers.pop() if answers else None)
+        self.assertTrue(each.step(['DP-1'], 0))
+        self.assertTrue(each.step(['DP-1'], 1))  # noticed
+        self.assertFalse(each.active)
+        self.assertEqual(each.due(1), self.ctm.Guard.DELAYS[0] - 0)
+        self.assertTrue(each.step(['DP-1'], 1 + self.ctm.Guard.DELAYS[0]))
+        self.assertEqual(len(self.helpers), 1)  # its own now
+
+    def test_tests_never_ask_the_desktops_own_helper(self):
+        # With a stand-in for the helper's start and nothing said about asking, no socket is asked at all.
+        self.patch(self.ctm, 'ask_socket', mock.Mock(side_effect=AssertionError('asked')))
+        each = sunshift.EachScreen(self.spawn)
+        each.step(['DP-1'], 0)
+        self.assertTrue(each.hand_over())
+        self.assertEqual(self.helpers[0].signals, ['TERM'])
+
+    def test_the_setting_holds_screen_names(self):
+        self.assertEqual(sunshift.DEFAULT['neutral_screens'], [])
+        self.assertEqual(config(neutral_screens=['DP-1', 'HDMI-A-1', 'DP-1'])['neutral_screens'], ['DP-1', 'HDMI-A-1'])
+        for wrong in ('DP-1', ['../DP-1'], [''], [5], ['DP 1'], ['x'] * 17):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, 'neutral_screens'):
+                config(neutral_screens=wrong)
+
+    def test_a_screen_is_chosen_by_its_name(self):
+        said = sunshift.set_screen('DP-1', 'neutral')
+        self.assertEqual(said['config']['neutral_screens'], ['DP-1'])
+        self.assertEqual(said['note'], 'DP-1 stays neutral')
+        sunshift.set_screen('HDMI-A-1', 'neutral')
+        sunshift.set_screen('DP-1', 'neutral')  # once only
+        self.assertEqual(sunshift.load_config()['neutral_screens'], ['HDMI-A-1', 'DP-1'])
+        self.assertEqual(sunshift.set_screen('DP-1', 'follow')['note'], 'DP-1 follows the schedule')
+        self.assertEqual(sunshift.load_config()['neutral_screens'], ['HDMI-A-1'])
+        for name, choice in (('DP-1', 'off'), ('--all', 'neutral'), ('', 'follow')):
+            with self.subTest(name=name, choice=choice), self.assertRaises(ValueError):
+                sunshift.set_screen(name, choice)
+        self.offered = False
+        self.assertIn('python-pywayland', sunshift.set_screen('DP-2', 'neutral')['note'])
+
+    def test_the_panel_lists_the_screens(self):
+        (self.desktop / 'hyprctl').write_text('#!/bin/bash\n[[ $* == "monitors -j" ]] || exit 1\n'
+                                              'echo \'[{"name": "eDP-1", "description": "Laptop panel"}, '
+                                              '{"name": "DP-1", "description": "Dell U2720Q"}, {"name": "bad name"}]\'\n')
+        sunshift.set_screen('DP-1', 'neutral')
+        sunshift.set_screen('HDMI-A-1', 'neutral')  # not plugged in now: its choice stays, and is shown
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=time.time(), each_screen=True, screens_error=None))
+        screens = sunshift.panel_data()['screens']
+        self.assertEqual(screens['available'], True)
+        self.assertEqual(screens['active'], True)
+        self.assertEqual(screens['list'], [
+            dict(name='eDP-1', description='Laptop panel', connected=True, neutral=False),
+            dict(name='DP-1', description='Dell U2720Q', connected=True, neutral=True),
+            dict(name='HDMI-A-1', description='', connected=False, neutral=True)])
+        self.offered = False
+        screens = sunshift.panel_data()['screens']
+        self.assertEqual((screens['available'], screens['list']), (False, []))
+        self.assertIn('python-pywayland', screens['hint'])
+
+    def test_the_command_line_sets_and_lists_screens(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', 'screen', 'DP-1', 'neutral']), contextlib.redirect_stdout(out):
+            sunshift.main()
+        self.assertEqual(json.loads(out.getvalue())['config']['neutral_screens'], ['DP-1'])
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', 'screens']), contextlib.redirect_stdout(out):
+            sunshift.main()
+        self.assertEqual(json.loads(out.getvalue())['screens']['list'],
+                         [dict(name='DP-1', description='', connected=False, neutral=True)])
+
+
 if __name__ == '__main__':
     unittest.main()
+
+
+class Bedtime(TempCase):
+    """The late stage of the evening: from a bedtime on, warmer still and, if wanted, darker, until the morning."""
+
+    @staticmethod
+    def local(*when):
+        return dt.datetime(*when).timestamp()
+
+    def c(self, **changes):
+        return config(**dict(dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60, bedtime=True,
+                                  bedtime_start='23:00', bedtime_night=2500), **changes))
+
+    def kelvin(self, c, *when):
+        return round(sunshift.schedule_temperature(c, self.local(*when)))
+
+    def test_off_by_default_and_old_files_stay_valid(self):
+        self.assertEqual((sunshift.DEFAULT['bedtime'], sunshift.DEFAULT['bedtime_start'], sunshift.DEFAULT['bedtime_night'],
+                          sunshift.DEFAULT['bedtime_brightness']), (False, '23:00', 2700, 100))
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(morning='06:30', evening='21:00', night=3000))
+        self.assertFalse(sunshift.load_config()['bedtime'])
+        c = config()
+        for hour in range(24):
+            now = self.local(2026, 6, 1, hour, 17)
+            self.assertEqual(sunshift.late_share(c, now), 0)
+            self.assertEqual(sunshift.schedule_temperature(c, now), 6500 + (4000 - 6500) * sunshift.schedule_night(c, now))
+            self.assertEqual(sunshift.schedule_gamma(c, now), 100)
+
+    def test_settings_are_checked(self):
+        for changes, valid in ((dict(bedtime=True), True), (dict(bedtime='yes'), False), (dict(bedtime_start='00:30'), True),
+                               (dict(bedtime_start='24:00'), False), (dict(bedtime_start=2300), False),
+                               (dict(bedtime_night=1000), True), (dict(bedtime_night=999), False), (dict(bedtime_night=6500), True),
+                               (dict(bedtime_night=6501), False), (dict(bedtime_night='2700'), False),
+                               (dict(bedtime_brightness=40), True), (dict(bedtime_brightness=39), False),
+                               (dict(bedtime_brightness=101), False), (dict(bedtime_brightness=100), True)):
+            with self.subTest(**changes):
+                if valid:
+                    config(**changes)
+                else:
+                    with self.assertRaises(ValueError):
+                        config(**changes)
+        # A later colour cooler than the evening is no error (the evening slider may move below it): it counts as the
+        # evening colour.
+        c = self.c(bedtime_night=5000)
+        self.assertEqual(sunshift.late_kelvin(c), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 2, 0), 4000)
+        saved = sunshift.set_config(dict(bedtime=True, bedtime_start='00:30', bedtime_night=2200, bedtime_brightness=70))
+        self.assertEqual((saved['bedtime'], saved['bedtime_start'], saved['bedtime_night'], saved['bedtime_brightness']),
+                         (True, '00:30', 2200, 70))
+
+    def test_from_the_bedtime_warmer_still_until_the_morning(self):
+        c = self.c()
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 22, 59), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 0), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 15), 3250)  # half way after 15 of its 30 minutes
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 30), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 6, 59), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 7, 30), 4500)  # the morning fades from the late colour
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 8, 0), 6500)
+        kelvins = [self.kelvin(c, 2026, 6, 1, 20, 0) - 1] + [self.kelvin(c, 2026, 6, 1, 23, m) for m in range(31)]
+        self.assertTrue(all(a >= b for a, b in itertools.pairwise(kelvins)))  # never cooler again on the way
+
+    def test_a_bedtime_after_midnight(self):
+        c = self.c(bedtime_start='01:00')
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 0, 59), 4000)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 1, 30), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 2, 6, 0), 2500)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 23, 0), 4000)  # the evening before is the evening's colour
+
+    def test_a_bedtime_before_the_evening_has_fully_begun(self):
+        # In the evening's fade: from the bedtime on the fade leads to the late colour instead.
+        c = self.c(bedtime_start='20:30')
+        plain = self.c(bedtime=False)
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 20, 30), self.kelvin(plain, 2026, 6, 1, 20, 30))
+        self.assertEqual(self.kelvin(c, 2026, 6, 1, 21, 0), 2500)
+        kelvins = [self.kelvin(c, 2026, 6, 1, 20, m) for m in range(60)] + [self.kelvin(c, 2026, 6, 1, 21, 0)]
+        self.assertTrue(all(a >= b for a, b in itertools.pairwise(kelvins)))
+        # Before the evening (19:00, or 15:00): the evening fades straight to the late colour.
+        for start in ('19:00', '15:00', '07:30'):
+            with self.subTest(start=start):
+                c = self.c(bedtime_start=start)
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 19, 0), 6500)
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 20, 30), 4500)  # half way from the day to the late colour
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 21, 0), 2500)
+                self.assertEqual(self.kelvin(c, 2026, 6, 1, 12, 0), 6500)
+
+    def test_a_bedtime_in_the_morning_fade(self):
+        c = self.c(bedtime_start='06:50')
+        kelvins = [self.kelvin(c, 2026, 6, 2, 6, m) for m in range(50, 60)] + [self.kelvin(c, 2026, 6, 2, 7, m) for m in range(60)] + [self.kelvin(c, 2026, 6, 2, 8, 0)]
+        self.assertTrue(all(2500 <= k <= 6500 for k in kelvins))
+        self.assertEqual(kelvins[-1], 6500)
+
+    def test_brightness_the_darker_of_the_two(self):
+        c = self.c(bedtime_brightness=60, brightness=80)
+        gamma = [sunshift.schedule_gamma(c, self.local(2026, 6, 1, 23, m)) for m in range(0, 31, 5)]
+        self.assertEqual(gamma[0], 80)  # the slider's, until the late brightness is darker
+        self.assertEqual(gamma[-1], 60)
+        self.assertTrue(all(a >= b for a, b in itertools.pairwise(gamma)))
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 12, 0)), 80)
+        self.assertEqual(sunshift.schedule_gamma(self.c(bedtime_brightness=90, brightness=70), self.local(2026, 6, 2, 2, 0)), 70)
+        self.assertEqual(sunshift.schedule_gamma(self.c(brightness=70), self.local(2026, 6, 2, 2, 0)), 70)  # 100 %: unchanged
+
+    def test_brightness_set_in_the_late_stage_counts_until_the_morning(self):
+        # The user's choice (10.12.): set during the late stage, the slider counts, also brighter than the late one.
+        c = self.c(bedtime_brightness=60, brightness=80)
+        night = self.local(2026, 6, 1, 23, 45)
+        self.assertEqual(sunshift.schedule_gamma(c, night), 60)
+        self.assertEqual(sunshift.late_gamma(c, night), 60)
+        self.assertFalse(sunshift.note_late_brightness(c, self.local(2026, 6, 1, 12, 0)))  # by day: nothing noted
+        self.assertFalse((sunshift.STATE / sunshift.LATE_BRIGHTNESS).exists())
+        self.assertTrue(sunshift.note_late_brightness(c, night))
+        self.assertEqual(sunshift.schedule_gamma(c, night), 80)
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 3, 0)), 80)
+        self.assertIsNone(sunshift.late_gamma(c, night))
+        # The next night the late brightness counts again.
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)
+
+    def test_brightness_set_in_the_late_stage_also_counts_through_the_morning_fade(self):
+        # Codex on 2.0, F-004: the note ended when the morning fade began, where the late stage still counts in full:
+        # the screen went from 100 % down to 60 % at 07:00 and only then brightened with the fade.
+        c = self.c(bedtime_brightness=60, brightness=100)
+        self.assertTrue(sunshift.note_late_brightness(c, self.local(2026, 6, 1, 23, 45)))
+        for when in ((2, 6, 59), (2, 7, 0), (2, 7, 1), (2, 7, 30), (2, 7, 59), (2, 8, 0), (2, 12, 0)):
+            with self.subTest(when=when):
+                self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, *when)), 100)
+        # Without the note the morning fades from the late brightness, as before; and the next night it counts again.
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)
+        (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink()
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 7, 0)), 60)
+        # A bedtime before the evening: the next late stage starts with the evening, and the note ends there.
+        early = self.c(bedtime_brightness=60, brightness=100, bedtime_start='19:00')
+        self.assertTrue(sunshift.note_late_brightness(early, self.local(2026, 6, 1, 23, 45)))
+        self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 7, 0)), 100)
+        self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 19, 59)), 100)
+        self.assertEqual(sunshift.schedule_gamma(early, self.local(2026, 6, 2, 21, 0)), 60)
+
+    def test_choosing_the_brightness_already_set_ends_the_late_dimming(self):
+        # Codex on 2.0, F-003: the slider stands at 100 % while the late stage dims to 60 %. Choosing 100 % again
+        # saved nothing new, the daemon saw no change, and the screen stayed dark under "Brightness saved". The
+        # choice is noted where it is saved, so it also counts when the daemon restarts at that moment.
+        night, noon = self.local(2026, 6, 1, 23, 45), self.local(2026, 6, 1, 12, 0)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=100))
+        self.assertEqual(sunshift.schedule_gamma(sunshift.load_config(), night), 60)
+        sunshift.set_config(dict(night=3900), now=night)  # another setting is no choice of brightness
+        self.assertFalse(note.exists())
+        sunshift.set_config(dict(brightness=100), now=noon)  # by day there is nothing to end
+        self.assertFalse(note.exists())
+        c = sunshift.set_config(dict(brightness=100), now=night)
+        self.assertEqual(c['brightness'], 100)
+        self.assertEqual(sunshift.schedule_gamma(c, night), 100)
+        self.assertEqual(sunshift.schedule_gamma(c, self.local(2026, 6, 2, 23, 45)), 60)  # the next night dims again
+
+    def test_a_new_late_brightness_counts_over_a_brightness_set_before(self):
+        # Antigravity on 2.0, F-003: Brightness set in the late stage counted for the rest of the night, and a late
+        # brightness chosen after it was saved but ignored. The newest choice wins.
+        night = self.local(2026, 6, 1, 23, 45)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=100))
+        c = sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(c, night), 90)
+        self.assertTrue(note.exists())
+        c = sunshift.set_config(dict(bedtime_brightness=50), now=night)
+        self.assertFalse(note.exists())
+        self.assertEqual(sunshift.schedule_gamma(c, night), 50)
+        self.assertEqual(sunshift.late_gamma(c, night), 50)
+
+    def test_switching_or_moving_the_bedtime_ends_the_noted_brightness(self):
+        night = self.local(2026, 6, 1, 23, 45)
+        note = sunshift.STATE / sunshift.LATE_BRIGHTNESS
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=50, brightness=100))
+        sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime=False), now=night), night), 90)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime=True), now=night), night), 50)
+        sunshift.set_config(dict(brightness=90), now=night)
+        sunshift.set_config(dict(bedtime_start='23:15'), now=night)  # a bedtime moved later would else never dim
+        self.assertFalse(note.exists())
+        # The late colour alone has nothing to do with the brightness.
+        sunshift.set_config(dict(brightness=90), now=night)
+        self.assertEqual(sunshift.schedule_gamma(sunshift.set_config(dict(bedtime_night=2600), now=night), night), 90)
+        # Chosen together, the brightness wins, as it does alone.
+        (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink()
+        c = sunshift.set_config(dict(brightness=90, bedtime_brightness=40), now=night)
+        self.assertTrue(note.exists())
+        self.assertEqual(sunshift.schedule_gamma(c, night), 90)
+
+    def test_the_keys_step_from_the_late_brightness_and_it_then_counts(self):
+        for direction, slider in (('up', 100), ('down', 55)):
+            with self.subTest(direction):
+                (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink(missing_ok=True)
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=100))
+                night = self.local(2026, 6, 1, 23, 45)
+                with mock.patch.object(sunshift.time, 'time', lambda: night):  # noqa: B023
+                    sunshift.step_brightness(direction)
+                c = sunshift.load_config()
+                self.assertEqual(c['brightness'], slider)
+                self.assertEqual(sunshift.schedule_gamma(c, night), slider)
+
+    def test_pause_profile_and_hold_still_win(self):
+        c = self.c(bedtime_brightness=50)
+        late = self.local(2026, 6, 2, 2, 0)
+        hold = dict(key='hold', temperature=3300, brightness=None)
+        candle = dict(key='candlelight', temperature=2300, brightness=60)
+        self.assertEqual(sunshift.target_temperature(c, True, late), 6500)
+        self.assertEqual(sunshift.target_temperature(c, False, late, hold), 3300)
+        self.assertEqual(sunshift.target_temperature(c, False, late), 2500)
+        self.assertEqual(sunshift.target_gamma(c, True, late), 100)
+        self.assertEqual(sunshift.target_gamma(c, False, late, hold), 100)
+        self.assertEqual(sunshift.target_gamma(c, False, late, candle), 60)
+        self.assertEqual(sunshift.target_gamma(c, False, late), 50)
+
+    def test_pause_until_the_evening_is_the_same_evening(self):
+        c = self.c(bedtime_start='15:00')
+        noon = self.local(2026, 6, 1, 12, 0)
+        self.assertEqual(sunshift.next_evening(noon, c), self.local(2026, 6, 1, 20, 0))
+        self.assertEqual(sunshift.tomorrow_evening(noon, c), self.local(2026, 6, 2, 20, 0))
+
+    def test_the_clocks_changing(self):
+        # Sun times: the bedtime is on the place's clock. In the hour skipped in spring it starts when the clocks jump;
+        # in autumn the first 02:30, and the late stage comes only once.
+        for day, start in (((2026, 3, 28), '02:30'), ((2026, 10, 24), '02:30'), ((2026, 3, 28), '23:30'), ((2026, 10, 24), '01:30')):
+            with self.subTest(day=day, start=start):
+                c = self.c(mode='solar', location=ZURICH, bedtime_start=start)
+                evening = sunshift.dated_schedule(c, dt.date(*day))['sunset']
+                morning = sunshift.next_morning(evening, c)
+                begin = sunshift.bedtime_before(c, morning)
+                self.assertTrue(evening < begin < morning)
+                self.assertEqual(dt.datetime.fromtimestamp(begin, ZoneInfo('Europe/Zurich')).strftime('%H:%M'),
+                                 '03:00' if day == (2026, 3, 28) and start == '02:30' else start)
+                shares = [sunshift.late_share(c, t) for t in range(int(evening), int(morning), 300)]
+                rising = [a < b for a, b in itertools.pairwise(shares) if a != b]
+                self.assertTrue(all(rising), shares)
+                self.assertEqual(sunshift.late_share(c, begin + sunshift.BEDTIME_FADE), 1)
+
+    def test_polar_days_and_nights_and_twilight_all_year(self):
+        # Whatever the sun does, the colour stays between the late colour and the day, the late stage never comes by
+        # day, and it is there half an hour after the bedtime whenever the night itself has fully come.
+        for location in (ZURICH, TROMSO, INUVIK, SUN_PLACES[4]):
+            tz = ZoneInfo(location['timezone'])
+            for changes in (dict(), dict(twilight=True), dict(bedtime_start='01:30'), dict(bedtime_start='18:00')):
+                c = self.c(mode='solar', location=location, **changes)
+                with self.subTest(place=location['name'], **changes):
+                    for hours in range(0, 366 * 24, 7):
+                        now = dt.datetime(2026, 1, 1, tzinfo=tz).timestamp() + hours * 3600 + 1
+                        events = sunshift.schedule_events(c, now)
+                        share = sunshift.schedule_night(c, now, events)
+                        late = sunshift.late_share(c, now, events)
+                        self.assertTrue(0 <= late <= share, (now, late, share))
+                        self.assertTrue(2500 - 1e-6 <= sunshift.schedule_temperature(c, now, events) <= 6500 + 1e-6)
+
+    def test_the_daemon_wakes_for_the_late_fade(self):
+        c = self.c(bedtime_brightness=60)
+        before = self.local(2026, 6, 1, 22, 0)
+        self.assertEqual(sunshift.schedule_wait(c, before), self.local(2026, 6, 1, 23, 0) - before)
+        self.assertLessEqual(sunshift.schedule_wait(c, self.local(2026, 6, 1, 23, 15)), 8)
+        # Darker only, the colour the same: still woken for each step of the brightness.
+        same = self.c(bedtime_night=4000, bedtime_brightness=40)
+        self.assertEqual(sunshift.schedule_wait(same, before), self.local(2026, 6, 1, 23, 0) - before)
+        self.assertLessEqual(sunshift.schedule_wait(same, self.local(2026, 6, 1, 23, 15)), 30)
+        after = self.local(2026, 6, 2, 1, 0)
+        self.assertEqual(sunshift.schedule_wait(c, after), self.local(2026, 6, 2, 7, 0) - after)
+
+    def test_status_and_panel_name_it(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=70))
+        self.assertEqual(sunshift.status_text(dict(late=True)), 'Bedtime · until the morning')
+        self.assertEqual(sunshift.status_text(dict(late=True, paused=True, until=-1)), 'Paused · until you resume')
+        with mock.patch.object(sunshift.time, 'time', return_value=self.local(2026, 6, 1, 12, 0)):
+            data = sunshift.panel_data()
+        self.assertEqual(data['bedtime'], dict(start='23:00', kelvin=2500, evening=4000, brightness=70))
+        self.assertEqual(min(data['curve']), 2500)  # the curve shows the late stage
+        self.assertEqual(data['curve'][23 * 12 + 6], 2500)  # 23:30
+        sunshift.set_config(dict(bedtime=False))
+        with mock.patch.object(sunshift.time, 'time', return_value=self.local(2026, 6, 1, 12, 0)):
+            self.assertIsNone(sunshift.panel_data()['bedtime'])

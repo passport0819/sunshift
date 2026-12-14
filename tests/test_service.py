@@ -1,0 +1,542 @@
+"""What Sunshift's service in the bar decides (ServiceLogic.js), run with node, and checks on Service.qml's text."""
+import contextlib
+import fcntl
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from common import ROOT, TempCase, sunshift
+
+LOGIC = (ROOT / 'ServiceLogic.js').read_text()
+SERVICE = (ROOT / 'Service.qml').read_text()
+DETAILS = (ROOT / 'docs/DETAILS.md').read_text()  # the full list of commands
+NOW = 1_800_000_000
+
+COMMANDS = [
+    ('toggle', [], ['toggle']), ('resume', [], ['resume']), ('evening', [], ['evening']), ('tomorrow', [], ['tomorrow']),
+    ('quit', [], ['quit']),
+    ('pause', ['30'], ['pause', '--minutes', '30']), ('pause', ['0'], ['pause', '--minutes', '0']),
+    ('extend', ['15'], ['extend', '--minutes', '15']),
+    ('brightness', ['up'], ['brightness', 'up']), ('brightness', ['down'], ['brightness', 'down']),
+    ('brightness', ['key'], ['brightness', 'key']),
+    ('profile', ['reading'], ['profile', 'reading']), ('profile', ['late-night'], ['profile', 'late-night']),
+    ('profile', ['off'], ['profile', 'off']),
+    ('hold', ['3400', '45'], ['hold', '3400', '--minutes', '45']), ('hold', ['3400', '0'], ['hold', '3400', '--minutes', '0']),
+    ('hold', ['3400', 'evening'], ['hold', '3400', '--until', 'evening']),
+    ('hold', ['3400', 'tomorrow'], ['hold', '3400', '--until', 'tomorrow']),
+    ('holdExtend', ['30'], ['hold', 'extend', '--minutes', '30']), ('holdColour', ['3000'], ['hold', 'colour', '3000']),
+    ('holdOff', [], ['hold', 'off']),
+    ('set', ['{"night": 3000}'], ['set', '{"night": 3000}']),
+    ('appAdd', [], ['app', 'add']), ('appList', [], ['app', 'list']), ('appRemove', ['mpv'], ['app', 'remove', '--', 'mpv']),
+    ('appRemove', ['--help'], ['app', 'remove', '--', '--help']),
+    ('locate', ['Zürich'], ['locate', '--offline', '--', 'Zürich']), ('locate', ['--online'], ['locate', '--offline', '--', '--online']),
+    ('locateOnline', ['8001'], ['locate', '--online', '--', '8001']), ('forgetSearches', [], ['locate', '--forget']),
+    ('keys', ['add'], ['keys', 'add']), ('keys', ['remove'], ['keys', 'remove']), ('keys', ['status'], ['keys', 'status']),
+    ('indicator', ['hide'], ['indicator', 'hide']), ('indicator', ['show'], ['indicator', 'show']),
+    ('indicator', ['status'], ['indicator', 'status']),
+    ('preview', ['3400'], ['preview', '3400']), ('preview', ['off'], ['preview', 'off']),
+    ('warmer', [], ['warmer']), ('cooler', [], ['cooler']),
+    ('screen', ['DP-1', 'neutral'], ['screen', 'DP-1', 'neutral']), ('screen', ['HDMI-A-1', 'follow'], ['screen', 'HDMI-A-1', 'follow']),
+    ('screens', [], ['screens']),
+]
+REFUSED = [('pause', ['']), ('pause', ['-5']), ('pause', ['1.5']), ('pause', ['x']), ('extend', ['--minutes']),
+           ('brightness', ['left']), ('profile', ['--help']), ('profile', ['']), ('hold', ['warm', '30']), ('hold', ['3400', 'never']),
+           ('hold', ['3400', '']), ('holdExtend', ['x']), ('holdColour', ['']), ('set', ['night=3000']), ('set', ['3000']),
+           ('appRemove', [' ']), ('locate', ['']), ('locateOnline', [' ']), ('keys', ['press']), ('indicator', ['toggle']), ('indicator', ['']), ('daemon', []), ('panel', []),
+           ('relocate', []), ('nightlight', ['refresh']), ('preview', ['']), ('preview', ['warm']), ('preview', ['-300']),
+           ('preview', ['3400 K']),
+           ('screen', ['DP-1', 'off']), ('screen', ['--help', 'neutral']), ('screen', ['', 'follow']), ('screen', ['DP 1', 'neutral'])]
+
+
+def status(**values):
+    return json.dumps(dict(dict(updated=NOW - 2, temperature=3400, brightness=100, paused=False, error=None), **values))
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class Logic(unittest.TestCase):
+    def node(self, expression):
+        """The value of a JavaScript expression in which L is the service's logic."""
+        # QML's own first line (.pragma library) is taken out; the rest is the file as shipped.
+        script = 'const Module = require("module"); const fs = require("fs");\n' \
+                 'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' \
+                 f'const L = require({json.dumps(str(ROOT / "ServiceLogic.js"))});\nconsole.log(JSON.stringify({expression}))'
+        return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+
+    def test_the_status_file_is_read_as_the_program_writes_it(self):
+        texts = [status(), status(paused=True, temperature=6500), status(updated=NOW - 60),
+                 json.dumps(dict(stopped=True, updated=NOW, error=None)),
+                 json.dumps(dict(stopped=True, updated=NOW, error=sunshift.NOT_NEUTRAL)), '', '{half', status(brightness=60)]
+        views = self.node(f'{json.dumps(texts)}.map(text => L.view(text, {NOW}))')
+        running, paused, stale, stopped, not_neutral, empty, broken, dimmed = views
+        self.assertEqual(running, dict(stopped=False, running=True, paused=False, temperature=3400, brightness=100, error=''))
+        self.assertEqual((paused['running'], paused['paused'], paused['temperature']), (True, True, 6500))
+        # The program writes its status every 5 seconds at least: older than that, it died.
+        self.assertEqual(stale, dict(stopped=False, running=False, paused=False, temperature=None, brightness=100, error=sunshift.NOT_RUNNING))
+        self.assertEqual((stopped['stopped'], stopped['running'], stopped['error']), (True, False, ''))
+        self.assertEqual(not_neutral['error'], sunshift.NOT_NEUTRAL)
+        self.assertEqual(empty, stale)
+        self.assertEqual(broken, stale)
+        self.assertEqual(dimmed['brightness'], 60)
+        self.assertEqual(self.node('[L.NOT_RUNNING, L.LOCKED, L.PLUGIN_ID, L.NOT_NEUTRAL]'),
+                         [sunshift.NOT_RUNNING, sunshift.LOCKED, sunshift.PANEL_IDS[0], sunshift.NOT_NEUTRAL])
+
+    def test_status_answers_like_the_programs_own_command(self):
+        for state in (dict(updated=NOW - 2, temperature=3400, error=None), dict(updated=NOW - 600, temperature=3400, error=None),
+                      dict(updated=NOW, stopped=True, error=None), dict(updated=NOW, stopped=True, error=sunshift.NOT_NEUTRAL)):
+            with self.subTest(state=state):
+                answer = self.node(f'L.statusAnswer({json.dumps(json.dumps(state))}, {NOW})')
+                if state.get('stopped'):
+                    self.assertEqual(answer, dict(stopped=True, error=state['error']))
+                elif state['updated'] < NOW - 60:
+                    self.assertEqual(answer, dict(state, error=sunshift.NOT_RUNNING))
+                else:
+                    self.assertEqual(answer, state)
+        self.assertEqual(self.node(f'L.statusAnswer("", {NOW})'), dict(error=sunshift.NOT_RUNNING))
+
+    def test_nightlight_status_means_running_and_not_paused(self):
+        # Omarchy's own night light says "enabled" for a warm screen; Sunshift for following its schedule, by day too.
+        cases = [(status(temperature=6500), True), (status(paused=True, temperature=6500), False),
+                 (status(updated=NOW - 60), False), (json.dumps(dict(stopped=True, updated=NOW)), False)]
+        for text, enabled in cases:
+            with self.subTest(text=text):
+                self.assertIs(self.node(f'L.nightlightStatus(L.view({json.dumps(text)}, {NOW}))')['enabled'], enabled)
+        self.assertEqual(self.node(f'L.nightlightStatus(L.view({json.dumps(status())}, {NOW}))'), dict(enabled=True, temperature=3400))
+
+    def action(self, action, text, legacy=False):
+        return self.node(f'L.nightlightAction({json.dumps(action)}, L.view({json.dumps(text)}, {NOW}), {json.dumps(legacy)})')
+
+    def test_omarchys_night_light_commands_pause_and_resume(self):
+        on, paused = status(), status(paused=True)
+        off, dead = json.dumps(dict(stopped=True, updated=NOW)), status(updated=NOW - 60)
+        hour = ['pause', '--minutes', '60']
+        self.assertEqual(self.action('toggle', on), dict(answer='disabled', run=hour, start=False))
+        self.assertEqual(self.action('toggle', paused), dict(answer='enabled', run=['resume'], start=False))
+        self.assertEqual(self.action('disable', on), dict(answer='disabled', run=hour, start=False))
+        self.assertEqual(self.action('disable', paused), dict(answer='disabled', run=None, start=False))  # a pause is kept as it is
+        self.assertEqual(self.action('enable', on), dict(answer='enabled', run=None, start=False))
+        self.assertEqual(self.action('enable', paused), dict(answer='enabled', run=['resume'], start=False))
+        # After Quit, or when the process died: the key and the menu start Sunshift again, and end a pause from before.
+        for text in (off, dead):
+            self.assertEqual(self.action('toggle', text), dict(answer='enabled', run=['resume'], start=True))
+            self.assertEqual(self.action('enable', text), dict(answer='enabled', run=['resume'], start=True))
+            self.assertEqual(self.action('disable', text), dict(answer='disabled', run=None, start=False))
+
+    def test_the_service_of_1_9_is_left_in_charge(self):
+        # Until "Finish the update": nothing is started or paused from here, only the state is said.
+        for action in ('toggle', 'enable', 'disable'):
+            self.assertEqual(self.action(action, status(), legacy=True), dict(answer='enabled', run=None, start=False))
+            self.assertEqual(self.action(action, status(paused=True), legacy=True), dict(answer='disabled', run=None, start=False))
+        self.assertEqual(self.node('["service", "service\\n", "leftovers", "", null].map(L.mayStart)'), [False, False, True, True, True])
+
+    def test_a_daemon_that_dies_is_started_again_later_each_time(self):
+        self.assertEqual(self.node('[0, 1, 2, 3, 4, 5, 6, 7, 50, -1, null].map(L.backoffMs)'),
+                         [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000, 1000, 1000])
+        exits = self.node('[{code: 1, wanted: true, failures: 0, ranMs: 500}, {code: 1, wanted: true, failures: 3, ranMs: 500}, '
+                          '{code: -1, wanted: true, failures: 0, ranMs: 500}, {code: 3, wanted: true, failures: 2, ranMs: 100}, '
+                          '{code: 1, wanted: true, failures: 5, ranMs: 3600000}, {code: 0, wanted: true, failures: 4, ranMs: 500}, '
+                          '{code: 1, wanted: false, failures: 4, ranMs: 500}].map(L.afterExit)')
+        self.assertEqual(exits[0], dict(restart=True, delayMs=1000, failures=1))
+        self.assertEqual(exits[1], dict(restart=True, delayMs=8000, failures=4))
+        self.assertEqual(exits[2], dict(restart=True, delayMs=1000, failures=1))   # ended by a signal
+        self.assertEqual(exits[3], dict(restart=True, delayMs=4000, failures=3))   # another Sunshift holds the lock
+        self.assertEqual(exits[4], dict(restart=True, delayMs=1000, failures=1))   # it ran for an hour: no failed start
+        # Asked to end (Quit, or the plugin switched off): it stays off.
+        self.assertEqual(exits[5], dict(restart=False, delayMs=0, failures=0))
+        self.assertEqual(exits[6], dict(restart=False, delayMs=0, failures=0))
+
+    def test_a_new_version_on_disk_is_started_at_once(self):
+        # Gate N3: after `omarchy plugin update` the daemon ends with its own code; the new one starts at once, and
+        # that is no failed start.
+        self.assertEqual(self.node('L.UPDATED'), sunshift.UPDATED)
+        exits = self.node('[{code: L.UPDATED, wanted: true, failures: 3, ranMs: 500}, '
+                          '{code: L.UPDATED, wanted: false, failures: 0, ranMs: 500}].map(L.afterExit)')
+        self.assertEqual(exits[0], dict(restart=True, delayMs=0, failures=3))
+        self.assertEqual(exits[1], dict(restart=False, delayMs=0, failures=0))
+
+    def test_an_old_status_counts_while_the_process_runs(self):
+        # Gate N3: the program writes its status only when it changes, so its age says nothing while the bar's own
+        # process runs. Without that process (Sunshift 1.9's service, still in charge) the age counts, as before.
+        old = status(updated=NOW - 7200)
+        self.assertEqual(self.node(f'L.view({json.dumps(old)}, {NOW}, true)'),
+                         dict(stopped=False, running=True, paused=False, temperature=3400, brightness=100, error=''))
+        self.assertFalse(self.node(f'L.view({json.dumps(old)}, {NOW}, false)')['running'])
+        self.assertFalse(self.node(f'L.view({json.dumps(old)}, {NOW})')['running'])
+        self.assertTrue(self.node(f'L.view({json.dumps(status())}, {NOW}, false)')['running'])
+        stopped = json.dumps(dict(stopped=True, updated=NOW, error=None))
+        self.assertFalse(self.node(f'L.view({json.dumps(stopped)}, {NOW}, true)')['running'])
+        self.assertEqual(self.node(f'L.statusAnswer({json.dumps(old)}, {NOW}, true)'), json.loads(old))
+        self.assertEqual(self.node(f'L.statusAnswer({json.dumps(old)}, {NOW}, false)')['error'], sunshift.NOT_RUNNING)
+        self.assertIn('Logic.view(root.statusText, root.now, daemon.running)', SERVICE)
+        self.assertIn('Logic.view(statusFile.text(), root.now, daemon.running)', SERVICE)
+        self.assertIn('Logic.statusAnswer(statusFile.text(), root.now, daemon.running)', SERVICE)
+        self.assertIn('readonly property bool daemonRunning: daemon.running', SERVICE)
+        self.assertIn('var fresh = (!!root.svc && root.svc.daemonRunning === true) || ', (ROOT / 'Panel.qml').read_text())
+
+    def test_what_the_panel_is_told_about_the_update(self):
+        base = dict(service=True, finishing=False, error='', check='', checked=True, ownsNightlight=True)
+        cases = [({}, ''), (dict(check='service'), 'legacy'), (dict(check='leftovers\n'), 'legacy'),
+                 (dict(ownsNightlight=False), 'takeover'), (dict(ownsNightlight=False, checked=False), ''),
+                 (dict(check='service', finishing=True), 'finishing'), (dict(check='service', error='The bar did not answer.'), 'failed'),
+                 (dict(service=False), 'restart')]
+        states = self.node(f'{json.dumps([dict(base, **change) for change, _ in cases])}.map(L.updateState)')
+        self.assertEqual(states, [state for _, state in cases])
+        self.assertEqual(self.node('[L.lastError("Stopping\\nError: The bar did not answer.\\n\\n"), L.lastError("")]'),
+                         ['The bar did not answer.', 'The update did not finish.'])
+
+    def test_the_bars_commands_map_onto_the_programs(self):
+        answers = self.node(f'{json.dumps([[name, given] for name, given, _ in COMMANDS])}.map(c => L.command(c[0], c[1]))')
+        self.assertEqual(answers, [dict(args=args) for _, _, args in COMMANDS])
+        refused = self.node(f'{json.dumps(REFUSED)}.map(c => L.command(c[0], c[1]))')
+        for (name, given), answer in zip(REFUSED, refused, strict=True):
+            with self.subTest(name=name, given=given):
+                self.assertEqual(list(answer), ['error'])
+                self.assertTrue(answer['error'].startswith('Use: omarchy-shell passport0819.sunshift '), answer)
+
+    def test_the_wheel_counts_whole_notches(self):
+        # As Omarchy's own bar widgets do (Util.wheelSteps): a notch is 120; a touchpad's small deltas add up instead of
+        # racing through a step each, a turn the other way starts afresh, and a mouse that reports more than 120 for a
+        # notch still makes one step.
+        def turn(deltas):
+            return self.node(f'(() => {{ let rest = 0, steps = []; for (const d of {json.dumps(deltas)}) '
+                             '{ const w = L.wheelSteps(rest, d); rest = w.remainder; steps.push(w.steps) } return steps })()')
+        self.assertEqual(turn([120, 120, -120]), [1, 1, -1])
+        self.assertEqual(turn([15] * 16), [0] * 7 + [1] + [0] * 7 + [1])
+        self.assertEqual(turn([100, -40, -100]), [0, 0, -1])
+        self.assertEqual(turn([480, -960]), [1, -1])
+        self.assertEqual(turn([0, 0]), [0, 0])
+
+    def test_the_evening_colour_in_steps_within_its_range(self):
+        # Up is warmer (fewer Kelvin), as on Omarchy's own panels up is more; never cooler than the day, never warmer than
+        # hyprsunset's lowest, 1000 K.
+        self.assertEqual(self.node('[[4000, 1, 6500], [4000, -2, 6500], [1900, 3, 6500], [1100, 3, 6500], [6400, -3, 6500], [4000, -30, 5000], '
+                                   '[4050, 1, 6500], [4000, 1, 0]].map(a => L.stepNight(...a))'),
+                         [3900, 4200, 1600, 1000, 6500, 5000, 3950, 3900])
+
+    def test_by_day_the_wheel_holds_a_colour_as_the_program_does(self):
+        # What the icon shows while the wheel turns, before the program has said it (sunshift.py, wheel_step): from the
+        # colour held now or the day colour, in 100 K steps; at the day colour the hold lets go and the day shows.
+        self.assertEqual(self.node('[["hold", 0, 2, 4000, 6000, 0], ["hold", 5800, 3, 4000, 6000, 0], ["hold", 0, 1, 4000, 6000, 3000], '
+                                   '["hold", 5900, -1, 4000, 6000, 0], ["hold", 0, -2, 4000, 6000, 0], ["hold", 0, 1, 4000, 6450, 0], '
+                                   '["hold", 6450, 1, 4000, 6450, 0], ["hold", 0, 99, 4000, 6500, 0], ["evening", 0, 1, 4000, 6500, 3000], '
+                                   '["evening", 3800, 2, 4000, 6500, 0]].map(a => L.stepWheel(...a))'),
+                         [5800, 5500, 2900, 6000, 6000, 6400, 6400, 1000, 3900, 3600])
+
+    def test_after_quit_the_wheel_still_saves_the_evening_colour(self):
+        # Codex on 2.0, F-005: after Quit the status names no evening colour, and the panel dropped the turn before it
+        # reached the program, which saves the colour then (the details say so). Now it is passed on, and the value
+        # beside the icon comes from the program's answer.
+        base = dict(steps=1, service=True, stopped=False, night=4000, day=6500, held=0, wheel='evening', mode='', value=0)
+
+        def turn(**changes):
+            return self.node(f'L.wheelTurn({json.dumps(base | changes)})')
+        self.assertEqual(turn(), dict(send=True, mode='evening', value=3900))
+        self.assertEqual(turn(mode='evening', value=3900, steps=2), dict(send=True, mode='evening', value=3700))
+        self.assertEqual(turn(wheel='hold', mode='evening', value=3900), dict(send=True, mode='hold', value=6400))  # by day now
+        self.assertEqual(turn(stopped=True, night=0), dict(send=True, mode='', value=0))  # quit: sent, nothing to show yet
+        self.assertEqual(turn(night=0), dict(send=False, mode='', value=0))  # not running, not quit: nothing known
+        self.assertEqual(turn(steps=0)['send'], False)
+        self.assertEqual(turn(service=False, stopped=True, night=0)['send'], False)
+        # The program's answer to the last step waiting is what shows; one with more steps behind it is not.
+        answer = dict(command='warmer', ok=True, code=0, output=dict(ok=True, step='evening', kelvin=3700, night=3700), error='')
+        self.assertEqual(self.node(f'[L.wheelSettled({json.dumps(answer)}, L.dequeue(L.enqueue(L.idle(), 1, true).q)), '
+                                   f'L.wheelSettled({json.dumps(answer)}, {{ q: L.idle(), send: 1 }}), '
+                                   f'L.wheelSettled({json.dumps(answer | dict(ok=False))}, {{ q: L.idle(), send: null }}), '
+                                   f'L.wheelSettled({json.dumps(answer | dict(output=""))}, {{ q: L.idle(), send: null }})]'),
+                         [3700, 0, 0, 0])
+        self.assertIn('root.run(args[0], args, function(result) { var next = Logic.dequeue(root.stepQueue); '
+                      'var kelvin = Logic.wheelSettled(result, next); root.stepNext(next); '
+                      'if (kelvin > 0) { root.wheelKelvin = kelvin; root.wheelAnswers++ } })', SERVICE)
+
+    def test_a_command_that_ends_the_preview_drops_the_one_waiting(self):
+        # Release audit 13.12., Codex F-005: a preview waiting behind the running one must not bring the warm colour
+        # back after a pause. The running one stays busy until its answer comes; only the waiting value goes.
+        sent = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                         'go(L.enqueue(q, 3000, false)); go(L.enqueue(q, 3200, false)); q = L.drop(q); go(L.dequeue(q));'
+                         'return [sent, q] })()')
+        self.assertEqual(sent, [[3000], dict(busy=False, waiting=None)])
+        self.assertEqual(self.node('[L.drop(L.idle()), L.drop({busy: true, waiting: 3300})]'),
+                         [dict(busy=False, waiting=None), dict(busy=True, waiting=None)])
+        self.assertEqual(self.node('["pause", "resume", "evening", "tomorrow", "profile", "hold", "quit", "toggle", "warmer", "set", "extend"]'
+                                   '.map(L.endsPreview)'),
+                         [True] * 8 + [False] * 3)
+        self.assertIn('function dropPreview() { root.previewQueue = Logic.drop(root.previewQueue) }', SERVICE)
+
+    def test_commands_that_come_fast_run_one_at_a_time(self):
+        # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,
+        # wheel steps waiting are added up while they go the same way.
+        latest = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                           'go(L.enqueue(q, 3000, false)); go(L.enqueue(q, 3100, false)); go(L.enqueue(q, 3200, false));'
+                           'go(L.dequeue(q)); go(L.dequeue(q)); go(L.enqueue(q, 3300, false)); return [sent, q] })()')
+        self.assertEqual(latest, [[3000, 3200, 3300], dict(busy=True, waiting=None)])
+        summed = self.node('(() => { let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                           'go(L.enqueue(q, 1, true)); go(L.enqueue(q, 1, true)); go(L.enqueue(q, 2, true)); go(L.dequeue(q));'
+                           'go(L.enqueue(q, 1, true)); go(L.enqueue(q, -1, true)); go(L.enqueue(q, -2, true)); go(L.enqueue(q, 1, true));'
+                           'go(L.dequeue(q)); go(L.dequeue(q)); go(L.dequeue(q)); go(L.dequeue(q)); return [sent, q] })()')
+        self.assertEqual(summed, [[1, 3, 1, -3, 1], dict(busy=False, waiting=None)])
+
+    def test_a_quick_turn_back_at_the_warmest_colour_reaches_the_program(self):
+        # Codex on 2.0, F-006: holding 1100 K, the wheel goes warmer, warmer, cooler while the first step still runs.
+        # The icon counts each step within the range: 1000, 1000, 1100 K. The two steps waiting used to cancel out,
+        # so the program only got the first and the screen stayed at 1000 K under an icon saying 1100 K.
+        said = self.node('(() => { let q = L.idle(), sent = [], shown = 0; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                         'for (const step of [1, 1, -1]) { shown = L.stepWheel("hold", shown, step, 4000, 6500, 1100); go(L.enqueue(q, step, true)) }'
+                         'go(L.dequeue(q)); go(L.dequeue(q)); go(L.dequeue(q));'
+                         'const screen = sent.reduce((k, steps) => Math.max(1000, Math.min(6500, k - steps * 100)), 1100);'
+                         'return [shown, sent, screen, q] })()')
+        self.assertEqual(said, [1100, [1, 1, -1], 1100, dict(busy=False, waiting=None)])
+
+    def test_wheel_steps_waiting_stay_within_the_programs_limit(self):
+        # Review of 13.12., Antigravity F-004: a wheel spun hard while one step still runs added up more steps than the
+        # program takes at once (it refuses them all), so the screen stayed while the icon showed the edge. 55 steps
+        # cross the whole range, so a run of more ends at the same edge.
+        runs = self.node('[[1, 60, 0], [-1, -60, 0], [1, 60, -60]].map(([first, up, down]) => {'
+                         'let q = L.idle(), sent = []; const go = r => { q = r.q; if (r.send !== null) sent.push(r.send) };'
+                         'go(L.enqueue(q, first, true));'
+                         'for (let i = 0; i < Math.abs(up); i++) go(L.enqueue(q, Math.sign(up), true));'
+                         'for (let i = 0; i < Math.abs(down); i++) go(L.enqueue(q, Math.sign(down), true));'
+                         'while (q.busy) go(L.dequeue(q)); return sent })')
+        self.assertEqual(runs, [[1, 55], [-1, -55], [1, 55, -55]])
+        self.assertEqual(self.node('[L.enqueue(L.idle(), 80, true).send, L.enqueue({busy: true, waiting: null}, -80, true).q.waiting,'
+                                   ' L.enqueue(L.idle(), 6500, false).send, L.enqueue({busy: true, waiting: null}, 6500, false).q.waiting]'),
+                         [55, [-55], 6500, 6500])  # a preview carries a colour, not steps
+        self.assertEqual(self.node('L.MAX_STEPS'), sunshift.MAX_NIGHT_STEPS)
+
+    def test_what_a_command_leaves_for_result(self):
+        results = self.node('[L.result("pause", "", "", 0), L.result("set", JSON.stringify({ok: true, night: 3000}), "", 0), '
+                            'L.result("set", JSON.stringify({ok: false, error: "night must be a number"}), "", 1), '
+                            'L.result("pause", "", "Traceback\\nsunshift: Pause is already off.\\n", 1), L.result("appList", "mpv\\ngimp\\n", "", 0)]')
+        self.assertEqual(results[0], dict(command='pause', ok=True, code=0, output='', error=''))
+        self.assertEqual(results[1], dict(command='set', ok=True, code=0, output=dict(ok=True, night=3000), error=''))
+        self.assertEqual((results[2]['ok'], results[2]['error']), (False, 'night must be a number'))
+        self.assertEqual((results[3]['ok'], results[3]['error']), (False, 'Pause is already off.'))
+        self.assertEqual(results[4]['output'], 'mpv\ngimp')
+
+
+class Program(TempCase):
+    def test_the_program_takes_every_mapped_command(self):
+        # The arguments the service hands over get past the program's own reading of its command line (which ends
+        # with 2 when it refuses them). Commands that answer the panel are stopped there; the others run here, in
+        # the test's own folders.
+        class Reached(Exception):
+            pass
+        self.patch(sunshift, 'answer', mock.Mock(side_effect=Reached))
+        for name, given, args in COMMANDS:
+            with self.subTest(name=name, given=given), mock.patch.object(sys, 'argv', ['sunshift', *args]), \
+                    contextlib.redirect_stderr(io.StringIO()) as said, contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    sunshift.main()
+                except Reached:
+                    pass
+                except SystemExit as done:
+                    self.assertNotEqual(done.code, 2, said.getvalue())
+
+
+@unittest.skipUnless(shutil.which('node') and shutil.which('flock'), 'node or flock is not installed')
+class Teardown(unittest.TestCase):
+    """The command Service.qml leaves behind when it goes, run as the bar runs it."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory(prefix='sunshift-test-')
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name)
+        end = SERVICE[SERVICE.index('Component.onDestruction'):]
+        expression = end[end.index('["sh", "-c",') + len('["sh", "-c",'):end.index(',\n      "sunshift-teardown"')]
+        script = f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))}); console.log({expression})'
+        script = 'const Module = require("module"); const fs = require("fs");\n' \
+                 'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' + script
+        self.command = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout.rstrip('\n')
+        self.fake = self.tmp / 'bin'
+        self.fake.mkdir()
+        self.log = self.tmp / 'log'
+        self.hyprctl(0)
+        self.pgrep(0)  # a hyprsunset runs: never the desktop's own answer
+        self.status = self.tmp / 'status.json'
+        self.status.write_text('{"updated": 1, "temperature": 3000}')
+        self.lock = self.tmp / 'daemon.lock'
+
+    def hyprctl(self, code):
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexit {code}\n')
+        (self.fake / 'hyprctl').chmod(0o755)
+
+    def pgrep(self, code):
+        (self.fake / 'pgrep').write_text(f'#!/bin/sh\nexit {code}\n')
+        (self.fake / 'pgrep').chmod(0o755)
+
+    def quickly(self):
+        """A stand-in sleep: the 15 seconds of looks at the lock pass at once."""
+        (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+        (self.fake / 'sleep').chmod(0o755)
+
+    def run_it(self):
+        # The background process stands in as `sleep`, which ends at SIGUSR1 as Sunshift's does.
+        daemon = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(daemon.wait)
+        self.addCleanup(daemon.kill)
+        # hyprsunset's socket is looked for in the test's own folder, never the desktop's.
+        env = dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}', XDG_RUNTIME_DIR=str(self.tmp),
+                   HYPRLAND_INSTANCE_SIGNATURE='test')
+        subprocess.run(['sh', '-c', self.command, 'sunshift-teardown', str(daemon.pid), str(self.status), str(self.lock),
+                        sunshift.NOT_NEUTRAL],
+                       env=env, check=True, timeout=30)
+        self.assertIsNotNone(daemon.poll())
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_a_new_process_goes_on_from_the_colours(self):
+        # A reload of the bar's settings: the next service's process holds the lock, nothing is reset.
+        with open(self.lock, 'w') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(self.run_it(), [])
+        self.assertEqual(json.loads(self.status.read_text())['temperature'], 3000)
+
+    def test_with_no_new_process_the_screens_go_neutral(self):
+        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        said = json.loads(self.status.read_text())
+        self.assertEqual((said['stopped'], said['error']), (True, None))
+        self.assertGreater(said['updated'], 1)
+
+    def test_a_reset_that_failed_is_said(self):
+        self.hyprctl(1)
+        self.run_it()
+        self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
+
+    def test_a_failed_reset_with_nothing_holding_the_colours_is_no_error(self):
+        # Review of 13.12., Antigravity F-005: with a screen kept neutral the helper answers hyprsunset's socket. When
+        # the plugin goes, the helper waits for a next process that never comes, ends, and the screens go neutral;
+        # the reset after it then found no socket and said the colours were not reset. With no hyprsunset running
+        # and no socket left, nothing holds a colour: the screens are neutral.
+        self.quickly()
+        self.hyprctl(3)
+        self.pgrep(1)
+        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        said = json.loads(self.status.read_text())
+        self.assertEqual((said['stopped'], said['error']), (True, None))
+
+    def test_a_failed_reset_is_said_while_something_may_still_hold_the_colours(self):
+        # A hyprsunset that runs (pgrep 0) is covered above; pgrep failing itself, or the helper's socket still there
+        # (a helper that hangs), keep the error too.
+        self.quickly()
+        self.hyprctl(3)
+        self.pgrep(2)
+        self.run_it()
+        self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
+        self.pgrep(1)
+        place = self.tmp / 'hypr/test/.hyprsunset.sock'
+        place.parent.mkdir(parents=True)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as held:
+            held.bind(str(place))
+            self.run_it()
+        self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
+
+    def test_the_reset_holds_the_lock_so_a_new_process_cannot_start_under_it(self):
+        # Codex on 2.0, F-001: the lock was only looked at. A process starting after the last look set its colour and
+        # status, and the reset then wrote over both. Now the reset happens under the lock.
+        flock = shutil.which('flock')
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\n{flock} -n {self.lock} true; echo "$* free=$?" >> {self.log}\n')
+        self.assertEqual(self.run_it(), ['hyprsunset identity free=1', 'hyprsunset gamma 100 free=1'])
+        self.assertTrue(json.loads(self.status.read_text())['stopped'])
+        with open(self.lock, 'w') as free:
+            fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)  # and it is let go of afterwards
+
+    def test_without_the_locks_folder_the_screens_still_go_neutral(self):
+        (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+        (self.fake / 'sleep').chmod(0o755)
+        self.lock = self.tmp / 'gone' / 'daemon.lock'
+        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertTrue(json.loads(self.status.read_text())['stopped'])
+
+    def test_a_process_that_starts_after_the_last_look_keeps_its_colours(self):
+        # The next process takes the lock right after the last (150th) look found it free: nothing is reset, and the
+        # status stays the new process's. A stand-in flock says when that look is over and waits until the lock is
+        # taken; a stand-in sleep keeps the 15 seconds short.
+        # On 12.12. a restart of the bar took about 10 seconds before the next process ran; 5 seconds were too short.
+        flock, count = shutil.which('flock'), self.tmp / 'looks'
+        asked, taken = self.tmp / 'asked', self.tmp / 'taken'
+        os.mkfifo(asked)
+        os.mkfifo(taken)
+        (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+        (self.fake / 'flock').write_text(
+            f'#!/bin/sh\nn=$(($(cat {count} 2>/dev/null || echo 0) + 1)); echo "$n" > {count}\n{flock} "$@"; r=$?\n'
+            f'if [ "$n" -eq 150 ]; then echo now > {asked}; read -r _ < {taken}; fi\nexit "$r"\n')
+        for name in ('sleep', 'flock'):
+            (self.fake / name).chmod(0o755)
+        held = []
+
+        def take():
+            asked.read_text()  # waits for the last look
+            held.append(open(self.lock, 'a'))  # noqa: SIM115 - held until the test ends
+            fcntl.flock(held[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.status.write_text('{"updated": 2, "temperature": 3100}')
+            taken.write_text('ok\n')
+        starter = threading.Thread(target=take, daemon=True)
+        starter.start()
+        self.addCleanup(lambda: [each.close() for each in held])
+        self.assertEqual(self.run_it(), [])
+        starter.join(30)
+        self.assertGreaterEqual(int(count.read_text()), 150)
+        self.assertEqual(json.loads(self.status.read_text()), dict(updated=2, temperature=3100))
+
+
+class Text(unittest.TestCase):
+    """Service.qml cannot run in a test: these hold what the rest relies on."""
+
+    def handlers(self, target):
+        block = SERVICE[SERVICE.index(f'target: {target}'):]
+        block = block[:block.index('\n  }\n')]
+        return {name: len([a for a in arguments.split(',') if a.strip()])
+                for name, arguments in re.findall(r'^    function (\w+)\((.*?)\): \w+ \{', block, re.M)}
+
+    def test_the_service_answers_omarchys_night_light(self):
+        self.assertEqual(self.handlers('"nightlight"'), dict(status=0, refresh=0, enable=0, disable=0, toggle=0))
+        # Omarchy's bar indicator for the night light reads `enabled` and calls setNightlight.
+        self.assertIn('readonly property bool enabled: false', SERVICE)
+        self.assertIn('function setNightlight(value) { root.nightlight(value ? "enable" : "disable") }', SERVICE)
+
+    def test_every_command_has_a_handler_with_a_fixed_number_of_arguments(self):
+        handlers = self.handlers('root.pluginId')
+        own = dict(open=0, status=0, result=0, version=0, start=0, finishUpdate=0)
+        for name, given, _ in COMMANDS:
+            self.assertEqual(handlers.get(name), len(given), name)  # the bar finds a command by its number of arguments
+        self.assertEqual(set(handlers), {name for name, _, _ in COMMANDS} | set(own))
+        self.assertEqual({name: handlers[name] for name in own}, own)
+        for name in set(handlers) - set(own):
+            self.assertRegex(SERVICE, rf'function {name}\([^)]*\): string \{{ return root\.send\("{name}", \[')
+
+    def test_the_details_list_every_command(self):
+        for name in self.handlers('root.pluginId'):
+            self.assertRegex(DETAILS, rf'omarchy-shell passport0819\.sunshift {name}\b', name)
+
+    def test_the_daemon_is_a_child_of_the_bar_and_ends_with_it(self):
+        self.assertIn('command: root.program.concat(["daemon", "--child"], daemon.resume ? ["--resume"] : [])', SERVICE)
+        self.assertIn('if (daemon.running || !root.wanted || !Logic.mayStart(root.check)) return', SERVICE)
+        # Switched off or removed: asked to end, and the screens neutral, by a command that needs nothing from the
+        # plugin's folder (it may be gone already).
+        end = SERVICE[SERVICE.index('Component.onDestruction'):]
+        self.assertIn('Quickshell.execDetached(["sh", "-c",', end)
+        self.assertIn('kill -USR1 "$1"', end)
+        self.assertIn('hyprctl hyprsunset identity', end)
+        self.assertNotIn('root.here', end)
+        self.assertNotIn('root.program', end)
+
+    def test_nothing_of_systemd_or_the_home_folder_is_used(self):
+        for text in (SERVICE, LOGIC):
+            for word in ('systemctl', '.local/bin', '.local/share/sunshift', 'journalctl'):
+                self.assertNotIn(word, text)
+
+    def test_finish_the_update_runs_from_the_service(self):
+        self.assertIn('command: ["bash", root.here + "migration/check.sh"]', SERVICE)
+        self.assertIn('command: ["bash", root.here + "migration/finish-update.sh"]', SERVICE)
+        self.assertIn('root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc', SERVICE)
+
+
+if __name__ == '__main__':
+    unittest.main()

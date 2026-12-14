@@ -279,7 +279,7 @@ class Index(TempCase):
     def test_opening_the_index_loads_no_network_code(self):
         # Path.as_uri() loads urllib.request with ssl and email (17 ms), on every suggestion while typing.
         path = self.tmp / 'empty.sqlite'
-        sqlite3.connect(path).execute('CREATE TABLE t(a)').connection.close()
+        sqlite3.connect(path).execute('CREATE TABLE places(a)').connection.close()
         code = ('import sys\n'
                 f'sys.path.insert(0, {str(ROOT / "share")!r})\n'
                 'import places\n'
@@ -328,6 +328,54 @@ class Index(TempCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertIsNone(places.connect(wait=False))
             self.assertEqual(places.search('Bern', 'CH', wait=False), [])
+
+    def test_a_damaged_index_is_built_again(self):
+        # Codex on 2.0, F-002: garbage bytes at the index path counted as prepared (sqlite opens lazily), then every
+        # search logged "file is not a database" and found nothing.
+        path = self.tmp / 'index-g.sqlite'
+        path.write_bytes(os.urandom(700))
+        with mock.patch.object(places, 'index_path', return_value=path):
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+        self.assertEqual(list(self.tmp.glob('.index-*')), [])
+
+    def test_an_index_that_lost_a_table_is_built_again(self):
+        # Re-audit 13.12., Codex F-002: a file whose places table answered but whose names table was gone counted as
+        # whole, and every search found nothing.
+        path = self.tmp / 'index-t.sqlite'
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+            db = sqlite3.connect(path)
+            db.execute('DROP TABLE names')
+            db.commit()
+            db.close()
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+
+    def test_a_damaged_index_is_not_built_again_while_typing(self):
+        import fcntl
+        path = self.tmp / 'index-h.sqlite'
+        path.write_bytes(b'garbage' * 100)
+        with open(self.tmp / '.index.lock', 'w') as lock, mock.patch.object(places, 'index_path', return_value=path):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIsNone(places.connect(wait=False))
+            self.assertEqual(path.read_bytes(), b'garbage' * 100)
+
+    def test_a_damaged_index_that_cannot_be_built_again_is_an_error(self):
+        path = self.tmp / 'index-i.sqlite'
+        path.write_bytes(b'garbage' * 100)
+        with mock.patch.object(places, 'index_path', return_value=path), \
+                mock.patch.object(places, 'build', side_effect=sqlite3.OperationalError('disk full')) as build, \
+                self.assertRaises(sqlite3.OperationalError):
+            places.connect()
+        build.assert_called_once()
+
+    def test_a_damaged_index_that_stays_damaged_is_an_error_after_one_rebuild(self):
+        path = self.tmp / 'index-j.sqlite'
+        path.write_bytes(b'garbage' * 100)
+        with mock.patch.object(places, 'index_path', return_value=path), \
+                mock.patch.object(places, 'build', side_effect=lambda p: Path(p).write_bytes(b'garbage' * 100)) as build, \
+                self.assertRaises(sqlite3.DatabaseError):
+            places.connect()
+        build.assert_called_once()
 
     def test_a_folder_name_with_uri_characters(self):
         # Review 01.12.: '#', '?' or '%' in the path cut the address of the index short.

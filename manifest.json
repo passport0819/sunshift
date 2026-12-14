@@ -2,20 +2,28 @@
   "schemaVersion": 1,
   "id": "passport0819.sunshift",
   "name": "Sunshift",
-  "version": "1.9.4",
+  "version": "2.0.0",
   "author": "passport0819",
-  "description": "Night light on a schedule: the icon in the bar and a panel under it with pause timer, schedule, colors and location",
+  "license": "MIT",
+  "repository": "https://github.com/passport0819/sunshift",
+  "description": "Night light on a schedule that takes the place of Omarchy's own: an icon in the bar and a panel with pause, profiles, schedule and location",
   "kinds": [
+    "service",
     "bar-widget"
   ],
+  "keepLoaded": true,
   "entryPoints": {
+    "service": "Service.qml",
     "barWidget": "Panel.qml"
   },
   "barWidget": {
     "displayName": "Sunshift",
-    "description": "Night light on a schedule, with pause timer, schedule, colors and location",
-    "category": "System",
+    "description": "Night light on a schedule, with pause, profiles, a colour to hold, schedule and location",
+    "category": "Appearance",
     "allowMultiple": false,
     "defaultSection": "centerEnd"
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.nightlight"
   }
 }

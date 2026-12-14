@@ -386,7 +386,7 @@ def _cache(root, key, value=None, asked=None, folder=None):
         lock = _CacheLock(root, make=False).__enter__()  # removed since the check: not made again (Codex on 1.9.2)
     except FileNotFoundError:
         return value
-    with lock:
+    try:  # entered above already: `with lock` would open the lock file a second time (Antigravity 14.12., F-002)
         # uninstall.sh removes the folder only with this lock held: gone now, it was removed while this waited.
         if not Path(root).is_dir() or (folder is not None and _folder(root) != folder):
             return value  # removed, or removed and installed again meanwhile: the old search stays out
@@ -403,6 +403,8 @@ def _cache(root, key, value=None, asked=None, folder=None):
             _write(path, cache, make=False)
         except FileNotFoundError:
             pass  # removed meanwhile (Codex on 1.9.2, F-002)
+    finally:
+        lock.__exit__()
     return value
 
 

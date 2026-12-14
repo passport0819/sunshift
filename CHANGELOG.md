@@ -1,5 +1,257 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://github.com/passport0819/sunshift.git
+--enable` installs all of it, and `omarchy plugin remove passport0819.sunshift` removes all of it.
+
+### Breaking changes
+
+- `install.sh`, `uninstall.sh` and the panel's Set up button are gone. There is no systemd service, no `sunshift`
+  command in `~/.local/bin` and no program in `~/.local/share/sunshift` any more: the bar runs Sunshift's program
+  from the plugin's folder (`Service.qml`) for as long as the plugin is on, and starts it again should it end by
+  accident.
+- The commands go through the bar: `omarchy-shell passport0819.sunshift pause 30`, `toggle`, `hold 3500 60`,
+  `profile reading` and the others. Each takes a fixed number of words, so `sunshift pause --minutes 30` is now
+  `pause 30` and `sunshift hold extend` is `holdExtend`. A command answers `ok` once it is on its way; `result`
+  gives its answer. The program itself still takes the 1.9 words (`python3 -P <plugin folder>/share/run.py`).
+- `Super` + brightness keys are no longer set up with Sunshift: a button in the panel's settings adds and removes
+  them (one file and one line in Hyprland's settings, harmless without Sunshift).
+- Omarchy's night-light command, its menu file, `hyprland.lua`, `hyprsunset.conf` and the bar's indicator list are
+  no longer changed unasked (see Changed below for how the night-light key reaches Sunshift now).
+- A colour set by another program without telling Sunshift is put right within 5 minutes instead of 10 seconds.
+
+### Updating from 1.9.x
+
+- Update the plugin (`omarchy plugin update passport0819.sunshift`, or `omarchy plugin add … --enable` after an
+  install with `install.sh`), restart the bar (**Restart the bar** in the panel, when it offers it, runs
+  `omarchy restart shell`), open the panel and click **Finish the update**. It runs
+  `migration/finish-update.sh`, which removes what `install.sh` had set up, as `uninstall.sh` of 1.9.3 did, and puts
+  your earlier `hyprsunset.conf` and menu file back. Omarchy's night-light icon, which 1.9 took out of the bar, stays
+  out; **Show Omarchy's night-light icon** in the panel's settings brings it back to its old place. Your settings, a
+  running pause and your saved searches stay. It can be run again, also as `omarchy-shell passport0819.sunshift finishUpdate`.
+- Until then the old service stays in charge and Sunshift 2 does not start beside it. If Omarchy's own night light
+  still answers the key (`Super + Alt + N`), the panel says so and **Let Sunshift take over** gives it to Sunshift; this
+  can also come on a first install without 1.9.
+- Add the `Super` + brightness keys again with the button in the panel's settings, if you used them.
+
+### New
+
+- Preview: moving the Evening or the Hold slider shows its colour on the screen at once, also by day, until 10 seconds
+  after the slider last moved; then the screen goes back to the schedule. Also as a command:
+  `omarchy-shell passport0819.sunshift preview 3000` (`preview off` ends it). A preview shows over a pause, a profile
+  or a held colour; pausing, resuming, a profile, a hold, the night-light key and Quit end it at once, and so does a
+  restart of the bar.
+- The mouse wheel over the bar icon makes the screen 100 K warmer (up) or cooler (down) a notch, without opening the
+  panel. By day it holds the colour on the screen at once until the evening starts, as **Hold** does (a running hold
+  gets the new colour and keeps its end; back at the day colour the hold ends). From the evening fade on, and during a
+  pause or a profile, it changes the evening colour, within the slider's range and never cooler than the day, and the
+  screen shows it at once for 10 seconds. The new value stands beside the icon while the wheel turns, and the icon's
+  tooltip names it. After Quit it only saves the evening colour. A touchpad's small movements add up to whole
+  notches. Also as commands: `warmer` and `cooler`,
+  whose answer says which of the two happened (`step`: `hold`, `day` or `evening`) and the colour (`kelvin`).
+- A new colour for a running hold shows on the screen at once instead of fading; when a hold ends, the screen glides
+  back to the schedule over about a minute.
+- Bedtime, a late stage of the evening (off by default): from a time you set, the screen fades over 30 minutes to a
+  late colour, warmer still than the evening's, and if you like to a late brightness (the darker of it and
+  Brightness counts; Brightness set during the late stage, also to the value it already has, counts alone through
+  that night and its morning fade), and keeps them until the morning fade. A block of its own under the panel's settings; also as
+  settings `bedtime`, `bedtime_start`, `bedtime_night` and `bedtime_brightness`. Pause, hold, profiles, a pause for an
+  app and the preview still win; today's curve shows it, and the tooltip and the state line name it. Existing
+  settings files stay valid.
+- Warmer colours: the Evening and Hold sliders, the wheel and the `hold`, `holdColour` and `preview` commands go down
+  to 1000 K (from 1800 K), the lowest hyprsunset takes; the helper for single screens takes the same range.
+- Single screens can stay neutral (optional, needs `python-pywayland`): **Screens** in the panel's settings lists
+  the connected screens with **Follows schedule** or **Stays neutral**, kept by the screen's name, so a monitor
+  plugged in again keeps its choice. While a screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes
+  hyprsunset's place through Hyprland's `hyprland-ctm-control-v1` and answers hyprsunset's socket; otherwise
+  hyprsunset stays in charge as before. A helper that ends by accident is started again; after repeated failures
+  every screen follows the schedule through hyprsunset and the panel says why. New commands: `screens` and
+  `screen <name> follow|neutral`; new setting `neutral_screens`. Without `python-pywayland` the panel names the
+  package and nothing changes.
+- The panel works with the keyboard alone. Every control (pause, profiles, hold, apps, Quit and Start, the settings,
+  the screens, the location search and its results, Finish the update) is reached with `Tab` and `Shift + Tab` or the
+  arrow keys and `h` `j` `k` `l`, and pressed with `Enter` or `Space`, as in Omarchy's own panels. Sliders move with
+  `Left` and `Right` (`Shift`: five steps; the Evening and Hold sliders preview their colour at each press), `Delete`
+  removes the app under the cursor, and `Esc` closes the location search and then the panel. The cursor shows from
+  the first key, uses the stock highlight, and never rests on a hidden control. `Tab` past the last control goes on
+  to the next panel of the bar, as `Tab` does in the stock panels. `omarchy-shell sunshift key tab` presses a key from
+  a script and names the control under the cursor.
+- **Hide Omarchy's night-light icon** in the panel's settings takes Omarchy's own night-light icon out of the bar's
+  indicators, since Sunshift's icon shows the same; **Show Omarchy's night-light icon** puts it back where it was.
+  Offered only when the bar has indicators; Sunshift changes the bar only on that click. Also as a command:
+  `omarchy-shell passport0819.sunshift indicator hide` (`show`, `status`); the panel's data has an `indicator` field.
+- German: the panel, its tooltips and notes, and every message for people speak the language picked in Omarchy
+  (Setup > Language, `omarchy language`): German or English, and English for any other language and for any text
+  without a translation. The words lie in `i18n/en.json` and `i18n/de.json`, read through the shell's own
+  translations; a shell without them keeps English. The command line and the bar's commands answer in that language
+  too; what a program reads (`status --json`, the status file, command names, setting names) stays English.
+- The manifest names the license (MIT), the repository and the category (Appearance).
+
+### Changed
+
+- Omarchy hands its own night light over to the plugin (`clonedFrom` in the manifest): `Super + Alt + N` and the
+  menu's night-light entries pause and resume Sunshift, and start it again after Quit; `omarchy-shell nightlight
+  status`, `toggle`, `enable` and `disable` are answered by Sunshift. When the key is pressed, the screen may show
+  Omarchy's own colour for a moment before Sunshift's. The bar's night-light indicator stays in its quiet form.
+- `~/.config/hypr/hyprsunset.conf` is left alone and hyprsunset runs as Omarchy starts it. Sunshift starts it when
+  it does not run, and sets its colour again within seconds of a time at which that file sets one of its own
+  (Omarchy's sets neutral at 07:00).
+- The background process sleeps until something is due instead of waking five times a second: the next step of a
+  fade, the end of a pause, hold or profile, the next morning or evening, hyprsunset's own profile time, a Wi-Fi
+  retry. A click, a key, a setting saved by hand, a screen plugged in, `nightlight refresh`, a resume from suspend
+  and a change of the clock or time zone wake it at once. It sets the colour again every 5 minutes (was every 10
+  seconds). In a simulated idle hour (`tests/test_sunshift.py`, `Asleep`): 13 wakeups instead of 20551, 42 programs
+  started by day (all of them `hyprctl`) instead of 1083 (29 instead of 723 at night), one status write instead of
+  720.
+- The status file is written only when it changes. Whether Sunshift runs is told by the bar's own process and by the
+  program's lock, not by the age of that file.
+- After `omarchy plugin update` the background process notices the new version on disk and is started again from it
+  at once, keeping the colour on the screen; the panel itself is new after a restart of the bar.
+- Quit turns Sunshift off until you start it or log in again, also across a restart of the bar.
+- A reload of the bar's settings (another program saving them, for example) no longer shows the screen neutral and
+  fading back for half a minute: the old process leaves the colours and the next one goes on from them. When none
+  takes over within 15 seconds (the plugin switched off or removed), the screens go neutral as before. With screens
+  of their own the helper stays across the reload and the next process takes it over.
+- A slider dragged with the pointer no longer keeps following it after the button is let go: the panel's list does
+  not scroll while a slider is dragged, the wheel does not scroll it under a drag, and a drag that loses the pointer
+  ends without saving, also when the button is let go later. Arrow keys still waiting to save do not save a drag
+  begun meanwhile.
+- The dim line under Day starts and Evening starts wraps onto a second line instead of being cut off, so sunrise or
+  dusk and the offset at its end ("30 min later") stay readable; the row grows with it.
+- The SCHEDULE header and the Show settings tooltip name the place instead of a postal code: a place found by its
+  code shows the first part of its name without a digit ("80331, Munich, …" shows MUNICH, "SW1A 1AA, London, …"
+  shows LONDON).
+- Without a pause the PAUSE header says NOT PAUSED instead of FILTER ON, and without a profile the PROFILE header
+  says NONE instead of OFF, which read as if Sunshift were off. BEDTIME keeps OFF, as it is a real switch.
+- The pause and hold buttons say **Until this evening** and **Until tomorrow evening** instead of Until next sunset
+  and Until tomorrow's sunset: they mean the evening's start on your schedule, which at fixed times is a clock time,
+  not the sunset. After the evening has begun, the one button left says Until tomorrow evening.
+- While the panel waits for its first data the state line says LOADING … (German WIRD GELADEN …) instead of
+  READING …, which looked like the profile Reading. The profile keeps its name.
+- The note under Brightness says that turning a laptop screen up past half sets the Brightness slider back to 100 %
+  and ends the dimming. In German the bottom buttons say what a click does (Hinweise zeigen / Hinweise ausblenden,
+  Optionen zeigen / Optionen ausblenden, still in one row), Fade for set minutes is Feste Übergangszeit, and the notes
+  on Hold and on Fade read more plainly.
+- In German the colour curve's description for screen readers names the warm colour Abendfarbe, as the slider and
+  the notes do, instead of nachts.
+- The PAUSE block has a grey note of its own, as the HOLD block has ("True colours for a while: the filter is off,
+  then fades back."), shown with the pause buttons, so not while Sunshift is off or not running; Hide hints hides it
+  with the others. In German HOLD is FARBE HALTEN, and a hold's state reads as a state, not a command: "3400 K
+  gehalten" instead of "Halten 3400 K", "Farbe gehalten" in the bar's tooltip and beside Brightness, "Haltezeit
+  verlängert" after +5 min or +1 hour.
+- Three notes say it in plain words, still shown whole: under Hold, "Picking a profile ends the held colour, and
+  holding a colour ends the profile"; under Pause for apps, "Sunshift reads only the app's name, never what is in its
+  window" instead of window class and title; under Screens, without the extra package, "To leave one screen without
+  the filter, for example a TV, install the extra package python-pywayland."
+- **Quit Sunshift** has a tooltip, "Off on every screen until you start it again or log in next time", and its grey
+  note stands right under the bottom buttons instead of after the unfolded settings, and only where the button is.
+- Every error in the state line at the top wraps onto more lines instead of being cut off, so the part that says
+  what to do stays readable (before, only colours that were not reset did). A settings file that cannot be read no
+  longer looks like a first start: the settings stay folded, no place is suggested, and the place line says "Your
+  settings file could not be read, so Sunshift uses its defaults for now. Nothing has been overwritten."
+- When Sunshift has stopped unexpectedly, the panel hides the pause buttons, the profiles and the hold block as after
+  Quit, and the PAUSE header says NOT RUNNING; only **Start Sunshift** is left there, where this bar can start it
+  (not before the bar is restarted after an update). Before, those buttons stayed and reported success while the
+  screen did not change. Pause for apps and full screen stay, as they are saved settings.
+- The chosen half of every pair (Off or On, Fixed or Sun times, the two fades, Bedtime, Pause in full screen,
+  OpenStreetMap, Wi-Fi) and a chosen profile show a small check mark beside their label. Before, only a slightly
+  lighter fill said which one was set, and the cursor's highlight covered even that. No half is marked before the
+  settings are read.
+- Today's curve names its ends: small dim "daylight" at the top left and "warm" at the bottom left, and "now" beside
+  the dot wherever it fits without crossing the curve, a caption, the ring or the hours. The big Kelvin number has
+  the tooltip "Lower Kelvin is warmer light."
+- A first start without a place says right under the curve what rules meanwhile: "No place yet: the screen is warm
+  from 20:00 to 07:00. Choose your place for sun times." (the fixed times as set), with **Use** and the suggested
+  place and **Search**. Search and "Sun times" without a place scroll the location search into sight; before, it
+  opened at the very bottom of the panel without scrolling. The button beside "No location chosen" says **Choose**
+  instead of **Change** while there is no place. While Sunshift is off or not running the line says only "No place
+  yet. Choose your place for sun times.", since no fixed times warm the screen then. Esc in a search opened from
+  there with the keyboard puts the keyboard cursor back on **Search** (or the button it came from), not on **Choose**
+  at the bottom.
+- Choosing the first place keeps the settings open and scrolls to SCHEDULE, so the new sun times can be checked;
+  before, the settings folded away at once. The message names the evening's start: "Location saved · sun times on ·
+  evening from 17:12". Changing a place later behaves as before.
+- When **Search online** fails (no connection, a service down, the time limit), the results the place list found and
+  the **Search online** button come back with the error, so a result can be picked or the network asked again.
+  Before, both were gone until the next search on this computer.
+- A chosen result closes the search only once the place is saved. When Sunshift rejects the place (for example
+  because your offsets would swap morning and evening there), the error shows and the other results stay to pick
+  from; before, they were gone and the search had to be run again. If you type on or start **Search online** while
+  the place is saved, the search stays open with your new text; another click on a result does nothing until then.
+- On a first start, **Use** for the suggested place waits until the panel has read the suggestion again after the
+  place list was prepared. Before, a click in the moment between the two could save the place with this computer's
+  time zone instead of the place's own. A place list that cannot be prepared says so: **Use** then stays off, and
+  the line under the curve says to search for the place instead.
+- When the panel's first read fails or gets no answer within 15 seconds, the top of the panel says that Sunshift's
+  settings and times could not be loaded, why, and that it tries again every 30 seconds, with **Try again**; the
+  state line says "Not loaded". Before, it said "Loading …" for good and the first-start rows stayed hidden. A read
+  that hangs is ended and started afresh by **Try again** and every 30 seconds, and opening the panel again shows
+  "Loading …" with a new 15 seconds instead of the old error.
+
+- Found by two reviews of 2.0 before its release:
+  - **Finish the update** removes `~/.local/bin/sunshift` only when it is the two-line launcher Sunshift 1.9 wrote. A
+    command of your own with that name stays, is named in the output, and no longer makes the panel ask to finish
+    the update.
+    The same goes for the folder `~/.local/share/sunshift` (removed only when it holds 1.9's program) and for
+    `hypr/sunshift.lua` (removed only when it starts with the note 1.9 wrote; with a file of your own the line in
+    `hyprland.lua` that loads it stays too).
+  - Hiding or showing Omarchy's night-light icon while the bar is busy reads the bar's indicator list again before
+    each try, so an indicator added or moved in that moment is kept.
+  - A later read of the panel that hangs is ended and started afresh by the 30-second read and by opening the panel
+    again. Before, only the first read was; after it the panel could show old times and settings until the bar
+    restarted.
+  - A search you open while the first place is still being saved keeps the view and the cursor in its field instead
+    of jumping to the schedule.
+  - If a file of the place list that comes with Sunshift is missing, preparing it fails and says to reinstall, so
+    **Use** stays off, also when the list had been prepared before. Before, the suggested place could be saved with
+    a guessed time zone.
+  - A right-click on the icon while Sunshift is not running and this bar cannot start it opens the panel. Before, it
+    stored a pause unseen, which then kept the filter off for up to an hour once Sunshift ran again.
+  - Turning a laptop screen up past half, or pressing brightness-up at full, ends the bedtime dimming also when the
+    Brightness slider stands at 100 %.
+  - Choosing the brightness the slider already shows during the late stage brightens the screen at once; before, it
+    could take up to five minutes.
+  - A new late brightness, switching the bedtime off and on, or moving it counts the same night, also after
+    Brightness was changed earlier that night.
+  - A hard spin of the wheel over the icon reaches the screen: steps that wait add up to at most 55, the most the
+    program takes at once. Before, more were refused and the icon showed a colour the screen did not have.
+  - When the plugin is switched off or removed while a screen is kept neutral, `status.json` no longer says the
+    colours were not reset when they were. The helper for single screens waits 20 seconds instead of 12 for a new
+    bar.
+  - Should a copy of `hyprsunset.conf` fail halfway while **Finish the update** puts it back (a full disk), the file
+    stays as it was; before, a second try took the partial file for one of your own and kept it.
+  - A damaged place index on disk is built again when it is opened, and preparing fails when it cannot be; before, it
+    counted as prepared, every offline search found nothing, and **Use** was offered with a guessed time zone.
+  - Adding or removing the `Super` + brightness keys never replaces or deletes a `hypr/sunshift_keys.lua` that Sunshift
+    did not write; adding says so and changes nothing.
+  - **Off** ends the first Wi-Fi lookup while it still runs, as the privacy notes say; before, the button waited.
+  - Pause, resume, a profile, a hold or quit drop a colour preview still waiting, so it no longer comes back after them.
+  - With an unreadable settings file the panel says the screen keeps its colour until the file is fixed (it does not
+    switch to the defaults).
+  - Place results and the chosen half of a choice tell screen readers what they are and whether they are chosen.
+  - The Wi-Fi lookup starts through `run.py`, so no compiled Python files appear in the plugin's folder.
+  - A panel opened after an update runs its commands also while the bar still holds the older service.
+  - Pausing in the evening stays neutral when `hyprsunset.conf` has an evening profile of its own: the restarted
+    hyprsunset no longer warms the screen again for up to five minutes.
+  - A colour held with the mouse wheel fades back in after a pause instead of jumping.
+  - Saved place searches take their lock once and keep it until they are done.
+
+### Documentation
+
+- The README is short: what Sunshift does, install, update, the update from 1.9.x, removal, the main commands and
+  privacy. Everything else (each feature, the full command list, how the night light is taken over, the optional
+  keys, single screens, the translations, privacy in full, known limits, tests) is in `docs/DETAILS.md`;
+  `docs/PICTURES.md` lists the pictures still to be taken. `docs/DETAILS.md` names the versions 2.0 was
+  tested with (Omarchy 4.5.0, Hyprland 0.57.1, hyprsunset 0.4.0, Python 3.14, on one laptop with one screen; single
+  screens only with a stand-in) and Omarchy 4.5 as the known-good version, without a minimum.
+- The README's removal steps say that after an update from 1.9 Omarchy's night-light icon is out of the bar without
+  your doing, so to click **Show Omarchy's night-light icon** first if the button says so, and that the place index
+  (about 51 MB in `~/.cache/sunshift`) stays with the settings.
+- `docs/DETAILS.md` says that searches older than 30 days are deleted the next time Sunshift runs, so to press
+  **Forget searches** before removing Sunshift, and that an update keeping the same version number needs a restart of
+  the bar.
+
 ## 1.9.4 (2026-12-10)
 
 - A slider in the panel let go of late: when the panel was long enough to scroll and the pointer strayed up or down

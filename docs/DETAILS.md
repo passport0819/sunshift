@@ -1,0 +1,443 @@
+# Sunshift in detail
+
+Everything the [README](../README.md) leaves out: what Sunshift needs, how it runs inside the bar, each feature, the
+full list of commands, the optional extras, privacy in full and the known limits.
+
+## Requirements
+
+- Omarchy with the Quattro shell (the bar Sunshift plugs into), in a version whose bar runs a plugin's service and
+  hands its own night light over to a plugin; tested with Omarchy 4.5 (no older version was tried, so none is
+  ruled out or promised)
+- `hyprsunset` and `python3` (both part of Omarchy)
+- `hyprctl` and Omarchy's `omarchy`, `omarchy-shell` and `uwsm-app` commands (all part of Omarchy)
+- NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
+- `python-pywayland`, only to keep single screens neutral (see [Single screens](#single-screens)); without it every
+  screen follows the schedule, as with Omarchy's own night light
+- About 60 MB of disk space: 7 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB), built
+  when you first open the location search (once for each version of the list: an update that ships the same list
+  keeps it)
+
+`omarchy plugin add` and `omarchy plugin update` follow the `main` branch.
+
+## Tested with
+
+Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
+
+- Omarchy 4.5.0
+- Hyprland 0.57.1
+- hyprsunset 0.4.0
+- Python 3.14
+
+Single screens were tested only in their logic, with a stand-in for the screens: the Wayland part that needs
+`python-pywayland` was not run, and no second screen was used.
+
+## How it runs
+
+Sunshift is a plugin of the bar and nothing else: no installer, no background service of the system, no command in
+your home folder, and no change to Hyprland's or hyprsunset's settings.
+
+| What | How |
+|---|---|
+| The schedule | The bar runs Sunshift's program from the plugin's folder (`~/.config/omarchy/plugins/passport0819.sunshift/`) for as long as the plugin is on, and starts it again should it ever end by accident (after 1, 2, 4 … seconds, a minute at most) |
+| Omarchy's night light | The bar hands it over to Sunshift while the plugin is on; see [Omarchy's night light](#omarchys-night-light) |
+| hyprsunset | Sunshift starts it if it does not run, and leaves `~/.config/hypr/hyprsunset.conf` alone. Should that file set a colour at a time of its own (Omarchy's sets neutral at 07:00), Sunshift sets its colour again within seconds |
+| `Super` + brightness keys | Optional, see [Super + brightness keys](#super--brightness-keys) |
+| Omarchy's night-light icon in the bar | Stays unless you hide it, see [Omarchy's night-light icon](#omarchys-night-light-icon) |
+| Your settings | `~/.config/sunshift/config.json` |
+| What Sunshift remembers | `~/.local/state/sunshift/` (a running pause or hold, online searches, calendars, the place of Omarchy's night-light icon while it is out of the bar) and `~/.cache/sunshift/` (the index of the place list) |
+
+Sunshift sleeps until something is due (the next step of a fade, the end of a pause, the next morning or evening) and
+wakes at once for a click, a key, a screen plugged in or a resume from suspend. It sets its colour again every 5
+minutes, so a colour set by another program without telling Sunshift is put right within 5 minutes.
+
+After `omarchy plugin update passport0819.sunshift` the background process notices the new version on disk and the
+bar starts it again from there within seconds, keeping the colour on the screen. The panel is new only after a
+restart of the bar (`omarchy restart shell`); until then `omarchy-shell passport0819.sunshift version` names both
+versions. The new version is noticed by its number in `share/VERSION`: an update that keeps the number (between
+releases, from the main branch) reaches the schedule only after a restart of the bar.
+
+## Omarchy's night light
+
+Sunshift's manifest says that it takes the place of Omarchy's own night light (`"clonedFrom": "omarchy.nightlight"`),
+so while the plugin is on, the bar switches Omarchy's night light off and hands its commands to Sunshift:
+
+- `Super + Alt + N` and the menu's night-light entries pause Sunshift for an hour, or resume it; after Quit they start
+  it again. They run Omarchy's own `omarchy-toggle-nightlight`, which sets Omarchy's colour and then tells the bar;
+  so the screen may show Omarchy's colour for a moment before Sunshift's.
+- `omarchy-shell nightlight status`, `toggle`, `enable` and `disable` are answered by Sunshift. `enabled` means
+  Sunshift runs and is not paused, also by day when the screen is neutral.
+- The bar's night-light indicator stays in its quiet form, because Sunshift's own icon already shows the state;
+  clicking it still pauses and resumes. A button in the panel's settings takes it out of the bar, see
+  [Omarchy's night-light icon](#omarchys-night-light-icon).
+- Omarchy's toggle script, its menu file and `hyprland.lua` are not changed. When you remove the plugin, the bar gives
+  the night light back to Omarchy.
+
+If the panel says that Omarchy's own night light still answers the key, **Let Sunshift take over** gives the key to
+Sunshift. This can also come on a first install, without Sunshift 1.9; it runs the same `migration/finish-update.sh`.
+
+## In detail
+
+- **Fixed times or sun times.** Pick "Day starts" / "Evening starts" yourself, or let Sunshift follow
+  sunrise and sunset, with optional offsets in 30-minute steps.
+- **Smooth transitions.** The color temperature fades over a period you choose (5 to 180 minutes)
+  instead of switching at once. With sun times you can instead **fade through twilight**: the evening fades from
+  sunset until civil dusk ends (the sun 6° below the horizon), the morning from the start of civil dawn until
+  sunrise, so the fade is longer in summer and further north. Offsets move both ends. On days without civil twilight
+  (white nights in the far north) the minutes you chose apply. The Fade slider then says how long today's evening
+  fade lasts.
+- **A bedtime, if you like.** Off by default. Under **Bedtime** in the panel's settings, switch it on and set a time
+  (15-minute steps), a late colour and a late brightness: from that time the screen fades over 30 minutes (a fixed
+  half hour, whatever Fade says) to the late colour, warmer still than the evening's, and to the late brightness, and
+  keeps them until the morning fade, which fades from them back to the day. The bedtime is a time on the clock also
+  with sun times (the place's clock, as the other times in the panel). One after midnight belongs to the night
+  before; one that comes before the evening has fully begun leads the evening's fade to the late colour, and one
+  between the morning and the evening starts the late stage with the evening. The late colour is never cooler than
+  the evening colour: set cooler, or with the evening colour moved below it, the evening colour counts. Of Brightness
+  and the late brightness the darker one counts (100 % leaves Brightness alone), and the late brightness fades in with
+  the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys, which step from
+  what the screen shows; turning a laptop's own screen up past half, or the brightness-up key at full, sets it to
+  100 %) and it counts alone through the rest of the night and its morning fade, brighter too, also
+  when you choose the value the slider already shows, until you switch the late stage, move the bedtime or choose a
+  new late brightness. A pause, a pause for an app, a profile, a
+  held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
+  the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
+  "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.
+- **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until this
+  evening, or until tomorrow evening (the evening starts as your schedule says, at fixed times as
+  well). A running pause can be extended by 5 minutes or an hour.
+  Pausing sets every connected screen back to neutral, external monitors and TVs included.
+- **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
+  steps aside while one of them is in front. In the panel, "Add the app in front" adds the app you used last
+  before opening it, and each app has its own Remove. Sunshift compares the class of the window in front with your
+  list, on your computer.
+- **Pause in full screen, if you like.** Turned on in the panel, the filter steps aside while a window fills the
+  screen (`Super` + `F`), for films and games. Full width (`Super` + `Alt` + `F`) and Omarchy's screensaver do not
+  count. Sunshift uses only the window's class and its full-screen state. Hyprland hands over the window title along
+  with them; Sunshift drops it at once and never stores, shows or sends it.
+- **Quick profiles.** One click in the panel for Reading (3400 K), Movie (4500 K), Candlelight (2300 K, 60 %
+  brightness) or Late night (2700 K, 45 %), at any time of day, until the next morning. Reading and Movie keep
+  your Brightness slider. Your schedule stays as it is; a pause still wins while it lasts, and a second click on
+  the profile ends it. Changing the brightness during Candlelight or Late night (the Brightness slider, `Super` +
+  the brightness keys, the laptop's own screen turned up past half, or the brightness key at full) ends only the
+  profile's dimming: the colour stays until the morning, and your Brightness slider rules again. So during such a
+  profile the first `Super` + brightness up starts from your slider's value when that is brighter and goes 5 % above
+  it (for example from Candlelight's 60 % with the slider at 90 % to 95 %, at most 100 %). Otherwise `Super` + the
+  brightness keys step 5 % from what the screen shows, so brighter is always brighter and darker always darker. The
+  bar icon shows a light bulb and the tooltip names the profile while one is in use. Moving the morning time while a
+  profile runs moves its end, too.
+- **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
+  at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
+  three hours, until this evening, until tomorrow evening, or until you let go. It holds day and night. While it
+  runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
+  goes back to your schedule, gliding there over about a minute. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
+  the profile. Brightness stays with its slider. A new colour for a running hold (the slider let go, the wheel over
+  the bar icon by day, `holdColour`) shows at once; a new hold fades in within seconds. The bar icon shows a light bulb and its tooltip says "Hold" while a
+  colour is held; a timed hold counts down in the panel like a pause.
+- **See a colour before the evening.** Moving the Evening slider or the Hold slider shows its colour on the screen
+  at once, also by day, until 10 seconds after the slider last moved; then the screen goes back to what the schedule
+  says. The wheel over the bar icon does the same for the evening colour from the evening on. A preview shows over a pause, a profile or
+  a held colour. Pausing, resuming, choosing a profile, holding or letting go of a colour, the night-light key and
+  Quit end it at once, as does a restart of the bar. Saving a setting or the brightness keys do not.
+- **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
+  day and night. `Super` + the brightness keys (if you add them) change it in 5 % steps; turning a laptop's own
+  screen up past half brightness, or pressing the brightness-up key when it is already at full, sets it back to
+  100 % at once (external monitors do not). `Super` + brightness down during a timed pause ends the pause and dims;
+  during a pause for an app it only moves the slider. After "Quit Sunshift" the keys do nothing. While dimmed, the
+  bar icon's tooltip says how bright the screen is. Off (100 %) by default.
+- **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift sets the colour of all
+  screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
+- **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
+  start it again (panel, right-click on the icon, `Super + Alt + N` or `omarchy-shell passport0819.sunshift start`)
+  or log in next time, also across a restart of the bar. Its tooltip and the note right under the button say so.
+  After Quit, and when Sunshift has stopped unexpectedly (the PAUSE header then says NOT RUNNING), the panel hides
+  pause, profiles and hold, which only a running Sunshift carries out, and offers **Start Sunshift** instead.
+- **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
+  during a pause, a profile or a held colour a ring shows where the screen really is. High on the curve is daylight,
+  low is warm, as its two captions at the left say; "now" stands at the dot where there is room. Hovering over the
+  big Kelvin number says that lower Kelvin is warmer light. Schedule, colours and location,
+  set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,
+  profiles, hold, apps and Quit fit on a small screen.
+- **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
+  or else the main city of your time zone, worked out on your computer. Until a place is chosen, a line right under
+  the curve says "No place yet: the screen is warm from 20:00 to 07:00. Choose your place for sun times." (with your
+  fixed times), with **Use** and the suggested place's name and **Search**, which opens the search at the bottom of
+  the panel and scrolls to it. **Use** shows "…" until the place list on this computer is prepared and the
+  suggestion read again with the place's own time zone. If the place list cannot be prepared, **Use** stays off and
+  the panel says to search for your place instead; the button beside "No location chosen" says **Choose**. You can search for a town or postal code
+  instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that
+  comes with Sunshift: suggestions appear as you type, pick one with the arrow keys and Enter. Add a region or
+  country after a comma when a name is common ("Springfield, Illinois"). Or turn on Wi-Fi location (off by default).
+  Once the first place is chosen, the settings stay open at SCHEDULE, so its sun times can be checked, and the
+  message says "Location saved · sun times on · evening from 17:12" (today's evening start). A later change of place
+  leaves the settings as they were.
+  See [Privacy](#privacy). Sun times follow the place's own clock: on a trip with the laptop still on home time, the
+  panel says how far the two clocks are apart.
+- **Runs offline.** Sunrise and sunset are calculated on your computer for this year and the next, and places are
+  found in the place list on your computer.
+
+## Using the panel
+
+Click the icon in the bar to open the panel. The icon shows the time of day: sun, sunset, moon or sunrise, a pause
+sign while paused, a light bulb during a profile or a held colour, a warning sign when something went wrong, and a
+power sign after you quit Sunshift. Right-click the icon to pause for an hour or resume, or to start Sunshift again
+after quitting it. While Sunshift is not running and this bar cannot start it (an update from 1.9 that is not
+finished), the right click opens the panel instead.
+
+Turn the mouse wheel over the icon to make the screen warmer (up) or cooler (down) by 100 K a notch, without opening
+the panel; while the wheel turns, the new value stands beside the icon, and the tooltip names it too. A touchpad's
+small movements add up to whole notches. What the wheel changes depends on the time of day:
+
+- **By day** (the morning fade is over, the evening has not begun, and no pause, pause for an app or profile rules the
+  screen), it holds a colour, as **Hold** does with **Until this evening**: the first notch up holds the colour 100 K
+  below the day colour, at once and until the evening starts; then the schedule goes on as after any hold. While a
+  colour is held (by the wheel or in the panel), the wheel changes that colour and leaves its end as it is. Turned
+  back to the day colour, or cooler, the hold ends at once.
+- **From the evening fade on** (the evening, the night and the morning fade), and during a pause, a pause for an app or
+  a profile, it changes the evening colour, within the slider's range and never cooler than the day, and the screen
+  shows the new colour at once for 10 seconds (see the preview above).
+- **After Quit** it only saves the evening colour.
+
+The panel works with the keyboard alone, with the keys of Omarchy's own panels. The first key shows a cursor (the
+same highlight as in the stock panels; a chosen button, such as **On** or a profile, always shows a small check
+mark, so it stays recognisable under the cursor); then:
+
+| Key | What it does |
+|---|---|
+| `Tab`, `Shift + Tab` | the next or previous control, one by one; past the last one, on to the next panel of the bar |
+| Arrow keys or `h` `j` `k` `l` | up and down between rows, left and right along a row |
+| `Left`, `Right` on a slider | move it one step, with `Shift` five steps; saved once you stop pressing (the Evening and Hold sliders show their colour as they move) |
+| `Enter` or `Space` | press the button, or choose the place under the cursor |
+| `Home`, `End` | the first or last control |
+| `Delete` or `x` | on an app's **Remove**: take the app off the list |
+| `Esc` | close the location search, then the panel |
+
+In the location search, typing goes into the field; `Up` and `Down` pick a result, `Enter` takes it, `Tab` goes on to
+the buttons. Scripts can press the keys too, for checks without a screenshot: `omarchy-shell sunshift key tab` (also
+`shift+tab`, `down`, `up`, `left`, `right`, `shift+left`, `shift+right`, `home`, `end`, `enter`, `delete`, `esc`)
+answers with the name of the control under the cursor.
+
+## Commands
+
+From a terminal or a key binding, through the bar:
+
+```bash
+omarchy-shell passport0819.sunshift open            # open the panel
+omarchy-shell passport0819.sunshift toggle          # pause for an hour, or resume
+omarchy-shell passport0819.sunshift pause 30        # pause for 30 minutes; 0: until you resume
+omarchy-shell passport0819.sunshift resume
+omarchy-shell passport0819.sunshift evening         # pause until the evening starts
+omarchy-shell passport0819.sunshift tomorrow        # pause until tomorrow evening
+omarchy-shell passport0819.sunshift extend 5        # a pause lasts 5 minutes longer
+omarchy-shell passport0819.sunshift brightness down # 5 % darker; up for brighter
+omarchy-shell passport0819.sunshift profile reading # also movie, candlelight, late-night; until the morning
+omarchy-shell passport0819.sunshift profile off     # back to your schedule
+omarchy-shell passport0819.sunshift hold 3500 60        # hold 3500 K for an hour; 0: until you let go
+omarchy-shell passport0819.sunshift hold 3500 evening   # or tomorrow: until that evening starts
+omarchy-shell passport0819.sunshift holdExtend 5        # a held colour lasts longer
+omarchy-shell passport0819.sunshift holdColour 3000     # another colour, same end
+omarchy-shell passport0819.sunshift holdOff             # back to your schedule
+omarchy-shell passport0819.sunshift preview 3000        # show 3000 K for 10 seconds, then the schedule again; off ends it
+omarchy-shell passport0819.sunshift warmer              # 100 K warmer, as the wheel up over the icon: by day a held
+                                                        # colour, from the evening on the evening colour
+omarchy-shell passport0819.sunshift cooler              # 100 K cooler, the same way
+omarchy-shell passport0819.sunshift status          # current temperature and pause state as JSON
+omarchy-shell passport0819.sunshift quit            # turn Sunshift off until you start it or log in again
+omarchy-shell passport0819.sunshift start           # turn it back on
+omarchy-shell passport0819.sunshift keys add        # the Super + brightness keys; also remove, status
+omarchy-shell passport0819.sunshift indicator hide  # Omarchy's night-light icon out of the bar; also show, status
+omarchy-shell passport0819.sunshift version
+```
+
+Each command has a fixed number of words after its name, which is how the bar finds it; so `sunshift pause
+--minutes 30` of 1.9 is `pause 30` now, and `hold extend` is `holdExtend`. A command answers `ok` as soon as the bar
+has passed it on, or says how it is used. What it did, or why it failed, is in the answer of
+
+```bash
+omarchy-shell passport0819.sunshift result          # the last command's answer as JSON
+```
+
+Omarchy's own night-light commands work too: `omarchy-shell nightlight toggle`, `enable`, `disable` and `status`.
+
+Settings live in `~/.config/sunshift/config.json`; the panel is the easiest way to change them. The apps that pause
+Sunshift, the full-screen pause and the other settings can also be set from a terminal:
+
+```bash
+hyprctl activewindow -j | jq -r .class                                       # the class of the window in front
+omarchy-shell passport0819.sunshift set '{"pause_apps": ["org.kde.krita", "mpv"]}'   # an empty list turns it off
+omarchy-shell passport0819.sunshift appAdd                                   # adds the app in front, as the panel does
+omarchy-shell passport0819.sunshift appRemove mpv                            # takes one app off the list
+omarchy-shell passport0819.sunshift appList                                  # the apps that pause Sunshift (see result)
+omarchy-shell passport0819.sunshift set '{"pause_fullscreen": true}'         # true colours while a window fills the screen
+omarchy-shell passport0819.sunshift set '{"twilight": true}'                 # with sun times: fade through dawn and dusk
+omarchy-shell passport0819.sunshift set '{"bedtime": true, "bedtime_start": "23:30"}'   # the late stage from 23:30
+omarchy-shell passport0819.sunshift set '{"bedtime_night": 2500, "bedtime_brightness": 70}'  # its colour (1000-6500 K)
+                                                                             # and brightness (40-100 %)
+omarchy-shell passport0819.sunshift set '{"hints": false}'                   # as "Hide hints": no grey notes, except what is sent
+                                                                             # while you search for a place or Wi-Fi location is on
+omarchy-shell passport0819.sunshift locate 'Springfield, Illinois'           # search the place list on this computer only
+omarchy-shell passport0819.sunshift locateOnline Bern                        # also ask the network, as "Search online" does
+omarchy-shell passport0819.sunshift set '{"osm_search": true}'               # online searches also ask OpenStreetMap
+omarchy-shell passport0819.sunshift forgetSearches                           # remove the saved online searches
+omarchy-shell passport0819.sunshift finishUpdate                             # as the panel's button, after an update from 1.9
+omarchy-shell passport0819.sunshift screens                                  # the screens and their choice (see result)
+omarchy-shell passport0819.sunshift screen DP-1 neutral                      # DP-1 stays neutral; follow: it follows again
+```
+
+For a command's own output right in the terminal, run the program itself; it takes the words of Sunshift 1.9
+(`--help` lists them):
+
+```bash
+sunshift() { python3 -P ~/.config/omarchy/plugins/passport0819.sunshift/share/run.py "$@"; }
+sunshift app list
+sunshift locate --online --no-osm Bern   # an online search that never asks OpenStreetMap, whatever its switch says
+```
+
+## Super + brightness keys
+
+Sunshift can dim the picture below the screen's own minimum. To do that from the keyboard, open the panel's settings
+and click **Add Super + brightness keys** (or run `omarchy-shell passport0819.sunshift keys add`). This is the one
+thing Sunshift writes into Hyprland's settings, and only on that click: the file `~/.config/hypr/sunshift_keys.lua`
+and one line in `~/.config/hypr/hyprland.lua` that loads it. Keys you already use for something else are left alone.
+**Remove Super + brightness keys** takes both out again.
+
+If you removed Sunshift without removing the keys first, they do nothing and show no error. To take them out by hand:
+
+```bash
+sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua
+```
+
+## Omarchy's night-light icon
+
+Sunshift's icon in the bar shows the night light, so Omarchy's own night-light icon among the bar's indicators says
+the same again. Sunshift leaves the bar as it is unless you ask: **Hide Omarchy's night-light icon** in the panel's
+settings (or `omarchy-shell passport0819.sunshift indicator hide`) takes `NightLight` out of the indicators' list in
+`~/.config/omarchy/shell.json`, through Omarchy's own `omarchy bar set omarchy.indicators items … --json`, and
+remembers the entry (with its own settings, if it had any) and its place in `~/.local/state/sunshift/indicator.json`.
+**Show Omarchy's night-light icon** puts it back at that place and forgets it. With nothing remembered (you took the
+icon out by hand), it goes right after the last indicator in your list that comes before it in Omarchy's own order,
+or first if there is none. The button is offered only when the bar has indicators, and the icon is never added twice.
+When it is the only indicator in your bar it stays, because Omarchy reads an empty list as all of its indicators.
+
+## Single screens
+
+hyprsunset gives every screen the same colour. With the package `python-pywayland` installed
+(`sudo pacman -S python-pywayland`), **Screens** in the panel's settings lists the connected screens, each with
+**Follows schedule** or **Stays neutral**: a monitor for photo work stays true while the laptop's screen warms. A
+neutral screen gets neither colour nor dimming. The choice is kept by the screen's name (`DP-1`, `HDMI-A-1`), so a
+monitor plugged in again keeps it, and a neutral screen that is not connected is listed too. From a terminal:
+`screens` and `screen <name> follow|neutral` (see [Commands](#commands)); the setting is `neutral_screens`.
+
+While at least one screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes hyprsunset's place: it takes
+over hyprsunset's colour, ends your hyprsunset (only your own), sets each screen through Hyprland's protocol
+`hyprland-ctm-control-v1` with hyprsunset's colour formula, and answers hyprsunset's socket, so `hyprctl
+hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no screen stays neutral, the helper ends
+and hyprsunset is back. Should the helper end by accident, Sunshift starts it again; after three failures within ten
+minutes, or at once when another program holds the screens' colours, every screen follows the schedule through
+hyprsunset and the panel says why (choose again to retry). Across a reload of the bar's settings the helper stays and
+keeps the colours: the process that goes asks it to wait, and the next one takes it over; when none comes within 20
+seconds, it ends and the screens go neutral. Without `python-pywayland` the panel says which package to
+install, and nothing changes.
+
+## Language
+
+The panel and Sunshift's messages follow the language picked in Omarchy (Setup > Language, kept in
+`~/.config/omarchy/language`): German or English, English for any other language and for any text without a
+translation. The panel changes language together with the bar; the command line with its next message. Names of
+commands and settings, and machine-readable output such as `status --json`, stay English. Translations lie in
+`i18n/`, one file a language, keyed by the English text.
+
+## Updating from Sunshift 1.9
+
+Up to 1.9, `install.sh` set up a background service, a `sunshift` command and changes to the menu, the shortcuts
+and hyprsunset's settings. Sunshift 2 needs none of them. After the update (`omarchy plugin update
+passport0819.sunshift`, or `omarchy plugin add` as in the README if you installed with `install.sh`) restart the bar
+(`omarchy restart shell`), open the panel and click **Finish the update**. It stops and removes the old service and
+command, puts back your earlier `hyprsunset.conf` and menu file, takes Sunshift's line and shortcut file out of
+Hyprland's settings and removes the old panel, as the `uninstall.sh` of 1.9.3 did. Your Sunshift settings, a running
+pause and your saved searches stay. Omarchy's night-light icon, which 1.9 took out of the bar, stays out: Sunshift's
+own icon shows the state. **Show Omarchy's night-light icon** in the panel's settings brings it back to where it was
+(see [Omarchy's night-light icon](#omarchys-night-light-icon)). Until you click it, the old service keeps the schedule and
+Sunshift 2 does not start beside it.
+
+The button runs `migration/finish-update.sh` from the plugin's folder; you can run it from a terminal of your
+desktop session too, or say `omarchy-shell passport0819.sunshift finishUpdate`. It can be run again: what is already
+undone is left alone. The `Super` + brightness keys of 1.9 go with the old shortcut file: add them again with the
+button in the panel's settings. The `sunshift` command is gone; see [Commands](#commands).
+
+## Removing
+
+`omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
+night-light key and menu entries back to Omarchy. If you added the `Super` + brightness keys, remove them in the panel
+first (or by hand, see [Super + brightness keys](#super--brightness-keys)). If Omarchy's night-light icon is out of
+the bar, bring it back with **Show Omarchy's night-light icon** before you remove Sunshift; afterwards, add
+`"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json` by hand (`omarchy bar set
+omarchy.indicators items '<the list>' --json`). Your settings and what Sunshift remembers stay for a later install;
+to remove them too:
+
+```bash
+rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift
+```
+
+## Privacy
+
+Out of the box Sunshift sends nothing anywhere. The suggested location comes from your time zone and the
+time-zone table on your computer, or from the place Omarchy's weather already uses (read from Omarchy's
+settings on disk; its time zone is looked up in the same table). Sunrise and sunset are calculated locally.
+Window titles are dropped as soon as Hyprland hands them over, never stored or sent.
+
+Network access happens only when you ask for it:
+
+- **Location search** looks in the place list that comes with Sunshift, on your computer: suggestions while you
+  type and the search on Enter send nothing, also when the list finds nothing. A town or postal code is enough; no
+  street address is needed. Only when you press **Search online** (offered after a search, and again after it failed,
+  beside the place list's results) does the typed text go to
+  [Open-Meteo](https://open-meteo.com)'s geocoding service. [OpenStreetMap Nominatim](https://nominatim.org) is
+  asked too only if you switch it on in the search ("Online search also asks OpenStreetMap", or
+  `omarchy-shell passport0819.sunshift set '{"osm_search": true}'`); it then also gets the two-letter country code
+  of your computer's time zone for a postal code, so codes in your own country come first, and Sunshift keeps to one
+  request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy asks) in
+  `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. Older answers are
+  deleted the next time Sunshift runs, so while it is off or removed they stay on disk: press **Forget searches**
+  before you remove Sunshift, or delete the file. The time zone of an
+  OpenStreetMap result is taken from the nearest town in the place list (or the time-zone table on your computer);
+  no coordinates are sent for it.
+- **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
+  access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
+  after a try that failed (for example without network). Switching it off ends a lookup that is still running.
+  Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address
+  is not used to guess the location. The result is stored rounded to about 1 km and named after the nearest town of
+  the place list on your computer. Choosing a city in the search turns Wi-Fi location off.
+
+Like any web request, these services see your IP address. Their own privacy policies apply.
+
+## Known limits
+
+- When `Super + Alt + N` or a menu entry is used, the screen may show Omarchy's own colour for a moment before
+  Sunshift's, because Omarchy's toggle script sets its colour before it tells the bar.
+- A colour set by another program without telling Sunshift (for example `hyprctl hyprsunset temperature` typed by
+  hand) stays until Sunshift sets its colour again, at most 5 minutes later.
+- `Super` + the brightness keys are not there until you add them in the panel: Hyprland's key bindings live in its
+  own settings, which Sunshift changes only on that click.
+- After `omarchy plugin update`, the panel is new only after a restart of the bar.
+- Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
+- Single screens need `python-pywayland`; without it every screen gets the same colour.
+- hyprsunset older than 0.4.0 works, but the first fade after a start begins from neutral instead of the colour the
+  screen had.
+
+## Tests
+
+```bash
+tests/run.sh               # needs python3; some tests also use jq, lua and node
+tests/run.sh --parallel    # every test class in a process of its own
+```
+
+The tests work in temporary folders with stand-ins for Omarchy's commands. They don't touch your desktop,
+your settings or the network.
+
+The Wayland part of the helper for single screens (`Wayland` and `load_protocol` in `share/ctm.py`) needs
+`python-pywayland` and a running Hyprland, so no test runs it. With the package installed, check by hand: choose
+**Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in
+again; press `Super + Alt + N` and the `Super` + brightness keys; run `hyprctl hyprsunset temperature`; end the helper
+(`pkill -f share/ctm.py`) and see it come back; choose **Follows schedule** again and see hyprsunset back
+(`pgrep -x hyprsunset`); Quit leaves every screen neutral. With one screen neutral and another warm, have the bar's
+settings saved again (which reloads them) and see the warm screen stay warm.
