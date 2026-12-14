@@ -2108,14 +2108,17 @@ def daemon(resume=False, child=False):
                     # not only the ones hyprsunset still knows. Not halfway (the screen would flash
                     # bright), and not for a listed app, which comes and goes: the screens are the same.
                     # The helper sets every screen at each change, also those it holds neutral.
+                    warm_sent = False  # first: a send that fails below must not restart it again next round
                     if not each.active:
-                        restart_colors()
-                        # A fresh hyprsunset applies its own profile: neutral again right away, in this round (F-001). Not
-                        # a round later: a night-light key pressed meanwhile would be overwritten without being seen.
-                        ipc('temperature', 6500)
-                        ipc('identity')
-                        last_sent = tick
-                    warm_sent = False
+                        if restart_colors():
+                            # A fresh hyprsunset applies its own profile: neutral again right away, in this round
+                            # (F-001). Not a round later: a night-light key pressed meanwhile would be overwritten
+                            # without being seen.
+                            ipc('temperature', 6500)
+                            ipc('identity')
+                            last_sent = tick
+                        else:
+                            last_sent = float('-inf')  # still starting: neutral once it answers, without a restart
                 if current == goal:
                     returning = glide = False
                 if current == goal and gamma == gamma_goal:

@@ -4133,6 +4133,39 @@ class DaemonPreview(TempCase):
         self.assertIn(('temperature', 6500), after)
         self.assertIn(('identity',), after[after.index(('temperature', 6500)):])
 
+    def test_a_slow_restart_at_the_neutral_colour_is_not_repeated(self):
+        # CodeRabbit 14.12.: a new hyprsunset that does not answer within three seconds made the send after the restart
+        # fail before warm_sent was cleared, so the next round ended the one still starting and restarted it again.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+
+        def second(clock):
+            clock[0] += 1
+            mono[0] += 1
+
+        starting = [False]  # the new hyprsunset does not answer yet: the first send after the restart fails
+
+        def restart():
+            self.sent.append(('restart',))
+            starting[0] = True
+            return False
+
+        def ipc(*args):
+            self.sent.append(args)
+            if starting[0] and len(args) == 2:
+                starting[0] = False
+                raise RuntimeError('Cannot reach the color service.')
+            return '6500' if args == ('temperature',) else ''
+
+        def prepare(clock):
+            self.patch(sunshift, 'restart_colors', restart)
+            self.patch(sunshift, 'ipc', ipc)
+        self.run_daemon([lambda clock: sunshift.preview_action(3000), second, lambda clock: (
+            clock.__setitem__(0, clock[0] + 11), mono.__setitem__(0, mono[0] + 11)), *[second] * 8], prepare=prepare)
+        self.assertEqual(self.sent.count(('restart',)), 1)
+        after = self.sent[self.sent.index(('restart',)):]
+        self.assertIn(('temperature', 6500), after[after.index(('restart',)) + 2:])  # again once it answers
+
     def test_a_reassert_does_not_make_a_held_wheel_colour_jump(self):
         # Review F-003: the reassert's reading of the screen overwrote the variable that tracks the hold's start, so
         # after a pause the wheel's colour was taken for a new one and shown at once instead of fading in.
