@@ -35,9 +35,11 @@ Item {
 
   // The bar's own night-light indicator reads `enabled` from whoever took the night light over. Sunshift's icon
   // already shows its state, so that indicator stays in its quiet form instead of showing the same thing twice;
-  // `nightlight status` says what is going on. Clicking the indicator still pauses and resumes (setNightlight).
+  // `nightlight status` says what is going on. Its click sends the opposite of `enabled`, so always "on": Omarchy's
+  // indicator is the only caller of setNightlight, and a click there pauses and resumes in turn, whatever it sends
+  // (release audit 14.12., A09). The commands `nightlight enable` and `disable` come through the IPC target below.
   readonly property bool enabled: false
-  function setNightlight(value) { root.nightlight(value ? "enable" : "disable") }
+  function setNightlight(value) { root.nightlight("toggle") }
 
   // ------------------------------------------------------------ state
   property string statusText: ""
@@ -153,6 +155,9 @@ Item {
 
   // Runs the program with these arguments; done(result) is called when it has ended.
   function run(name, args, done) {
+    // Every way in (the panel, the bar's commands, the keys, Omarchy's night light): a command that ends the preview
+    // in the program also drops the one waiting here (release audit 14.12., A08).
+    if (Logic.endsPreview(args[0])) root.dropPreview()
     var job = runner.createObject(root, { name: name, done: done || null })
     job.command = root.program.concat(args)
     job.running = true
@@ -176,12 +181,15 @@ Item {
   property var previewQueue: Logic.idle()
   property var stepQueue: Logic.idle()
 
-  function showPreview(kelvin) { root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
+  // When the colour waiting (or the one about to run) was asked for: the program leaves it out when a pause, a
+  // profile, a hold or Quit came after it, also one still on its way (release audit 14.12., A08).
+  property real previewAsked: 0
+  function showPreview(kelvin) { root.previewAsked = Date.now() / 1000; root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
   // A command that ends the preview in the program: the one waiting here must not start after it (review 13.12., F-005).
   function dropPreview() { root.previewQueue = Logic.drop(root.previewQueue) }
   function previewNext(step) {
     root.previewQueue = step.q
-    if (step.send !== null) root.run("preview", ["preview", String(step.send)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })
+    if (step.send !== null) root.run("preview", ["preview", String(step.send), "--asked", String(root.previewAsked)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })
   }
 
   // steps: up is warmer. By day the program holds the new colour on the screen until the evening; from the evening on

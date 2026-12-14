@@ -95,6 +95,7 @@ HOLD = dict(minimum=1000, maximum=6500, step=100)
 # A colour shown for a moment while a colour slider moves or the wheel turns over the bar icon, in the runtime folder:
 # a restart of the bar or the session never leaves it on the screen.
 PREVIEW = 'preview.json'
+PREVIEW_ENDED = 'preview-ended.json'  # when a preview was last ended: one asked for before that comes too late
 PREVIEW_SECONDS = 10
 MAX_NIGHT_STEPS = (HOLD['maximum'] - HOLD['minimum']) // HOLD['step']
 # The late stage of the evening ("bedtime"): from the bedtime on, the screen fades over this many seconds to the late
@@ -353,11 +354,22 @@ def night_morning(now, events):
     return min(mornings) if mornings else None
 
 
-def late_brightness_set(now):
+def late_brightness_set(now, c=None, events=None):
     """Whether the user set the brightness during this night's late stage: then it counts, also when brighter than the
-    late brightness, through the morning fade (the user's choice, 10.12.)."""
-    until = read_json(STATE / LATE_BRIGHTNESS, {}).get('until')
-    return isinstance(until, (int, float)) and now < until
+    late brightness, through the morning fade (the user's choice, 10.12.). Only for that night: once an evening of the
+    schedule in use now has begun since it was set, it is over, also when the evening, the place or the time zone
+    moved meanwhile and the end saved then still lies ahead (release audit 14.12., A11)."""
+    saved = read_json(STATE / LATE_BRIGHTNESS, {})
+    until, since = saved.get('until'), saved.get('since')
+    if not isinstance(until, (int, float)) or now >= until:
+        return False
+    if c is None or type(since) not in (int, float) or since > now:
+        return True  # a note from before 2.1 has its end only; a clock set back keeps it to its end
+    try:
+        events = events or schedule_events(c, now)
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return True
+    return not any(kind == 'sunset' and since < stamp <= now for stamp, kind, _ in events)
 
 
 def late_gamma(saved, now):
@@ -367,7 +379,7 @@ def late_gamma(saved, now):
         c = validate(saved)
     except (ValueError, KeyError, TypeError):
         return None
-    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now) or late_share(c, now) <= 0:
+    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now, c) or late_share(c, now) <= 0:
         return None
     return round(schedule_gamma(c, now) / 5) * 5
 
@@ -381,7 +393,7 @@ def note_late_brightness(c, now, events=None):
         return False
     morning = night_morning(now, events)
     evenings = [stamp for stamp, kind, _ in events if kind == 'sunset' and stamp > morning]
-    atomic_json(STATE / LATE_BRIGHTNESS, dict(until=min(evenings) if evenings else morning))
+    atomic_json(STATE / LATE_BRIGHTNESS, dict(until=min(evenings) if evenings else morning, since=now))
     return True
 
 
@@ -406,7 +418,7 @@ def schedule_gamma(c, now, events=None):
     """Brightness in percent by the schedule: the slider's, and in the late stage the darker of it and the late
     brightness, which fades in with the late colour (the user's slider is never made brighter). Set by the user
     during the late stage, the slider's counts alone until the morning."""
-    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now):
+    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now, c, events):
         return c['brightness']
     return min(c['brightness'], 100 + (c['bedtime_brightness'] - 100) * late_share(c, now, events))
 
@@ -657,11 +669,19 @@ def pausing_app(c, window):
     return window if window and window.lower() in {a.lower() for a in c['pause_apps']} else None
 
 
+class BrokenSettings(ValueError):
+    """The saved settings cannot be used: the daemon says why, and a pause still sets the screens neutral."""
+
+
 def read_round(now):
     """What one round of the daemon goes by: the files' stamps first (a change after them wakes the next round),
     then the profile, then the settings. The keys and the slider save the settings before a profile lets go of its
     brightness, so in this order the daemon never pairs the old slider with a released profile."""
-    return watched_files(), active_profile(now), load_config()
+    stamp, profile = watched_files(), active_profile(now)
+    try:
+        return stamp, profile, load_config()
+    except (ValueError, TypeError) as error:
+        raise BrokenSettings(str(error)) from None
 
 
 def transition_state(is_paused, profile):
@@ -877,7 +897,7 @@ def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
             state = dict(key='hold', temperature=kelvin, started=now, until=-1 if minutes == 0 else now + minutes * 60)
         if wheel:
             state['wheel'] = True
-        atomic_json(STATE / 'profile.json', state)
+        save_profile(state)
         end_preview()
     return state
 
@@ -937,16 +957,30 @@ def sunshift_runs(state=None):
     return not state.get('stopped') and state.get('error') != NOT_RUNNING
 
 
+@contextmanager
+def preview_lock():
+    """Held while a preview starts or ends, so a pause between the check and the write cannot be overtaken."""
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    with open_lock(RUNTIME / 'preview.lock') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def end_preview():
-    """A preview ends at once: the user paused, chose a profile or a hold, quit, or the daemon started anew."""
-    (RUNTIME / PREVIEW).unlink(missing_ok=True)
+    """A preview ends at once: the user paused, chose a profile or a hold, quit, or the daemon started anew. The time
+    is noted, so a preview asked for before it, still on its way (a slow start, one waiting in the bar), does not
+    come back over the pause (release audit 14.12., A08)."""
+    with preview_lock():
+        (RUNTIME / PREVIEW).unlink(missing_ok=True)
+        atomic_json(RUNTIME / PREVIEW_ENDED, dict(at=time.time()))
 
 
-def preview_action(kelvin, now=None):
+def preview_action(kelvin, now=None, asked=None):
     """Show a colour for PREVIEW_SECONDS, then what the schedule says again; each call starts the time anew, so a
     slider shows its colour until ten seconds after it last moved. 'off' ends it. Over everything that was there
     before: the schedule, a pause, a profile or a hold. What the user does next (a pause, a profile, a hold, Quit)
-    ends it."""
+    ends it. asked: when the user moved the slider (the bar says so); a preview asked for before the last end comes
+    too late and is left out, with the answer {'late': True}. One asked for after it shows as always."""
     now = time.time() if now is None else now
     if kelvin == 'off':
         end_preview()
@@ -954,8 +988,13 @@ def preview_action(kelvin, now=None):
     preview_kelvin(kelvin)
     if not sunshift_runs():
         raise ValueError('Sunshift is not running, so there is no screen colour to preview.')
-    state = dict(temperature=kelvin, until=now + PREVIEW_SECONDS)
-    atomic_json(RUNTIME / PREVIEW, state)
+    with preview_lock():
+        ended = read_json(RUNTIME / PREVIEW_ENDED, {}).get('at')
+        # An end noted in the future is a wall clock set back since: it no longer says what came first.
+        if type(asked) in (int, float) and type(ended) in (int, float) and asked < ended <= time.time() + 1:
+            return dict(late=True)
+        state = dict(temperature=kelvin, until=now + PREVIEW_SECONDS)
+        atomic_json(RUNTIME / PREVIEW, state)
     return state
 
 
@@ -1030,11 +1069,14 @@ def wheel_hold(steps, c, now):
 
 
 def active_profile(now):
-    """The quick profile or held colour in use now, with its key, or None."""
+    """The quick profile or held colour in use now, with its key, or None. A damaged file (a key that is no profile's
+    name) counts as none: the daemon and the panel stay usable, and profile_problem() names it (release audit 14.12.,
+    A12)."""
     state = read_json(STATE / 'profile.json', {})
-    if state.get('key') == 'hold':
+    key = state.get('key')
+    if key == 'hold':
         return active_hold(state, now)
-    if state.get('key') not in PROFILES:
+    if not isinstance(key, str) or key not in PROFILES:
         return None
     until = state.get('until')
     if type(until) not in (int, float) or until <= now:
@@ -1045,6 +1087,37 @@ def active_profile(now):
     if state.get('slider') is True:
         profile['brightness'] = None  # the user turned it up: the colour stays, the slider rules the brightness
     return profile
+
+
+PROFILE_DAMAGED = ('profile.json is damaged and is ignored. Choosing a profile or a held colour replaces it; '
+                   'the damaged file is kept as profile.json.broken.')
+
+
+def profile_problem():
+    """What is wrong with the saved profile, or None: a file that is no JSON object, or whose key names no profile.
+    No file and an empty one ({}: no profile) are fine."""
+    path = STATE / 'profile.json'
+    try:
+        state = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return PROFILE_DAMAGED
+    if not isinstance(state, dict):
+        return PROFILE_DAMAGED
+    key = state.get('key')
+    if 'key' in state and not (isinstance(key, str) and (key in PROFILES or key == 'hold')):
+        return PROFILE_DAMAGED
+    return None
+
+
+def save_profile(state):
+    """A new profile state, written over the old file; a damaged one is kept beside it first, not lost without a
+    trace (release audit 14.12., A12)."""
+    if profile_problem():
+        with contextlib.suppress(OSError):
+            os.replace(STATE / 'profile.json', STATE / 'profile.json.broken')
+    atomic_json(STATE / 'profile.json', state)
 
 
 def end_profile_brightness(now, seen=None):
@@ -1127,7 +1200,7 @@ def profile_action(key, now=None):
     now = time.time() if now is None else now
     with config_lock():  # the morning is read under the lock, so one saved meanwhile is not missed
         state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
-        atomic_json(STATE / 'profile.json', state)
+        save_profile(state)
         end_preview()
     return state
 
@@ -1638,6 +1711,17 @@ def screen_temperature():
 KEY_WINDOW = 3  # seconds: a colour set by someone else and overwritten this shortly before the request still counts
 
 
+def screen_gamma():
+    """The software brightness hyprsunset (or Sunshift's helper) shows now, in whole percent, or None when it does not
+    say."""
+    import subprocess
+    try:
+        found = float(ipc('gamma'))
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+    return round(found) if math.isfinite(found) and 0 <= found <= 200 else None
+
+
 def key_pressed(seen, sent, since_foreign):
     """Whether a `nightlight refresh` came from Omarchy's night-light key or menu entry. Their script
     (omarchy-toggle-nightlight) sets 4000 K or 6500 K on hyprsunset itself and only then says `refresh`, so the
@@ -1896,12 +1980,12 @@ def daemon(resume=False, child=False):
     sent_value = None
     was_paused, quick_transition, warm_sent = transition_state(False, None), False, False
     glide = False  # True for the round a hold ended; then the speed of its glide, in K a second
-    gamma, gamma_sent = 100., 100
+    gamma, gamma_sent, gamma_seen = 100., 100, None  # gamma_seen: a brightness set elsewhere, left as it is (A10)
     speed = fade_speed()
     slept = asleep_so_far()
     screens, chosen, stamp = backlight(), None, None
     (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
-    end_preview()  # left by the bar before it restarted: the screen goes back to the schedule
+    (RUNTIME / PREVIEW).unlink(missing_ok=True)  # left by the bar before it restarted: back to the schedule
     preview, previewed, returning = None, None, False
     ruled, seen_hold = None, None  # the hold that ruled the screen last round (its start and colour); the last one seen
     if RUNTIME != STATE:
@@ -2087,7 +2171,7 @@ def daemon(resume=False, child=False):
                     restart_due = 0.
                     if not each.active:  # the helper gives a new screen its colour itself
                         restart_colors()
-                        gamma_sent = 100
+                        gamma_sent, gamma_seen = 100, None
                     last_sent, neutral, sent_value = float('-inf'), False, None
                 # Reassert every few minutes (REASSERT_EVERY), and at once after a screen came or a `refresh`. The
                 # monotonic clock, so a wall clock stepped back does not pause it (Fable R-013).
@@ -2105,10 +2189,16 @@ def daemon(resume=False, child=False):
                     if value == 6500:
                         ipc('identity')
                     last_sent, neutral, sent_value = tick, value == 6500, value
-                # Brightness is left alone until the user dims the night.
-                if percent != gamma_sent or due and percent != 100:
+                # Brightness is left alone until the user dims the night. A full one set elsewhere (hyprctl by hand,
+                # another program) stays as it is, the user's choice of 14.12.; but the status says what the screen
+                # shows, looked up at each reassertion, not every round (release audit 14.12., A10).
+                if percent != gamma_sent or due and percent != 100 or undimmed and gamma_seen is not None:
                     ipc('gamma', percent)
-                    gamma_sent = percent
+                    gamma_sent, gamma_seen = percent, None
+                elif due and percent == 100:
+                    gamma_seen = screen_gamma()
+                    if gamma_seen == 100:
+                        gamma_seen = None
                 current, gamma = next_value, next_gamma
                 warm_sent = warm_sent or value < 6500 or percent < 100
                 if warm_sent and value == 6500 and percent == 100 and app is None:
@@ -2133,7 +2223,8 @@ def daemon(resume=False, child=False):
                     quick_transition = False
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
-                              until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None,
+                              until=pause.get('until', 0), brightness=percent if gamma_seen is None else gamma_seen,
+                              phase=phase(c, now, days), error=profile_problem(),
                               preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error,
                               wheel=wheel_mode(c, now, timed, app, profile, days),
                               late=not is_paused and not profile and late_share(c, now, days) >= .0005,
@@ -2160,6 +2251,24 @@ def daemon(resume=False, child=False):
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
                 failing, seconds = True, 1.
+                if isinstance(error, BrokenSettings):
+                    # The schedule cannot be worked out, but a pause needs none of it: neutral colour and full
+                    # brightness, set at once, while the error stays in the status. Only a pause that was really set
+                    # is reported as one (release audit 14.12., A05).
+                    pause = read_pause()
+                    if paused(pause, now):
+                        try:
+                            if sent_value != 6500 or gamma_sent != 100 or not neutral:
+                                ipc('temperature', 6500)
+                                ipc('identity')
+                                ipc('gamma', 100)
+                                last_sent, neutral, sent_value, gamma_sent = time.monotonic(), True, 6500, 100
+                                gamma_seen = None
+                            current, gamma, warm_sent = 6500., 100., False
+                            status = dict(status, temperature=6500, target=6500, brightness=100, paused=True,
+                                          until=pause.get('until', 0), app=None, profile=None, preview=None)
+                        except (RuntimeError, OSError, subprocess.TimeoutExpired) as failed:
+                            status = dict(error=f'{error} {failed}')
                 # The helper does not answer: after a few rounds it is ended, and hyprsunset takes over for now.
                 if isinstance(error, RuntimeError) and each.unanswered(time.monotonic()):
                     ensure_hyprsunset()
@@ -2806,6 +2915,7 @@ def main():
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
     parser.add_argument('--resume', action='store_true', help='daemon: started by the user, so a Quit from before no longer counts')
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
+    parser.add_argument('--asked', type=float, help='preview: when the slider moved (seconds since 1970); left out when a pause or profile came after it')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
 
@@ -2856,7 +2966,7 @@ def main():
         if (args.name is not None or args.minutes is not None or args.until is not None or args.value is None
                 or not re.fullmatch(r'[0-9]{1,5}|off', args.value)):
             refuse('Use: sunshift preview <Kelvin> or sunshift preview off')
-        answer(lambda: preview_action(args.value if args.value == 'off' else int(args.value)))
+        answer(lambda: preview_action(args.value if args.value == 'off' else int(args.value), asked=args.asked))
     elif args.command in ('warmer', 'cooler'):
         if (args.name is not None or args.minutes is not None or args.until is not None
                 or args.value is not None and not re.fullmatch(r'[0-9]{1,3}', args.value)):

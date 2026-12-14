@@ -495,6 +495,7 @@ class Teardown(unittest.TestCase):
 
 class Text(unittest.TestCase):
     """Service.qml cannot run in a test: these hold what the rest relies on."""
+    node = Logic.node
 
     def handlers(self, target):
         block = SERVICE[SERVICE.index(f'target: {target}'):]
@@ -506,7 +507,53 @@ class Text(unittest.TestCase):
         self.assertEqual(self.handlers('"nightlight"'), dict(status=0, refresh=0, enable=0, disable=0, toggle=0))
         # Omarchy's bar indicator for the night light reads `enabled` and calls setNightlight.
         self.assertIn('readonly property bool enabled: false', SERVICE)
-        self.assertIn('function setNightlight(value) { root.nightlight(value ? "enable" : "disable") }', SERVICE)
+        self.assertIn('function setNightlight(value) { root.nightlight("toggle") }', SERVICE)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_omarchys_indicator_pauses_and_resumes_in_turn(self):
+        # Astra's probe I1 (release audit 14.12., A09): the click of Omarchy's own indicator as its file sends it
+        # (setNightlight(!root.active), with `enabled` as active), through Service.qml's setNightlight, into the
+        # program's command. One click pauses, the next resumes.
+        indicator = 'setNightlight(!root.active)'
+        path = Path('/usr/share/omarchy/shell/plugins/bar/indicators/NightLight.qml')
+        if path.exists():
+            self.assertIn(indicator, path.read_text())
+        active = re.search(r'readonly property bool enabled: (true|false)', SERVICE)[1]
+        body = re.search(r'function setNightlight\(value\) \{ (.*?) \}\n', SERVICE)[1]
+        script = f"""
+let paused = false, sent = []
+const root = {{ nightlight: action => {{ const s = L.nightlightAction(action, {{running: true, paused}}, false);
+  if (s.run) {{ sent.push(s.run[0]); paused = s.run[0] === "pause" }} }} }}
+const setNightlight = function(value) {{ {body} }}
+for (let click = 0; click < 4; click++) setNightlight(!{active})
+sent"""
+        self.assertEqual(self.node('(() => {' + script.replace('\nsent', '\nreturn sent') + '})()'),
+                         ['pause', 'resume', 'pause', 'resume'])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_switching_on_twice_never_pauses(self):
+        # The separate commands keep their meaning: `nightlight enable` twice stays on, `disable` twice stays off.
+        on, paused = dict(running=True, paused=False), dict(running=True, paused=True)
+        for state in (on, paused):
+            self.assertNotEqual(self.node(f'L.nightlightAction("enable", {json.dumps(state)}, false)')['run'],
+                                ['pause', '--minutes', '60'])
+            self.assertIsNone(self.node(f'L.nightlightAction("disable", {json.dumps(paused)}, false)')['run'])
+
+    def test_every_way_in_drops_the_waiting_preview(self):
+        # Astra's probe I2 (release audit 14.12., A08): the panel, the bar's commands, the keys and Omarchy's night
+        # light all run their command through run(), which drops the preview waiting when the command ends it; the
+        # program leaves out one still on its way, by the time it was asked for.
+        run = SERVICE[SERVICE.index('  function run(name, args, done) {'):]
+        run = run[:run.index('\n  }\n')]
+        self.assertIn('if (Logic.endsPreview(args[0])) root.dropPreview()', run)
+        self.assertIn('root.previewAsked = Date.now() / 1000', SERVICE)
+        self.assertIn('["preview", String(step.send), "--asked", String(root.previewAsked)]', SERVICE)
+        for name in ('pause', 'resume', 'evening', 'tomorrow', 'profile', 'hold', 'quit', 'toggle'):
+            self.assertTrue(self.node(f'L.endsPreview({json.dumps(name)})'), name)
+        self.assertFalse(self.node('L.endsPreview("preview")'))
+        # The queue itself: the waiting colour goes, the running one is still counted.
+        self.assertEqual(self.node('L.dequeue(L.drop(L.enqueue(L.enqueue(L.idle(), 3500, false).q, 3000, false).q))'),
+                         dict(q=dict(busy=False, waiting=None), send=None))
 
     def test_every_command_has_a_handler_with_a_fixed_number_of_arguments(self):
         handlers = self.handlers('root.pluginId')

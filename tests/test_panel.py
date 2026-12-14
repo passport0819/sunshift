@@ -1693,6 +1693,8 @@ class KeyboardInPanel(unittest.TestCase):
 
 
 class Text(unittest.TestCase):
+    node = Functions.node
+
     def block(self, key):
         # Each block up to the closing brace at its own indentation (the settings fold moved them in, IMP-08).
         return next(b for _, b in re.findall(r'\n( +)SliderBlock \{(.*?)\n\1\}', QML, re.S) if f'key: "{key}"' in b)
@@ -1922,7 +1924,7 @@ class Text(unittest.TestCase):
         settings = QML[QML.index('id: settingsBlock'):]
         block = settings[settings.index('// ---------- Screens ----------'):settings.index('// ---------- Location ----------')]
         self.assertIn('model: root.screensInfo.available ? root.screensInfo.list : []', block)
-        self.assertIn('text: screenRow.modelData.neutral ? root.tr("Stays neutral") : root.tr("Follows schedule")', block)
+        self.assertIn('text: root.screenButton(screenRow.modelData, root.screensInfo.active)', block)
         self.assertIn('onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")', block)
         self.assertIn('visible: !root.screensInfo.available || !!root.screensInfo.error', block)
         self.assertIn('text: root.screensInfo.error || root.screensInfo.hint || ""', block)
@@ -1936,12 +1938,38 @@ class Text(unittest.TestCase):
             'screensValue({available: false, list: []}), ' \
             'screensValue({available: true, list: [{neutral: false, connected: true}]}), ' \
             'screensValue({available: true, list: [{neutral: true, connected: false}]}), ' \
-            'screensValue({available: true, list: [{neutral: true, connected: true}]}), ' \
+            'screensValue({available: true, active: true, list: [{neutral: true, connected: true}]}), ' \
             'screensValue({available: true, error: "broke", list: [{neutral: true, connected: true}]})]))'
         script = WORDS + 'const root = { ...WORDS }\n' + script
         out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ['DP-1 · Dell U2720Q', 'HDMI-A-1 · not connected', 'ALL ALIKE', 'ALL ALIKE', 'ALL ALIKE',
                                'EACH ON ITS OWN', 'ALL ALIKE · SEE BELOW'])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_the_screens_part_tells_the_choice_from_what_is_in_effect(self):
+        # Astra's probe I3 (release audit 14.12., A07): one screen chosen to stay neutral, through the helper's start,
+        # its running, its failure, its next start and the fall back to shared colours.
+        script = WORDS + 'const root = { ...WORDS }\n' + function('screensValue') + '\n' + function('screenButton') + \
+            '\nroot.screensValue = screensValue\n' + """
+const list = [{name: "DP-1", neutral: true, connected: true}, {name: "HDMI-A-1", neutral: false, connected: true},
+              {name: "DP-2", neutral: true, connected: false}]
+const states = [{active: false, error: null}, {active: true, error: null}, {active: false, error: null},
+                {active: true, error: null}, {active: false, error: "the helper ended"}]
+console.log(JSON.stringify(states.map(s => [screensValue({available: true, list: list, ...s}),
+                                            list.map(x => screenButton(x, s.active))])))"""
+        out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        waiting = ['Neutral · not yet', 'Follows schedule', 'Stays neutral']
+        running = ['Stays neutral', 'Follows schedule', 'Stays neutral']
+        self.assertEqual(out, [['ALL ALIKE FOR NOW', waiting], ['EACH ON ITS OWN', running], ['ALL ALIKE FOR NOW', waiting],
+                               ['EACH ON ITS OWN', running], ['ALL ALIKE · SEE BELOW', waiting]])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_change_of_the_helper_reads_the_open_panel_again(self):
+        script = function('statusKey') + """
+const a = {paused: false, phase: "day", updated: 1, each_screen: false}
+const keys = [a, {...a, each_screen: true}, {...a, screens_error: "the helper ended"}].map(s => statusKey(s, true))
+console.log(JSON.stringify(new Set(keys).size))"""
+        self.assertEqual(self.node(script), 3)
 
     def test_default_place_in_the_bar(self):
         manifest = json.loads((ROOT / 'manifest.json').read_text())

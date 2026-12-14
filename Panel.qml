@@ -207,7 +207,11 @@ Panel {
   function settingsSummary(): string { return ((root.solar ? (root.placeName() || root.tr("sun times")) : (root.cfg.morning || "07:00") + "–" + (root.cfg.evening || "20:00")) + " · " + (Number(root.cfg.night) || 4000) + " K").toUpperCase() }
   function appTip(app: string): string { return app ? root.tr("paused (%1 in front)", app) : root.tr("paused") }
   function screenLabel(s): string { return s.name + (s.description ? " · " + s.description : "") + (s.connected ? "" : " · " + root.tr("not connected")) }
-  function screensValue(i): string { return !i.available ? root.tr("ALL ALIKE") : i.error ? root.tr("ALL ALIKE · SEE BELOW") : i.list.some(function(s) { return s.neutral && s.connected }) ? root.tr("EACH ON ITS OWN") : root.tr("ALL ALIKE") }
+  // What is chosen and what is in effect are told apart: a screen chosen to stay neutral is so only while Sunshift's
+  // helper holds the colours (active). Until then, and after the helper ended, all screens show the same colour
+  // (release audit 14.12., A07).
+  function screensValue(i): string { return !i.available ? root.tr("ALL ALIKE") : i.error ? root.tr("ALL ALIKE · SEE BELOW") : !i.list.some(function(s) { return s.neutral && s.connected }) ? root.tr("ALL ALIKE") : i.active ? root.tr("EACH ON ITS OWN") : root.tr("ALL ALIKE FOR NOW") }
+  function screenButton(s, active: bool): string { return !s.neutral ? root.tr("Follows schedule") : active || !s.connected ? root.tr("Stays neutral") : root.tr("Neutral · not yet") }
   // A dimming profile rules the screen over the slider: the slider's header says so (IMP-06).
   // During a pause the screen is at full for the pause, not for the profile (review F-005).
   function brightnessOverride(profile: string, now: int, chosen: int, paused: bool): string { return profile && !paused && now !== chosen ? root.tr("now %1 % · %2", now, root.profileLabel(profile)) : "" }
@@ -255,7 +259,7 @@ Panel {
     if (seen !== root.lastStatus) { root.lastStatus = seen; if (root.opened) root.refresh() }
   }
   property string lastStatus: ""
-  function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late] : [!!s.stopped, "old"]) }
+  function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late, !!s.each_screen, s.screens_error || ""] : [!!s.stopped, "old"]) }
 
   function refresh() { if (infoProc.running) { root.refreshAgain = true; return }; infoProc.command = root.cmd.concat(["panel"]); infoProc.prepared = root.prepared; infoProc.reads++; infoProc.since = Date.now(); infoProc.running = true }
   // The next read starts once the turn is over: an answer that comes after its process's end still finds the read
@@ -2003,7 +2007,7 @@ Panel {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     enabled: root.loaded
-                    text: screenRow.modelData.neutral ? root.tr("Stays neutral") : root.tr("Follows schedule")
+                    text: root.screenButton(screenRow.modelData, root.screensInfo.active)
                     tooltipText: screenRow.modelData.neutral ? root.tr("Click: this screen follows the schedule again") : root.tr("Click: this screen stays neutral, without colour or dimming")
                     onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")
                   }
