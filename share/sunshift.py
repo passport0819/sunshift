@@ -637,8 +637,7 @@ def solar_settings(c):
     c = validate(c)
     if c['mode'] == 'solar':
         year = dt.datetime.now(schedule_zone(c)).year
-        solar.prepare(STATE, c['location'], year)
-        solar.check_offsets(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight'])
+        solar.prepare_checked(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight'])
     return c
 
 
@@ -1371,6 +1370,12 @@ def watched_names():
                          (hyprsunset_conf().parent, hyprsunset_conf().name), (LOCALTIME.parent, LOCALTIME.name),
                          (SHARE, 'VERSION')):
         folders.setdefault(str(folder), set()).add(name)
+    config = CONFIG / 'config.json'
+    if config.is_symlink():
+        # A linked settings file (dotfiles) is saved into its target's folder: that folder is watched too, so a change
+        # made there wakes the daemon at once; a link moved to another target is followed (release audit 14.12., A04).
+        target = Path(os.path.realpath(config))
+        folders.setdefault(str(target.parent), set()).add(target.name)
     return folders
 
 
@@ -1389,8 +1394,9 @@ class Sleeper:
     suspend. The timer runs on the wall clock (timerfd, CLOCK_REALTIME): the monotonic clock stands still during a
     suspend, so a nap of five minutes would otherwise end five minutes after waking up."""
 
-    def __init__(self, folders, parent=None):
+    def __init__(self, folders, parent=None, refresh=None):
         self.folders = {Path(folder): set(names) for folder, names in folders.items()}
+        self.refresh = refresh  # gives the folders anew after a change: a linked settings file may point elsewhere now
         self.fd = self.timer = self.parent = self._libc = None
         self.wds, self.names = {}, {}  # watch number -> folder; folder watched -> names that count there
         self.version_changed = False
@@ -1464,6 +1470,8 @@ class Sleeper:
                 if folder == SHARE and (name == 'VERSION' or not name):
                     self.version_changed = True
         if counts:
+            if self.refresh is not None:
+                self.folders = {Path(folder): set(names) for folder, names in self.refresh().items()}
             self.watch_folders()
         return counts
 
@@ -1924,7 +1932,7 @@ def daemon(resume=False, child=False):
         pass
     with contextlib.suppress(OSError):
         RUNTIME.mkdir(parents=True, exist_ok=True)  # watched from the start, before the first status is written
-    sleeper = Sleeper(watched_names(), parent)
+    sleeper = Sleeper(watched_names(), parent, refresh=watched_names)
     try:
         while running:
             # The sleep clock first, then the time: a suspend between the two counts in the next round, whose time
@@ -2521,10 +2529,31 @@ def list_apps():
         print(app)
 
 
+# Switches whose "off" takes back a consent to send something: saved at once, whatever else the file holds.
+CONSENTS = ('auto_locate', 'osm_search')
+
+
+def revoke(changes):
+    """Switch Wi-Fi location or the online search off without checking the rest of the settings: a schedule that would
+    no longer pass (a hand edit, an older file) must not keep a consent alive (release audit 14.12., A03). Only these
+    keys change; the file is otherwise saved as it is. Returns the settings as the panel shows them."""
+    with config_lock():
+        saved = read_config()
+        if not isinstance(saved, dict):
+            saved = {}
+        atomic_json(CONFIG / 'config.json', saved | changes)
+    try:
+        return load_config()
+    except (ValueError, TypeError):
+        return DEFAULT | saved | changes
+
+
 def set_config(changes, now=None):
     """Merge validated changes into the saved schedule."""
     if not isinstance(changes, dict) or not changes or not set(changes) <= set(DEFAULT):
         raise ValueError('Unknown setting.')
+    if set(changes) <= set(CONSENTS) and all(value is False for value in changes.values()):
+        return revoke(changes)
     if 'location' in changes and 'auto_locate' not in changes:
         # A chosen city wins over Wi-Fi location, which would overwrite it later.
         changes = changes | dict(auto_locate=False)
@@ -2579,11 +2608,15 @@ def set_answer(changes, now=None):
 
 
 def next_wifi_lookup(now, located):
-    """When the daemon looks the place up via Wi-Fi next: now, unless a lookup found it within the last 12 hours,
-    as the panel's switch does when it is turned on. Then 12 hours after that one, so the place is asked once."""
-    found = located.get('time') if isinstance(located, dict) and located.get('error') is None else None
-    if type(found) in (int, float) and now - RELOCATE_EVERY < found <= now:
-        return found + RELOCATE_EVERY
+    """When the daemon looks the place up via Wi-Fi next: now, unless the last lookup was within the wait that follows
+    it: 12 hours after one that found the place, as the panel's switch does when it is turned on, and 15 minutes after
+    one that failed, so a restart of the bar or a new login does not ask again at once (release audit 14.12., A16).
+    A lookup that seems to lie in the future (the clock was set back) waits for nothing."""
+    stamp = located.get('time') if isinstance(located, dict) else None
+    if type(stamp) in (int, float) and stamp <= now:
+        wait = RELOCATE_EVERY if located.get('error') is None else RELOCATE_RETRY
+        if now - wait < stamp:
+            return stamp + wait
     return now
 
 
@@ -2596,13 +2629,21 @@ def wifi_due(locate_due, now, located):
 REMOVED = 'Sunshift was removed meanwhile, so nothing was saved.'
 
 
-def wifi_location(build=False):
+def wifi_allowed():
+    """Whether Wi-Fi location is still switched on, as saved: read without the rest of the checks."""
+    try:
+        return read_config().get('auto_locate') is True
+    except (ValueError, TypeError, OSError, AttributeError):
+        return False
+
+
+def wifi_location(build=False, allowed=None):
     """Look the place up via Wi-Fi and note when, so the panel can say so. The lookup takes up to 20 seconds: when
     uninstall.sh took the state folder away meanwhile, nothing is written and the caller saves nothing either, or the
     place just found would bring the removed folders back (Neon on 1.9.2, F-002)."""
     STATE.mkdir(parents=True, exist_ok=True)
     try:
-        location = solar.locate_wifi(build=True) if build else solar.locate_wifi()
+        location = solar.locate_wifi(build=build, allowed=allowed)
     except ValueError as error:
         if STATE.is_dir():
             atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
@@ -2618,7 +2659,9 @@ def relocate():
     try:
         if not load_config()['auto_locate']:
             return
-        location = wifi_location(build=True)  # in the background: this one may build the index of the place list
+        # In the background: this one may build the index of the place list. The consent is asked again right before
+        # the request leaves, so a switch turned off while the networks are listed stops it (release audit 14.12., A04).
+        location = wifi_location(build=True, allowed=wifi_allowed)
         with config_lock():
             before = c = load_config()
             if c['auto_locate'] and c['location'] != location:

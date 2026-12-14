@@ -812,7 +812,10 @@ def nearby_wifi():
     return [dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items()]
 
 
-def locate_wifi(build=False):
+WIFI_OFF = 'Wi-Fi location was switched off, so nothing was sent.'
+
+
+def locate_wifi(build=False, allowed=None):
     """Ask BeaconDB where the nearby access points are. Sends their hardware addresses
     and signal strengths, never network names; the answer is rounded to about 1 km. The place list names the town
     and its time zone; its index is built first only when asked (build: the daemon's lookup in the background), never
@@ -824,6 +827,9 @@ def locate_wifi(build=False):
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
     if len(points) < 2:
         raise ValueError('Not enough Wi-Fi networks nearby to find this place. Search for your city instead.')
+    if allowed is not None and not allowed():
+        # Switched off while the networks were listed: nothing is sent (release audit 14.12., A04).
+        raise ValueError(WIFI_OFF)
     body = json.dumps(dict(considerIp=False, wifiAccessPoints=points)).encode()
     import http.client
     import urllib.error
@@ -1065,6 +1071,34 @@ def prepare(root, location, year):
     # are generated locally on demand with the same saved location and offsets.
     for selected_year in (year, year + 1):
         calendar(root, location, selected_year)
+
+
+def prepare_checked(root, location, year, rise_offset, set_offset, twilight=False):
+    """prepare() and check_offsets() for a place about to be saved. A place whose calendars are not there yet is
+    tried in a folder of its own first: only when it passes do its calendars move in (and replace those of the
+    earlier place). A place that is refused leaves nothing behind, neither its name nor its coordinates, and the
+    calendars of the saved place stay (release audit 14.12., A13)."""
+    if cache_path(root, location, year).is_file():
+        prepare(root, location, year)
+        check_offsets(root, location, year, rise_offset, set_offset, twilight)
+        return
+    import tempfile
+    Path(root).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root, prefix='.candidate-') as trial:
+        prepare(trial, location, year)
+        check_offsets(trial, location, year, rise_offset, set_offset, twilight)
+        moved = None
+        for selected_year in (year, year + 1):
+            made, kept = cache_path(trial, location, selected_year), cache_path(root, location, selected_year)
+            try:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(made, kept)
+                moved = kept
+            except OSError:
+                pass  # the calendar only saves building it again (see _calendar)
+        if moved is not None:
+            _tidy(moved, year)
+    _calendar.cache_clear()  # nothing stays cached for the trial folder
 
 
 def check_offsets(root, location, year, rise_offset, set_offset, twilight=False):

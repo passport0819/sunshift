@@ -229,7 +229,7 @@ class Locking(TempCase):
             return real(c)
         elsewhere = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
         self.patch(sunshift, 'solar_settings', settings)
-        self.patch(solar, 'locate_wifi', lambda build=False: elsewhere)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: elsewhere)
         background = threading.Thread(target=sunshift.relocate, name='relocate')
         background.start()
         self.assertTrue(slow.wait(10))
@@ -245,7 +245,7 @@ class Locking(TempCase):
     def test_wifi_switched_off_meanwhile_stays_off(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
 
-        def lookup(build=False):
+        def lookup(build=False, allowed=None):
             sunshift.set_config(dict(auto_locate=False))
             return ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
         self.patch(solar, 'locate_wifi', lookup)
@@ -258,7 +258,7 @@ class Locking(TempCase):
         sunshift.STATE.mkdir(parents=True)
         bern = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
 
-        def lookup(build=False):
+        def lookup(build=False, allowed=None):
             sunshift.set_config(dict(location=bern))  # the other terminal
             return ZURICH
         self.patch(solar, 'locate_wifi', lookup)
@@ -272,7 +272,7 @@ class Locking(TempCase):
         # still went through.
         sunshift.STATE.mkdir(parents=True)
 
-        def lookup(build=False):
+        def lookup(build=False, allowed=None):
             sunshift.set_config(dict(auto_locate=False))  # the other terminal
             return ZURICH
         self.patch(solar, 'locate_wifi', lookup)
@@ -292,7 +292,7 @@ class Locking(TempCase):
                 sunshift.set_config(dict(auto_locate=False))  # the other terminal
             return found
         self.patch(sunshift, 'read_config', first_read_then_off)
-        self.patch(solar, 'locate_wifi', lambda build=False: ZURICH)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: ZURICH)
         with self.assertRaises(ValueError):
             sunshift.set_config(dict(auto_locate=True))
         self.assertFalse(sunshift.load_config()['auto_locate'])
@@ -300,7 +300,7 @@ class Locking(TempCase):
     def test_network_lookup_does_not_hold_the_lock(self):
         sunshift.STATE.mkdir(parents=True)
 
-        def lookup(build=False):
+        def lookup(build=False, allowed=None):
             self.assert_unlocked()
             return ZURICH
         self.patch(solar, 'locate_wifi', lookup)
@@ -311,7 +311,7 @@ class Locking(TempCase):
         # Neon on 1.9.2 (F-005): the panel's queue waits for the switch, so that lookup must not build the index
         # (15 s and more on top of the 20 s limit); the daemon's own lookup in the background may.
         asked = []
-        self.patch(solar, 'locate_wifi', lambda build=False: asked.append(build) or ZURICH)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: asked.append(build) or ZURICH)
         sunshift.set_config(dict(auto_locate=True))
         sunshift.relocate()
         self.assertEqual(asked, [False, True])
@@ -319,7 +319,7 @@ class Locking(TempCase):
     def test_a_lookup_that_ends_after_the_uninstall_brings_nothing_back(self):
         # Neon on 1.9.2 (F-002): uninstall.sh --purge during a Wi-Fi lookup; its answer made the settings and the
         # state folder again, with the place just found.
-        def lookup(build=False):
+        def lookup(build=False, allowed=None):
             shutil.rmtree(sunshift.STATE, ignore_errors=True)
             shutil.rmtree(sunshift.CONFIG, ignore_errors=True)
             return ZURICH
@@ -333,7 +333,7 @@ class Locking(TempCase):
         self.assertFalse(sunshift.STATE.exists() or sunshift.CONFIG.exists())
 
     def test_a_failed_lookup_after_the_uninstall_brings_nothing_back(self):
-        def lookup(build=False):
+        def lookup(build=False, allowed=None):
             shutil.rmtree(sunshift.STATE, ignore_errors=True)
             raise ValueError('Wi-Fi location is unavailable right now.')
         self.patch(solar, 'locate_wifi', lookup)
@@ -345,6 +345,162 @@ class Locking(TempCase):
         with self.assertRaises(ValueError):
             sunshift.set_config(dict(night=99))
         self.assert_unlocked()
+
+
+class Consent(TempCase):
+    """Release audit 14.12., A03 and A04: switching Wi-Fi location or the online search off is saved even when the rest
+    of the settings would no longer pass, and a lookup in the background that is already under way sends nothing once
+    the switch is off."""
+
+    # P1: valid JSON, Wi-Fi location already on, and offsets the save today refuses
+    P1 = dict(mode='solar', location=dict(name='Example', latitude=60.17, longitude=24.94, timezone='Europe/Helsinki'),
+              twilight=True, sunrise_offset=-120, sunset_offset=120, auto_locate=True, osm_search=True)
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.P1)
+        with self.assertRaises(ValueError):
+            sunshift.solar_settings(sunshift.read_config())  # the precondition: the schedule no longer passes
+
+    def test_each_switch_alone_and_both_go_off_and_stay_off(self):
+        for changes in (dict(auto_locate=False), dict(osm_search=False), dict(auto_locate=False, osm_search=False)):
+            with self.subTest(changes=changes):
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.P1)
+                answer = sunshift.set_config(changes)
+                saved = json.loads((sunshift.CONFIG / 'config.json').read_text())
+                self.assertEqual(saved, self.P1 | changes, 'only the switch changes')
+                for key, value in changes.items():
+                    self.assertIs(answer[key], value)
+                    self.assertIs(sunshift.load_config()[key], value, 'as the daemon reads it after a restart')
+
+    def test_switching_on_and_other_changes_are_still_checked(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.P1 | dict(auto_locate=False, osm_search=False))
+        for changes in (dict(osm_search=True), dict(night=3000), dict(auto_locate=False, night=3000)):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                sunshift.set_config(changes)
+
+    def test_a_save_that_fails_reports_no_success(self):
+        def broken(path, data):
+            raise OSError('disk full')
+        self.patch(sunshift, 'atomic_json', broken)
+        with self.assertRaises(OSError):
+            sunshift.set_config(dict(auto_locate=False))
+
+    def test_after_the_switch_is_off_the_background_lookup_ends_before_the_lookup_tool(self):
+        sunshift.set_config(dict(auto_locate=False))
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: self.fail('no lookup after the switch is off'))
+        sunshift.relocate()
+
+    def test_switched_off_while_the_networks_are_listed_sends_nothing(self):
+        # P4: the switch goes off during the scan; the request must not leave, the late answer is not saved.
+        sent = []
+
+        def nearby():
+            sunshift.set_config(dict(auto_locate=False))
+            return [dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-50), dict(macAddress='aa:bb:cc:dd:ee:02', signalStrength=-60)]
+        self.patch(solar, 'nearby_wifi', nearby)
+        self.patch(solar.OPENER, 'open', lambda *a, **k: sent.append(a) or self.fail('sent'))
+        with self.assertRaises(SystemExit):
+            sunshift.relocate()
+        self.assertEqual(sent, [])
+        self.assertIs(sunshift.load_config()['auto_locate'], False)
+        self.assertEqual(sunshift.read_json(sunshift.STATE / 'locate.json', {})['error'], solar.WIFI_OFF)
+
+    def test_the_first_lookup_the_user_starts_is_not_stopped_by_the_old_off(self):
+        # Switching Wi-Fi location on asks before it is saved as on: that lookup has its own consent, the click.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=False))
+        asked = []
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: asked.append(allowed) or ZURICH)
+        sunshift.set_config(dict(auto_locate=True))
+        self.assertEqual(asked, [None])
+        self.assertIs(sunshift.load_config()['auto_locate'], True)
+
+
+class RejectedPlace(TempCase):
+    """Release audit 14.12., A13 (P2): a place refused as the base of sun times leaves no calendar with its name and
+    coordinates, and the calendars of the place saved before stay as they were."""
+
+    REJECTED = dict(name='Rejected place', latitude=60.17, longitude=24.94, timezone='Europe/Helsinki')
+    STRICT = dict(twilight=True, sunrise_offset=-120, sunset_offset=120)
+
+    def calendars(self):
+        folder = sunshift.STATE / 'calendars'
+        return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob('*.json')} if folder.exists() else {}
+
+    def test_without_a_saved_place(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='manual', **self.STRICT))
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(mode='solar', location=self.REJECTED))
+        self.assertIsNone(sunshift.load_config()['location'])
+        self.assertEqual(self.calendars(), {})
+        solar.forget_searches(sunshift.STATE)
+        self.assertFalse(any('Rejected place' in p.read_text() for p in sunshift.STATE.rglob('*') if p.is_file()))
+        self.assertEqual([p.name for p in sunshift.STATE.iterdir() if p.name.startswith('.candidate')], [])
+
+    def test_with_a_saved_place_its_calendars_stay(self):
+        sunshift.set_config(dict(mode='solar', location=ZURICH))
+        before = self.calendars()
+        self.assertEqual(len(before), 2)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', sunshift.read_config() | dict(mode='manual', **self.STRICT))
+        with self.assertRaises(ValueError):
+            sunshift.set_config(dict(mode='solar', location=self.REJECTED))
+        self.assertEqual(self.calendars(), before)
+        self.assertEqual(sunshift.load_config()['location'], ZURICH)
+
+    def test_a_place_that_passes_keeps_its_calendars_and_drops_the_old(self):
+        sunshift.set_config(dict(mode='solar', location=ZURICH))
+        old = set(self.calendars())
+        sunshift.set_config(dict(location=self.REJECTED))  # without the strict offsets it passes
+        now = set(self.calendars())
+        self.assertEqual(len(now), 2)
+        self.assertFalse(old & now)
+        self.assertTrue(all('Rejected place' in (sunshift.STATE / 'calendars' / name).read_text() for name in now))
+
+
+class NoRequestsWhileTyping(TempCase):
+    """The extra probe of the instructions for package 2: typing, Enter, an empty or broken place list and no match
+    make no request outside the computer; only a search the user asks for online does."""
+
+    def test_offline_search_sends_nothing(self):
+        sent = []
+        self.patch(solar.OPENER, 'open', lambda *a, **k: sent.append(a) or self.fail('a request left'))
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(osm_search=True))
+        for query in ('Z', 'Zur', 'Zurich', 'no such place xyz', ''):
+            with self.subTest(query=query):
+                try:
+                    solar.suggest_locations(query)
+                    solar.find_locations(query, sunshift.STATE, online=False, osm=True)
+                except ValueError:
+                    pass  # no match, or the list could not be read: an error, still no request
+        self.assertEqual(sent, [])
+
+
+class LinkedSettings(TempCase):
+    """Release audit 14.12., A04 (D7): a config.json that is a link into another folder is watched there too, also
+    after the link is moved to another target."""
+
+    def test_the_target_folder_is_watched_and_follows_the_link(self):
+        sunshift.CONFIG.mkdir(parents=True, exist_ok=True)
+        first, second = self.tmp / 'dotfiles-a', self.tmp / 'dotfiles-b'
+        for folder in (first, second):
+            folder.mkdir()
+            (folder / 'sunshift.json').write_text('{}\n')
+        link = sunshift.CONFIG / 'config.json'
+        link.symlink_to(first / 'sunshift.json')
+        self.assertEqual(sunshift.watched_names()[str(first)], {'sunshift.json'})
+        sleeper = sunshift.Sleeper(sunshift.watched_names(), refresh=sunshift.watched_names)
+        self.addCleanup(sleeper.close)
+        sleeper.watch_folders()
+        self.assertIn(first, sleeper.names)
+        sunshift.atomic_json(link, dict(night=3000))  # saved through the link, into its target
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(sleeper.file_events(), 'the change in the target folder wakes the daemon')
+        link.unlink()
+        link.symlink_to(second / 'sunshift.json')
+        self.assertTrue(sleeper.file_events())
+        self.assertIn(second, sleeper.names)
+        sunshift.atomic_json(link, dict(night=2900))
+        self.assertTrue(sleeper.file_events())
 
 
 class LocateCommand(TempCase):
@@ -2415,9 +2571,12 @@ exit 0''',
 
     def test_switching_wifi_location_on_asks_once(self):
         # The switch has just looked the place up: the daemon waits its 12 hours instead of asking again (F-004).
-        now, every = 1_800_000_000., sunshift.RELOCATE_EVERY
+        # A failed lookup is followed by the 15 minutes the panel names, also across a restart: until 2.0.0 it was
+        # asked again at once here, which this test had written down (release audit 14.12., A16, P3).
+        now, every, retry = 1_800_000_000., sunshift.RELOCATE_EVERY, sunshift.RELOCATE_RETRY
         for located, due in (({}, now), (dict(time=now - 2, error=None), now - 2 + every),
-                             (dict(time=now - 2, error='No Wi-Fi'), now), (dict(time=now - every - 1, error=None), now),
+                             (dict(time=now - 5, error='No Wi-Fi'), now - 5 + retry), (dict(time=now - retry - 1, error='No Wi-Fi'), now),
+                             (dict(time=now + 60, error='No Wi-Fi'), now), (dict(time=now - every - 1, error=None), now),
                              (dict(time=now + 60, error=None), now), (dict(time='x', error=None), now), ([], now)):
             with self.subTest(located=located):
                 self.assertEqual(sunshift.next_wifi_lookup(now, located), due)
@@ -2663,7 +2822,7 @@ def sleeping(wait):
     class Sleeper:
         fd, version_changed, watching = None, False, False
 
-        def __init__(self, folders, parent=None):
+        def __init__(self, folders, parent=None, refresh=None):
             self.folders = folders
 
         def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
@@ -2948,7 +3107,7 @@ class Asleep(TempCase):
         class Sleeper:
             fd, version_changed, watching = 3, False, True
 
-            def __init__(self, folders, parent=None):
+            def __init__(self, folders, parent=None, refresh=None):
                 pass
 
             def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
@@ -3331,7 +3490,7 @@ class Robustness(TempCase):
         path.chmod(0)
         self.addCleanup(path.chmod, 0o600)
         self.patch(sunshift, 'wifi_location', lambda: ZURICH)
-        self.patch(solar, 'locate_wifi', lambda build=False: ZURICH)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: ZURICH)
         with mock.patch.object(sunshift, 'front_info', lambda: ('mpv', 0)):
             for call in (sunshift.load_config, lambda: sunshift.set_config(dict(brightness=80)),
                          lambda: sunshift.set_config(dict(auto_locate=True)), lambda: sunshift.step_brightness('down'),
