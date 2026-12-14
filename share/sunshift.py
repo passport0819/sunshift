@@ -2110,8 +2110,11 @@ def daemon(resume=False, child=False):
                     # The helper sets every screen at each change, also those it holds neutral.
                     if not each.active:
                         restart_colors()
-                        # A fresh hyprsunset applies its own profile: send neutral again at once, not at the next reassert.
-                        last_sent, neutral, sent_value = float('-inf'), False, None
+                        # A fresh hyprsunset applies its own profile: neutral again right away, in this round (F-001). Not
+                        # a round later: a night-light key pressed meanwhile would be overwritten without being seen.
+                        ipc('temperature', 6500)
+                        ipc('identity')
+                        last_sent = tick
                     warm_sent = False
                 if current == goal:
                     returning = glide = False

@@ -1932,11 +1932,12 @@ class Daemon(TempCase):
         kelvin = self.tmp / 'kelvin'
         answer = f'cat {kelvin} 2>/dev/null || echo 6000' if remembers else 'echo 6000'
         tools = dict(
-            hyprctl=f'''echo "$*" >> {self.log}
+            # A colour is set before the call is logged: a test that waits for the call then finds it on the screen.
+            hyprctl=f'''(( $# == 3 )) && [[ $2 == temperature ]] && echo "$3" > {kelvin}
+echo "$*" >> {self.log}
 [[ $1 == activewindow ]] && {{ cat {self.tmp}/window 2>/dev/null || echo '{{}}'; exit; }}
 [[ $* == "monitors -j" ]] && {{ echo '[{{"name": "eDP-1", "focused": true}}]'; exit; }}
 (( $# == 2 )) && [[ $2 == temperature ]] && {{ {answer}; }}
-(( $# == 3 )) && [[ $2 == temperature ]] && echo "$3" > {kelvin}
 (( $# == 2 )) && [[ $2 == gamma ]] && echo {gamma_reply}
 [[ $* == "hyprsunset identity get" ]] && echo true
 exit 0''',
@@ -2105,8 +2106,13 @@ exit 0''',
         process = self.start(remembers=True, **self.night(), day=6500, night=4000)
         self.until(lambda: self.status().get('temperature') == 4000)
         # Someone asks (the bar after a restart): the screen shows Sunshift's own colour, and nothing changes.
+        sends = self.calls().count('hyprsunset temperature 4000')
         self.assertEqual(json.loads(self.run_command('nightlight', 'refresh').stdout), dict(ok=True, start=False))
-        self.until(lambda: not (self.tmp / 'run/sunshift/toggle-request').exists())
+        # The refresh has Sunshift set its colour again in the round that takes the request: the key below comes only
+        # once that colour is sent, or the daemon would overwrite the key's colour, and a slow machine
+        # could take more than KEY_WINDOW until the key's own refresh (CI on 14.12.).
+        self.until(lambda: self.calls().count('hyprsunset temperature 4000') > sends)
+        self.assertFalse((self.tmp / 'run/sunshift/toggle-request').exists())
         self.assertFalse(self.status().get('paused'))
         # Omarchy's key: its script sets the screen neutral itself, then says refresh.
         (self.tmp / 'kelvin').write_text('6500\n')
