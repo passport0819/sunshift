@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.0.0 (2026-12-14)
 
 Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://github.com/passport0819/sunshift.git
 --enable` installs all of it, and `omarchy plugin remove passport0819.sunshift` removes all of it.
