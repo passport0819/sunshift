@@ -96,10 +96,11 @@ panel_of_1_9() {
   [[ -d $1 && ! -L $1 && -f $1/manifest.json ]] && jq -e '.id == "sunshift.panel"' "$1/manifest.json" >/dev/null 2>&1
 }
 
-# What install.sh of 1.3 to 1.9.4 kept in the install backup.
+# What install.sh of 1.3 to 1.9.4 kept in the install backup, and the mark finish-update.sh leaves there between
+# removing the service files of 1.9 and telling systemd (units-removed).
 BACKUP_FILES=('done' hyprsunset.conf hyprsunset.conf.absent hyprsunset.conf.latest 'hyprsunset.conf.earlier.*'
   hyprsunset-was-active indicator-items.json indicators.absent nightlight-hidden omarchy-menu.jsonc
-  omarchy-menu.jsonc.absent hyprland.lua hyprland.lua.absent)
+  omarchy-menu.jsonc.absent hyprland.lua hyprland.lua.absent units-removed)
 
 # backup_of_1_9 <folder>: an install backup of 1.9, by the files it holds; a folder with none of them is not.
 backup_of_1_9() {
@@ -115,26 +116,26 @@ backup_of_1_9() {
 
 # What install.sh of 1.3 to 1.9.4 put into the program folder (share/ of that version and the command beside it), and
 # what the program made there itself.
-PROGRAM_FILES=(sunshift.py solar.py places.py VERSION places/areas.tsv.gz places/countries.tsv places/places.tsv.gz
-  places/postcodes.tsv.gz places/SOURCE.json 'places/index-*.sqlite' 'places/index-*.sqlite-*' 'places/.index*'
-  vendor/SOURCE.json vendor/astral vendor/astral-3.2.dist-info omarchy-bin/omarchy-toggle-nightlight uninstall.sh
-  installer/common.sh installer/menu.py)
+PROGRAM_FILES=(places.py places/areas.tsv.gz places/countries.tsv places/places.tsv.gz places/postcodes.tsv.gz
+  places/SOURCE.json 'places/index-*.sqlite' 'places/index-*.sqlite-*' 'places/.index*'
+  vendor/SOURCE.json vendor/astral/__init__.py vendor/astral/julian.py vendor/astral/sun.py
+  # 1.3 to 1.7.2 shipped the whole library
+  vendor/astral/__main__.py vendor/astral/geocoder.py vendor/astral/location.py vendor/astral/moon.py
+  vendor/astral/sidereal.py vendor/astral/table4.py
+  vendor/astral-3.2.dist-info/LICENSE omarchy-bin/omarchy-toggle-nightlight uninstall.sh
+  installer/common.sh installer/menu.py
+  # Last, what program_of_1_9 knows the folder by: a run that failed before them is finished by the next one.
+  VERSION solar.py sunshift.py)
 
-# remove_known <folder> <name or pattern>...: removes these from the folder, and the folder itself once it is empty.
-# Anything else in it is the user's: it stays, and so does the folder, with a note.
+# remove_known <folder> <name or pattern>...: removes these files from the folder, their compiled copies, and each
+# folder once it is empty (migration/cleanup.py). Only single files, never a whole folder, and never through a link:
+# anything else in it is the user's and stays, and so does the folder, with a note. A file that cannot be removed
+# stops the update; the line before the error names it.
 remove_known() {
-  local folder=$1 name file
-  shift
-  [[ -d $folder && ! -L $folder ]] || return 0
-  for name in "$@"; do
-    for file in "$folder"/$name; do
-      if [[ -e $file || -L $file ]]; then rm -rf -- "$file"; fi
-    done
-  done
-  find "$folder" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
-  find "$folder" -mindepth 1 -depth -type d -empty -delete 2>/dev/null || true
-  rmdir -- "$folder" 2>/dev/null ||
-    echo "Note: $folder holds files Sunshift 1.9 did not put there, so they stay, and so does the folder."
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/cleanup.py" "$@" || {
+    echo "Error: the files of Sunshift 1.9 in $1 could not all be removed. Make that folder and the folders in it writable, then try again." >&2
+    exit 1
+  }
 }
 
 # own_shortcuts: hypr/sunshift.lua is there and is not 1.9's. The line in hyprland.lua that loads it is then the

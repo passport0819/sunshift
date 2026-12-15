@@ -3022,7 +3022,9 @@ class DaemonRound(TempCase):
         self.patch(sunshift, 'Sleeper', sleeping(wait))
         locks, flock = [], sunshift.fcntl.flock
         self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
-        now = time.time()
+        # A fixed noon: by day the colour stands still. At the hour the tests happen to run, in the evening or at
+        # night, the colour moves between two rounds and the status changes for that reason alone.
+        now = dt.datetime(2026, 6, 1, 12).timestamp()
         try:
             with mock.patch.object(sunshift.time, 'time', lambda: now), self.assertRaises(self.Stop):
                 sunshift.daemon()

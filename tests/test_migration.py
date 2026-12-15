@@ -138,10 +138,10 @@ class MigrationCase(unittest.TestCase):
 
     def legacy_source(self, where):
         """Sunshift 1.9.3 as its repository was: its installer, and a program and panel beside it."""
-        shutil.copytree(LEGACY, where, ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copytree(LEGACY, where, ignore=shutil.ignore_patterns('__pycache__', '.claude'))
         # Only what share/ of 1.9.3 held: today's share/ has files 1.9 never installed (ctm.py, keys.py and others),
         # and the update must recognise 1.9's program folder by 1.9's files (release audit 14.12., A01).
-        shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__', '.ruff_cache', 'ctm.py', 'i18n.py',
+        shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__', '.ruff_cache', '.claude', 'ctm.py', 'i18n.py',
                                                                                         'indicator.py', 'keys.py', 'removal.py', 'run.py', 'protocols'))
         (where / 'share/VERSION').write_text('1.9.3\n')
         shutil.copy(ROOT / 'Panel.qml', where / 'Panel.qml')
@@ -629,7 +629,7 @@ class Finish(MigrationCase):
     def test_the_scripts_ship_with_the_plugin_and_nothing_of_the_installer_does(self):
         self.update()
         names = sorted(p.name for p in (self.plugin / 'migration').iterdir())
-        self.assertEqual(names, ['check.sh', 'common.sh', 'finish-update.sh', 'menu.py', 'take-over.sh'])
+        self.assertEqual(names, ['check.sh', 'cleanup.py', 'common.sh', 'finish-update.sh', 'menu.py', 'take-over.sh'])
         for gone in ('install.sh', 'uninstall.sh', 'installer', 'systemd', 'bin'):
             self.assertFalse((self.plugin / gone).exists(), gone)
 
@@ -720,6 +720,123 @@ class Ownership(MigrationCase):
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 1)
         self.assertIn('Error: the bar did not answer', done.stderr)
+
+    def test_nested_links_and_unexpected_directories_survive_two_updates(self):
+        """F-301: the clean-up followed links inside the old program folder and removed whole folders."""
+        self.install_1_9()
+        outside = self.tmp / 'shared'
+        (self.data / 'vendor').rename(outside)
+        (self.data / 'vendor').symlink_to(outside)
+        marker = outside / 'astral/user.txt'
+        marker.write_text('mine')
+        folder = self.data / 'places/index-test.sqlite'
+        folder.mkdir()
+        (folder / 'note').write_text('keep')
+        own = self.data / 'places/.index-notes'
+        own.write_text('private')
+        generated = self.data / 'places/index-0123456789ab.sqlite'
+        generated.touch()
+        self.update()
+        for _ in range(2):
+            self.finished()
+            self.assertEqual(marker.read_text(), 'mine')
+            self.assertTrue((outside / 'astral/sun.py').exists())
+            self.assertEqual((folder / 'note').read_text(), 'keep')
+            self.assertTrue((self.data / 'vendor').is_symlink())
+            self.assertEqual(own.read_text(), 'private')
+            self.assertFalse(generated.exists())
+
+    def test_additions_inside_library_stay(self):
+        self.install_1_9()
+        marker = self.data / 'vendor/astral/notes.txt'
+        marker.write_text('keep')
+        self.update()
+        self.finished()
+        self.assertEqual(marker.read_text(), 'keep')
+        self.assertFalse((marker.parent / 'sun.py').exists())
+
+    def test_linked_places_and_installer_folders_keep_what_they_point_to(self):
+        """F-301: a sub-folder that is a link is the user's, and so is every file behind it, whatever its name."""
+        self.install_1_9()
+        targets = {}
+        for name in ('places', 'installer'):
+            target = self.tmp / f'own {name}'
+            (self.data / name).rename(target)
+            (self.data / name).symlink_to(target)
+            targets[name] = target
+        (targets['places'] / 'index-0123456789ab.sqlite').write_text('index')
+        (targets['places'] / '.index.lock').write_text('')
+        before = {name: snapshot(target) for name, target in targets.items()}
+        self.assertIn('places.tsv.gz', before['places'])
+        self.assertIn('menu.py', before['installer'])
+        self.update()
+        for _ in range(2):
+            self.finished()
+            for name, target in targets.items():
+                self.assertEqual(snapshot(target), before[name], name)
+                self.assertTrue((self.data / name).is_symlink(), name)
+        self.assertFalse((self.data / 'sunshift.py').exists())
+
+    def test_a_plain_1_9_leaves_no_folder_and_no_note(self):
+        self.install_1_9()
+        # Compiled copies beside every module, as a 1.9 that ran left them (the tests' own environment may send them
+        # elsewhere, so it is not passed on).
+        subprocess.run(['/usr/bin/python3', '-m', 'compileall', '-q', str(self.data)], check=True, capture_output=True,
+                       env=dict(PATH='/usr/bin:/bin', HOME=str(self.home)), timeout=60)
+        self.assertTrue(list((self.data / '__pycache__').glob('sunshift.cpython-*.pyc')))
+        self.assertTrue(list((self.data / 'vendor/astral/__pycache__').glob('sun.cpython-*.pyc')))
+        self.update()
+        text = self.finished()
+        self.assertFalse(self.data.exists(), sorted(str(p) for p in self.data.rglob('*')) if self.data.exists() else '')
+        self.assertNotIn('Note:', text)
+        self.assertEqual(self.check(), '')
+
+    def test_the_library_of_1_3_to_1_7_goes_too(self):
+        """1.3 to 1.7.2 shipped the whole library, six modules more than 1.9 did."""
+        self.install_1_9()
+        for name in ('__main__.py', 'geocoder.py', 'location.py', 'moon.py', 'sidereal.py', 'table4.py'):
+            (self.data / 'vendor/astral' / name).write_text('# astral\n')
+        self.update()
+        text = self.finished()
+        self.assertFalse(self.data.exists())
+        self.assertNotIn('Note:', text)
+
+    @unittest.skipIf(os.geteuid() == 0, 'root may write into any folder')
+    def test_a_cleanup_that_fails_is_finished_by_the_next_run(self):
+        self.install_1_9()
+        places = self.data / 'places'
+        places.chmod(0o555)
+        self.addCleanup(lambda: places.exists() and places.chmod(0o755))
+        self.update()
+        done = self.finish()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        last = done.stderr.strip().splitlines()[-1]
+        self.assertTrue(last.startswith(f'Error: the files of Sunshift 1.9 in {self.data} could not all be removed.'), done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
+        self.assertIn(str(places), done.stderr)  # the line before says which file it was
+        # What the folder is known by is still there, so the next run and the panel find it again.
+        self.assertTrue((self.data / 'sunshift.py').exists())
+        self.assertEqual(self.check(), 'leftovers')
+        places.chmod(0o755)
+        self.finished()
+        self.assertFalse(self.data.exists())
+        self.assertEqual(self.check(), '')
+
+    @unittest.skipIf(os.geteuid() == 0, 'root may read any folder')
+    def test_a_closed_folder_of_the_users_own_stays(self):
+        self.install_1_9()
+        vendor = self.data / 'vendor'
+        shutil.rmtree(vendor)
+        vendor.mkdir()
+        vendor.chmod(0o000)
+        self.addCleanup(lambda: vendor.exists() and vendor.chmod(0o755))
+        self.update()
+        done = self.finish()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
+        self.assertTrue(vendor.is_dir())
+        self.assertIn(f'Note: {self.data} holds files Sunshift 1.9 did not put there', done.stdout)
+        self.assertFalse((self.data / 'sunshift.py').exists())
 
     def test_own_additions_in_1_9_folders_stay_and_ask_nothing_more(self):
         self.install_1_9()
@@ -851,6 +968,111 @@ class Interrupted(MigrationCase):
         (self.home / 'busy').write_text('0')
         self.finished()
         self.assertEqual(self.check(), '')
+
+    def systemd_told(self):
+        return [call for call in self.log('systemctl.log') if 'daemon-reload' in call or 'hyprsunset.service' in call]
+
+    def test_a_run_that_failed_after_the_service_files_went_still_tells_systemd(self):
+        """A second run finds no service file of 1.9 any more; systemd must still read its files anew and hyprsunset
+        run as it did before 1.9. Told once: a third run leaves both alone."""
+        told = ['--user daemon-reload', '--user restart hyprsunset.service']
+        # A cp that fails while hyprsunset.conf is put back: after the service files went, before systemd is told.
+        cp = self.tmp / 'tools/cp'
+        cp.write_text('#!/bin/bash\nfor last; do :; done\n'
+                      '[[ -e $HOME/cp-fails && $last == */hyprsunset.conf* ]] && exit 1\nexec /usr/bin/cp "$@"\n')
+        cp.chmod(0o755)
+        (self.home / 'cp-fails').write_text('')
+        (self.home / 'systemctl.log').write_text('')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('could not be put back', done.stderr)
+        self.assertFalse((self.units / 'sunshift.service').exists())
+        self.assertFalse((self.units / 'hyprsunset.service.d').exists())
+        self.assertEqual(self.systemd_told(), [])
+        self.assertEqual(self.check(), 'leftovers')
+        # Mended, but a later step fails: systemd is told in this run.
+        (self.home / 'cp-fails').unlink()
+        stub = self.stub_python('unrequire')
+        (self.home / 'systemctl.log').write_text('')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("Sunshift's line could not be taken out", done.stderr)
+        self.assertEqual(self.systemd_told(), told)
+        # The run that finishes does not tell it again, and nothing of the mark is left.
+        stub.unlink()
+        (self.home / 'systemctl.log').write_text('')
+        self.finished()
+        self.assertEqual(self.systemd_told(), [])
+        self.assertEqual(self.check(), '')
+        self.assertFalse(self.backup.exists())
+
+    def test_without_an_install_backup_a_second_run_tells_systemd_too(self):
+        shutil.rmtree(self.backup)
+        self.sunset.unlink()
+        # The run is killed right after the service files went: rmdir is the step after them.
+        rmdir = self.tmp / 'tools/rmdir'
+        rmdir.write_text('#!/bin/bash\n[[ -e $HOME/cut-off && $* == *hyprsunset.service.d* ]] && kill -KILL $PPID\nexec /usr/bin/rmdir "$@"\n')
+        rmdir.chmod(0o755)
+        (self.home / 'cut-off').write_text('')
+        (self.home / 'systemctl.log').write_text('')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertFalse((self.units / 'sunshift.service').exists())
+        self.assertEqual(self.systemd_told(), [])
+        (self.home / 'cut-off').unlink()
+        self.finished()
+        self.assertEqual(self.systemd_told(), ['--user daemon-reload', '--user restart hyprsunset.service'])
+        self.assertEqual(self.check(), '')
+        self.assertFalse(self.backup.exists(), 'the folder made for the mark goes with it')
+
+    def test_copies_put_beside_hyprsunset_conf_are_not_made_twice(self):
+        """A run that fails after the saved versions were put beside hyprsunset.conf leaves them there; the next run
+        must not put the same versions there again under new names."""
+        install = self.tmp / 'checkout/install.sh'
+        for hour in (8, 9):
+            self.sunset.write_text(f'profile {{ time = {hour}:00 }}\n')
+            done = subprocess.run([str(install)], env=self.environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.update()
+        self.assertTrue((self.backup / 'hyprsunset.conf.latest').exists())
+        self.assertEqual(len(list(self.backup.glob('hyprsunset.conf.earlier.*'))), 1)
+
+        def beside():
+            return sorted(p.read_text() for p in self.sunset.parent.glob('hyprsunset.conf.before-sunshift*'))
+        versions = ['profile { time = 7:00 }\n', 'profile { time = 8:00 }\n']
+        stub = self.stub_python('unrequire')
+        for _ in range(2):
+            done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertEqual(beside(), versions)
+            # Each note still says where its version is.
+            for path in self.sunset.parent.glob('hyprsunset.conf.before-sunshift*'):
+                self.assertIn(f' is in {path}', done.stdout)
+        stub.unlink()
+        self.finished()
+        self.assertEqual(beside(), versions)
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 9:00 }\n')
+        self.assertEqual(self.check(), '')
+
+    def test_a_copy_that_cannot_be_made_does_not_remove_one_of_an_earlier_run(self):
+        """Only the copies of this run go when one of them fails, not one a run before it left there."""
+        install = self.tmp / 'checkout/install.sh'
+        for hour in (8, 9):
+            self.sunset.write_text(f'profile {{ time = {hour}:00 }}\n')
+            done = subprocess.run([str(install)], env=self.environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.update()
+        # As a run before left it: the version from before Sunshift lies beside the file already.
+        first = self.sunset.with_name('hyprsunset.conf.before-sunshift')
+        first.write_text('profile { time = 7:00 }\n')
+        cp = self.tmp / 'tools/cp'
+        cp.write_text('#!/bin/bash\nfor last; do :; done\n[[ $last == */hyprsunset.conf.before-sunshift* ]] && exit 1\nexec /usr/bin/cp "$@"\n')
+        cp.chmod(0o755)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('could not be put beside', done.stderr)
+        self.assertEqual(first.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual([p.name for p in self.sunset.parent.glob('hyprsunset.conf.before-sunshift*')], [first.name])
 
 
 class MenuPutBack(MigrationCase):

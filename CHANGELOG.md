@@ -34,10 +34,19 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - A status file that is gone is written again in the daemon's next round, and a saved profile or held colour with
   unusable values (also an end no clock can show) is reported as damaged in the panel instead of ending without a
   word or keeping the panel from loading.
-
 - The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
   your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
   and a second run after the cause is gone finishes the update.
+- "Finish the update" removes the old program of 1.9 file by file, never a whole folder and never through a link.
+  Before, a link inside `~/.local/share/sunshift` was followed and files outside that folder could be removed, as
+  could files of your own inside the old library folder or a folder of yours with the name of a program file. Such
+  files now stay, and the output names the folder they keep. A file of 1.9 that cannot be removed (a folder that is
+  not writable) stops the update with a sentence the panel shows, and the next run finishes it (F-301).
+- A "Finish the update" that failed right after it removed the service files of 1.9 is followed by a run that
+  still tells systemd to read its files anew and lets hyprsunset run as it did before 1.9. Before, that waited for
+  the next login.
+- A "Finish the update" that is run again after a failure no longer puts the same earlier `hyprsunset.conf` beside
+  the file a second time under a new name.
 - Switching the Wi-Fi location or OpenStreetMap off takes effect also when other settings are broken, and also in the
   middle of a lookup; a place that is refused leaves no calendars behind, and the wait after a failed lookup survives
   a restart.

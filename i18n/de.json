@@ -422,6 +422,7 @@
   "systemd could not confirm that the service of Sunshift 1.9 stopped, so nothing was changed. Try again in your desktop session.": "systemd konnte nicht bestätigen, dass der Dienst von Sunshift 1.9 angehalten hat, also wurde nichts geändert. Versuch es in deiner Desktop-Sitzung noch mal.",
   "systemd did not stop the service of Sunshift 1.9, so nothing was changed. Run 'systemctl --user stop sunshift.service', then try again.": "systemd hat den Dienst von Sunshift 1.9 nicht angehalten, also wurde nichts geändert. Führe 'systemctl --user stop sunshift.service' aus und versuch es dann noch mal.",
   "the bar did not answer, so Omarchy's own night light is still in charge of the night-light key. Try again, or run: omarchy plugin enable %1": "die Leiste hat nicht geantwortet, also bedient Omarchys eigenes Nachtlicht noch die Nachtlicht-Taste. Versuch es noch mal oder führe aus: omarchy plugin enable %1",
+  "the files of Sunshift 1.9 in %1 could not all be removed. Make that folder and the folders in it writable, then try again.": "die Dateien von Sunshift 1.9 in %1 ließen sich nicht alle entfernen. Mach diesen Ordner und die Ordner darin beschreibbar und versuch es dann noch mal.",
   "then %1 min to the late colour": "dann %1 min bis zur Spätfarbe",
   "tomorrow %1": "morgen %1",
   "twilight · %1 min today": "Dämmerung · heute %1 min",

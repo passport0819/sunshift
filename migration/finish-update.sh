@@ -28,9 +28,11 @@ esac
 (( $# == 0 )) || { echo "Usage: finish-update.sh" >&2; exit 2; }
 one_at_a_time "${BASH_SOURCE[0]}" "$@"
 [[ -e $BACKUP/done ]] || echo "No install backup found in $BACKUP; removing the files of Sunshift 1.9 only."
-# The service files of 1.9: without them systemd and hyprsunset's own service are left as they are.
+# The service files of 1.9: without them systemd and hyprsunset's own service are left as they are. A run that ended
+# after it removed them and before it told systemd left a mark in the install backup, so this one tells it.
+units_removed=$BACKUP/units-removed
 had_units=false
-if unit_of_1_9 || dropin_of_1_9; then had_units=true; fi
+if unit_of_1_9 || dropin_of_1_9 || [[ ! -L $BACKUP && -f $units_removed && ! -L $units_removed ]]; then had_units=true; fi
 # A sunshift.service that 1.9 did not write is a service of the user's own: it gets no stop, disable or removal.
 own_service=false
 if [[ -e $UNITS/sunshift.service || -L $UNITS/sunshift.service ]] && ! unit_of_1_9; then own_service=true; fi
@@ -150,7 +152,15 @@ notes=()
 # put_beside <saved> <note before the copy's name> <note after it>: a copy of a saved hyprsunset.conf next to it, under a name
 # not yet taken
 put_beside() {
-  local beside=$conf.before-sunshift
+  local beside=$conf.before-sunshift there
+  # A run that ended after its copies were made left them there, and the saved files stay until the end: the same
+  # version is not put there a second time. Such a copy is not one of this run's, so a failure below leaves it.
+  for there in "$beside" "$beside".*; do
+    if [[ -e $there || -L $there ]] && same_as_saved "$there" "$1"; then
+      notes+=("$2$there$3")
+      return 0
+    fi
+  done
   if [[ -e $beside || -L $beside ]]; then
     beside=$(mktemp -- "$conf.before-sunshift.XXXXXX") && rm -f -- "$beside" || beside=
   fi
@@ -174,6 +184,16 @@ if ! holds_note && [[ -e $saved || -L $saved ]] && ! same_as_saved "$conf" "$sav
   put_beside "$saved" "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in " "."
 fi
 (( ${#notes[@]} == 0 )) || printf '%s\n' "${notes[@]}"
+# The mark for a next run, before the first service file goes (see had_units above). It lies in the install backup
+# and goes with it; without a backup the folder is made for it, which the mark then says, so that the folder goes
+# with the mark. Where it cannot be written, the update goes on.
+if $had_units && [[ ! -L $BACKUP && ! -e $units_removed ]]; then
+  if [[ -d $BACKUP ]]; then
+    : > "$units_removed" || true
+  elif mkdir -p -- "$BACKUP"; then
+    echo made > "$units_removed" || true
+  fi
+fi 2>/dev/null
 if unit_of_1_9; then
   systemctl --user disable sunshift.service 2>/dev/null || true
   rm -f -- "$UNITS/sunshift.service"
@@ -198,6 +218,12 @@ if $had_units; then
     systemctl --user restart hyprsunset.service || true
   else
     systemctl --user stop hyprsunset.service || true
+  fi
+  # Told: a next run need not tell it again.
+  if [[ ! -L $BACKUP && -f $units_removed && ! -L $units_removed ]]; then
+    mark=$(cat -- "$units_removed" 2>/dev/null) || mark=
+    rm -f -- "$units_removed"
+    if [[ $mark == made ]]; then rmdir -- "$BACKUP" 2>/dev/null || true; fi
   fi
 fi
 
