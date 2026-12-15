@@ -165,19 +165,43 @@ Item {
   // so a resume pressed right after a pause could run first and the pause win (Astra on 2.0, open risks). A location
   // search runs apart (Logic.apart): it may take half a minute and must not hold up a key. A command still running
   // after 30 seconds no longer holds up the next one.
+  // Taking back a consent (Wi-Fi location or the online search switched off) does not wait in the queue either: the
+  // switching-on before it may be running its first lookup, for up to 20 seconds, and would have sent by the time the
+  // "off" got its turn (F-302). It starts at once, beside whatever runs; what switches the same consent on and still
+  // waits is dropped; and the queue waits for it, so a switching-on that comes after it is saved after it. Switched
+  // off along with other settings, the "off" alone goes ahead and the whole command keeps its place in the queue.
   property var jobs: []
   property int jobRunning: 0          // the number of the command the queue waits for; 0: none
   property int jobCount: 0
+  property int withdrawing: 0         // consents being taken back right now: the queue waits for them
   function run(name, args, done) {
     // Every way in (the panel, the bar's commands, the keys, Omarchy's night light): a command that ends the preview
     // in the program also drops the one waiting here (release audit 14.12., A08).
     if (Logic.endsPreview(args[0])) root.dropPreview()
+    var keys = Logic.revokedKeys(args)
+    if (keys.length && root.withdraw(name, args, keys, done)) return
     if (Logic.apart(args)) { root.launch(name, args, done || null); return }
     root.jobs = root.jobs.concat([{ name: name, args: args, done: done || null }])
     root.nextJob()
   }
+  // Starts the "off" of these consents at once. Returns whether that was the whole command.
+  function withdraw(name, args, keys, done) {
+    var whole = Logic.onlyRevokes(args, keys), left = Logic.withoutGrants(root.jobs, keys)
+    root.jobs = left.jobs
+    // Whoever waits for the answer of a switching-on dropped here gets the program's own, as if it had run after.
+    left.dropped.forEach(function(job) { if (job.done) job.done(Logic.result(job.name, "", Logic.WITHDRAWN, 1)) })
+    root.withdrawing++
+    withdrawLimit.restart()
+    root.launch(name, Logic.revokeArgs(args, keys), function(result) {
+      if (root.withdrawing > 0) root.withdrawing--
+      if (root.withdrawing === 0) withdrawLimit.stop()
+      if (whole && done) done(result)
+      root.nextJob()
+    })
+    return whole
+  }
   function nextJob() {
-    if (root.jobRunning !== 0 || root.jobs.length === 0) return
+    if (root.withdrawing > 0 || root.jobRunning !== 0 || root.jobs.length === 0) return
     var next = root.jobs[0], number = ++root.jobCount
     root.jobs = root.jobs.slice(1)
     root.jobRunning = number
@@ -189,6 +213,8 @@ Item {
     })
   }
   Timer { id: jobLimit; interval: 30000; onTriggered: { root.jobRunning = 0; root.nextJob() } }
+  // The same patience for a revoke that hangs: the keys, the wheel and the pause go on after it.
+  Timer { id: withdrawLimit; interval: 30000; onTriggered: { root.withdrawing = 0; root.nextJob() } }
   function launch(name, args, done) {
     var job = runner.createObject(root, { name: name, done: done })
     job.command = root.program.concat(args)
@@ -201,6 +227,10 @@ Item {
     if (found.error) return words.localize(found.error)
     // The right-click, the key and `toggle` start Sunshift again after Quit, or when its process died.
     if (name === "toggle" && !root.freshView().running) { root.start(); return "ok" }
+    // When it was asked for: a consent switched on, waiting here behind one that takes it back, must not win over
+    // it, and one switched on after it must (F-302). Only `set`: a preview or wheel step sent here goes by the
+    // moment its process starts, so one a script sends right after a pause still shows over that pause (F-303).
+    if (name === "set") found.args.push("--asked", String(Date.now() / 1000))
     root.run(name, found.args)
     return "ok"
   }
@@ -218,7 +248,13 @@ Item {
   property real previewAsked: 0
   function showPreview(kelvin) { root.previewAsked = Date.now() / 1000; root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
   // A command that ends the preview in the program: the one waiting here must not start after it (review 13.12., F-005).
-  function dropPreview() { root.previewQueue = Logic.drop(root.previewQueue) }
+  // The wheel's steps waiting here go as well: they were turned under what the wheel did before (by day it holds a
+  // colour, during a pause it changes the evening colour) and would do something else after it (F-303). The step
+  // already running is still counted, and its answer is the colour that shows beside the icon.
+  function dropPreview() {
+    root.previewQueue = Logic.drop(root.previewQueue)
+    root.stepQueue = Logic.drop(root.stepQueue)
+  }
   function previewNext(step) {
     root.previewQueue = step.q
     if (step.send !== null) root.run("preview", ["preview", String(step.send), "--asked", String(root.previewAsked)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })
@@ -229,11 +265,19 @@ Item {
   // program said it, is for the panel to show beside the icon (after Quit the status names none).
   property int wheelKelvin: 0
   property int wheelAnswers: 0  // counts the answers, so the same colour twice is still news
-  function stepWheel(steps) { if (steps) root.stepNext(Logic.enqueue(root.stepQueue, steps, true)) }
+  // When the steps waiting (or the one about to run) were turned, the oldest of them: the program leaves the preview
+  // of a step out when a pause, a profile, a hold or Quit came after it (F-303).
+  property real wheelAsked: 0
+  function stepWheel(steps) {
+    if (!steps) return
+    if (root.stepQueue.waiting === null) root.wheelAsked = Date.now() / 1000
+    root.stepNext(Logic.enqueue(root.stepQueue, steps, true))
+  }
   function stepNext(step) {
     root.stepQueue = step.q
     if (step.send === null) return
     var args = step.send > 0 ? ["warmer", String(step.send)] : ["cooler", String(-step.send)]
+    args.push("--asked", String(root.wheelAsked))
     root.run(args[0], args, function(result) { var next = Logic.dequeue(root.stepQueue); var kelvin = Logic.wheelSettled(result, next); root.stepNext(next); if (kelvin > 0) { root.wheelKelvin = kelvin; root.wheelAnswers++ } })
   }
 

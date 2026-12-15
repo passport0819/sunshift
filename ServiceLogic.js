@@ -293,8 +293,13 @@ function enqueue(q, value, sum) {
 }
 // The value waiting goes, the one running stays: its end still has to be counted.
 function drop(q) { return { busy: q.busy, waiting: null } }
-// The commands that end a preview in the program (the panel's run() names them by their first word).
-function endsPreview(name) { return ["pause", "resume", "evening", "tomorrow", "profile", "hold", "quit", "toggle"].indexOf(name) >= 0 }
+// The commands that can end a preview in the program, by their first word (the panel's run() names them so): what
+// waits in the bar's queues behind one of them is dropped. "brightness" is among them for its darker key, which ends
+// a pause. Not among them are the queues' own commands (preview, warmer, cooler), though "preview off" and the wheel
+// by day end one too: dropping would take the colours or steps that came after them. The program is what decides in
+// every case: it leaves out a preview asked for before the last end (--asked). A test measures this list on the
+// program (test_service.py, PreviewEnders).
+function endsPreview(name) { return ["pause", "resume", "extend", "evening", "tomorrow", "profile", "hold", "quit", "toggle", "brightness"].indexOf(name) >= 0 }
 // The one running has ended: the next to run, if any.
 function dequeue(q) {
   if (q.waiting === null) return { q: idle(), send: null }
@@ -305,6 +310,42 @@ function dequeue(q) {
 // A command of the program that runs beside the queue of Service.run: a location search may wait for the network.
 function apart(args) { return !!args && args[0] === "locate" }
 
+// The switches whose "off" takes back a consent to send something (sunshift.py, CONSENTS; a test holds the two
+// together), and what the program answers to a switching-on that came before the last "off".
+var CONSENTS = ["auto_locate", "osm_search"]
+var WITHDRAWN = "This permission was withdrawn. Turn it on again if needed."
+function settings(args) {
+  var changes = args && args[0] === "set" ? parse(args[1]) : null
+  return changes && typeof changes === "object" && !Array.isArray(changes) ? changes : null
+}
+// The consents a `set` takes back, also beside other settings: Service.run starts their "off" at once (F-302).
+function revokedKeys(args) {
+  var changes = settings(args)
+  return changes ? CONSENTS.filter(function(key) { return changes[key] === false }) : []
+}
+// Whether the command does nothing but take these back: then the "off" started at once is the whole command.
+function onlyRevokes(args, keys) { return Object.keys(settings(args) || {}).length === keys.length }
+// The command that takes back only these, with the rest of the arguments (when it was asked for) as they came.
+function revokeArgs(args, keys) {
+  var off = {}
+  keys.forEach(function(key) { off[key] = false })
+  return ["set", JSON.stringify(off)].concat(args.slice(2))
+}
+// The queue without what switches one of these consents on: jobs is what still runs (a `set` that changes more
+// keeps the rest), dropped what is left of nothing and will not run. Neither the list nor a job handed in is changed.
+function withoutGrants(jobs, keys) {
+  var left = { jobs: [], dropped: [] }
+  jobs.forEach(function(job) {
+    var changes = settings(job.args)
+    if (!changes || !keys.some(function(key) { return changes[key] === true })) { left.jobs.push(job); return }
+    var rest = {}
+    Object.keys(changes).forEach(function(key) { if (keys.indexOf(key) < 0 || changes[key] !== true) rest[key] = changes[key] })
+    if (!Object.keys(rest).length) { left.dropped.push(job); return }
+    left.jobs.push(Object.assign({}, job, { args: ["set", JSON.stringify(rest)].concat(job.args.slice(2)) }))
+  })
+  return left
+}
+
 // Whether the 2-second tick reads the status file itself (Service.qml): while it is missing (its folder may not be
 // there yet, and a missing folder cannot be watched), and otherwise every 15th tick in case the watcher stopped.
 var FALLBACK_TICKS = 15
@@ -312,7 +353,7 @@ function readDue(statusText, tick) { return String(statusText || "") === "" || t
 
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { apart: apart, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
+  module.exports = { apart: apart, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }

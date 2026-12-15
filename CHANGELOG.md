@@ -83,6 +83,20 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - A place found via Wi-Fi that could not be taken over is looked up again after 15 minutes also when the bar was
   restarted meanwhile, not after 12 hours.
 - A pause with broken settings sets the screens neutral again when another program coloured them behind it.
+- Wi-Fi location switched off again while its very first lookup is still listing the networks or connecting: the
+  access points no longer go to BeaconDB. Before, only the lookups in the background asked again before they sent
+  (F-302).
+- Switching Wi-Fi location or OpenStreetMap off with the `set` command of the bar no longer waits behind the
+  commands before it, also when it comes with other settings; a switching-on that was still waiting is dropped, and
+  one sent after the "off" counts. A switching-off that hangs holds the next commands up for 30 seconds at most
+  (F-302).
+- Another setting saved during that first lookup (the wheel over the icon, say) stops it with "Settings changed
+  meanwhile", not with a note that Wi-Fi location was switched off.
+- A pause, a profile or a hold right after turning the wheel over the icon: the evening colour no longer shows again
+  over it for 10 seconds, and notches that had not run yet are dropped instead of changing the evening colour by day.
+  The number beside the icon then shows the colour that was saved (F-303).
+- "Pause longer" and the `Super` + brightness keys also drop a colour preview still waiting in the bar, as the other
+  commands that can end a preview do.
 
 ### Changed
 

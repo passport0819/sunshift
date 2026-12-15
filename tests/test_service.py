@@ -1,6 +1,9 @@
 """What Sunshift's service in the bar decides (ServiceLogic.js), run with node, and checks on Service.qml's text."""
+import ast
 import contextlib
+import datetime as dt
 import fcntl
+import inspect
 import io
 import json
 import os
@@ -281,10 +284,113 @@ class Logic(unittest.TestCase):
         self.assertEqual(sent, [[3000], dict(busy=False, waiting=None)])
         self.assertEqual(self.node('[L.drop(L.idle()), L.drop({busy: true, waiting: 3300})]'),
                          [dict(busy=False, waiting=None), dict(busy=True, waiting=None)])
-        self.assertEqual(self.node('["pause", "resume", "evening", "tomorrow", "profile", "hold", "quit", "toggle", "warmer", "set", "extend"]'
-                                   '.map(L.endsPreview)'),
-                         [True] * 8 + [False] * 3)
-        self.assertIn('function dropPreview() { root.previewQueue = Logic.drop(root.previewQueue) }', SERVICE)
+        # Which commands those are is measured on the program (PreviewEnders); "extend" was missing here once.
+        self.assertEqual(self.node('["pause", "resume", "extend", "evening", "tomorrow", "profile", "hold", "quit", "toggle", '
+                                   '"brightness", "warmer", "cooler", "preview", "set"].map(L.endsPreview)'),
+                         [True] * 10 + [False] * 4)
+
+    def service(self, names, body, root=''):
+        """Runs functions of Service.qml as they are shipped: Logic is the real ServiceLogic.js, the clock is `tick`
+        (milliseconds), and what root.run or root.launch would start is noted in `sent`, with its done in `replies`."""
+        functions = []
+        for name in names:
+            found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', SERVICE, re.S)
+            functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
+        return self.node('(() => { const Logic = L, sent = [], replies = [], timers = {}; let tick = 1000\n'
+                         'const Date = { now: () => tick }\n'
+                         'const timer = name => ({ restart() { timers[name] = true }, stop() { timers[name] = false } })\n'
+                         'const jobLimit = timer("job"), withdrawLimit = timer("withdraw")\n'
+                         'const words = { localize: text => text }\n'
+                         'const root = { previewQueue: L.idle(), stepQueue: L.idle(), wheelKelvin: 0, wheelAnswers: 0, wheelAsked: 0,\n'
+                         '  jobs: [], jobRunning: 0, jobCount: 0, withdrawing: 0, freshView: () => ({ running: true }),\n'
+                         '  run(name, args, done) { sent.push(args); replies.push(done) } }\n'
+                         + '\n'.join(functions) + '\n'
+                         + f'Object.assign(root, {{ {", ".join(names)} }}); {root}\n{body} }})()')
+
+    def test_a_pause_drops_the_wheel_steps_waiting_but_not_later_ones(self):
+        # F-303: steps turned before a pause and not yet started must not run after it (by day they would change the
+        # evening colour instead of holding a colour, and show it over the pause). A step turned later runs, with the
+        # time it was turned at; the step that was already running says when it was asked for too.
+        sent = self.service(('dropPreview', 'stepWheel', 'stepNext'), """
+stepWheel(1)
+stepWheel(2)
+dropPreview()
+tick = 2000
+stepWheel(-1)
+tick = 3000
+replies.shift()({ ok: false })
+return sent""")
+        self.assertEqual(sent, [['warmer', '1', '--asked', '1'], ['cooler', '1', '--asked', '2']])
+
+    def test_steps_added_up_carry_the_time_of_the_oldest(self):
+        # The safe side: a pause between the first and the last notch of a run of steps wins over all of them.
+        sent = self.service(('dropPreview', 'stepWheel', 'stepNext'), """
+stepWheel(1)
+tick = 1500
+stepWheel(1)
+tick = 1800
+stepWheel(1)
+tick = 2500
+replies.shift()({ ok: true, output: { kelvin: 3900 } })
+tick = 3000
+stepWheel(1)   // nothing waits any more: a new run of steps, with its own time
+replies.shift()({ ok: true, output: { kelvin: 3700 } })
+return sent""")
+        self.assertEqual(sent, [['warmer', '1', '--asked', '1'], ['warmer', '2', '--asked', '1.5'], ['warmer', '1', '--asked', '3']])
+
+    def test_after_steps_were_dropped_the_icon_shows_what_was_saved(self):
+        # Six notches turned, one saved: the running step's answer is the colour beside the icon, and the queue is free.
+        shown = self.service(('dropPreview', 'stepWheel', 'stepNext'), """
+stepWheel(1)
+stepWheel(5)
+dropPreview()
+replies.shift()({ ok: true, output: { kelvin: 3900 } })
+return [sent, root.wheelKelvin, root.wheelAnswers, root.stepQueue]""")
+        self.assertEqual(shown, [[['warmer', '1', '--asked', '1']], 3900, 1, dict(busy=False, waiting=None)])
+
+    def test_commands_of_the_bar_say_when_a_set_was_asked_for_and_nothing_else(self):
+        # F-302: `set` carries the time, so a consent switched on does not win over a later "off" that overtook it.
+        # F-303, S1: preview, warmer and cooler carry none. Stamped here, a preview a script sends right after a pause
+        # would wait behind that pause with a time from before it, and the program would leave it out.
+        sent = self.service(('send',), """
+const said = [send("pause", ["60"]), send("preview", ["3000"]), send("warmer", []), send("cooler", [])]
+tick = 2500
+said.push(send("set", ['{"night": 3000}']), send("set", ["3000"]))
+return [sent, said]""")
+        self.assertEqual(sent[0], [['pause', '--minutes', '60'], ['preview', '3000'], ['warmer'], ['cooler'],
+                                   ['set', '{"night": 3000}', '--asked', '2.5']])
+        self.assertEqual(sent[1][:5], ['ok'] * 5)
+        self.assertIn('Use:', sent[1][5])
+
+    def test_a_revoke_leaves_the_other_settings_of_a_waiting_command(self):
+        jobs = [dict(name='set', args=['set', json.dumps(dict(auto_locate=True, night=3500)), '--asked', '5']),
+                dict(name='set', args=['set', json.dumps(dict(auto_locate=True))]),
+                dict(name='set', args=['set', json.dumps(dict(osm_search=True))]),
+                dict(name='set', args=['set', json.dumps(dict(auto_locate=False, day=6000))]),
+                dict(name='pause', args=['pause'])]
+        left, same = self.node(f'(() => {{ const jobs = {json.dumps(jobs)}, before = JSON.stringify(jobs); '
+                               'return [L.withoutGrants(jobs, ["auto_locate"]), JSON.stringify(jobs) === before] })()')
+        self.assertIs(same, True, 'the jobs handed in are not changed')
+        self.assertEqual(left['jobs'], [dict(name='set', args=['set', json.dumps(dict(night=3500), separators=(',', ':')), '--asked', '5']),
+                                        *jobs[2:]])
+        self.assertEqual(left['dropped'], [jobs[1]])
+
+    def test_which_commands_take_a_consent_back(self):
+        # Also beside other settings (S3), never a switching-on, never another command.
+        cases = [['set', '{"auto_locate":false}'], ['set', '{"osm_search":false,"auto_locate":false}', '--asked', '7'],
+                 ['set', '{"auto_locate":false,"night":3500}', '--asked', '7'], ['set', '{"auto_locate":true}'],
+                 ['set', '{"night":3500}'], ['set', 'null'], ['set', '[false]'], ['pause'], ['set']]
+        self.assertEqual(self.node(f'{json.dumps(cases)}.map(a => {{ const k = L.revokedKeys(a); return [k, k.length ? L.onlyRevokes(a, k) : null, '
+                                   'k.length ? L.revokeArgs(a, k) : null] })'),
+                         [[['auto_locate'], True, ['set', '{"auto_locate":false}']],
+                          [['auto_locate', 'osm_search'], True, ['set', '{"auto_locate":false,"osm_search":false}', '--asked', '7']],
+                          [['auto_locate'], False, ['set', '{"auto_locate":false}', '--asked', '7']],
+                          [[], None, None], [[], None, None], [[], None, None], [[], None, None], [[], None, None], [[], None, None]])
+
+    def test_the_consents_are_the_programs(self):
+        # The bar's own copy of the list, held to the program's (wartbarkeit-2).
+        self.assertEqual(sorted(self.node('L.CONSENTS')), sorted(sunshift.CONSENTS))
+        self.assertIn(f"raise ValueError('{self.node('L.WITHDRAWN')}')", (ROOT / 'share/sunshift.py').read_text())
 
     def test_commands_that_come_fast_run_one_at_a_time(self):
         # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,
@@ -354,6 +460,102 @@ class Program(TempCase):
                     pass
                 except SystemExit as done:
                     self.assertNotEqual(done.code, 2, said.getvalue())
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class PreviewEnders(TempCase):
+    """The bar keeps its own list of the commands that end a preview (ServiceLogic.endsPreview), to drop what waits in
+    its queues. It had drifted from the program: "extend" ends a preview there and was missing here, and a test held
+    the gap in place. Here the list is measured on the program: every command runs in several states with a preview
+    showing, and whether the program noted the preview's end is what the bar's list has to say."""
+    node = Logic.node
+
+    # Every command of the program, in the ways it could end a preview.
+    CALLS = dict(
+        pause=[['pause'], ['pause', '--minutes', '0']], resume=[['resume']], toggle=[['toggle']],
+        extend=[['extend', '--minutes', '5']], evening=[['evening']], tomorrow=[['tomorrow']],
+        profile=[['profile', 'reading'], ['profile', 'off']],
+        hold=[['hold', '3000'], ['hold', 'off'], ['hold', 'extend', '--minutes', '5'], ['hold', 'colour', '3200']],
+        quit=[['quit']], brightness=[['brightness', 'up'], ['brightness', 'down']],
+        warmer=[['warmer']], cooler=[['cooler']], preview=[['preview', '3200'], ['preview', 'off']],
+        set=[['set', '{"night": 3500}'], ['set', '{"brightness": 80}'], ['set', '{"evening": "19:00"}'],
+             ['set', '{"osm_search": false}']],
+        nightlight=[['nightlight', 'refresh']], screen=[['screen', 'DP-1', 'neutral']], screens=[['screens']],
+        app=[['app', 'list'], ['app', 'remove', 'mpv']], locate=[['locate', '--offline', 'Bern']],
+        status=[['status']], panel=[['panel']])
+    # Not run here, and why none of them is a command that could end a preview behind the bar's queue.
+    NOT_RUN = dict(open='only opens the panel', daemon='the background process itself, never a command of the bar',
+                   relocate='the daemon\'s own Wi-Fi lookup', keys='writes the key file of Hyprland',
+                   indicator='writes the bar\'s settings')
+    # The queues' own commands: a preview shows a colour and a wheel step often does, so dropping what waits behind
+    # them would drop the steps or the colour that came after. What they end by day or with "off" is left to the
+    # program, which goes by the time each was asked for.
+    OWN = {'preview', 'warmer', 'cooler'}
+    DAY, EVENING = dt.datetime(2026, 6, 1, 12, 0).timestamp(), dt.datetime(2026, 6, 1, 23, 30).timestamp()
+    STATES = dict(
+        day=(DAY, lambda: None), evening=(EVENING, lambda: None),
+        paused=(EVENING, lambda: sunshift.pause_action('pause', 30)),
+        paused_by_day=(DAY, lambda: sunshift.pause_action('pause', 30)),
+        held=(DAY, lambda: sunshift.hold_action(3400, 30)),
+        profile=(EVENING, lambda: sunshift.profile_action('reading')))
+
+    def commands(self):
+        choices = re.search(r"add_argument\('command', .*?choices=(\[.*?\])", inspect.getsource(sunshift.main), re.S)[1]
+        return set(ast.literal_eval(choices))
+
+    def ended_by(self, state, words):
+        """Whether the program noted the end of the preview showing when this command ran in this state."""
+        for folder in (sunshift.CONFIG, sunshift.STATE):
+            shutil.rmtree(folder, ignore_errors=True)
+        now, prepare = self.STATES[state]
+        with mock.patch.object(sunshift.time, 'time', return_value=now), mock.patch.object(sys, 'argv', ['sunshift', *words]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sunshift.atomic_json(sunshift.CONFIG / 'config.json', sunshift.validate(dict(pause_apps=['mpv'])))
+            sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=now, temperature=4000))
+            prepare()
+            sunshift.preview_action(3000, now)
+            (sunshift.RUNTIME / sunshift.PREVIEW_ENDED).unlink(missing_ok=True)
+            with contextlib.suppress(SystemExit):
+                sunshift.main()
+        return (sunshift.RUNTIME / sunshift.PREVIEW_ENDED).exists()
+
+    def measured(self):
+        self.patch(sunshift, 'daemon_runs', lambda: False)
+        self.patch(sunshift, 'restart_colors', lambda: True)
+        self.patch(sunshift, 'ipc', lambda *a: '')
+        return {name: {state for state in self.STATES for words in calls if self.ended_by(state, words)}
+                for name, calls in self.CALLS.items()}
+
+    def test_the_bars_list_is_what_the_program_does(self):
+        self.assertEqual(set(self.CALLS) | set(self.NOT_RUN), self.commands(), 'a new command: does it end a preview?')
+        self.assertFalse(set(self.CALLS) & set(self.NOT_RUN))
+        ends = self.measured()
+        names = sorted(self.commands())
+        listed = {name for name, said in zip(names, self.node(f'{json.dumps(names)}.map(L.endsPreview)'), strict=True) if said}
+        self.assertEqual(listed, {name for name, states in ends.items() if states} - self.OWN)
+        for name in self.OWN:
+            self.assertTrue(ends[name], f'{name} ends no preview any more: it need not be left out')
+
+    def test_what_the_bar_does_not_drop_the_program_leaves_out(self):
+        # The list is only the bar's shortcut. A preview asked for before the end and started after it (the bar did
+        # not drop it, or it was already on its way) is left out by the program, by the time it was asked for: after
+        # "extend", after the wheel held a colour by day, after "preview off".
+        now = self.DAY
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            sunshift.atomic_json(sunshift.CONFIG / 'config.json', sunshift.validate({}))
+            sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=now, temperature=6500))
+            ends = (lambda: sunshift.pause_action('extend', 5), lambda: sunshift.night_step(1, now=now),
+                    lambda: sunshift.preview_action('off'))
+            for end in ends:
+                with self.subTest(end=ends.index(end)):
+                    sunshift.pause_action('pause', 30) if end is ends[0] else sunshift.pause_action('resume')
+                    sunshift.preview_action(3000, now)
+                    end()
+                    self.assertIsNone(sunshift.active_preview(now))
+                    self.assertEqual(sunshift.preview_action(3200, now, asked=now - .5), dict(late=True))
+                    self.assertIsNone(sunshift.active_preview(now))
+        with mock.patch.object(sunshift.time, 'time', return_value=now + 2):
+            self.assertEqual(sunshift.preview_action(3200, now + 2, asked=now + 1)['temperature'], 3200)  # asked for after it
 
 
 @unittest.skipUnless(shutil.which('node') and shutil.which('flock'), 'node or flock is not installed')
@@ -538,7 +740,7 @@ class Text(unittest.TestCase):
         # pause could take the program's lock first, so the pause won. Here the first command's process answers late
         # and the others wait for it; a location search runs apart; a command hanging 30 s lets the next go.
         functions = []
-        for name in ('run', 'nextJob', 'launch'):
+        for name in ('run', 'withdraw', 'nextJob', 'launch'):
             found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', SERVICE, re.S)
             functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
         script = ('const Module = require("module"); const fs = require("fs");\n'
@@ -546,11 +748,13 @@ class Text(unittest.TestCase):
                   f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))});\n' + '''
 const started = [], waiting = [], order = []
 const jobLimit = { restart() {}, stop() {} }
+const limit = []
+const withdrawLimit = { restart() { limit.push("restart") }, stop() { limit.push("stop") } }
 const runner = { createObject: (parent, o) => { const job = { name: o.name, done: o.done, set running(v) {
   started.push(job.command.slice(3).join(" ")); waiting.push(job) } }; return job } }
-const root = { jobs: [], jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
+const root = { jobs: [], withdrawing: 0, jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
 FUNCTIONS
-Object.assign(root, { run, nextJob, launch })
+Object.assign(root, { run, withdraw, nextJob, launch })
 function answer(job) { waiting.splice(waiting.indexOf(job), 1); job.done && job.done({ ok: true }) }
 root.run("pause", ["pause", "--minutes", "60"], () => order.push("pause"))
 root.run("resume", ["resume"], () => order.push("resume"))
@@ -563,16 +767,70 @@ answer(waiting[0])
 root.run("quit", ["quit"]); root.run("toggle", ["toggle"])
 const hung = started.slice()
 root.jobRunning = 0; root.nextJob()  // jobLimit: 30 s passed
-console.log(JSON.stringify([first, second, order, hung, started, root.jobs.length]))
+const queue = [first, second, order.slice(), hung, started.slice(), root.jobs.length]
+// F-302: taking a consent back does not wait. `toggle` hangs; a switching-on waits behind it.
+const on = ["set", JSON.stringify({ auto_locate: true }), "--asked", "5"], off = ["set", JSON.stringify({ auto_locate: false }), "--asked", "6"]
+answer(waiting.find(j => j.command[3] === "quit"))  // the one that hung ends after all
+const from = started.length, dropped = []
+root.run("set", on, result => dropped.push(result))
+root.run("set", off, () => order.push("off"))
+const revoke = { started: started.slice(from), waiting: root.jobs.length, withdrawing: root.withdrawing, dropped: dropped.slice(), limit: limit.slice() }
+root.run("set", ["set", JSON.stringify({ auto_locate: true }), "--asked", "7"])
+answer(waiting.find(j => j.command[3] === "toggle"))
+revoke.held = started.slice(from)  // the queue waits for the revoke
+answer(waiting.find(j => j.command[3] === "set"))
+revoke.after = started.slice(from)
+revoke.ended = [root.withdrawing, limit.slice(), order.slice(-1)]
+answer(waiting[0])
+// S2: a revoke that never answers holds the queue for 30 seconds, not for good.
+const stuck = started.length
+root.run("set", off)
+root.run("toggle", ["toggle"]); root.run("pause", ["pause"])
+const hangs = { before: started.slice(stuck), withdrawing: root.withdrawing }
+root.withdrawing = 0; root.nextJob()  // withdrawLimit: 30 s passed
+hangs.after = started.slice(stuck)
+answer(waiting.find(j => j.command[3] === "set"))  // its answer comes after all: the count stays at 0
+hangs.late = root.withdrawing
+answer(waiting.find(j => j.command[3] === "toggle")); answer(waiting[0])
+// S3: switched off along with another setting, the "off" goes ahead and the whole command waits its turn.
+const mix = started.length
+root.run("toggle", ["toggle"])
+root.run("set", ["set", JSON.stringify({ night: 3500, auto_locate: false }), "--asked", "9"], () => order.push("mixed"))
+const mixed = { at: started.slice(mix), waiting: root.jobs.map(j => j.args.join(" ")) }
+answer(waiting.find(j => j.command[3] === "set"))
+mixed.told = order.slice(-1)[0]  // the "off" alone is not the command's answer
+answer(waiting.find(j => j.command[3] === "toggle"))
+mixed.then = started.slice(mix)
+answer(waiting[0])
+mixed.end = [order.slice(-1)[0], root.jobs.length, root.withdrawing]
+console.log(JSON.stringify([queue, revoke, hangs, mixed]))
 '''.replace('FUNCTIONS', '\n'.join(functions)))
         out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
-        first, second, order, hung, started, left = out
+        (first, second, order, hung, started, left), revoke, hangs, mixed = out
         self.assertEqual(first, ['pause --minutes 60', 'locate Bern'])  # resume waits; the search does not
         self.assertEqual(second, ['pause --minutes 60', 'locate Bern', 'resume'])
         self.assertEqual(order, ['locate', 'pause', 'resume'])
         self.assertEqual(hung, ['pause --minutes 60', 'locate Bern', 'resume', 'quit'])
         self.assertEqual(started[-1], 'toggle')
         self.assertEqual(left, 0)
+        off = 'set {"auto_locate":false} --asked 6'
+        self.assertEqual(revoke['started'], [off])  # at once, beside the hanging toggle
+        self.assertEqual((revoke['waiting'], revoke['withdrawing'], revoke['limit']), (0, 1, ['restart']))
+        self.assertEqual([(d['ok'], d['error']) for d in revoke['dropped']],
+                         [(False, 'This permission was withdrawn. Turn it on again if needed.')])  # the older "on" is told so
+        self.assertEqual(revoke['held'], [off])  # toggle answered, the later "on" still waits for the revoke
+        self.assertEqual(revoke['after'], [off, 'set {"auto_locate":true} --asked 7'])
+        self.assertEqual(revoke['ended'], [0, ['restart', 'stop'], ['off']])
+        self.assertEqual((hangs['before'], hangs['withdrawing']), ([off], 1))
+        self.assertEqual(hangs['after'], [off, 'toggle'])
+        self.assertEqual(hangs['late'], 0)
+        self.assertEqual(mixed['at'], ['toggle', 'set {"auto_locate":false} --asked 9'])
+        self.assertEqual(mixed['waiting'], ['set {"night":3500,"auto_locate":false} --asked 9'])
+        self.assertNotEqual(mixed['told'], 'mixed')
+        self.assertEqual(mixed['then'], ['toggle', 'set {"auto_locate":false} --asked 9', 'set {"night":3500,"auto_locate":false} --asked 9'])
+        self.assertEqual(mixed['end'], ['mixed', 0, 0])
+        # The limit itself: Service.qml cannot run here.
+        self.assertIn('Timer { id: withdrawLimit; interval: 30000; onTriggered: { root.withdrawing = 0; root.nextJob() } }', SERVICE)
 
     def test_the_status_is_watched_and_the_tick_reads_it_only_when_due(self):
         # A17 idle: watched (made, replaced, removed and made again are seen within milliseconds); the 2-second tick
@@ -688,7 +946,7 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         self.assertIn('if (Logic.endsPreview(args[0])) root.dropPreview()', run)
         self.assertIn('root.previewAsked = Date.now() / 1000', SERVICE)
         self.assertIn('["preview", String(step.send), "--asked", String(root.previewAsked)]', SERVICE)
-        for name in ('pause', 'resume', 'evening', 'tomorrow', 'profile', 'hold', 'quit', 'toggle'):
+        for name in ('pause', 'resume', 'extend', 'evening', 'tomorrow', 'profile', 'hold', 'quit', 'toggle', 'brightness'):
             self.assertTrue(self.node(f'L.endsPreview({json.dumps(name)})'), name)
         self.assertFalse(self.node('L.endsPreview("preview")'))
         # The queue itself: the waiting colour goes, the running one is still counted.

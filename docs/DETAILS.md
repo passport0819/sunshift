@@ -146,6 +146,9 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   says. The wheel over the bar icon does the same for the evening colour from the evening on. A preview shows over a pause, a profile or
   a held colour. Pausing, resuming, choosing a profile, holding or letting go of a colour, the night-light key and
   Quit end it at once, as does a restart of the bar. Saving a setting or the brightness keys do not.
+  Notches of the wheel that had not run yet when you pause, resume, or change a profile or a held colour are dropped,
+  and the number beside the icon shows the evening colour that was saved; a notch already on its way is still saved,
+  without its preview.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys (if you add them) change it in 5 % steps; turning a laptop's own
   screen up past half brightness, or pressing the brightness-up key when it is already at full, sets it back to
@@ -437,7 +440,10 @@ Network access happens only when you ask for it:
   no coordinates are sent for it.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
-  after a try that failed (for example without network). Switching it off ends a lookup that is still running, and a request that has not left by then is not sent.
+  after a try that failed (for example without network). Switching it off ends a lookup that is still running, and a request that has not left by then is not sent;
+  that also holds for the first lookup right after it was switched on, and for a switching-off sent with the `set`
+  command of the bar, which does not wait behind the commands before it. Other settings saved during that first
+  lookup stop it too: switch it on again then.
   Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address
   is not used to guess the location. The result is stored rounded to about 1 km and named after the nearest town of
   the place list on your computer. Choosing a city in the search turns Wi-Fi location off.

@@ -320,6 +320,7 @@
   "They are sent when you log in and every 12 hours, after a failed try every 15 minutes. Network names are not sent.": "Gesendet wird, wenn du dich anmeldest und alle 12 Stunden, nach einem Fehlschlag alle 15 Minuten. Netzwerknamen werden nicht geschickt.",
   "This colour is held until you let go; there is nothing to extend.": "Diese Farbe wird gehalten, bis du loslässt; da gibt es nichts zu verlängern.",
   "This location has no valid time zone.": "Dieser Standort hat keine gültige Zeitzone.",
+  "This permission was withdrawn. Turn it on again if needed.": "Diese Freigabe hast du inzwischen wieder ausgeschaltet. Schalte sie noch mal ein, wenn du sie brauchst.",
   "Thu": "Do",
   "Times here are on %1 time, %2 ahead of this computer's clock.": "Die Zeiten hier gelten für %1, %2 vor der Uhr dieses Rechners.",
   "Times here are on %1 time, %2 behind this computer's clock.": "Die Zeiten hier gelten für %1, %2 hinter der Uhr dieses Rechners.",

@@ -186,7 +186,7 @@ class Settings(TempCase):
 
     def test_wifi_location_on_with_a_broken_file(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(auto_locate='yes'))
-        self.patch(sunshift, 'wifi_location', lambda: ZURICH)
+        self.patch(sunshift, 'wifi_location', lambda allowed=None: ZURICH)
         self.assertEqual(sunshift.set_config(dict(auto_locate=True))['location'], ZURICH)
 
     def test_reykjavik_can_be_chosen(self):
@@ -497,11 +497,247 @@ class Consent(TempCase):
     def test_the_first_lookup_the_user_starts_is_not_stopped_by_the_old_off(self):
         # Switching Wi-Fi location on asks before it is saved as on: that lookup has its own consent, the click.
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=False))
+        # Its consent is asked again before anything is sent (F-302): the old "off" in the file does not count against it.
         asked = []
-        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: asked.append(allowed) or ZURICH)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: asked.append(allowed()) or ZURICH)
         sunshift.set_config(dict(auto_locate=True))
-        self.assertEqual(asked, [None])
+        self.assertEqual(asked, [True])
         self.assertIs(sunshift.load_config()['auto_locate'], True)
+
+    def test_a_grant_older_than_the_revoke_does_not_switch_it_on_again(self):
+        # F-302: the bar says when each `set` was asked for. One asked for before the switch went off, and run after
+        # it, is refused and starts no lookup; one asked for later counts.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, osm_search=True))
+        sunshift.set_config(dict(auto_locate=False, osm_search=False))
+        self.patch(solar, 'nearby_wifi', lambda: self.fail('unexpected scan'))
+        for key in sunshift.CONSENTS:
+            with self.assertRaisesRegex(ValueError, 'withdrawn'):
+                sunshift.set_answer({key: True}, asked=time.time() - 10)
+            self.assertFalse(sunshift.read_config()[key])
+        self.assertTrue(sunshift.set_answer(dict(osm_search=True), asked=time.time() + 1)['config']['osm_search'])
+
+    def test_the_first_lookup_switched_off_while_the_networks_are_listed_asks_nothing(self):
+        sunshift.set_config(dict(auto_locate=False))
+
+        def scan():
+            sunshift.set_config(dict(auto_locate=False))
+            return [{}, {}]
+        self.patch(solar, 'nearby_wifi', scan)
+        self.patch(solar.OPENER, 'open', lambda *a, **k: self.fail('request after revoke'))
+        with self.assertRaisesRegex(ValueError, 'switched off'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.wifi_allowed())
+
+    def test_the_first_lookup_gives_its_gate_the_consent(self):
+        sunshift.set_config(dict(auto_locate=False))
+        self.patch(solar, 'nearby_wifi', lambda: [{}, {}])
+
+        def connect(*args, **kwargs):
+            gate = solar._REQUEST.gate
+            gate.check()
+            sunshift.set_config(dict(auto_locate=False))
+            gate.check()
+            self.fail('send after revoke')
+        self.patch(solar.OPENER, 'open', connect)
+        with self.assertRaisesRegex(ValueError, 'switched off'):
+            sunshift.set_config(dict(auto_locate=True))
+
+
+class FirstLookup(TempCase):
+    """F-302: Wi-Fi location switched on and off again while its first lookup is under way. What leaves the computer
+    is counted at the socket: the real set_config, locate_wifi, gate and connection, with a pair of sockets in place of
+    the network and two made-up access points."""
+
+    POINTS = [dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-50), dict(macAddress='aa:bb:cc:dd:ee:02', signalStrength=-60)]
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        self.received, self.servers = [], []
+        self.during_scan = self.during_connect = None
+
+        def scan():
+            if self.during_scan:
+                self.during_scan()
+            return self.POINTS
+        self.patch(solar, 'nearby_wifi', scan)
+        import http.client
+        self.patch(http.client.HTTPSConnection, 'connect', lambda connection: self.connect(connection))
+        self.addCleanup(lambda: [server.join(10) for server in self.servers])
+
+    def connect(self, connection):
+        if self.during_connect:
+            self.during_connect()
+        ours, theirs = socket.socketpair()
+        theirs.settimeout(10)
+
+        def serve():
+            # BeaconDB's side: counts what arrives and answers a whole request with a place.
+            got = b''
+            with theirs:
+                while True:
+                    try:
+                        chunk = theirs.recv(65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    got += chunk
+                    self.received.append(chunk)
+                    head, gap, body = got.partition(b'\r\n\r\n')
+                    length = re.search(rb'content-length: *(\d+)', head, re.I)
+                    if gap and length and len(body) >= int(length[1]):
+                        answer = json.dumps(dict(location=dict(lat=47.37, lng=8.54), accuracy=100)).encode()
+                        theirs.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n'
+                                       b'Connection: close\r\n\r\n%s' % (len(answer), answer))
+                        break
+        server = threading.Thread(target=serve)
+        server.start()
+        self.servers.append(server)
+        connection.sock = ours
+
+    def sent(self):
+        for server in self.servers:
+            server.join(10)
+        return b''.join(self.received)
+
+    def saved(self):
+        return sunshift.read_config()['auto_locate']
+
+    def test_without_a_revoke_the_access_points_go_out_and_it_is_saved_as_on(self):
+        # The control: the stand-in network works, so 0 bytes in the other tests mean something.
+        c = sunshift.set_config(dict(auto_locate=True))
+        self.assertIn(b'aa:bb:cc:dd:ee:01', self.sent())
+        self.assertIs(self.saved(), True)
+        self.assertEqual((c['location']['latitude'], c['location']['longitude']), (47.37, 8.54))
+
+    def test_switched_off_while_the_networks_are_listed_nothing_leaves(self):
+        self.during_scan = lambda: sunshift.set_config(dict(auto_locate=False))
+        with self.assertRaisesRegex(ValueError, 'switched off, so nothing was sent'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertEqual(self.sent(), b'')
+        self.assertIs(self.saved(), False)
+        self.assertEqual(sunshift.read_json(sunshift.STATE / 'locate.json', {})['error'], solar.WIFI_OFF)
+
+    def test_switched_off_while_it_connects_nothing_leaves(self):
+        self.during_connect = lambda: sunshift.set_config(dict(auto_locate=False))
+        with self.assertRaisesRegex(ValueError, 'switched off, so nothing was sent'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertEqual(self.sent(), b'')
+        self.assertIs(self.saved(), False)
+
+    def test_a_revoke_still_waiting_for_the_settings_counts(self):
+        # Its note is there before it has the settings' lock: the lookup asks for it, not only for the saved file.
+        def note():
+            sunshift.RUNTIME.mkdir(parents=True, exist_ok=True)
+            (sunshift.RUNTIME / 'auto_locate.off').touch()
+        self.during_connect = note
+        with self.assertRaisesRegex(ValueError, 'switched off, so nothing was sent'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertEqual(self.sent(), b'')
+
+    def test_another_setting_saved_meanwhile_sends_nothing_and_says_what_happened(self):
+        # S4: the wheel saved an evening colour during the lookup. Nothing leaves, as the saved settings are no longer
+        # the ones the click was made on, but nobody switched Wi-Fi location off, so the message does not say so.
+        self.during_scan = lambda: sunshift.set_config(dict(night=3500))
+        with self.assertRaisesRegex(ValueError, 'Settings changed meanwhile, so Wi-Fi location stays off. Try again.'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertEqual(self.sent(), b'')
+        self.assertIs(self.saved(), False)
+        self.assertEqual(sunshift.read_config()['night'], 3500)
+        self.assertEqual(sunshift.read_json(sunshift.STATE / 'locate.json', {})['error'],
+                         'Settings changed meanwhile, so Wi-Fi location stays off. Try again.')
+
+    def test_a_grant_asked_for_before_the_revoke_sends_nothing(self):
+        # The bar's order: the revoke ran beside the queue and is done; the grant asked for before it starts only now.
+        sunshift.set_config(dict(auto_locate=False), asked=time.time())
+        with self.assertRaisesRegex(ValueError, 'withdrawn'):
+            sunshift.set_config(dict(auto_locate=True), asked=time.time() - 5)
+        self.assertEqual(self.sent(), b'')
+        self.assertEqual(self.servers, [])
+
+
+class ClickTimes(TempCase):
+    """F-302, S1: a revoke counts from the moment it was asked for, not from the moment its process got to write its
+    note, a few tenths of a second later. Off and right on again from the bar ends as on."""
+
+    def setUp(self):
+        super().setUp()
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(osm_search=True))
+
+    def grant(self, asked):
+        return sunshift.set_config(dict(osm_search=True), asked=asked)['osm_search']
+
+    def note(self):
+        return (sunshift.RUNTIME / 'osm_search.revoked').stat().st_mtime
+
+    def test_on_right_after_off_stays_on(self):
+        clicked = time.time() - 5  # the revoke's process ran only now
+        sunshift.set_config(dict(osm_search=False), asked=clicked)
+        self.assertAlmostEqual(self.note(), clicked, places=3)
+        for asked in (clicked - .02, clicked):
+            with self.subTest(asked=asked - clicked), self.assertRaisesRegex(ValueError, 'This permission was withdrawn'):
+                self.grant(asked)
+            self.assertIs(sunshift.read_config()['osm_search'], False)
+        self.assertIs(self.grant(clicked + .02), True)
+        self.assertIs(sunshift.read_config()['osm_search'], True)
+
+    def test_two_revokes_that_arrive_in_the_wrong_order_keep_the_later_click(self):
+        base = time.time() - 100
+        sunshift.set_config(dict(osm_search=False), asked=base + 11)
+        sunshift.set_config(dict(osm_search=False), asked=base + 10)
+        self.assertAlmostEqual(self.note(), base + 11, places=3)
+        with self.assertRaisesRegex(ValueError, 'withdrawn'):
+            self.grant(base + 10.5)
+        self.assertIs(self.grant(base + 11.5), True)
+
+    def test_a_note_from_the_future_blocks_nothing_and_the_next_revoke_sets_it_anew(self):
+        # The wall clock was set back since: the note no longer says what came first.
+        sunshift.set_config(dict(osm_search=False))
+        path, now = sunshift.RUNTIME / 'osm_search.revoked', time.time()
+        os.utime(path, (now + 3600, now + 3600))
+        self.assertIs(self.grant(now), True)
+        sunshift.set_config(dict(osm_search=False), asked=time.time())
+        self.assertLessEqual(self.note(), time.time())
+        with self.assertRaisesRegex(ValueError, 'withdrawn'):
+            self.grant(now - 1)
+
+    def test_a_revoke_without_a_usable_click_time_counts_from_its_start(self):
+        for asked in (None, float('nan'), time.time() + 3600):
+            with self.subTest(asked=asked):
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(osm_search=True))
+                before = time.time()
+                sunshift.set_config(dict(osm_search=False), asked=asked)
+                self.assertTrue(before - 1 <= self.note() <= time.time(), self.note())
+                self.assertIs(sunshift.read_config()['osm_search'], False)
+        self.assertIs(self.grant(None), True)  # the panel and a terminal say no time: as before
+        self.assertIs(self.grant(float('nan')), True)
+
+    def test_the_note_is_no_longer_the_one_of_a_revoke_under_way(self):
+        # The note of a revoke on its way (.off) is taken away once it is saved, as before: left behind, it would
+        # stop every lookup for two minutes.
+        sunshift.set_config(dict(osm_search=False), asked=time.time())
+        self.assertFalse((sunshift.RUNTIME / 'osm_search.off').exists())
+        self.assertFalse(sunshift.consent_off('osm_search'))
+
+    def run_py(self, *words):
+        env = os.environ | PYTHON_ENV | dict(
+            XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), XDG_RUNTIME_DIR=str(self.tmp / 'xr'),
+            HOME=str(self.tmp), PATH=self.path())
+        done = subprocess.run([sys.executable, '-P', str(ROOT / 'share/run.py'), *words], env=env, capture_output=True,
+                              text=True, cwd=self.tmp, timeout=60)
+        return json.loads(done.stdout)
+
+    def test_the_command_line_takes_the_click_time_of_a_set(self):
+        (self.tmp / 'xr').mkdir()
+        now = time.time()
+        self.assertIs(self.run_py('set', '{"osm_search":true}')['config']['osm_search'], True)
+        self.assertIs(self.run_py('set', '{"osm_search":false}', '--asked', str(now))['config']['osm_search'], False)
+        refused = self.run_py('set', '{"osm_search":true}', '--asked', str(now - .5))
+        self.assertEqual((refused['ok'], refused['error']), (False, 'This permission was withdrawn. Turn it on again if needed.'))
+        self.assertIs(self.run_py('set', '{"osm_search":true}', '--asked', str(now + .5))['config']['osm_search'], True)
+        self.run_py('set', '{"osm_search":false}', '--asked', str(now + 1))
+        self.assertIs(self.run_py('set', '{"osm_search":true}')['config']['osm_search'], True)  # a terminal: no time, taken
 
 
 class RejectedPlace(TempCase):
@@ -3651,7 +3887,7 @@ class Robustness(TempCase):
         sunshift.atomic_json(sunshift.STATE / 'undim', dict(config=sunshift.config_stamp()))
         path.chmod(0)
         self.addCleanup(path.chmod, 0o600)
-        self.patch(sunshift, 'wifi_location', lambda: ZURICH)
+        self.patch(sunshift, 'wifi_location', lambda allowed=None: ZURICH)
         self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: ZURICH)
         with mock.patch.object(sunshift, 'front_info', lambda: ('mpv', 0)):
             for call in (sunshift.load_config, lambda: sunshift.set_config(dict(brightness=80)),
@@ -5536,3 +5772,81 @@ class ReleaseAuditPause(TempCase):
                 contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
             sunshift.main()
         self.assertIs(json.loads(out.getvalue())["late"], True)
+
+    # ---------------------------------------------------------------- F-303: the wheel and a pause
+    def words(self, *words):
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', *words]), contextlib.redirect_stdout(out), \
+                contextlib.suppress(SystemExit):
+            sunshift.main()
+        return json.loads(out.getvalue())
+
+    def pause_right_after_the_save(self):
+        """A pause that overtakes a wheel step: it lands between the step's save and its preview."""
+        write = sunshift.atomic_json
+
+        def interleave(path, data):
+            write(path, data)
+            if path.name == 'config.json':
+                sunshift.pause_action('pause')
+        return mock.patch.object(sunshift, 'atomic_json', interleave)
+
+    def test_a_wheel_step_overtaken_by_a_pause_shows_no_preview(self):
+        # F-303: the step was turned before the right-click, and its process got to the preview after the pause.
+        now = self.local(2026, 1, 1, 22, 0)
+        with mock.patch.object(sunshift.time, 'time', return_value=now), self.pause_right_after_the_save():
+            self.running()
+            result = sunshift.night_step(1, asked=now - 1)
+            self.assertIs(result['preview'], False)
+            self.assertEqual(sunshift.load_config()['night'], 3900)  # saved all the same
+            self.assertTrue(sunshift.paused(sunshift.read_pause(), now))
+            self.assertIsNone(sunshift.active_preview(now))
+        with mock.patch.object(sunshift.time, 'time', return_value=now + 1):
+            self.assertIs(sunshift.night_step(1, asked=now + 1)['preview'], True)  # turned after the pause: shown over it
+            self.assertEqual(sunshift.active_preview(now + 1)['temperature'], 3800)
+
+    def test_a_wheel_step_without_an_ask_time_counts_from_its_start(self):
+        # From a terminal, or under an older service: no --asked. The step still knows when it started, so a pause
+        # that overtakes it wins.
+        ticks = itertools.count()
+        base = self.local(2026, 1, 1, 22, 0)
+        with mock.patch.object(sunshift.time, 'time', lambda: base + next(ticks) / 1000), self.pause_right_after_the_save():
+            self.running()
+            result = sunshift.night_step(1)
+            self.assertIs(result['preview'], False)
+            self.assertIsNone(sunshift.active_preview(sunshift.time.time()))
+            self.assertEqual(sunshift.load_config()['night'], 3900)
+            self.assertTrue(sunshift.paused(sunshift.read_pause(), sunshift.time.time()))
+
+    def test_the_command_line_takes_the_ask_time_of_a_wheel_step(self):
+        self.running()
+        sunshift.pause_action('pause')
+        self.assertIs(self.words('warmer', '--asked', str(time.time() - 5))['preview'], False)
+        self.assertIsNone(sunshift.active_preview(time.time()))
+        self.assertIs(self.words('cooler', '--asked', str(time.time() + .01))['preview'], True)
+        self.assertEqual(sunshift.active_preview(time.time())['temperature'], 4000)
+
+    def test_a_preview_or_wheel_step_from_the_command_line_after_a_pause_shows(self):
+        # What the details promise ("a preview shows over a pause"), for a script that pauses and then previews: the
+        # commands of the bar carry no ask time of their own (F-303, S1).
+        self.running()
+        sunshift.pause_action('pause')
+        self.assertEqual(self.words('preview', '3000')['temperature'], 3000)
+        sunshift.pause_action('extend', 5)
+        answer = self.words('warmer')
+        self.assertIs(answer['preview'], True)
+        self.assertEqual(sunshift.active_preview(time.time())['temperature'], answer['kelvin'])
+
+    def test_by_day_a_wheel_step_from_before_the_pause_shows_no_preview(self):
+        # Turned by day to hold a colour, run after the pause: during a pause the wheel changes the evening colour.
+        # No preview comes back over the pause. That such a step, already started when the pause came, still changes
+        # the evening colour is a known rest (the bar drops the steps that had not started yet).
+        now = self.local(2026, 6, 1, 12, 0)
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            self.running()
+            self.assertEqual(sunshift.night_step(1, now=now, asked=now)['step'], 'hold')
+            sunshift.pause_action('pause')
+            late = sunshift.night_step(2, now=now, asked=now - 1)
+            self.assertEqual((late['step'], late['preview']), ('evening', False))
+            self.assertIsNone(sunshift.active_preview(now))
+            self.assertTrue(sunshift.paused(sunshift.read_pause(), now))

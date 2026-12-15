@@ -1025,15 +1025,19 @@ def active_preview(now):
     return dict(temperature=temperature, until=until)
 
 
-def night_step(steps, now=None):
+def night_step(steps, now=None, asked=None):
     """The wheel over the bar icon, so many 100 K steps warmer (negative: cooler). By day (wheel_mode) it holds a colour
     until the evening starts, from the day colour or the colour held now; one back at the day colour or cooler lets
     go. Otherwise it changes the evening colour, within the slider's range and never cooler than the day, and the
     screen shows that at once for PREVIEW_SECONDS, also at night: left to the schedule, the screen would fade to it and
     trail behind the wheel. While Sunshift is off the evening colour is only saved. The answer says which happened
-    (step: hold, day or evening) and the colour (kelvin)."""
+    (step: hold, day or evening) and the colour (kelvin). asked: when the wheel was turned (the bar says so; without
+    it, when this call started). A pause, a profile, a hold or Quit that came after it wins: the evening colour is
+    saved all the same, only its preview is left out, as preview_action does (preview: False; F-303)."""
     if type(steps) is not int or not 0 < abs(steps) <= MAX_NIGHT_STEPS:
         raise ValueError(f'Steps must be a whole number from 1 to {MAX_NIGHT_STEPS}.')
+    if asked is None:
+        asked = time.time()  # the wall clock, as the end of a preview is noted by it
     now = time.time() if now is None else now
     state = snapshot()
     shown = sunshift_runs(state)
@@ -1049,7 +1053,7 @@ def night_step(steps, now=None):
             c = c | dict(night=night)
             atomic_json(CONFIG / 'config.json', c)
     if shown:
-        preview_action(night, now)
+        shown = not preview_action(night, now, asked=asked).get('late', False)
     return dict(step='evening', kelvin=night, night=night, preview=shown, config=c, note=f'Evening colour {night} K')
 
 
@@ -2706,10 +2710,52 @@ def consent_off(key):
         return False
 
 
-def revoke(changes):
+def grant_expired(key, asked):
+    """Whether a switching-on asked for at that time (the bar says when, with --asked) came before this consent was
+    last taken back: it waited behind a revoke that overtook it, and must not switch on again what the user switched
+    off after it (F-302). Without a time (the panel, which waits for its own revokes, and a terminal) nothing is known
+    of the order. A note from the future is a wall clock set back since: it no longer says what came first."""
+    if type(asked) not in (int, float):
+        return False
+    try:
+        revoked = (RUNTIME / f'{key}.revoked').stat().st_mtime
+    except OSError:
+        return False
+    return asked <= revoked <= time.time() + 1
+
+
+def note_revoked(key, when):
+    """Note when this consent was taken back, for grant_expired: the moment the user asked for it, and of two revokes
+    the later one, also when they are saved the other way round. The note holds nothing but its time."""
+    path = RUNTIME / f'{key}.revoked'
+    with contextlib.suppress(OSError):
+        try:
+            before = path.stat().st_mtime
+        except OSError:
+            before = 0
+        if before > time.time() + 1:
+            before = 0  # from the future: the clock was set back
+        path.touch()
+        when = max(before, when)
+        os.utime(path, (when, when))
+
+
+def revoke_stamp(key):
+    """Which revoke of this consent was noted last (None: none): set_config tells by it whether one came meanwhile."""
+    try:
+        found = (RUNTIME / f'{key}.revoked').stat()
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_ctime_ns
+
+
+def revoke(changes, asked=None):
     """Switch Wi-Fi location or the online search off without checking the rest of the settings: a schedule that would
     no longer pass (a hand edit, an older file) must not keep a consent alive (release audit 14.12., A03). Only these
-    keys change; the file is otherwise saved as it is. Returns the settings as the panel shows them."""
+    keys change; the file is otherwise saved as it is. asked: when the user asked for it, as the bar says it; this
+    process started a little later. Returns the settings as the panel shows them."""
+    began = time.time()
+    when = min(asked, began) if type(asked) in (int, float) and asked == asked else began  # NaN is no time
     # From this moment, before the wait for the settings' lock, which another command may hold for seconds: a lookup
     # or search under way asks consent_off() right before it sends (Codex re-audit 15.12., F-010).
     with contextlib.suppress(OSError):
@@ -2722,8 +2768,10 @@ def revoke(changes):
             saved = {}
         atomic_json(CONFIG / 'config.json', saved | changes)
         # Saved as off: the settings say it now. Only here: a switching-on that saves at this moment must not take
-        # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010).
+        # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010). What stays is when
+        # it was asked for, so a switching-on asked for before it, and run after it, is refused (F-302).
         for key in changes:
+            note_revoked(key, when)
             with contextlib.suppress(OSError):
                 (RUNTIME / f'{key}.off').unlink(missing_ok=True)
     try:
@@ -2732,12 +2780,22 @@ def revoke(changes):
         return DEFAULT | saved | changes
 
 
-def set_config(changes, now=None):
-    """Merge validated changes into the saved schedule."""
+CHANGED_MEANWHILE = 'Settings changed meanwhile, so Wi-Fi location stays off. Try again.'
+
+
+def set_config(changes, now=None, asked=None):
+    """Merge validated changes into the saved schedule. asked: when the user asked for it (the bar's `set` says so):
+    a consent switched on before it was last taken back stays off."""
     if not isinstance(changes, dict) or not changes or not set(changes) <= set(DEFAULT):
         raise ValueError('Unknown setting.')
     if set(changes) <= set(CONSENTS) and all(value is False for value in changes.values()):
-        return revoke(changes)
+        return revoke(changes, asked)
+    grants = [key for key in CONSENTS if changes.get(key) is True]
+
+    def guard_grants():
+        if any(grant_expired(key, asked) for key in grants):
+            raise ValueError('This permission was withdrawn. Turn it on again if needed.')
+    guard_grants()  # before a lookup starts, and once more under the lock, before it is saved
     if 'location' in changes and 'auto_locate' not in changes:
         # A chosen city wins over Wi-Fi location, which would overwrite it later.
         changes = changes | dict(auto_locate=False)
@@ -2745,14 +2803,30 @@ def set_config(changes, now=None):
     # (a hand edit, a newer version's file) gets through instead of failing on that same value.
     looked_up, stamp = False, config_stamp()  # before reading: a save in between counts as a change (Codex on 1.9.2)
     if changes.get('auto_locate') is True and read_config().get('auto_locate') is not True:
-        looked_up = True
-        changes = changes | dict(location=wifi_location(), mode='solar')
+        looked_up, noted = True, revoke_stamp('auto_locate')
+
+        def still_granted():
+            # The click allows this one lookup, and only while nothing took it back: no revoke on its way (its note is
+            # there before it waits for the settings), none noted since the click, and the settings still the ones the
+            # click was made on. Asked again when the request connects and right before it sends (F-302).
+            return not consent_off('auto_locate') and not grant_expired('auto_locate', asked) and config_stamp() == stamp
+        try:
+            changes = changes | dict(location=wifi_location(allowed=still_granted), mode='solar')
+        except ValueError as error:
+            if str(error) != solar.WIFI_OFF or consent_off('auto_locate') or revoke_stamp('auto_locate') != noted:
+                raise
+            # Held back because another setting was saved meanwhile: nobody switched Wi-Fi location off.
+            if STATE.is_dir():
+                with contextlib.suppress(OSError):
+                    atomic_json(STATE / 'locate.json', dict(time=time.time(), error=CHANGED_MEANWHILE))
+            raise ValueError(CHANGED_MEANWHILE) from None
     with config_lock():
         saved = read_config()
+        guard_grants()
         if looked_up and config_stamp() != stamp:
             # Settings saved during the Wi-Fi lookup (another window or terminal): a place chosen or Wi-Fi location
             # switched off then is newer and stays; Wi-Fi location is never switched on against it (Codex on 1.9.2, F-003).
-            raise ValueError('Settings changed meanwhile, so Wi-Fi location stays off. Try again.')
+            raise ValueError(CHANGED_MEANWHILE)
         c = solar_settings(saved | changes)
         try:
             before = load_config()  # the schedule an older pause or hold was saved under
@@ -2776,10 +2850,10 @@ def set_config(changes, now=None):
     return c
 
 
-def set_answer(changes, now=None):
+def set_answer(changes, now=None, asked=None):
     """The `set` command's answer: the saved settings, and after a place is saved the evening's start today as the
     panel's "Evening starts" shows it, so the panel can name it at once (UX C2)."""
-    c = set_config(changes, now)
+    c = set_config(changes, now, asked=asked)
     done = dict(config=c)
     if 'location' in changes and c['location']:
         try:
@@ -3005,7 +3079,7 @@ def main():
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
     parser.add_argument('--resume', action='store_true', help='daemon: started by the user, so a Quit from before no longer counts')
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
-    parser.add_argument('--asked', type=float, help='preview: when the slider moved (seconds since 1970); left out when a pause or profile came after it')
+    parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it · set: when it was asked for; a permission taken back after that stays off')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
 
@@ -3021,7 +3095,7 @@ def main():
     if args.command == 'panel':
         answer(panel_data)
     elif args.command == 'set':
-        answer(lambda: set_answer(json.loads(args.value or 'null')))
+        answer(lambda: set_answer(json.loads(args.value or 'null'), asked=args.asked))
     elif args.command == 'locate':
         if args.offline and args.online:
             refuse('Use --online or --offline, not both.')
@@ -3063,7 +3137,7 @@ def main():
                 or args.value is not None and not re.fullmatch(r'[0-9]{1,3}', args.value)):
             refuse(f'Use: sunshift {args.command} [steps of 100 K]')
         steps = 1 if args.value is None else int(args.value)
-        answer(lambda: night_step(steps if args.command == 'warmer' else -steps))
+        answer(lambda: night_step(steps if args.command == 'warmer' else -steps, asked=args.asked))
     elif args.command == 'screen':
         if args.value is None or args.name is None:
             refuse('Use: sunshift screen <name> follow|neutral')
