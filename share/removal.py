@@ -5,12 +5,12 @@ back at its place (by the panel's button, or by the update from 1.9: both rememb
 Omarchy is not Sunshift's to show, so it stays hidden.
 
 `omarchy plugin remove` switches the plugin off and deletes its folder right after, so what tidies up cannot run from
-that folder. When the bar's service starts, it keeps a copy of the four files this takes in the session's runtime
+that folder. When the bar's service starts, it keeps a copy of the four files this takes in Sunshift's own state
 folder (`removal.py --keep`; the name is a link to the newest copy), with the plugin's folder noted beside them. When
 the service ends, it starts that copy (`--after`, Service.qml), which waits a few seconds: when the folder itself
-goes and is still gone a second later, the plugin was removed and it tidies up. When the folder stays (the plugin was
-switched off or updated, or the bar restarted), it changes nothing (Codex re-audit 15.12., F-016). Removed while
-switched off, nothing runs: the README says what to do then."""
+goes, is still gone two seconds later, and no new service has kept a copy since, the plugin was removed and it tidies
+up. When the folder stays (the plugin was switched off or updated, or the bar restarted), it changes nothing (Codex
+re-audit 15.12., F-016). Removed while switched off, nothing runs: the README says what to do then."""
 import json
 import os
 from pathlib import Path
@@ -24,16 +24,27 @@ HERE = Path(os.path.abspath(__file__)).parent
 FILES = ('share/removal.py', 'share/keys.py', 'share/indicator.py', 'migration/menu.py')
 WAIT = 10.0  # seconds for the folder to go; `omarchy plugin remove` deletes it within moments
 STEP = 0.1
-SURE = 1.0  # seconds the folder must stay gone
+SURE = 2.0  # seconds the folder must stay gone
 OLD = 60  # seconds after which a replaced copy goes
 
 
+def state():
+    """Sunshift's state folder (stateDir in Service.qml), where the copy is kept: unlike the session's runtime folder
+    it is still there after a restart of the computer (Codex re-audit 15.12., F-017)."""
+    return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
+
+
 def runtime():
-    """The service's runtimeDir (Service.qml): the session's runtime folder, else Sunshift's state folder."""
+    """Where 2.1's first copies were kept: the session's runtime folder (None without one)."""
     folder = os.environ.get('XDG_RUNTIME_DIR') or ''
-    if not folder.startswith('/'):
-        folder = os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')
-    return Path(folder) / 'sunshift'
+    return Path(folder) / 'sunshift' if folder.startswith('/') else None
+
+
+def stale(path):
+    try:
+        return time.time() - path.lstat().st_mtime > OLD
+    except OSError:
+        return False
 
 
 def keep(plugin, target):
@@ -50,26 +61,32 @@ def keep(plugin, target):
         (fresh / 'plugin').write_text(str(plugin) + '\n')
         link = folder / f'.removal-link-{os.getpid()}-{time.monotonic_ns()}'
         os.symlink(fresh.name, link)
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)  # the first kind of copy, a plain folder
         os.replace(link, target)
     except BaseException:
         shutil.rmtree(fresh, ignore_errors=True)
         raise
     for old in folder.glob('.removal-*'):
-        try:
-            if old != fresh and old.is_dir() and not old.is_symlink() and time.time() - old.stat().st_mtime > OLD:
+        if old != fresh and stale(old):
+            if old.is_symlink():
+                old.unlink(missing_ok=True)  # a link left by a start that ended before it was put in place
+            else:
                 shutil.rmtree(old, ignore_errors=True)
-            elif old.is_symlink() and time.time() - old.lstat().st_mtime > OLD:
-                old.unlink()  # a link left by a start that ended before it was put in place
-        except OSError:
-            pass
+    first = runtime()
+    if first and first != folder:  # 2.1's first copies, in the runtime folder
+        for old in [first / 'removal', *first.glob('.removal-*')]:
+            if stale(old):
+                if old.is_symlink():
+                    old.unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(old, ignore_errors=True)
 
 
-def removed(plugin, wait):
-    """Whether the plugin's folder goes within wait seconds and is still gone a moment later. The folder itself, not
-    its manifest: `omarchy plugin remove` deletes or unlinks the whole folder, while an update (git) replaces a
-    changed manifest.json, which is then missing for a moment; and a folder back at once was moved, not removed."""
+def removed(plugin, wait, mine):
+    """Whether the plugin's folder goes within wait seconds and is still gone SURE seconds later, while no new service
+    has kept a copy of its own since this one started (mine: where the copy's name pointed then). The folder itself,
+    not its manifest: `omarchy plugin remove` deletes or unlinks the whole folder, while an update (git) replaces a
+    changed manifest.json, which is then missing for a moment; a folder back after a while was moved or installed
+    anew, and a new service then keeps its copy (Codex re-audit 15.12., F-016)."""
     deadline = time.monotonic() + wait
     while True:
         while os.path.lexists(plugin):
@@ -78,22 +95,31 @@ def removed(plugin, wait):
             time.sleep(STEP)
         time.sleep(SURE)
         if not os.path.lexists(plugin):
-            return True
+            return still(plugin, mine)
 
 
-def tidy():
+def still(plugin, mine):
+    """Asked again right before each change: the folder is still gone and no new service has started."""
+    try:
+        current = os.readlink(state() / 'removal')
+    except OSError:
+        current = None
+    return not os.path.lexists(plugin) and current == mine
+
+
+def tidy(plugin, mine):
     import indicator
     import keys
     done = {}
     folder = keys.hypr()
     file = folder / keys.FILE
     try:
-        if keys.loaded(folder / 'hyprland.lua') or (file.is_file() and not keys.foreign(file)):
+        if still(plugin, mine) and (keys.loaded(folder / 'hyprland.lua') or (file.is_file() and not keys.foreign(file))):
             done['keys'] = keys.remove()
     except (OSError, ValueError) as error:
         done['keys'] = dict(error=str(error))
     try:
-        if indicator.remembered():
+        if still(plugin, mine) and indicator.remembered():
             done['indicator'] = indicator.show()
     except (OSError, ValueError) as error:
         done['indicator'] = dict(error=str(error))
@@ -103,7 +129,7 @@ def tidy():
 def main(argv):
     sys.path.insert(0, str(HERE))
     if argv == ['--keep']:
-        keep(HERE.parent, runtime() / 'removal')
+        keep(HERE.parent, state() / 'removal')
         return 0
     if argv != ['--after']:
         return 2  # --keep from the plugin's folder, --after from the copy
@@ -119,8 +145,12 @@ def main(argv):
         wait = float(os.environ.get('SUNSHIFT_REMOVAL_WAIT') or WAIT)
     except ValueError:
         wait = WAIT
-    if removed(plugin, wait):
-        print(json.dumps(tidy()))
+    try:
+        mine = os.readlink(state() / 'removal')
+    except OSError:
+        mine = None
+    if removed(plugin, wait, mine):
+        print(json.dumps(tidy(plugin, mine)))
     return 0
 
 

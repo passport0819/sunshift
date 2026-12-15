@@ -1,7 +1,7 @@
 """`omarchy plugin remove` takes Sunshift's changes outside its own folders with it (share/removal.py): the optional
 Super + brightness keys, and Omarchy's night-light icon when Sunshift took it out. Run as the bar runs it: a copy of
-the few files it needs is kept when the bar's service starts, and that copy runs when the service ends, also after
-the plugin's folder is gone."""
+the few files it needs is kept in Sunshift's state folder when the bar's service starts, and that copy runs when the
+service ends, also after the plugin's folder is gone."""
 import json
 import os
 import shutil
@@ -38,6 +38,7 @@ class Removal(TempCase):
         self.shell = self.config / 'omarchy/shell.json'
         self.shell.parent.mkdir(parents=True)
         self.memory = self.tmp / 'xdg-state/sunshift/indicator.json'
+        self.state = self.tmp / 'xdg-state/sunshift'
         self.memory.parent.mkdir(parents=True)
         self.omarchy = self.tmp / 'omarchy'
         (self.omarchy / 'shell/plugins/bar/widgets').mkdir(parents=True)
@@ -76,7 +77,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         done = subprocess.run([sys.executable, '-P', str(self.plugin / 'share/removal.py'), '--keep'],
                               env=self.environment, capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
-        return self.run_dir / 'sunshift/removal'
+        return self.state / 'removal'
 
     def end(self, remove):
         """What the service does when it ends: start the copy with the plugin's folder; then the folder goes, as
@@ -101,7 +102,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         (copy / 'share/keys.py').write_text('old')
         self.keep()
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
-        self.assertEqual([p.name for p in (self.run_dir / 'sunshift').iterdir() if not p.name.startswith('.')], ['removal'])
+        self.assertEqual([p.name for p in self.state.iterdir() if not p.name.startswith('.')], ['removal'])
 
     def test_a_whole_copy_is_there_at_every_moment(self):
         # Codex re-audit (GPT-6.3 Astra) 15.12., F-017: replacing the copy moved the old one away before the new one
@@ -125,7 +126,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
             done.set()
             watcher.join()
         self.assertEqual(missing, [])
-        folder = self.run_dir / 'sunshift'
+        folder = self.state
         for old in folder.iterdir():
             if old.is_dir() and not old.is_symlink():
                 os.utime(old, (time.time() - 120, time.time() - 120))
@@ -133,14 +134,56 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(len([p for p in folder.iterdir() if p.is_dir() and not p.is_symlink()]), 1)
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
 
-    def test_a_copy_of_the_first_kind_is_replaced(self):
-        # The first copy (d2e57a6) was a plain folder under the name; it is replaced by the link.
-        plain = self.run_dir / 'sunshift/removal'
-        (plain / 'share').mkdir(parents=True)
-        (plain / 'share/removal.py').write_text('old')
+    def test_the_copy_lives_in_sunshifts_state_folder(self):
+        # Codex re-audit 15.12., F-017 (rest): in the session's runtime folder the copy was gone after every restart
+        # of the computer until the service kept it again. In Sunshift's own state folder it stays; it is missing
+        # only before the very first start, when Sunshift has changed nothing to tidy up. A copy of 2.1's first kind
+        # in the runtime folder goes once it is older than a minute (a command at the end may still run from it).
+        legacy = self.run_dir / 'sunshift/removal'
+        (legacy / 'share').mkdir(parents=True)
+        (legacy / 'share/removal.py').write_text('old')
+        young = self.run_dir / 'sunshift/.removal-young'
+        young.mkdir()
+        for path in (legacy, legacy / 'share'):
+            os.utime(path, (time.time() - 120, time.time() - 120))
         copy = self.keep()
+        self.assertEqual(copy, self.state / 'removal')
         self.assertTrue(copy.is_symlink())
-        self.assertEqual((copy / 'share/removal.py').read_bytes(), (ROOT / 'share/removal.py').read_bytes())
+        self.assertFalse(legacy.exists())
+        self.assertTrue(young.exists())
+        self.assertIn('Quickshell.execDetached(["/usr/bin/python3", "-P", root.stateDir + "/removal/share/removal.py", "--after"])', SERVICE)
+
+    def test_nothing_is_tidied_once_a_new_service_started(self):
+        # F-016 (rest): a folder gone for a while and back, as a reinstall by hand: the new service keeps a copy of
+        # its own, and the waiting command of the old one then changes nothing, also after the folder went.
+        self.with_keys()
+        self.hidden_by_sunshift()
+        copy = self.keep()
+        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
+                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        time.sleep(.5)
+        self.keep()  # the next service started
+        shutil.rmtree(self.plugin)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual((process.returncode, out), (0, ''), err)
+        self.assertIn(keys.LINE, self.main.read_text())
+        self.assertEqual(self.items(), ITEMS)
+
+    def test_a_folder_gone_for_more_than_a_second_and_back_is_no_removal(self):
+        self.with_keys()
+        copy = self.keep()
+        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
+                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        aside = self.tmp / 'aside'
+        time.sleep(.5)
+        self.plugin.rename(aside)
+        time.sleep(1.5)
+        aside.rename(self.plugin)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual((process.returncode, out), (0, ''), err)
+        self.assertIn(keys.LINE, self.main.read_text())
 
     def test_remove_takes_the_keys_out_and_shows_the_icon_again(self):
         self.with_keys()
@@ -191,7 +234,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         # The copy is kept by every start of the service; without one (a runtime folder emptied meanwhile) the
         # command at the end fails quietly, as Python does for a missing file, and changes nothing.
         self.with_keys()
-        done = subprocess.run([sys.executable, '-P', str(self.run_dir / 'sunshift/removal/share/removal.py'), '--after'],
+        done = subprocess.run([sys.executable, '-P', str(self.state / 'removal/share/removal.py'), '--after'],
                               env=self.environment, capture_output=True, text=True, timeout=30)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn(keys.LINE, self.main.read_text())
@@ -251,7 +294,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         end = SERVICE[SERVICE.index('Component.onDestruction'):]
         # Before the early return when no process runs: a plugin switched off while paused is removed as well. From
         # the copy, which knows the plugin's folder: nothing of that folder is used at the end.
-        tidy = end.index('Quickshell.execDetached(["/usr/bin/python3", "-P", root.runtimeDir + "/removal/share/removal.py", "--after"])')
+        tidy = end.index('Quickshell.execDetached(["/usr/bin/python3", "-P", root.stateDir + "/removal/share/removal.py", "--after"])')
         self.assertLess(tidy, end.index('if (!daemon.running && !root.coloursLeft) return'))
 
 

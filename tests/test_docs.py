@@ -55,7 +55,7 @@ class Readme(unittest.TestCase):
         details = ' '.join(read(DETAILS_PATH).split('## Removing')[1].split('## Privacy')[0].split())
         # What stays hidden, where the copy lives, and the way by hand when it was switched off.
         self.assertIn("An icon you hid in Omarchy's own settings stays hidden", details)
-        self.assertIn('$XDG_RUNTIME_DIR/sunshift/removal', details)
+        self.assertIn('~/.local/state/sunshift/removal', details)
         self.assertIn('omarchy plugin enable passport0819.sunshift', details)
         self.assertIn('`"NightLight"`', details)
 

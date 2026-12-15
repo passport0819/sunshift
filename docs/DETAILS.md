@@ -392,8 +392,8 @@ itself: it takes its `Super` + brightness keys out of Hyprland's settings (a key
 `~/.config/hypr/sunshift_keys.lua` stays, and the file with it), and it puts Omarchy's night-light icon back at its
 place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-light icon** or in the update from 1.9.
 An icon you hid in Omarchy's own settings stays hidden. As the plugin's folder is gone at once, this runs from a copy
-of the few files it needs, kept in the session's runtime folder (`$XDG_RUNTIME_DIR/sunshift/removal`) whenever the
-bar starts Sunshift; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes none of it.
+of the few files it needs, kept in Sunshift's state folder (`~/.local/state/sunshift/removal`) whenever the bar
+starts Sunshift; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes none of it.
 
 Switched off before, nothing of this runs. So switch it on first (`omarchy plugin enable passport0819.sunshift`),
 then remove it. Already removed: take the keys out by hand (see [Super + brightness keys](#super--brightness-keys)),
