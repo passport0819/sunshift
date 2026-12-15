@@ -15,7 +15,8 @@ own panels, and takes the place of Omarchy's own night light.
   itself while a photo editor or a film is in front, or in full screen.
 - **The colour you want, right now**: quick profiles (Reading, Movie, Candlelight, Late night), a colour you hold for
   as long as you like, and the mouse wheel over the icon: by day a warmer screen until the evening, from the evening
-  on a warmer or cooler evening, with a 10-second preview.
+  on a warmer or cooler evening, with a 10-second preview. Drag along today's curve in the panel to see the colour
+  of any time of day on your screen.
 - **Darker than the screen allows**, with a slider or, if you add them, `Super` + the brightness keys.
 - **One key for everything**: `Super + Alt + N` and the menu's night-light entries pause and resume Sunshift; every
   screen follows, also ones plugged in later, and single screens can stay neutral if you like.

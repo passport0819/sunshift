@@ -70,6 +70,7 @@ Panel {
   property int barHeld: 0             // the colour held now (0: none)
   property bool barLate: false        // the late stage of the evening (bedtime) rules the screen now
   property int barPreview: 0          // a colour shown for a moment (a slider moved, the wheel turned), 0: none
+  property int dayMinute: -1          // the time the curve's preview stands at, in minutes of the day; -1: none
   property real wheelRest: 0          // the wheel over the icon: what is left short of a whole notch
   property int wheelNight: 0          // the colour the wheel chose (evening or held), shown beside the icon (0: none)
   property string wheelMode: ""       // what the wheel changed in this turn
@@ -499,6 +500,10 @@ Panel {
   function wheelTip(mode: string, value: int, day: int, previewing: bool): string { return mode === "hold" ? "\n" + (value > 0 && (day <= 0 || value < day) ? root.tr("Wheel: holds %1 K", value) : root.tr("Wheel: warmer until the evening")) : value > 0 ? "\n" + (previewing ? root.tr("Wheel: evening colour %1 K · preview on screen", value) : root.tr("Wheel: evening colour %1 K", value)) : "" }
   // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
   function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }
+  // The day preview on the curve (2.1): the time under the pointer or the keys is marked with its colour, and with
+  // show the screen shows that colour for a moment, as a moved colour slider does (the program ends it after 10 s).
+  function dayShow(minute: int, show: bool) { root.dayMinute = minute; curve.requestPaint(); if (show) root.previewColour(Nav.curveAt(root.info.curve, minute)) }
+  function dayClear() { if (root.dayMinute < 0) return; root.dayMinute = -1; curve.requestPaint() }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
   // Plain text, so an error message from a web service stays text.
@@ -754,6 +759,7 @@ Panel {
     if (i < 0 || i >= list.items.length) return
     var item = list.items[i]
     root.navOn = true; root.navItem = item; root.navIndex = i
+    if (item !== curveStop) root.dayClear()
     // The text field takes the keys while the cursor is on it; every other control leaves them with the panel.
     if (item === locationField) { if (!locationField.activeFocus) locationField.forceActiveFocus() }
     else if (!keyCatcher.activeFocus) keyCatcher.forceActiveFocus()
@@ -909,7 +915,7 @@ Panel {
   onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
   // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
-  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
+  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
@@ -1170,101 +1176,161 @@ Panel {
           }
 
           // ---------- Today's curve ----------
-          Canvas {
-            id: curve
+          // A control of its own since 2.1: the day preview. The keys walk the day on it, Left and Right a quarter of an
+          // hour (Shift: an hour), Enter shows the colour of the time under the cursor (at first: now), and the screen
+          // shows each time's colour for a moment.
+          CursorSurface {
+            id: curveStop
+            readonly property bool navStop: true
+            readonly property string navName: root.tr("Today's colour curve")
+            function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true) }
+            function navActivate() { root.dayShow(root.dayMinute >= 0 ? root.dayMinute : Nav.dayStep(-1, 0, false, root.info.now_minute), true) }
             width: parent.width
             height: Style.space(76)
-            Accessible.role: Accessible.Graphic
-            Accessible.name: root.tr("Today's colour curve")
-            Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped, root.info.bedtime || null)
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
-
-            onPaint: {
-              var ctx = getContext("2d")
-              ctx.reset()
-              var pts = root.info.curve || []
-              var labelHeight = Style.font.caption + Style.space(6)
-              var left = Style.space(6), right = width - Style.space(6)
-              var top = Style.space(6), bottom = height - labelHeight
-              function x(minute) { return left + (right - left) * minute / 1440 }
-              function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }
-
-              ctx.lineWidth = 1
-              ctx.strokeStyle = root.css(root.fg, 0.12)
-              ctx.beginPath()
-              for (var m = 0; m <= 1440; m += 360) {
-                ctx.moveTo(Math.round(x(m)) + 0.5, top)
-                ctx.lineTo(Math.round(x(m)) + 0.5, bottom)
+            hasCursor: root.navShows(curveStop)
+            foreground: root.fg
+            outline: true
+            Canvas {
+              id: curve
+              anchors.fill: parent
+              Accessible.role: Accessible.Graphic
+              Accessible.name: root.tr("Today's colour curve")
+              Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped, root.info.bedtime || null)
+                + (root.dayMinute >= 0 ? " " + root.tr("Preview at %1: %2 K.", Nav.clockOf(root.dayMinute), Nav.curveAt(root.info.curve, root.dayMinute)) : "")
+              onWidthChanged: requestPaint()
+              // The pointer over the curve names the time and its colour; held and dragged, the screen shows the colour.
+              MouseArea {
+                id: dayArea
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.SizeHorCursor
+                function minute(mx) { return Nav.minuteAt(mx, Style.space(6), curve.width - Style.space(6)) }
+                onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }
+                onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }
+                onReleased: root.sliderHeld = false
+                onCanceled: root.sliderHeld = false
+                onExited: if (!dayArea.pressed && !root.navShows(curveStop)) root.dayClear()
+                Component.onDestruction: if (dayArea.pressed) root.sliderHeld = false
               }
-              ctx.stroke()
+              PanelToolTip {
+                visible: dayArea.containsMouse && !dayArea.pressed
+                text: root.stopped || root.canStart ? root.tr("Sunshift is not running, so there is no screen colour to preview.")
+                  : root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")
+                fontFamily: root.fontFamily
+              }
+              onHeightChanged: requestPaint()
 
-              if (pts.length > 1) {
-                var step = 1440 / (pts.length - 1)  // minutes between points: 5 since 1.8.4, 15 before
-                // What high and low mean (UX A6): two small, dim words at the left edge, drawn before the curve so its
-                // line stays on top where the two meet.
-                var th = Style.font.caption, inset = left + Style.space(4), high = root.tr("daylight"), low = root.tr("warm")
-                ctx.font = th + "px \"" + root.fontFamily + "\""
-                ctx.fillStyle = root.css(root.fg, 0.55)
-                ctx.textAlign = "left"
-                ctx.textBaseline = "top"
-                ctx.fillText(high, inset, top)
-                ctx.textBaseline = "bottom"
-                ctx.fillText(low, inset, bottom)
-                var captions = [[inset, top, ctx.measureText(high).width, th], [inset, bottom - th, ctx.measureText(low).width, th]]
+              onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                var pts = root.info.curve || []
+                var labelHeight = Style.font.caption + Style.space(6)
+                var left = Style.space(6), right = width - Style.space(6)
+                var top = Style.space(6), bottom = height - labelHeight
+                function x(minute) { return left + (right - left) * minute / 1440 }
+                function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }
 
+                ctx.lineWidth = 1
+                ctx.strokeStyle = root.css(root.fg, 0.12)
                 ctx.beginPath()
-                for (var i = 0; i < pts.length; i++) {
-                  if (i === 0) ctx.moveTo(x(0), y(pts[0]))
-                  else ctx.lineTo(x(i * step), y(pts[i]))
+                for (var m = 0; m <= 1440; m += 360) {
+                  ctx.moveTo(Math.round(x(m)) + 0.5, top)
+                  ctx.lineTo(Math.round(x(m)) + 0.5, bottom)
                 }
-                ctx.lineWidth = 2
-                ctx.strokeStyle = root.css(root.accent, 1)
                 ctx.stroke()
-                ctx.lineTo(x(1440), bottom)
-                ctx.lineTo(x(0), bottom)
-                ctx.closePath()
-                ctx.fillStyle = root.css(root.accent, 0.10)
-                ctx.fill()
 
-                var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
-                var at = Math.min(pts.length - 1, Math.floor(now / step))
-                var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / step - at) : pts[at]
-                var dotR = Style.space(4)
-                ctx.fillStyle = root.css(root.fg, 1)
-                ctx.beginPath()
-                ctx.arc(x(now), y(kelvin), dotR, 0, Math.PI * 2)
-                ctx.fill()
-                // A pause or a profile: a ring where the screen really is (IMP-06).
-                var shown = root.temperature, ringBox = null
-                if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50) {
-                  var ringY = y(Math.max(1000, Math.min(6500, shown)))
-                  ctx.lineWidth = 2
-                  ctx.strokeStyle = root.css(root.fg, 1)
-                  ctx.beginPath()
-                  ctx.arc(x(now), ringY, dotR, 0, Math.PI * 2)
-                  ctx.stroke()
-                  ringBox = [x(now) - dotR - 1, ringY - dotR - 1, 2 * dotR + 2, 2 * dotR + 2]  // with half its line
-                }
-                // "now" at the dot, only where it crosses neither the curve, a caption, the ring nor the hours (UX A6).
-                var word = root.tr("now"), line = []
-                for (var p = 0; p < pts.length; p++) line.push([x(p * step), y(pts[p])])
-                var spot = root.nowLabelSpot(x(now), y(kelvin), dotR, ctx.measureText(word).width, th, left, right, 0, bottom, captions, line, ringBox)
-                if (spot) {
+                if (pts.length > 1) {
+                  var step = 1440 / (pts.length - 1)  // minutes between points: 5 since 1.8.4, 15 before
+                  // What high and low mean (UX A6): two small, dim words at the left edge, drawn before the curve so its
+                  // line stays on top where the two meet.
+                  var th = Style.font.caption, inset = left + Style.space(4), high = root.tr("daylight"), low = root.tr("warm")
+                  ctx.font = th + "px \"" + root.fontFamily + "\""
                   ctx.fillStyle = root.css(root.fg, 0.55)
                   ctx.textAlign = "left"
                   ctx.textBaseline = "top"
-                  ctx.fillText(word, spot[0], spot[1])
-                }
-              }
+                  ctx.fillText(high, inset, top)
+                  ctx.textBaseline = "bottom"
+                  ctx.fillText(low, inset, bottom)
+                  var captions = [[inset, top, ctx.measureText(high).width, th], [inset, bottom - th, ctx.measureText(low).width, th]]
 
-              ctx.fillStyle = root.css(root.fg, 0.55)
-              ctx.font = Style.font.caption + "px \"" + root.fontFamily + "\""
-              ctx.textBaseline = "bottom"
-              var labels = ["00", "06", "12", "18", "24"]
-              for (var j = 0; j < labels.length; j++) {
-                ctx.textAlign = j === 0 ? "left" : (j === labels.length - 1 ? "right" : "center")
-                ctx.fillText(labels[j], j === 0 ? left : (j === labels.length - 1 ? right : x(j * 360)), height)
+                  ctx.beginPath()
+                  for (var i = 0; i < pts.length; i++) {
+                    if (i === 0) ctx.moveTo(x(0), y(pts[0]))
+                    else ctx.lineTo(x(i * step), y(pts[i]))
+                  }
+                  ctx.lineWidth = 2
+                  ctx.strokeStyle = root.css(root.accent, 1)
+                  ctx.stroke()
+                  ctx.lineTo(x(1440), bottom)
+                  ctx.lineTo(x(0), bottom)
+                  ctx.closePath()
+                  ctx.fillStyle = root.css(root.accent, 0.10)
+                  ctx.fill()
+
+                  var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
+                  var at = Math.min(pts.length - 1, Math.floor(now / step))
+                  var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / step - at) : pts[at]
+                  var dotR = Style.space(4)
+                  ctx.fillStyle = root.css(root.fg, 1)
+                  ctx.beginPath()
+                  ctx.arc(x(now), y(kelvin), dotR, 0, Math.PI * 2)
+                  ctx.fill()
+                  // A pause or a profile: a ring where the screen really is (IMP-06).
+                  var shown = root.temperature, ringBox = null
+                  if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50) {
+                    var ringY = y(Math.max(1000, Math.min(6500, shown)))
+                    ctx.lineWidth = 2
+                    ctx.strokeStyle = root.css(root.fg, 1)
+                    ctx.beginPath()
+                    ctx.arc(x(now), ringY, dotR, 0, Math.PI * 2)
+                    ctx.stroke()
+                    ringBox = [x(now) - dotR - 1, ringY - dotR - 1, 2 * dotR + 2, 2 * dotR + 2]  // with half its line
+                  }
+                  // "now" at the dot, only where it crosses neither the curve, a caption, the ring nor the hours (UX A6).
+                  var word = root.tr("now"), line = []
+                  for (var p = 0; p < pts.length; p++) line.push([x(p * step), y(pts[p])])
+                  var spot = root.nowLabelSpot(x(now), y(kelvin), dotR, ctx.measureText(word).width, th, left, right, 0, bottom, captions, line, ringBox)
+                  if (spot) {
+                    ctx.fillStyle = root.css(root.fg, 0.55)
+                    ctx.textAlign = "left"
+                    ctx.textBaseline = "top"
+                    ctx.fillText(word, spot[0], spot[1])
+                  }
+                  // The day preview (2.1): a line at the chosen time, a dot on the curve, and its clock and colour at the
+                  // top, beside the line on the side with room, below the caption "daylight" where they would meet.
+                  if (root.dayMinute >= 0) {
+                    var dx = x(root.dayMinute), dy = y(Nav.curveAt(pts, root.dayMinute))
+                    ctx.lineWidth = 1
+                    ctx.strokeStyle = root.css(root.fg, 0.55)
+                    ctx.beginPath()
+                    ctx.moveTo(Math.round(dx) + 0.5, top)
+                    ctx.lineTo(Math.round(dx) + 0.5, bottom)
+                    ctx.stroke()
+                    ctx.fillStyle = root.css(root.accent, 1)
+                    ctx.beginPath()
+                    ctx.arc(dx, dy, dotR, 0, Math.PI * 2)
+                    ctx.fill()
+                    var tag = Nav.clockOf(root.dayMinute) + " · " + Nav.curveAt(pts, root.dayMinute) + " K"
+                    var tw = ctx.measureText(tag).width, onLeft = dx + Style.space(4) + tw > right
+                    var tx = onLeft ? dx - Style.space(4) - tw : dx + Style.space(4), ty = top
+                    if (tx < captions[0][0] + captions[0][2] + Style.space(4)) ty = top + th + Style.space(2)
+                    ctx.fillStyle = root.css(root.fg, 1)
+                    ctx.textAlign = "left"
+                    ctx.textBaseline = "top"
+                    ctx.fillText(tag, tx, ty)
+                  }
+                }
+
+                ctx.fillStyle = root.css(root.fg, 0.55)
+                ctx.font = Style.font.caption + "px \"" + root.fontFamily + "\""
+                ctx.textBaseline = "bottom"
+                var labels = ["00", "06", "12", "18", "24"]
+                for (var j = 0; j < labels.length; j++) {
+                  ctx.textAlign = j === 0 ? "left" : (j === labels.length - 1 ? "right" : "center")
+                  ctx.fillText(labels[j], j === 0 ? left : (j === labels.length - 1 ? right : x(j * 360)), height)
+                }
               }
             }
           }

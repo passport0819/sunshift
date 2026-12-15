@@ -177,7 +177,8 @@ const layout = { forceLayout() {} }, locationColumn = layout, settingsBlock = la
 const searchRow = { height: 30, mapToItem: () => ({ y: 900 }) }, scrollArea = { contentItem: { contentY: 0, height: 400 } }
 const off = { running: false, stop() {} }, searchProc = off, liveProc = off, searchLimit = off, liveTimer = off
 const Nav = { relocate: () => 0 }
-const root = { opened: true, navOn: false, navItem: null, navIndex: -1, picked: -1, searchFrom: null, searchSeq: 0,
+const curveStop = {}  // the day curve's stop (2.1)
+const root = { opened: true, navOn: false, navItem: null, navIndex: -1, picked: -1, searchFrom: null, searchSeq: 0, dayClear() {},
   results: [], _editing: false,
   get editingLocation() { return this._editing },
   set editingLocation(v) { const was = this._editing; this._editing = v; if (was !== v) with (root) { CLOSED } },
@@ -553,7 +554,7 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
         self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }', QML)
         self.assertIn('function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }', QML)
         # The keyboard moves the slider as well (gate N8): each key press previews the colour as a drag does.
-        adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML).group(1)
+        adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML[QML.index('component SliderBlock: Column {'):]).group(1)
         self.assertIn('if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))', adjust)
 
     def test_only_a_change_the_panel_shows_reads_it_again(self):
@@ -618,10 +619,11 @@ const stops = [{ name: "Show settings", y: 300, h: 30 }, { name: "Fixed times", 
                { name: "Sun times", y: 520, h: 30 }, { name: "Change", y: 1300, h: 30 }]
 const result = { name: "a result", y: 1500, h: 30 }
 const Nav = { relocate: () => 0 }
+const curveStop = {}  // the day curve's stop (2.1)
 let ok = null
 const sets = []
 const root = {
-  cfg: {}, landing: "", settingsOpen: false, navOn: false, navItem: null, navIndex: -1, picked: -1, _open: true,
+  cfg: {}, landing: "", settingsOpen: false, navOn: false, navItem: null, navIndex: -1, picked: -1, _open: true, dayClear() {},
   loaded: true, searchSeq: 0, placeSaving: false,
   get editingLocation() { return this._open },
   // onEditingLocationChanged: the search closes and the cursor is sent to the Change button.
@@ -1243,7 +1245,7 @@ const actionProc = { parts: { done: true }, changes: null }
 const root = { info: {}, get loaded() { return this.info.ok === true }, loadError: "", refreshAgain: false,
   cmd: ["sunshift"], opened: true, cfg: {}, prepared: 0, prepareFailed: false, suggestionSeen: 0, queue: [],
   remaining: 0, holdRemaining: 0, note: "", said: [], landing: "", settingsOpen: false,
-  say(t, e) { this.said.push([t, e]) }, withPending: c => c, placeSettled() {}, checkSetup() {}, navReset() {},
+  say(t, e) { this.said.push([t, e]) }, withPending: c => c, placeSettled() {}, checkSetup() {}, navReset() {}, dayClear() {},
   prepareFirstPlace() {},
   get canUse() { return suggestionReady(prepareProc.running, this.prepareFailed, this.prepared, this.suggestionSeen) } }
 for (const f of ''' + json.dumps(self.READING) + ''') root[f] = eval(f)
@@ -1596,6 +1598,80 @@ class Keyboard(unittest.TestCase):
                                    'N.nudge(6450, 1800, 6500, 100, 1, true), N.nudge(1830, 1800, 6500, 100, -1, false), '
                                    'N.nudge(62, 5, 180, 5, 1, false), N.nudge(100, 40, 100, 5, 1, false)]'),
                          [4100, 3500, 6500, 1800, 65, 100])
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class DayPreview(unittest.TestCase):
+    """2.1: the day's curve as a preview. The pointer or the keys stand at a time of day; the panel names it and its
+    colour, and while the button is held (or a key moves it) the screen shows that colour for a moment."""
+
+    node = Keyboard.node
+
+    CURVE = [6500] * 200 + [6500 - 25 * i for i in range(1, 61)] + [5000] * 29  # 289 points, every 5 minutes
+
+    def test_the_colour_at_a_time_is_the_curves(self):
+        pts = json.dumps(self.CURVE)
+        # 1000 min is point 200, the first step down (6475 K); 1150 min is point 230 (5725 K); in between it is read in
+        # between (5712.5 rounds to 5713).
+        self.assertEqual(self.node(f'[N.curveAt({pts}, 0), N.curveAt({pts}, 1000), N.curveAt({pts}, 1150), '
+                                   f'N.curveAt({pts}, 1152.5), N.curveAt({pts}, 1440), N.curveAt({pts}, -30), N.curveAt({pts}, 2000)]'),
+                         [6500, 6475, 5725, 5713, 5000, 6500, 5000])
+
+    def test_no_curve_yet_is_no_colour(self):
+        self.assertEqual(self.node('[N.curveAt([], 600), N.curveAt(null, 600), N.curveAt([4000], 600)]'), [0, 0, 0])
+
+    def test_the_pointer_stands_at_a_time_on_five_minutes(self):
+        # Left edge 6, right edge 294: 288 pixels for 1440 minutes, so one pixel is five minutes.
+        self.assertEqual(self.node('[N.minuteAt(6, 6, 294), N.minuteAt(150, 6, 294), N.minuteAt(151.4, 6, 294), '
+                                   'N.minuteAt(294, 6, 294), N.minuteAt(-40, 6, 294), N.minuteAt(400, 6, 294), N.minuteAt(50, 6, 6)]'),
+                         [0, 720, 725, 1440, 0, 1440, 0])
+
+    def test_the_keys_walk_the_day_by_a_quarter_hour_and_an_hour_with_shift(self):
+        # The first key starts from now (on five minutes); then each moves on, never past midnight at either end.
+        self.assertEqual(self.node('[N.dayStep(-1, 1, false, 812.4), N.dayStep(-1, -1, true, 812.4), N.dayStep(600, 1, false, 0), '
+                                   'N.dayStep(600, -1, true, 0), N.dayStep(1430, 1, false, 0), N.dayStep(10, -1, true, 0)]'),
+                         [825, 750, 615, 540, 1440, 0])
+
+    def test_a_time_reads_as_a_clock(self):
+        self.assertEqual(self.node('[N.clockOf(0), N.clockOf(725), N.clockOf(1440), N.clockOf(65.4)]'),
+                         ['00:00', '12:05', '24:00', '01:05'])
+
+
+class DayPreviewInPanel(unittest.TestCase):
+    """The curve in Panel.qml uses the logic above: the pointer, the keys and the screen's preview."""
+
+    def curve(self):
+        start = QML.index("// ---------- Today's curve ----------")
+        return QML[start:QML.index('// No place yet (UX C1)', start)]
+
+    def test_holding_and_dragging_shows_the_colour_on_the_screen_and_hovering_only_names_it(self):
+        curve = self.curve()
+        self.assertIn('onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }', curve)
+        self.assertIn('onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }', curve)
+        self.assertIn('preventStealing: true', curve)
+        self.assertIn('function dayShow(minute: int, show: bool) { root.dayMinute = minute; curve.requestPaint(); '
+                      'if (show) root.previewColour(Nav.curveAt(root.info.curve, minute)) }', QML)
+        # The panel's scrolling is held while the button is down, and let go with it.
+        self.assertIn('onReleased: root.sliderHeld = false', curve)
+        self.assertIn('onCanceled: root.sliderHeld = false', curve)
+
+    def test_the_keys_reach_the_curve(self):
+        curve = self.curve()
+        self.assertIn('readonly property bool navStop: true', curve)
+        self.assertIn('function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true) }', curve)
+        # Enter shows the colour of the time under the cursor, at first of now.
+        self.assertIn('function navActivate() { root.dayShow(root.dayMinute >= 0 ? root.dayMinute : Nav.dayStep(-1, 0, false, root.info.now_minute), true) }', curve)
+        self.assertIn('hasCursor: root.navShows(curveStop)', curve)
+        # The mark goes when the cursor moves on, and when the panel closes.
+        self.assertIn('if (item !== curveStop) root.dayClear()', QML[QML.index('function navGo('):QML.index('function navCheck(')])
+        self.assertIn('root.dayClear()', function('panelOpened'))
+
+    def test_the_mark_and_its_words_are_painted_and_said(self):
+        curve = self.curve()
+        self.assertIn('if (root.dayMinute >= 0)', curve)
+        self.assertIn('Nav.clockOf(root.dayMinute) + " · " + Nav.curveAt(pts, root.dayMinute) + " K"', curve)
+        self.assertIn('root.tr("Preview at %1: %2 K.", Nav.clockOf(root.dayMinute), Nav.curveAt(root.info.curve, root.dayMinute))', curve)
+        self.assertIn('root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")', curve)
 
 
 def qml_objects(text):

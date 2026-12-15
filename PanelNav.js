@@ -114,8 +114,39 @@ function kept(value, step, ceiling) {
   return Math.min(Math.round(value / step) * step, ceiling)
 }
 
+// The day preview on today's curve (2.1): the pointer or the keys stand at a time of day, in minutes 0..1440, and the
+// curve says its colour. The curve has a point every few minutes (5 since 1.8.4); between two it is read in between.
+var DAY = 1440, SNAP = 5
+
+// The colour in Kelvin at this minute, 0 while there is no curve.
+function curveAt(pts, minute) {
+  if (!pts || pts.length < 2) return 0
+  var n = pts.length, step = DAY / (n - 1), m = Math.max(0, Math.min(DAY, Number(minute) || 0)), i = Math.min(n - 1, Math.floor(m / step))
+  return Math.round(i + 1 < n ? pts[i] + (pts[i + 1] - pts[i]) * (m / step - i) : pts[i])
+}
+
+// The minute under the pointer, on five minutes and within the day; left and right are where 00 and 24 are drawn.
+function minuteAt(px, left, right) {
+  if (!(right > left)) return 0
+  return Math.max(0, Math.min(DAY, Math.round((px - left) / (right - left) * DAY / SNAP) * SNAP))
+}
+
+// Left or Right on the curve: a quarter of an hour, an hour with Shift. The first key starts from now.
+function dayStep(minute, delta, big, now) {
+  var from = minute >= 0 ? minute : Math.round((Number(now) || 0) / SNAP) * SNAP
+  return Math.max(0, Math.min(DAY, from + delta * (big ? 60 : 15)))
+}
+
+// A minute of the day as a clock, 24:00 for the day's end.
+function clockOf(minute) {
+  var m = Math.max(0, Math.min(DAY, Math.round(Number(minute) || 0)))
+  function two(n) { return (n < 10 ? "0" : "") + n }
+  return two(Math.floor(m / 60)) + ":" + two(m % 60)
+}
+
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
   module.exports = { KEY: KEY, action: action, rows: rows, order: order, tab: tab, vertical: vertical,
-    horizontal: horizontal, relocate: relocate, nudge: nudge, kept: kept }
+    horizontal: horizontal, relocate: relocate, nudge: nudge, kept: kept,
+    curveAt: curveAt, minuteAt: minuteAt, dayStep: dayStep, clockOf: clockOf }
 }

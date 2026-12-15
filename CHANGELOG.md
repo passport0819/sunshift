@@ -3,7 +3,15 @@
 ## 2.1.0 (2026-12-15)
 
 Fixes from an audit of 2.0 (20 findings) and from a review of this version before its release (13 findings), none
-of which changes how Sunshift is used.
+of which changes how Sunshift is used, and one new thing to try: a preview of the day on today's curve.
+
+### New
+
+- Today's curve in the panel previews the day: the pointer over it names the time and its colour, and held and
+  dragged along it the screen shows the colour of each time for a moment (10 seconds after the last move, as the
+  colour sliders do). With the keyboard the cursor stops on the curve: Left and Right walk the day by a quarter of an
+  hour (Shift: an hour), Enter shows the time under the cursor, at first now. Only the colour is previewed, not the
+  brightness.
 
 ### Fixed
 

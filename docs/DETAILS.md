@@ -160,7 +160,12 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
   during a pause, a profile or a held colour a ring shows where the screen really is. High on the curve is daylight,
   low is warm, as its two captions at the left say; "now" stands at the dot where there is room. Hovering over the
-  big Kelvin number says that lower Kelvin is warmer light. Schedule, colours and location,
+  big Kelvin number says that lower Kelvin is warmer light.
+  **The curve is also a preview of the day** (since 2.1): the pointer over it marks a time with its clock and
+  colour; held and dragged along it, the screen shows the colour of each time for a moment, 10 seconds after the
+  last move, as the colour sliders do. With the keyboard the cursor stops on the curve: Left and Right walk the day
+  by a quarter of an hour, Shift + Left or Right by an hour, Enter shows the time under the cursor (at first now).
+  Only the colour is previewed, not the brightness; while Sunshift is not running, the curve says so instead. Schedule, colours and location,
   set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,
   profiles, hold, apps and Quit fit on a small screen.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
