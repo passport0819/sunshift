@@ -130,7 +130,8 @@ PROGRAM_FILES=(places.py places/areas.tsv.gz places/countries.tsv places/places.
 # remove_known <folder> <name or pattern>...: removes these files from the folder, their compiled copies, and each
 # folder once it is empty (migration/cleanup.py). Only single files, never a whole folder, and never through a link:
 # anything else in it is the user's and stays, and so does the folder, with a note. A file that cannot be removed
-# stops the update; the line before the error names it.
+# stops the update; the line before the error names it. A folder in it that cannot be opened does not: it may be the
+# user's, so it stays whole, and a note says that files of 1.9 may be left in it.
 remove_known() {
   python3 -I "$(dirname "${BASH_SOURCE[0]}")/cleanup.py" "$@" || {
     echo "Error: the files of Sunshift 1.9 in $1 could not all be removed. Make that folder and the folders in it writable, then try again." >&2

@@ -42,6 +42,10 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   could files of your own inside the old library folder or a folder of yours with the name of a program file. Such
   files now stay, and the output names the folder they keep. A file of 1.9 that cannot be removed (a folder that is
   not writable) stops the update with a sentence the panel shows, and the next run finishes it (F-301).
+- "Finish the update" says so when a folder inside the old program folder cannot be opened at all (no permission to
+  read it). Such a folder may be your own or one of 1.9, so it stays as it is and does not stop the update; the
+  output names it and says that files of 1.9 in it are not removed. Before, the output called whatever it held
+  files of your own.
 - A "Finish the update" that failed right after it removed the service files of 1.9 is followed by a run that
   still tells systemd to read its files anew and lets hyprsunset run as it did before 1.9. Before, that waited for
   the next login.

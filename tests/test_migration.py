@@ -835,8 +835,29 @@ class Ownership(MigrationCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn('Traceback', done.stderr)
         self.assertTrue(vendor.is_dir())
-        self.assertIn(f'Note: {self.data} holds files Sunshift 1.9 did not put there', done.stdout)
+        # The note names the folder and does not call its content the user's: nobody could look.
+        self.assertIn(f'Note: {vendor} could not be opened, so it stays as it is', done.stdout)
+        self.assertNotIn('did not put there', done.stdout)
         self.assertFalse((self.data / 'sunshift.py').exists())
+
+    def test_a_closed_folder_of_1_9_stays_and_the_note_says_what_may_be_in_it(self):
+        """Closed, 1.9's own folder cannot be told from one of the user's: it stays whole, the update finishes, and
+        the output says that files of 1.9 may be left in it, beside a note on the user's own files."""
+        self.install_1_9()
+        places = self.data / 'places'
+        (self.data / 'my-notes.txt').write_text('mine\n')
+        places.chmod(0o000)
+        self.addCleanup(lambda: places.exists() and places.chmod(0o755))
+        self.update()
+        done = self.finish()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f'Note: {places} could not be opened, so it stays as it is. Files of Sunshift 1.9 that may '
+                      'be in it are not removed', done.stdout)
+        self.assertIn(f'Note: {self.data} holds files Sunshift 1.9 did not put there', done.stdout)
+        self.assertEqual((self.data / 'my-notes.txt').read_text(), 'mine\n')
+        self.assertEqual(self.check(), '')
+        places.chmod(0o755)
+        self.assertTrue((places / 'places.tsv.gz').exists())
 
     def test_own_additions_in_1_9_folders_stay_and_ask_nothing_more(self):
         self.install_1_9()
@@ -1041,13 +1062,19 @@ class Interrupted(MigrationCase):
             return sorted(p.read_text() for p in self.sunset.parent.glob('hyprsunset.conf.before-sunshift*'))
         versions = ['profile { time = 7:00 }\n', 'profile { time = 8:00 }\n']
         stub = self.stub_python('unrequire')
-        for _ in range(2):
+        first = self.sunset.with_name('hyprsunset.conf.before-sunshift')
+        for run in range(2):
             done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
             self.assertEqual(done.returncode, 1, done.stdout)
             self.assertEqual(beside(), versions)
-            # Each note still says where its version is.
-            for path in self.sunset.parent.glob('hyprsunset.conf.before-sunshift*'):
-                self.assertIn(f' is in {path}', done.stdout)
+            (second,) = (p for p in self.sunset.parent.glob('hyprsunset.conf.before-sunshift*') if p != first)
+            # The note on a version is the whole line, with the path to its end (one path begins with the other).
+            # The version of an earlier update is still in the backup in the second run, so its note comes again.
+            self.assertIn(f'Note: a {self.sunset} saved by an earlier update is in {second}.\n', done.stdout)
+            # The one from before Sunshift is named by the run that put it there; after it the backup holds the
+            # newest version in its place.
+            before = f'Note: the {self.sunset} you had before Sunshift is in {first}; your newer one is put back.\n'
+            (self.assertIn if run == 0 else self.assertNotIn)(before, done.stdout)
         stub.unlink()
         self.finished()
         self.assertEqual(beside(), versions)
