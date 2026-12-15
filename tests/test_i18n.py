@@ -32,7 +32,7 @@ NOT_WORDS = {
     # The keys and words of the panel's own test commands (key, locationKey), for scripts.
     'down, up, enter, online',
 }
-MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/run\.py|'
+MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/(?:run|removal)\.py|'
                      r'migration/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
 # Shell code the service runs, and its own words for Omarchy's night-light commands.
 SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock) ')
@@ -322,7 +322,7 @@ EXTRA = {'Reading', 'Movie', 'Candlelight', 'Late night', 'Hold %1 K', 'Mon', 'T
          'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'}
 # Units and a word German shares with English.
 # 'warm': the caption at the bottom of the curve is the same word in German (UX A6).
-SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE', 'warm'}
+SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE', 'neutral', 'warm'}
 
 
 class Usage(unittest.TestCase):
@@ -516,6 +516,13 @@ class Fits(unittest.TestCase):
         room = self.button(3)
         for key in ('15 min', '1 hour', '3 hours', '+5 min', '+1 hour', 'Resume', 'Let go'):
             self.assertLessEqual(len(self.de(key)), room, self.de(key))
+
+    def test_the_end_of_a_hold_reads_as_a_button(self):
+        # 2.1, first-use review: "Loslassen" read like letting go of the mouse button. The button and the tooltip that
+        # names it say "Halten beenden".
+        self.assertEqual(self.de('Let go'), 'Halten beenden')
+        self.assertIn('Halten beenden', self.de('Hold this colour day and night until you press Let go'))
+        self.assertNotIn('Loslassen', json.dumps(i18n.catalogue('de'), ensure_ascii=False))
 
     def test_buttons_in_rows_of_two(self):
         room = self.button(2)

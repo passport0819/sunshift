@@ -386,16 +386,21 @@ button in the panel's settings. The `sunshift` command is gone; see [Commands](#
 
 ## Removing
 
-First, in the panel, as it is gone once the plugin is removed: if you added the `Super` + brightness keys, remove them
-there (or by hand, see [Super + brightness keys](#super--brightness-keys)), and if the button in the settings says
-**Show Omarchy's night-light icon**, click it. That button shows whenever the icon is out of the bar: after an update
-from 1.9, or after you hid it yourself; after Sunshift only took over the night light, the icon is still in the bar.
-Should you have removed Sunshift first, add `"NightLight"` to the `items` of `omarchy.indicators` in
-`~/.config/omarchy/shell.json` by hand (`omarchy bar set omarchy.indicators items '<the list>' --json`).
+`omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
+night-light key and menu entries back to Omarchy. Removed while it is switched on, Sunshift also tidies up after
+itself: it takes its `Super` + brightness keys out of Hyprland's settings (a key or note of your own in
+`~/.config/hypr/sunshift_keys.lua` stays, and the file with it), and it puts Omarchy's night-light icon back at its
+place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-light icon** or in the update from 1.9.
+An icon you hid in Omarchy's own settings stays hidden. As the plugin's folder is gone at once, this runs from a copy
+of the few files it needs, kept in the session's runtime folder (`$XDG_RUNTIME_DIR/sunshift/removal`) whenever the
+bar starts Sunshift; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes none of it.
 
-Then `omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
-night-light key and menu entries back to Omarchy. Your settings and what Sunshift remembers stay for a later install;
-to remove them too:
+Switched off before, nothing of this runs. So switch it on first (`omarchy plugin enable passport0819.sunshift`),
+then remove it. Already removed: take the keys out by hand (see [Super + brightness keys](#super--brightness-keys)),
+and add `"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json`
+(`omarchy bar set omarchy.indicators items '<the list>' --json`).
+
+Your settings and what Sunshift remembers stay for a later install; to remove them too:
 
 ```bash
 rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift

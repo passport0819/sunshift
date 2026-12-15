@@ -13,6 +13,12 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   hour (Shift: an hour), Enter shows the time under the cursor, at first now. Only the colour is previewed, not the
   brightness. Before the curve is read it does nothing, and while Sunshift is not running it names the time and its
   colour but says that the screen cannot show them.
+- Removing the plugin tidies up after itself: it takes the `Super` + brightness keys out (your own lines in their
+  file stay) and brings Omarchy's night-light icon back if Sunshift took it out of the bar. Before, both had to be
+  done in the panel first. It needs Sunshift switched on while it is removed.
+- For newcomers: a word under the big Kelvin number says how warm the colour is (neutral, slightly warm, warm, very
+  warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
+  ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows the panel of 2.1.
 
 ### Fixed
 

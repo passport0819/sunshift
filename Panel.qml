@@ -505,7 +505,12 @@ Panel {
   // Only a time on a curve that is read counts (before, the preview asked for 0 K; Codex re-audit 15.12., F-014), and
   // only a running Sunshift with a service that previews shows it on the screen (F-015).
   readonly property bool dayPreviews: !root.notRunning && !!root.svc && typeof root.svc.showPreview === "function"
-  function dayShow(minute: int, show: bool) { var k = Nav.curveAt(root.info.curve, minute); if (k <= 0) return; root.dayMinute = minute; curve.requestPaint(); if (show && root.dayPreviews) root.previewColour(k) }
+  // The first colour shown on the screen this way ends the one-time line under the curve, for good (preview_tried).
+  property bool previewTriedNow: false
+  readonly property bool previewTried: root.cfg.preview_tried === true || root.previewTriedNow
+  function dayShow(minute: int, show: bool) { var k = Nav.curveAt(root.info.curve, minute); if (k <= 0) return; root.dayMinute = minute; curve.requestPaint(); if (show && root.dayPreviews) { root.previewColour(k); if (!root.previewTried) { root.previewTriedNow = true; root.change({ preview_tried: true }, "") } } }
+  // How warm a colour is, in a word under the big number (2.1, first-use review).
+  function kelvinWord(k: int): string { return k <= 0 ? "" : k >= 6000 ? root.tr("neutral") : k >= 4500 ? root.tr("slightly warm") : k >= 3000 ? root.tr("warm") : root.tr("very warm") }
   function dayClear() { if (root.dayMinute < 0) return; root.dayMinute = -1; curve.requestPaint() }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
@@ -1112,7 +1117,7 @@ Panel {
           // ---------- Hero: moon or sun · title/status · Kelvin ----------
           Item {
             width: parent.width
-            implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroKelvin.implicitHeight)
+            implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroKelvinBox.implicitHeight)
 
             Text {
               id: heroIcon
@@ -1131,7 +1136,7 @@ Panel {
               id: heroLabels
               anchors.left: heroIcon.right
               anchors.leftMargin: Style.space(12)
-              anchors.right: heroKelvin.left
+              anchors.right: heroKelvinBox.left
               anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(2)
@@ -1161,20 +1166,35 @@ Panel {
               }
             }
 
-            Text {
-              id: heroKelvin
-              textFormat: Text.PlainText
-              text: root.temperature > 0 ? root.temperature + "K" : "—"
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.displayLarge
-              font.bold: true
+            Column {
+              id: heroKelvinBox
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
 
-              // No word under the number (the phase beside it says it already); the hint is a tooltip (UX A6).
-              HoverHandler { id: kelvinHover }
-              PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light."); fontFamily: root.fontFamily }
+              Text {
+                id: heroKelvin
+                textFormat: Text.PlainText
+                text: root.temperature > 0 ? root.temperature + "K" : "—"
+                color: root.fg
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.displayLarge
+                font.bold: true
+                anchors.right: parent.right
+
+                HoverHandler { id: kelvinHover }
+                PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light."); fontFamily: root.fontFamily }
+              }
+              // 2.1, first-use review: a word under the number says how warm it is, without hovering (before: only the
+              // tooltip, UX A6).
+              Text {
+                visible: text !== ""
+                textFormat: Text.PlainText
+                text: root.kelvinWord(root.temperature)
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                anchors.right: parent.right
+              }
             }
           }
 
@@ -1337,6 +1357,18 @@ Panel {
                 }
               }
             }
+          }
+
+          // Until the preview was tried once: how to try it (2.1, first-use review; before only a tooltip said so).
+          Text {
+            visible: root.hints && !root.previewTried && root.dayPreviews && (root.info.curve || []).length >= 2
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.tr("Hold and drag along the curve to try a time of day.")
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
           }
 
           // No place yet (UX C1): the place section is the last one, far below every other block, and nothing up here said

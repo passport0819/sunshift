@@ -397,6 +397,9 @@ Item {
     root.readStatus()
     // The check decides whether the background process may start (not beside the service of Sunshift 1.9).
     checkProc.running = true
+    // What tidies up after `omarchy plugin remove` must not need the plugin's folder, gone right after: a copy of it
+    // in the runtime folder, started below at the end (share/removal.py).
+    Quickshell.execDetached(["/usr/bin/python3", "-P", root.here + "share/removal.py", "--keep"])
   }
 
   // The plugin is switched off or removed, a reload of the bar's settings makes a new service, or the bar ends: the
@@ -417,6 +420,9 @@ Item {
   Component.onDestruction: {
     root.wanted = false
     if (Registry.service === root) Registry.service = null
+    // Removed rather than switched off: the copy kept at the start takes Sunshift's keys out and shows Omarchy's
+    // night-light icon again if Sunshift hid it; it waits for the folder to go and otherwise changes nothing.
+    Quickshell.execDetached(["/usr/bin/python3", "-P", root.runtimeDir + "/removal/share/removal.py", "--after"])
     if (!daemon.running && !root.coloursLeft) return
     Quickshell.execDetached(["sh", "-c",
       'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +

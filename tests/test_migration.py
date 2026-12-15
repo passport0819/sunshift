@@ -142,7 +142,7 @@ class MigrationCase(unittest.TestCase):
         # Only what share/ of 1.9.3 held: today's share/ has files 1.9 never installed (ctm.py, keys.py and others),
         # and the update must recognise 1.9's program folder by 1.9's files (release audit 14.12., A01).
         shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__', '.ruff_cache', 'ctm.py', 'i18n.py',
-                                                                                        'indicator.py', 'keys.py', 'run.py', 'protocols'))
+                                                                                        'indicator.py', 'keys.py', 'removal.py', 'run.py', 'protocols'))
         (where / 'share/VERSION').write_text('1.9.3\n')
         shutil.copy(ROOT / 'Panel.qml', where / 'Panel.qml')
         manifest = json.loads((ROOT / 'manifest.json').read_text())

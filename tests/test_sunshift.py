@@ -96,6 +96,15 @@ class Settings(TempCase):
                 config(hints=value)
         self.assertIs(config(hints=False)['hints'], False)
 
+    def test_preview_tried(self):
+        # 2.1: the panel's one-time line under the curve ("drag along the curve to try") goes once the preview was
+        # tried, for good: a setting, false out of the box.
+        self.assertIs(sunshift.DEFAULT['preview_tried'], False)
+        for value in (0, 'yes', None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                config(preview_tried=value)
+        self.assertIs(config(preview_tried=True)['preview_tried'], True)
+
     def test_adding_the_app_in_front(self):
         # FEAT-001 (H2): one click adds the class of the window used last; nothing else changes, nothing twice.
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000, pause_apps=['mpv']))

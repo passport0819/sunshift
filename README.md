@@ -52,18 +52,15 @@ the panel is new as well.
 
 ## Remove
 
-1. In the panel first, as it is gone afterwards: remove the `Super` + brightness keys if you added them, and if the
-   button in the settings says **Show Omarchy's night-light icon**, click it (after an update from 1.9 the icon is
-   out of the bar even if you never took it out).
-2. Then remove the plugin:
+```bash
+omarchy plugin remove passport0819.sunshift
+```
 
-   ```bash
-   omarchy plugin remove passport0819.sunshift
-   ```
-
-This ends Sunshift, sets every screen back to neutral, and gives the night-light key back to Omarchy. Your settings
-and the place index (about 51 MB in `~/.cache/sunshift`) stay for a later install;
-[DETAILS](docs/DETAILS.md#removing) says how to remove them too.
+This ends Sunshift, sets every screen back to neutral, and gives the night-light key back to Omarchy. It also takes
+out the `Super` + brightness keys if you added them (lines of your own in their file stay), and brings Omarchy's
+night-light icon back if Sunshift took it out of the bar (by its button, or the update from 1.9 did). That needs
+Sunshift switched on while you remove it; [DETAILS](docs/DETAILS.md#removing) says what to do otherwise, and how to
+remove your settings and the place index (about 51 MB in `~/.cache/sunshift`), which stay for a later install.
 
 ## Commands
 

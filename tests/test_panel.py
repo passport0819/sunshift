@@ -1660,7 +1660,7 @@ class DayPreviewInPanel(unittest.TestCase):
                  'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' \
                  f'const Nav = require({json.dumps(str(ROOT / "PanelNav.js"))});\n' \
                  'const shown = [], curve = { requestPaint() {} };\n' \
-                 'const root = { dayMinute: -1, dayPreviews: true, info: {}, previewColour: k => shown.push(k) };\n' \
+                 'const root = { dayMinute: -1, dayPreviews: true, previewTried: true, info: {}, previewColour: k => shown.push(k) };\n' \
                  + function('dayShow') + '\n' + setup + '\nconsole.log(JSON.stringify([root.dayMinute, shown]))'
         return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
 
@@ -2529,6 +2529,37 @@ console.log(JSON.stringify(new Set(keys).size))"""
     def test_readme_names_the_shortcut(self):
         self.assertNotIn('Ctrl + N', README)
         self.assertIn('Super + Alt + N', README)
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class FirstUse(unittest.TestCase):
+    """2.1, the first-use review (ERSTBENUTZUNG-2.1.md): what a newcomer could not see without hovering."""
+
+    node = Functions.node
+
+    def test_the_big_number_says_in_a_word_how_warm_it_is(self):
+        # Kelvin was explained only in a tooltip; now a word stands under the number all the time.
+        script = 'const r = ' + function('kelvinWord').replace('function kelvinWord', 'function') + \
+                 '\nconsole.log(JSON.stringify([0, -1, 6500, 6000, 5999, 4500, 4499, 3000, 2999, 1000].map(k => r.call(null, k))))'
+        self.assertEqual(self.node(script.replace('root.tr', 'root.tr')),
+                         ['', '', 'neutral', 'neutral', 'slightly warm', 'slightly warm', 'warm', 'warm', 'very warm', 'very warm'])
+        hero = QML[QML.index('// ---------- Hero:'):QML.index("// ---------- Today's curve ----------")]
+        self.assertIn('text: root.kelvinWord(root.temperature)', hero)
+        self.assertIn('anchors.right: heroKelvinBox.left', hero)
+
+    def test_a_line_under_the_curve_says_how_to_try_the_preview_until_it_was_tried(self):
+        curve = DayPreviewInPanel.curve(None)
+        self.assertIn('root.tr("Hold and drag along the curve to try a time of day.")', curve)
+        self.assertIn('visible: root.hints && !root.previewTried && root.dayPreviews && (root.info.curve || []).length >= 2', curve)
+        self.assertIn('readonly property bool previewTried: root.cfg.preview_tried === true || root.previewTriedNow', QML)
+
+    def test_the_first_preview_on_the_screen_is_saved_once(self):
+        script = 'const changes = [], shown = [], curve = { requestPaint() {} }, Nav = { curveAt: () => 4000 };\n' \
+                 'const root = { dayMinute: -1, dayPreviews: true, previewTried: false, previewTriedNow: false, info: {}, ' \
+                 'previewColour: k => shown.push(k), change: (c, t) => { changes.push([c, t]); root.previewTried = true } };\n' \
+                 + function('dayShow') + '\ndayShow(600, false); dayShow(600, true); dayShow(700, true);\n' \
+                 'console.log(JSON.stringify([changes, shown, root.previewTriedNow]))'
+        self.assertEqual(self.node(script), [[[{'preview_tried': True}, '']], [4000, 4000], True])
 
 
 if __name__ == '__main__':

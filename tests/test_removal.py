@@ -1,0 +1,163 @@
+"""`omarchy plugin remove` takes Sunshift's changes outside its own folders with it (share/removal.py): the optional
+Super + brightness keys, and Omarchy's night-light icon when Sunshift took it out. Run as the bar runs it: a copy of
+the few files it needs is kept when the bar's service starts, and that copy runs when the service ends, also after
+the plugin's folder is gone."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+from common import PYTHON_ENV, ROOT, TempCase
+import keys
+
+SERVICE = (ROOT / 'Service.qml').read_text()
+MAIN = 'require("default.hypr.omarchy")\n-- mine\n'
+ITEMS = ['PasswordlessSudo', 'ScreenRecording', 'Dnd', 'StayAwake']
+
+
+class Removal(TempCase):
+    def setUp(self):
+        super().setUp()
+        # The plugin as installed: a folder of its own with its manifest, here a copy of the files that matter.
+        self.plugin = self.tmp / 'plugins/passport0819.sunshift'
+        for name in ('manifest.json', 'share/removal.py', 'share/keys.py', 'share/indicator.py', 'migration/menu.py'):
+            (self.plugin / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, self.plugin / name)
+        self.run_dir = self.tmp / 'run'
+        self.run_dir.mkdir(mode=0o700)
+        self.config = self.tmp / 'xdg-config'
+        self.hypr = self.config / 'hypr'
+        self.hypr.mkdir(parents=True)
+        self.main = self.hypr / 'hyprland.lua'
+        self.keys = self.hypr / keys.FILE
+        self.shell = self.config / 'omarchy/shell.json'
+        self.shell.parent.mkdir(parents=True)
+        self.memory = self.tmp / 'xdg-state/sunshift/indicator.json'
+        self.memory.parent.mkdir(parents=True)
+        self.omarchy = self.tmp / 'omarchy'
+        (self.omarchy / 'shell/plugins/bar/widgets').mkdir(parents=True)
+        (self.omarchy / 'shell/plugins/bar/widgets/Indicators.qml').write_text(
+            'Item {\n  readonly property var defaultIndicatorEntries: [ "Dnd", "NightLight" ]\n}\n')
+        fake = self.tmp / 'removal-bin'
+        fake.mkdir()
+        (fake / 'hyprctl').write_text(f'#!/bin/bash\necho "$*" >> "{self.tmp}/hyprctl-calls"\n'
+                                      '[[ $1 == configerrors ]] && echo "no errors"\nexit 0\n')
+        # Omarchy's `omarchy bar set`, writing into the bar file as the bar does.
+        (fake / 'omarchy').write_text(f'''#!/bin/bash
+[[ "$1 $2 $3 $4 $6" == "bar set omarchy.indicators items --json" ]] || exit 2
+jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.items = $v)' "{self.shell}" > "{self.shell}.new" &&
+  mv "{self.shell}.new" "{self.shell}"
+''')
+        for tool in ('hyprctl', 'omarchy'):
+            (fake / tool).chmod(0o755)
+        self.environment = dict(PATH=f'{fake}:/usr/bin:/bin', HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.config),
+                                XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_RUNTIME_DIR=str(self.run_dir),
+                                OMARCHY_PATH=str(self.omarchy), SUNSHIFT_REMOVAL_WAIT='5', SUNSHIFT_BAR_PATIENCE='5',
+                                **PYTHON_ENV)
+
+    def with_keys(self):
+        self.main.write_text(MAIN + '\n' + keys.LINE + '\n')
+        self.keys.write_text(keys.KEYS)
+
+    def hidden_by_sunshift(self):
+        self.shell.write_text(json.dumps(dict(bar=dict(layout=dict(right=[dict(id='omarchy.indicators', items=ITEMS)])))))
+        self.memory.write_text(json.dumps(dict(entry='NightLight', index=2)))
+
+    def items(self):
+        return json.loads(self.shell.read_text())['bar']['layout']['right'][0]['items']
+
+    def keep(self):
+        """What the service does when it starts: the copy goes to the session's runtime folder."""
+        done = subprocess.run([sys.executable, '-P', str(self.plugin / 'share/removal.py'), '--keep'],
+                              env=self.environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return self.run_dir / 'sunshift/removal'
+
+    def end(self, remove):
+        """What the service does when it ends: start the copy with the plugin's folder; then the folder goes, as
+        `omarchy plugin remove` deletes it right after switching the plugin off, or stays."""
+        copy = self.keep()
+        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
+                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        if remove:
+            shutil.rmtree(self.plugin)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, err)
+        return out
+
+    def test_the_copy_holds_what_tidying_up_needs(self):
+        copy = self.keep()
+        self.assertEqual(sorted(str(p.relative_to(copy)) for p in copy.rglob('*') if p.is_file()),
+                         ['migration/menu.py', 'plugin', 'share/indicator.py', 'share/keys.py', 'share/removal.py'])
+        self.assertEqual((copy / 'plugin').read_text(), f'{self.plugin.resolve()}\n')
+        self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
+        # Kept again at the next start: replaced, with nothing left over beside it.
+        (copy / 'share/keys.py').write_text('old')
+        self.keep()
+        self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
+        self.assertEqual([p.name for p in (self.run_dir / 'sunshift').iterdir()], ['removal'])
+
+    def test_remove_takes_the_keys_out_and_shows_the_icon_again(self):
+        self.with_keys()
+        self.hidden_by_sunshift()
+        self.end(remove=True)
+        self.assertEqual(self.main.read_text().rstrip('\n'), MAIN.rstrip('\n'))
+        self.assertFalse(self.keys.exists())
+        self.assertIn('reload', (self.tmp / 'hyprctl-calls').read_text().split())
+        self.assertEqual(self.items(), ['PasswordlessSudo', 'ScreenRecording', 'NightLight', 'Dnd', 'StayAwake'])
+        self.assertFalse(self.memory.exists())
+
+    def test_lines_of_the_users_own_stay(self):
+        self.main.write_text(MAIN + '\n' + keys.LINE + '\n')
+        mine = 'o.bind("SUPER + F1", "mine", "omarchy-shell passport0819.sunshift profile reading")'
+        self.keys.write_text(keys.KEYS + mine + '\n')
+        self.end(remove=True)
+        self.assertIn(mine, self.keys.read_text())
+        self.assertFalse(any(line in self.keys.read_text() for line in keys.SHORTCUTS))
+
+    def test_an_icon_the_user_hid_stays_hidden(self):
+        # Hidden in Omarchy, not by Sunshift: nothing remembered, so not Sunshift's to bring back.
+        self.shell.write_text(json.dumps(dict(bar=dict(layout=dict(right=[dict(id='omarchy.indicators', items=ITEMS)])))))
+        self.main.write_text(MAIN)
+        self.end(remove=True)
+        self.assertEqual(self.items(), ITEMS)
+        self.assertEqual(self.main.read_text(), MAIN)
+        self.assertFalse((self.tmp / 'hyprctl-calls').exists())
+
+    def test_without_a_copy_nothing_happens(self):
+        # The copy is kept by every start of the service; without one (a runtime folder emptied meanwhile) the
+        # command at the end fails quietly, as Python does for a missing file, and changes nothing.
+        self.with_keys()
+        done = subprocess.run([sys.executable, '-P', str(self.run_dir / 'sunshift/removal/share/removal.py'), '--after'],
+                              env=self.environment, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(keys.LINE, self.main.read_text())
+
+    def test_switched_off_or_restarted_nothing_changes(self):
+        self.with_keys()
+        self.hidden_by_sunshift()
+        started = time.monotonic()
+        self.end(remove=False)
+        self.assertGreaterEqual(time.monotonic() - started, 4)  # it waited for the folder to go
+        self.assertIn(keys.LINE, self.main.read_text())
+        self.assertEqual(self.keys.read_text(), keys.KEYS)
+        self.assertEqual(self.items(), ITEMS)
+        self.assertTrue(self.memory.exists())
+
+    def test_the_service_keeps_the_copy_and_starts_it_at_its_end(self):
+        start = SERVICE[SERVICE.index('Component.onCompleted'):SERVICE.index('Component.onDestruction')]
+        self.assertIn('["/usr/bin/python3", "-P", root.here + "share/removal.py", "--keep"]', start)
+        end = SERVICE[SERVICE.index('Component.onDestruction'):]
+        # Before the early return when no process runs: a plugin switched off while paused is removed as well. From
+        # the copy, which knows the plugin's folder: nothing of that folder is used at the end.
+        tidy = end.index('Quickshell.execDetached(["/usr/bin/python3", "-P", root.runtimeDir + "/removal/share/removal.py", "--after"])')
+        self.assertLess(tidy, end.index('if (!daemon.running && !root.coloursLeft) return'))
+
+
+if __name__ == '__main__':
+    unittest.main()
