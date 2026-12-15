@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -94,13 +95,52 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         copy = self.keep()
         self.assertEqual(sorted(str(p.relative_to(copy)) for p in copy.rglob('*') if p.is_file()),
                          ['migration/menu.py', 'plugin', 'share/indicator.py', 'share/keys.py', 'share/removal.py'])
-        self.assertEqual((copy / 'plugin').read_text(), f'{self.plugin.resolve()}\n')
+        self.assertEqual((copy / 'plugin').read_text(), f'{self.plugin}\n')
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
-        # Kept again at the next start: replaced, with nothing left over beside it.
+        # Kept again at the next start: replaced.
         (copy / 'share/keys.py').write_text('old')
         self.keep()
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
-        self.assertEqual([p.name for p in (self.run_dir / 'sunshift').iterdir()], ['removal'])
+        self.assertEqual([p.name for p in (self.run_dir / 'sunshift').iterdir() if not p.name.startswith('.')], ['removal'])
+
+    def test_a_whole_copy_is_there_at_every_moment(self):
+        # Codex re-audit (GPT-6.3 Astra) 15.12., F-017: replacing the copy moved the old one away before the new one
+        # was in place, so the command at the end could find nothing. Now each copy has a folder of its own and the
+        # name points to the newest at once (a link replaced in one step); copies older than a minute go.
+        copy = self.keep()
+        self.assertTrue(copy.is_symlink())
+        missing = []
+        done = threading.Event()
+
+        def look():
+            while not done.is_set():
+                if not ((copy / 'share/removal.py').is_file() and (copy / 'plugin').is_file()):
+                    missing.append(time.monotonic())
+        watcher = threading.Thread(target=look)
+        watcher.start()
+        try:
+            for _ in range(6):
+                self.keep()
+        finally:
+            done.set()
+            watcher.join()
+        self.assertEqual(missing, [])
+        folder = self.run_dir / 'sunshift'
+        for old in folder.iterdir():
+            if old.is_dir() and not old.is_symlink():
+                os.utime(old, (time.time() - 120, time.time() - 120))
+        self.keep()
+        self.assertEqual(len([p for p in folder.iterdir() if p.is_dir() and not p.is_symlink()]), 1)
+        self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
+
+    def test_a_copy_of_the_first_kind_is_replaced(self):
+        # The first copy (d2e57a6) was a plain folder under the name; it is replaced by the link.
+        plain = self.run_dir / 'sunshift/removal'
+        (plain / 'share').mkdir(parents=True)
+        (plain / 'share/removal.py').write_text('old')
+        copy = self.keep()
+        self.assertTrue(copy.is_symlink())
+        self.assertEqual((copy / 'share/removal.py').read_bytes(), (ROOT / 'share/removal.py').read_bytes())
 
     def test_remove_takes_the_keys_out_and_shows_the_icon_again(self):
         self.with_keys()
@@ -111,6 +151,24 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertIn('reload', (self.tmp / 'hyprctl-calls').read_text().split())
         self.assertEqual(self.items(), ['PasswordlessSudo', 'ScreenRecording', 'NightLight', 'Dnd', 'StayAwake'])
         self.assertFalse(self.memory.exists())
+
+    def test_a_linked_install_is_removed_when_its_link_goes(self):
+        # Installed as a link to a checkout (`omarchy plugin remove` then only unlinks it): the link is what counts,
+        # not the checkout it points to, which stays.
+        checkout = self.tmp / 'checkout'
+        self.plugin.rename(checkout)
+        self.plugin.symlink_to(checkout)
+        self.with_keys()
+        copy = self.keep()
+        self.assertEqual((copy / 'plugin').read_text(), f'{self.plugin}\n')
+        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
+                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        self.plugin.unlink()
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, err)
+        self.assertFalse(self.keys.exists())
+        self.assertTrue(checkout.is_dir())
 
     def test_lines_of_the_users_own_stay(self):
         self.main.write_text(MAIN + '\n' + keys.LINE + '\n')
@@ -148,6 +206,44 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(self.keys.read_text(), keys.KEYS)
         self.assertEqual(self.items(), ITEMS)
         self.assertTrue(self.memory.exists())
+
+    def test_an_update_that_replaces_the_manifest_is_no_removal(self):
+        # git replaces a changed manifest.json in an update: for a moment it is not there. Only the folder itself
+        # going, and staying gone, is a removal (`omarchy plugin remove` deletes or unlinks the whole folder).
+        self.with_keys()
+        self.hidden_by_sunshift()
+        copy = self.keep()
+        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
+                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        manifest = self.plugin / 'manifest.json'
+        text = manifest.read_text()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:  # gone for 0.3 s at a time, again and again, as a slow update might
+            manifest.unlink()
+            time.sleep(.3)
+            manifest.write_text(text)
+            time.sleep(.05)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual((process.returncode, out), (0, ''), err)
+        self.assertIn(keys.LINE, self.main.read_text())
+        self.assertEqual(self.items(), ITEMS)
+
+    def test_a_folder_back_within_a_moment_is_no_removal(self):
+        # Gone and back at once (a reinstall by hand, a folder moved aside and back): nothing is tidied.
+        self.with_keys()
+        copy = self.keep()
+        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
+                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        aside = self.tmp / 'aside'
+        time.sleep(.5)
+        self.plugin.rename(aside)
+        time.sleep(.3)  # back well within the second it must stay gone
+        aside.rename(self.plugin)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual((process.returncode, out), (0, ''), err)
+        self.assertIn(keys.LINE, self.main.read_text())
 
     def test_the_service_keeps_the_copy_and_starts_it_at_its_end(self):
         start = SERVICE[SERVICE.index('Component.onCompleted'):SERVICE.index('Component.onDestruction')]

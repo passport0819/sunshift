@@ -6,10 +6,11 @@ Omarchy is not Sunshift's to show, so it stays hidden.
 
 `omarchy plugin remove` switches the plugin off and deletes its folder right after, so what tidies up cannot run from
 that folder. When the bar's service starts, it keeps a copy of the four files this takes in the session's runtime
-folder (`removal.py --keep`), with the plugin's folder noted beside them; when the service ends, it starts that copy
-(`--after`, Service.qml). The copy waits a few seconds: when the folder goes, the plugin was removed and it tidies up. When the folder stays (the
-plugin was switched off or updated, or the bar restarted), it changes nothing. Removed while switched off, nothing
-runs: the README says what to do then."""
+folder (`removal.py --keep`; the name is a link to the newest copy), with the plugin's folder noted beside them. When
+the service ends, it starts that copy (`--after`, Service.qml), which waits a few seconds: when the folder itself
+goes and is still gone a second later, the plugin was removed and it tidies up. When the folder stays (the plugin was
+switched off or updated, or the bar restarted), it changes nothing (Codex re-audit 15.12., F-016). Removed while
+switched off, nothing runs: the README says what to do then."""
 import json
 import os
 from pathlib import Path
@@ -18,10 +19,13 @@ import sys
 import tempfile
 import time
 
-HERE = Path(__file__).resolve().parent
+# As the bar named it, links not followed: a plugin installed as a link is removed by unlinking it.
+HERE = Path(os.path.abspath(__file__)).parent
 FILES = ('share/removal.py', 'share/keys.py', 'share/indicator.py', 'migration/menu.py')
 WAIT = 10.0  # seconds for the folder to go; `omarchy plugin remove` deletes it within moments
 STEP = 0.1
+SURE = 1.0  # seconds the folder must stay gone
+OLD = 60  # seconds after which a replaced copy goes
 
 
 def runtime():
@@ -33,34 +37,48 @@ def runtime():
 
 
 def keep(plugin, target):
-    """Copy the files into target, replacing an older copy (the version may have changed since)."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fresh = Path(tempfile.mkdtemp(dir=target.parent, prefix='.removal-'))
+    """Copy the files into a folder of their own beside target and point target at it, a link replaced in one step:
+    a whole copy is there at every moment, also while another start replaces it (Codex re-audit 15.12., F-017).
+    Copies older than a minute go; a command at the end that runs from one has read all it needs by then."""
+    folder = target.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    fresh = Path(tempfile.mkdtemp(dir=folder, prefix='.removal-'))
     try:
         for name in FILES:
             (fresh / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(plugin / name, fresh / name)
-        (fresh / 'plugin').write_text(str(plugin.resolve()) + '\n')
-        if target.exists():
-            old = Path(tempfile.mkdtemp(dir=target.parent, prefix='.removal-old-'))
-            target.rename(old / 'removal')
-            fresh.rename(target)
-            shutil.rmtree(old, ignore_errors=True)
-        else:
-            fresh.rename(target)
-    finally:
-        if fresh.exists():
-            shutil.rmtree(fresh, ignore_errors=True)
+        (fresh / 'plugin').write_text(str(plugin) + '\n')
+        link = folder / f'.removal-link-{os.getpid()}-{time.monotonic_ns()}'
+        os.symlink(fresh.name, link)
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)  # the first kind of copy, a plain folder
+        os.replace(link, target)
+    except BaseException:
+        shutil.rmtree(fresh, ignore_errors=True)
+        raise
+    for old in folder.glob('.removal-*'):
+        try:
+            if old != fresh and old.is_dir() and not old.is_symlink() and time.time() - old.stat().st_mtime > OLD:
+                shutil.rmtree(old, ignore_errors=True)
+            elif old.is_symlink() and time.time() - old.lstat().st_mtime > OLD:
+                old.unlink()  # a link left by a start that ended before it was put in place
+        except OSError:
+            pass
 
 
 def removed(plugin, wait):
-    """Whether the plugin's folder goes within wait seconds."""
+    """Whether the plugin's folder goes within wait seconds and is still gone a moment later. The folder itself, not
+    its manifest: `omarchy plugin remove` deletes or unlinks the whole folder, while an update (git) replaces a
+    changed manifest.json, which is then missing for a moment; and a folder back at once was moved, not removed."""
     deadline = time.monotonic() + wait
-    while (plugin / 'manifest.json').exists():
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(STEP)
-    return True
+    while True:
+        while os.path.lexists(plugin):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(STEP)
+        time.sleep(SURE)
+        if not os.path.lexists(plugin):
+            return True
 
 
 def tidy():
