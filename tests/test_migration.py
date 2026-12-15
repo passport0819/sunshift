@@ -1003,6 +1003,48 @@ class OwnShortcutsOf19(MigrationCase):
         self.assertFalse(module.exists())
         self.assertNotIn('hypr.sunshift"', self.lua.read_text())
 
+    @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
+    def test_hyprland_lua_unreadable_after_the_line_went_keeps_the_shortcut_file(self):
+        # Codex re-audit (GPT-6.3 Astra) 15.12., F-013 partial: the last look after taking the line out took "could
+        # not read" (2) for "the line is gone", and the shortcut file was deleted without knowing that.
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        self.update()
+        mode = self.lua.stat().st_mode & 0o7777
+        self.addCleanup(self.lua.chmod, mode)
+        wrapper = self.tmp / 'wrapper'
+        wrapper.mkdir()
+        (wrapper / 'python3').write_text('#!/bin/bash\n/usr/bin/python3 "$@"; rc=$?\n'
+                                         'if [[ $rc == 0 && $2 == unrequire ]]; then chmod 0 "$3"; fi\nexit $rc\n')
+        (wrapper / 'python3').chmod(0o755)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0', PATH=f'{wrapper}:{self.environment["PATH"]}')
+        self.lua.chmod(mode)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('could not be taken out of', done.stderr)
+        self.assertTrue(module.exists())
+        self.finished()
+        self.assertFalse(module.exists())
+        self.assertNotIn('hypr.sunshift"', self.lua.read_text())
+
+    def test_hyprland_lua_as_a_link_whose_target_is_gone_changes_nothing(self):
+        # Codex re-audit (GPT-6.3 Astra) 15.12., F-013 partial: a link that points nowhere for the moment looked like
+        # no hyprland.lua at all, the shortcut file went, and once the target was back it loaded a missing file.
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        self.update()
+        real = self.config / 'hypr/real-hyprland.lua'
+        self.lua.rename(real)
+        self.lua.symlink_to(self.config / 'hypr/away/hyprland.lua')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('cannot be read', done.stderr)
+        self.assertTrue(module.exists())
+        self.lua.unlink()
+        self.lua.symlink_to(real)
+        self.finished()
+        self.assertFalse(module.exists())
+        self.assertNotIn('hypr.sunshift"', real.read_text())
+
     def test_every_form_1_9_wrote_is_its_own(self):
         # The file as 1.9.3 writes it here, with the keys taken (its two notes instead), and as 1.3 wrote it.
         self.install_1_9()

@@ -35,7 +35,9 @@ of which changes how Sunshift is used.
   by the next one instead of losing the saved copy.
 - Two quick clicks on Omarchy's night-light icon pause and resume, instead of pausing twice.
 - A hyprland.lua that holds text in another encoding no longer keeps the update from 1.9 from finding Sunshift's
-  line in it, and one that cannot be read stops the update before anything changes.
+  line in it, and one that cannot be read stops the update before anything changes. The same holds for a
+  hyprland.lua that is a link whose target is gone for the moment, and the shortcut file of 1.9 goes only once a last
+  look has found Sunshift's line gone, not when that look could not read the file.
 - A missing file of the place list is said as such when searching, not as "not in the place list".
 - A place found via Wi-Fi that could not be taken over is looked up again after 15 minutes also when the bar was
   restarted meanwhile, not after 12 hours.

@@ -45,9 +45,10 @@ fi
 lua=$HYPR/hyprland.lua
 # Whether hyprland.lua loads Sunshift's shortcut file: 0 yes, 1 no. Anything else is no answer (the file cannot be
 # read, python3 is missing): then nothing is changed, or the shortcut file would go while its line stays behind and
-# Hyprland reports an error at every start (Codex re-audit 15.12., F-013).
+# Hyprland reports an error at every start (Codex re-audit 15.12., F-013). A link whose target is gone for the moment
+# counts as a file that cannot be read, not as no file: once the target is back it would load the deleted file.
 loads=1
-if [[ -e $lua ]] && ! $keep_line; then
+if [[ -e $lua || -L $lua ]] && ! $keep_line; then
   loads=0
   python3 "$SRC/menu.py" required "$lua" 2>/dev/null || loads=$?
   if [[ $loads -gt 1 ]]; then
@@ -247,7 +248,7 @@ changed_hypr=false
 # is gone: the other way round Hyprland would fail to load a file that is no longer there (release audit 14.12., A02).
 if $keep_line; then
   echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays, and so does the line in hyprland.lua that loads it."
-elif [[ -e $lua ]]; then
+elif [[ -e $lua || -L $lua ]]; then
   loads=0
   python3 "$SRC/menu.py" required "$lua" || loads=$?
   if [[ $loads -gt 1 ]]; then
@@ -258,7 +259,12 @@ elif [[ -e $lua ]]; then
     changed_hypr=true
     # Also a line that lost its final newline, was indented or edited (Neon F-007, Fable R-009).
     # A step after the first change that fails stops here: nothing more is changed, and the install backup stays.
-    if ! python3 "$SRC/menu.py" unrequire "$lua" || python3 "$SRC/menu.py" required "$lua"; then
+    # The shortcut file goes only once a last look finds the line gone (1); "could not read it" (2) is no answer.
+    gone=0
+    if python3 "$SRC/menu.py" unrequire "$lua"; then
+      python3 "$SRC/menu.py" required "$lua" || gone=$?
+    fi
+    if [[ $gone -ne 1 ]]; then
       echo "Error: Sunshift's line could not be taken out of $lua. The install backup stays in $BACKUP. Mend that, then try again." >&2
       exit 1
     fi
