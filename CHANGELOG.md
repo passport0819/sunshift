@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.0 (not released yet)
+## 2.1.0 (2026-12-15)
 
 Fixes from an audit of 2.0 (20 findings), none of which changes how Sunshift is used.
 
