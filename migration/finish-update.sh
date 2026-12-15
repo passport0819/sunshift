@@ -8,7 +8,11 @@
 # night-light indicator stays hidden, with its place remembered for the panel's button; and at the end the plugin is
 # enabled once more, which lets it take the place of Omarchy's own night light.
 #
-# It can be run again: what is already undone is left alone.
+# It can be run again: what is already undone is left alone. Only what 1.9 wrote is changed or removed, judged by what
+# it holds (migration/common.sh); a file or folder of the user's own at the same place stays. What would fail later
+# (a menu block without its end mark, a hyprland.lua that cannot be written) is found before anything changes, and a
+# step that fails stops the update with an error the panel shows: the install backup stays, and running it again once
+# the cause is mended finishes it (release audit 14.12., A01, A02).
 
 set -euo pipefail
 
@@ -26,7 +30,39 @@ one_at_a_time "${BASH_SOURCE[0]}" "$@"
 [[ -e $BACKUP/done ]] || echo "No install backup found in $BACKUP; removing the files of Sunshift 1.9 only."
 # The service files of 1.9: without them systemd and hyprsunset's own service are left as they are.
 had_units=false
-if [[ -e $UNITS/sunshift.service || -e $UNITS/hyprsunset.service.d/sunshift.conf ]]; then had_units=true; fi
+if unit_of_1_9 || dropin_of_1_9; then had_units=true; fi
+# A sunshift.service that 1.9 did not write is a service of the user's own: it gets no stop, disable or removal.
+own_service=false
+if [[ -e $UNITS/sunshift.service || -L $UNITS/sunshift.service ]] && ! unit_of_1_9; then own_service=true; fi
+
+# Before anything changes: the steps below that change the user's own files must be able to succeed.
+keep_line=false
+if own_shortcuts; then keep_line=true; fi
+if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU" 2>/dev/null && ! python3 "$SRC/menu.py" removable "$MENU"; then
+  echo "Error: Sunshift's rows in $MENU have no end mark, or are there more than once, so nothing was changed. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again." >&2
+  exit 1
+fi
+lua=$HYPR/hyprland.lua
+# Whether hyprland.lua loads Sunshift's shortcut file: 0 yes, 1 no. Anything else is no answer (the file cannot be
+# read, python3 is missing): then nothing is changed, or the shortcut file would go while its line stays behind and
+# Hyprland reports an error at every start (Codex re-audit 15.12., F-013). A link whose target is gone for the moment
+# counts as a file that cannot be read, not as no file: once the target is back it would load the deleted file.
+loads=1
+if [[ -e $lua || -L $lua ]] && ! $keep_line; then
+  loads=0
+  python3 "$SRC/menu.py" required "$lua" 2>/dev/null || loads=$?
+  if [[ $loads -gt 1 ]]; then
+    echo "Error: $lua cannot be read, so nothing was changed. Make it readable, then try again." >&2
+    exit 1
+  fi
+fi
+if [[ $loads -eq 0 ]]; then
+  target=$(readlink -f -- "$lua")
+  if [[ ! -w $target || ! -w $(dirname -- "$target") ]]; then
+    echo "Error: $lua cannot be written, so Sunshift's line could not be taken out of it and nothing was changed. Make it writable, then try again." >&2
+    exit 1
+  fi
+fi
 
 # restore <file> <name>: put the saved copy back (a link as the link), or remove the file if there was none
 restore() {
@@ -62,9 +98,19 @@ esac
 # stopped: without the user's systemd bus (su, ssh) there is no answer, and the service may still run in the desktop
 # session (marketplace review of 1.9.0, #16856).
 was_running=false
-[[ $(systemctl --user is-active sunshift.service 2>/dev/null) == active ]] && was_running=true
-systemctl --user stop sunshift.service 2>/dev/null || true
-state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
+if $own_service; then
+  echo "Note: $UNITS/sunshift.service is not the service Sunshift 1.9 set up, so it is neither stopped nor removed."
+  state=inactive
+else
+  state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
+  [[ $state == active ]] && was_running=true
+  # Without 1.9's file only a service that still runs is 1.9's (it runs until the next login); nothing else is asked
+  # to stop.
+  if unit_of_1_9 || [[ $state != inactive && $state != failed ]]; then
+    systemctl --user stop sunshift.service 2>/dev/null || true
+    state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
+  fi
+fi
 case $state in
   inactive|failed) ;;
   active|activating|deactivating|reloading|refreshing)
@@ -128,8 +174,11 @@ if ! holds_note && [[ -e $saved || -L $saved ]] && ! same_as_saved "$conf" "$sav
   put_beside "$saved" "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in " "."
 fi
 (( ${#notes[@]} == 0 )) || printf '%s\n' "${notes[@]}"
-systemctl --user disable sunshift.service 2>/dev/null || true
-rm -f -- "$UNITS/sunshift.service" "$UNITS/hyprsunset.service.d/sunshift.conf"
+if unit_of_1_9; then
+  systemctl --user disable sunshift.service 2>/dev/null || true
+  rm -f -- "$UNITS/sunshift.service"
+fi
+if dropin_of_1_9; then rm -f -- "$UNITS/hyprsunset.service.d/sunshift.conf"; fi
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 if $has_latest; then
   rm -f -- "$BACKUP/hyprsunset.conf" "$BACKUP/hyprsunset.conf.absent"
@@ -154,19 +203,19 @@ fi
 
 # The panel install.sh put in place (sunshift.panel). The plugin itself keeps its place; where only the old panel is in
 # the bar, the plugin takes its place first.
-if [[ -e $PLUGIN ]] || placed sunshift.panel; then
+if panel_of_1_9 "$PLUGIN" || placed sunshift.panel; then
   say "Removing the panel of Sunshift 1.9 from the bar"
   if placed sunshift.panel && ! placed "$PLUGIN_ID"; then
     patiently omarchy plugin enable "$PLUGIN_ID" --after sunshift.panel || true
   fi
-  if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1 || [[ ! -e $PLUGIN ]]; then
+  if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1 || ! panel_of_1_9 "$PLUGIN"; then
     # A broken bar file, or a panel whose folder is gone (Omarchy does not know it then; Neon on 1.9.2, F-009):
     # asking again does not mend it, so ask once and go on.
     omarchy plugin disable sunshift.panel >/dev/null 2>&1 || true
   else
     patiently omarchy plugin disable sunshift.panel || true
   fi
-  rm -rf -- "$PLUGIN"
+  if panel_of_1_9 "$PLUGIN"; then remove_known "$PLUGIN" Panel.qml manifest.json; fi
   omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 fi
 
@@ -194,36 +243,62 @@ fi
 
 say "Giving the menu, the shortcuts and Omarchy's night-light command back to Omarchy"
 changed_hypr=false
-# The shortcut file only when it is the one 1.9 wrote: one of the user's own with that name stays, as the command does
-# below.
-keep_line=false
-if shortcuts_of_1_9; then
+# The shortcut file only when it is the one 1.9 wrote: one of the user's own with that name, or one with lines of the
+# user's added, stays, as the command does below. The line that loads it goes first, and the file only once the line
+# is gone: the other way round Hyprland would fail to load a file that is no longer there (release audit 14.12., A02).
+if $keep_line; then
+  echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays, and so does the line in hyprland.lua that loads it."
+elif [[ -e $lua || -L $lua ]]; then
+  loads=0
+  python3 "$SRC/menu.py" required "$lua" || loads=$?
+  if [[ $loads -gt 1 ]]; then
+    echo "Error: $lua cannot be read any more, so Sunshift's line and its shortcut file stay. The install backup stays in $BACKUP. Make it readable, then try again." >&2
+    exit 1
+  fi
+  if [[ $loads -eq 0 ]]; then
+    changed_hypr=true
+    # Also a line that lost its final newline, was indented or edited (Neon F-007, Fable R-009).
+    # A step after the first change that fails stops here: nothing more is changed, and the install backup stays.
+    # The shortcut file goes only once a last look finds the line gone (1); "could not read it" (2) is no answer.
+    gone=0
+    if python3 "$SRC/menu.py" unrequire "$lua"; then
+      python3 "$SRC/menu.py" required "$lua" || gone=$?
+    fi
+    if [[ $gone -ne 1 ]]; then
+      echo "Error: Sunshift's line could not be taken out of $lua. The install backup stays in $BACKUP. Mend that, then try again." >&2
+      exit 1
+    fi
+  fi
+fi
+if shortcuts_of_1_9 && ! $keep_line; then
   changed_hypr=true
   rm -f -- "$HYPR/sunshift.lua"
-elif own_shortcuts; then
-  keep_line=true
-  echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, so it stays, and so does the line in hyprland.lua that loads it."
-fi
-if [[ -e $HYPR/hyprland.lua ]] && ! $keep_line; then
-  if python3 "$SRC/menu.py" required "$HYPR/hyprland.lua"; then changed_hypr=true; fi
-  # Also a line that lost its final newline, was indented or edited (Neon F-007, Fable R-009).
-  python3 "$SRC/menu.py" unrequire "$HYPR/hyprland.lua" ||
-    echo "Note: could not take Sunshift's line out of $HYPR/hyprland.lua; remove the line that requires hypr.sunshift yourself."
 fi
 
 if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU"; then
-  if python3 "$SRC/menu.py" remove "$MENU"; then
-    # Sunshift made the file, or added the braces to one that had none.
-    # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
-    if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
-      rm -f -- "$MENU"
-    elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
-                                                    cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
-      cp -p -- "$BACKUP/omarchy-menu.jsonc" "$(readlink -f -- "$MENU")" ||
-        { echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2; exit 1; }
+  if ! python3 "$SRC/menu.py" remove "$MENU" || grep -q '// sunshift:begin' "$MENU"; then
+    echo "Error: Sunshift's rows could not be taken out of $MENU. The install backup stays in $BACKUP. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again." >&2
+    exit 1
+  fi
+fi
+# What 1.9 left around its rows, by its install backup. Looked at in every run, not only in the one that took the rows
+# out: a run cut off right after that finds no rows the next time, and the backup, which goes at the end, was then
+# the last copy of the file as it was (Codex release review 15.12., F-004).
+if [[ -e $MENU ]]; then
+  # Sunshift made the file, or added the braces to one that had none.
+  # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
+  if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
+    rm -f -- "$MENU"
+  elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
+                                                  cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
+    # Through a copy beside it, moved into place: the file is whole at every moment, as it was or as it will be.
+    real=$(readlink -f -- "$MENU")
+    if copy=$(mktemp "$real.XXXXXX.sunshift-new") && cp -p -- "$BACKUP/omarchy-menu.jsonc" "$copy" && mv -f -- "$copy" "$real"; then :
+    else
+      rm -f -- "${copy:-}"
+      echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2
+      exit 1
     fi
-  else
-    echo "Note: could not take Sunshift's rows out of $MENU. Remove the block between '// sunshift:begin' and '// sunshift:end' yourself."
   fi
 fi
 # Only when a shortcut file or its line went: a reload nobody needs would only make the screen flicker.
@@ -234,12 +309,17 @@ say "Removing the program of Sunshift 1.9"
 # A folder of that name that does not hold 1.9's program is the user's own and stays.
 for folder in "$DATA" "$DATA.new"; do
   if program_of_1_9 "$folder"; then
-    rm -rf -- "$folder"
+    remove_known "$folder" "${PROGRAM_FILES[@]}"
   elif [[ -e $folder || -L $folder ]]; then
     echo "Note: $folder is not the program Sunshift 1.9 installed, so it stays."
   fi
 done
-rm -rf -- "$CONFIG_HOME/omarchy/.sunshift.panel.new"
+staged=$CONFIG_HOME/omarchy/.sunshift.panel.new
+if panel_of_1_9 "$staged"; then
+  remove_known "$staged" Panel.qml manifest.json
+elif [[ -e $staged || -L $staged ]]; then
+  echo "Note: $staged is not a panel Sunshift 1.9 staged, so it stays."
+fi
 # The command only when it is the one 1.9 wrote: a file or link of the user's own with that name stays (review of
 # 13.12., Codex F-001).
 if launcher_of_1_9; then
@@ -249,7 +329,10 @@ elif [[ -e $BIN/sunshift || -L $BIN/sunshift ]]; then
 fi
 # Of the state only what the installer kept there: the install backup (its files are put back above) and the marks of
 # the panel's Set up. A running pause, the calendars and the saved searches stay for the plugin.
-rm -rf -- "$BACKUP" "$BACKUP.old"
+# The backup goes last, once every step above has succeeded; files in it that 1.9 did not put there stay.
+for folder in "$BACKUP" "$BACKUP.old"; do
+  if backup_of_1_9 "$folder"; then remove_known "$folder" "${BACKUP_FILES[@]}"; fi
+done
 rm -f -- "$STATE_ROOT/installed" "$STATE_ROOT/setup.log"
 
 # Enabled once more: the plugin now also holds a service, and enabling it is what makes Omarchy hand its own night

@@ -1,5 +1,70 @@
 # Changelog
 
+## 2.1.0 (2026-12-15)
+
+Fixes from an audit of 2.0 (20 findings) and from a review of this version before its release (13 findings), none
+of which changes how Sunshift is used, and one new thing to try: a preview of the day on today's curve.
+
+### New
+
+- Today's curve in the panel previews the day: the pointer over it names the time and its colour, and held and
+  dragged along it the screen shows the colour of each time for a moment (10 seconds after the last move, as the
+  colour sliders do). With the keyboard the cursor stops on the curve: Left and Right walk the day by a quarter of an
+  hour (Shift: an hour), Enter shows the time under the cursor, at first now. Only the colour is previewed, not the
+  brightness. Before the curve is read it does nothing, and while Sunshift is not running it names the time and its
+  colour but says that the screen cannot show them.
+
+### Fixed
+
+- After "Remove Super + brightness keys" with lines of your own in the key file, its first line is a whole sentence
+  instead of the first half of Sunshift's old note.
+
+- The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
+  your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
+  and a second run after the cause is gone finishes the update.
+- Switching the Wi-Fi location or OpenStreetMap off takes effect also when other settings are broken, and also in the
+  middle of a lookup; a place that is refused leaves no calendars behind, and the wait after a failed lookup survives
+  a restart.
+- A pause sets the screens neutral also with broken settings, and an older colour preview can no longer undo it.
+  Rapid opposite commands from the keys, the menu or the command line now run in the order they came.
+- A pause, a profile or a held colour that has ended stays ended when the clock is set back.
+- Switching the plugin off in the seconds of an update no longer leaves a warm screen behind, and the late reset
+  leaves Omarchy's own night light alone if it was switched on meanwhile.
+- Omarchy's night-light icon in the bar pauses and resumes Sunshift; a screen kept neutral keeps its choice when the
+  settings file is damaged, and the panel tells the chosen and the working choice apart.
+- A brightness set by another program is shown as it is; a brightness raised in the late stage counts for that
+  night only; a damaged profile file no longer blocks the schedule.
+- A place index that opens but is unusable (empty tables, other columns) is built again once; a place list that
+  cannot be read is said as such instead of "no places".
+- Hiding Omarchy's night-light icon reads the list back and keeps an indicator another program added meanwhile.
+- A key or a note of your own in Sunshift's key file stays also when it calls or names Sunshift: "Remove Super +
+  brightness keys" and the update from 1.9 take out only the lines Sunshift wrote, exactly as it wrote them. With
+  a key of your own left in the file, the panel offers "Add Super + brightness keys" again.
+- Wi-Fi location or OpenStreetMap switched off while a request still waits for its connection: the request does not
+  leave. A search under way then goes on with Open-Meteo alone. The panel saves such a switch at once, also while
+  another of its commands is still running.
+- A menu file that the update from 1.9 puts back as it was is replaced in one step; a run cut off there is finished
+  by the next one instead of losing the saved copy.
+- Two quick clicks on Omarchy's night-light icon pause and resume, instead of pausing twice.
+- A hyprland.lua that holds text in another encoding no longer keeps the update from 1.9 from finding Sunshift's
+  line in it, and one that cannot be read stops the update before anything changes. The same holds for a
+  hyprland.lua that is a link whose target is gone for the moment, and the shortcut file of 1.9 goes only once a last
+  look has found Sunshift's line gone, not when that look could not read the file.
+- A missing file of the place list is said as such when searching, not as "not in the place list".
+- A place found via Wi-Fi that could not be taken over is looked up again after 15 minutes also when the bar was
+  restarted meanwhile, not after 12 hours.
+- A pause with broken settings sets the screens neutral again when another program coloured them behind it.
+
+### Changed
+
+- Building the place index needs about 33 MB of memory instead of 240 MB (and is a little faster), with the same
+  content.
+- The bar reads Sunshift's status file only when it changes: about 2 reads a minute instead of 60 while nothing
+  happens. The panel uses the service's copy instead of reading the file again.
+- The details describe the late stage's brightness keys, the moment the place index is built, the screens during an
+  update and the order of the steps to remove Sunshift correctly; the place data's description names its real
+  selection (GeoNames' cities1000, which also holds smaller seats and places without a known population).
+
 ## 2.0.0 (2026-12-14)
 
 Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://github.com/passport0819/sunshift.git

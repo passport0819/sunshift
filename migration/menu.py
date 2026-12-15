@@ -3,10 +3,14 @@
 the line in hyprland.lua that loaded its shortcuts. From the installer of 1.9.3; share/keys.py uses the same line
 handling for the optional brightness shortcuts.
 
-menu.py remove FILE
-menu.py required HYPRLAND-LUA                   exit 0: it requires hypr.sunshift (a line in a comment does not count), else 1
+menu.py removable FILE                          exit 0: the file holds no Sunshift block, or one whole block; else 1
+menu.py remove FILE                             take that block out (exit 1, file unchanged, when it is not whole)
+menu.py required HYPRLAND-LUA                   exit 0: it requires hypr.sunshift (a line in a comment or a long
+                                                string does not count), else 1
 menu.py unrequire HYPRLAND-LUA                  take that line out again
+menu.py own-lines SUNSHIFT-LUA                  exit 0: the shortcut file of 1.9 holds lines of the user's own
 """
+import json
 import os
 import re
 import sys
@@ -18,8 +22,9 @@ BLOCK = re.compile(r'\n[ \t]*// sunshift:begin.*?// sunshift:end(?: \(and this l
 # (Lua allows `require "module"`), a trailing comment or semicolon.
 REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*(?:;\s*)?(?P<note>--.*)?$""")
 LONG_COMMENT = re.compile(r'--\[(=*)\[')
-# Lua code up to its first comment: "--" inside a quoted string is text.
-CODE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^-"']|-(?!-))*""")
+# A long comment (--[[ ... ]], --[==[ ... ]==]) or a long string ([[ ... ]], [=[ ... ]=]): both may span lines, and
+# a line inside them is text, not code (release audit 14.12., A14).
+LONG = re.compile(r'(?:--)?\[(=*)\[')
 
 
 def write(path, text):
@@ -28,7 +33,7 @@ def write(path, text):
     target = os.path.realpath(path)
     descriptor, new = tempfile.mkstemp(prefix=os.path.basename(target) + '.', suffix='.sunshift-new', dir=os.path.dirname(target))
     try:
-        with os.fdopen(descriptor, 'w') as stream:
+        with os.fdopen(descriptor, 'w', encoding='utf-8', errors='surrogateescape') as stream:
             stream.write(text)
         if os.path.exists(target):
             os.chmod(new, os.stat(target).st_mode & 0o7777)
@@ -46,47 +51,92 @@ def write(path, text):
         raise
 
 
+def blocks(text):
+    """How many Sunshift blocks the text has begun, and how many of them are whole (begin and end mark)."""
+    return text.count('// sunshift:begin'), len(BLOCK.findall(text))
+
+
+def removable(path):
+    with open(path) as stream:
+        begun, whole = blocks(stream.read())
+    return 0 if begun == whole <= 1 else 1
+
+
 def remove(path):
+    """Take out Sunshift's block. A block without its end mark, or more than one, is not guessed at: the file stays
+    as it is and the exit code says so (release audit 14.12., A02/M3)."""
     with open(path) as stream:
         text = stream.read()
-    write(path, BLOCK.sub('', text, count=1))
+    begun, whole = blocks(text)
+    if begun != whole or whole > 1:
+        print(f"Error: Sunshift's rows in {path} have no end mark, or are there more than once, so the file was left "
+              "as it is. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again.",
+              file=sys.stderr)
+        return 1
+    if whole:
+        write(path, BLOCK.sub('', text, count=1))
     return 0
 
 
+def scan(line, closing=None):
+    """Where a line of Lua leaves off: the closing bracket of a long comment or long string still open at its end,
+    or None. Quoted strings and line comments end with the line."""
+    i, n = 0, len(line)
+    while True:
+        if closing:
+            end = line.find(closing, i)
+            if end < 0:
+                return closing
+            i, closing = end + len(closing), None
+            continue
+        if i >= n:
+            return None
+        if line[i] in '"\'':
+            quote, i = line[i], i + 1
+            while i < n and line[i] != quote:
+                i += 2 if line[i] == '\\' else 1
+            i += 1
+            continue
+        opened = LONG.match(line, i)
+        if opened:
+            closing, i = f']{opened[1]}]', opened.end()
+            continue
+        if line.startswith('--', i):
+            return None
+        i += 1
+
+
 def require_lines(lines, pattern=REQUIRE):
-    """Where the lines that require hypr.sunshift are (or, with another pattern, another module). One inside a long comment (--[[ ... ]], --[==[ ... ]==])
-    is a comment: it neither loads Sunshift nor is it Sunshift's to remove."""
+    """Where the lines that require hypr.sunshift are (or, with another pattern, another module). One inside a long
+    comment or a long string is text: it neither loads Sunshift nor is it Sunshift's to remove."""
     found, closing = [], None
     for i, line in enumerate(lines):
-        rest = line
-        if closing:
-            end = rest.find(closing)
-            if end < 0:
-                continue
-            rest, closing = rest[end + len(closing):], None
-        elif pattern.match(line):
+        if closing is None and pattern.match(line):
             found.append(i)
-        # Does a long comment start here and go on past the end of the line?
-        while True:
-            opened = LONG_COMMENT.match(rest, CODE.match(rest).end())
-            if not opened:
-                break  # no comment, or a line comment: the rest of the line
-            closing = f']{opened[1]}]'
-            end = rest.find(closing, opened.end())
-            if end < 0:
-                break
-            rest, closing = rest[end + len(closing):], None
+        closing = scan(line, closing)
     return found
 
 
+def lua_text(path):
+    """hyprland.lua as text. Bytes that are not UTF-8 (a comment saved in an older encoding) are carried through
+    and written back as they were: they must not make the file look as if it did not load Sunshift (Codex re-audit
+    15.12., F-013)."""
+    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
+        return stream.read()
+
+
 def required(path, pattern=REQUIRE):
-    with open(path) as stream:
-        return 0 if require_lines(stream.read().split('\n'), pattern) else 1
+    """Exit 0: the line is there; 1: it is not; 2: the file could not be read, which is neither."""
+    try:
+        text = lua_text(path)
+    except OSError as error:
+        print(f'Error: {path} could not be read: {error.strerror}', file=sys.stderr)
+        return 2
+    return 0 if require_lines(text.split('\n'), pattern) else 1
 
 
 def unrequire(path, pattern=REQUIRE):
-    with open(path) as stream:
-        lines = stream.read().split('\n')
+    lines = lua_text(path).split('\n')
     at = require_lines(lines, pattern)
     if at:
         kept = 0
@@ -105,5 +155,71 @@ def unrequire(path, pattern=REQUIRE):
     return 0
 
 
+# The lines every install.sh from 1.3 to 1.9.4 wrote into hypr/sunshift.lua besides comments and lines naming Sunshift:
+# the block that puts its night-light command in front on the PATH.
+PATH_BLOCK = {
+    'do', 'end', 'local found, paths = pcall(require, "default.hypr.paths")',
+    'local omarchy = found and paths.omarchy_path or os.getenv("OMARCHY_PATH") or "/usr/share/omarchy"',
+    'local seen, kept = {}, {}', 'for _, entry in ipairs(first) do', 'seen[entry] = true',
+    'table.insert(kept, entry)',
+    'for entry in (os.getenv("PATH") or "/usr/local/bin:/usr/bin"):gmatch("[^:]+") do',
+    'if not seen[entry] then table.insert(kept, entry) end', 'hl.env("PATH", table.concat(kept, ":"))',
+}
+
+
+# Its comments, the same in every one of those versions (1.3 wrote the first and the last three only).
+COMMENTS_OF_1_9 = {
+    "-- Written by Sunshift's install.sh, removed by uninstall.sh.",
+    '-- Super + Alt + N was already used when Sunshift was installed.',
+    "-- Super + brightness keys dim the picture below the screen's own minimum (Sunshift's brightness slider).",
+    '-- Super + brightness keys were already used when Sunshift was installed.',
+    "-- Omarchy's own night-light script would set the temperature behind Sunshift's back, so",
+    '-- omarchy-toggle-nightlight reaches Sunshift instead. This folder holds only that command;',
+    "-- Omarchy's commands stay in front of everything else, as Omarchy arranges them.",
+}
+
+
+def filled_of_1_9():
+    """The lines it filled in, exactly as its install.sh wrote them on this computer: its four shortcuts, each with
+    the installed command's path (quoted for the shell by jq's @sh, then for Lua by @json), and the folder of its
+    night-light command. Exactly: a line with another path in it, also one that ends the same, was changed by the
+    user (Codex re-audits 15.12., F-001)."""
+    home = os.environ.get('HOME', '')
+    data = (os.environ.get('XDG_DATA_HOME') or home + '/.local/share') + '/sunshift'
+
+    def lua(text):
+        return json.dumps(text, ensure_ascii=False)
+
+    def run(words):
+        return lua("'" + (home + '/.local/bin/sunshift').replace("'", "'\\''") + "' " + words)
+    return {
+        f'o.bind("SUPER + ALT + N", "Sunshift: pause / resume", {run("toggle")})',
+        f'o.bind("SUPER + XF86MonBrightnessUp", "Sunshift: brighter", {run("brightness up")}, {{ locked = true, repeating = true }})',
+        f'o.bind("SUPER + XF86MonBrightnessDown", "Sunshift: darker", {run("brightness down")}, {{ locked = true, repeating = true }})',
+        f'o.bind("XF86MonBrightnessUp", "Sunshift: end the dimming at full brightness", {run("brightness key")}, {{ locked = true }})',
+        f'local first = {{ {lua(data + "/omarchy-bin")}, omarchy .. "/bin" }}',
+    }
+
+
+def own_lines(path):
+    """Exit 0 when the shortcut file of 1.9 holds a line it did not write: a shortcut, setting or comment of the
+    user's own. The file then stays as it is, and so does the line in hyprland.lua that loads it (release audit
+    14.12., A15). Only the lines 1.9 wrote, as it wrote them, are its own: a line of the user's that calls or names
+    Sunshift keeps the file too (Codex release review 15.12., F-001)."""
+    filled = filled_of_1_9()
+    try:
+        with open(path, encoding='utf-8') as stream:
+            for line in stream:
+                line = line.strip()
+                if not line or line in COMMENTS_OF_1_9 or line in PATH_BLOCK or line in filled:
+                    continue
+                return 0
+    except (OSError, UnicodeError):
+        # Not readable to the end (another text encoding, no permission): 1.9 wrote plain UTF-8, so what is in it is
+        # the user's, and the file stays (Codex re-audit 15.12., F-012).
+        return 0
+    return 1
+
+
 if __name__ == '__main__':
-    sys.exit(dict(remove=remove, required=required, unrequire=unrequire)[sys.argv[1]](*sys.argv[2:]))
+    sys.exit(dict(removable=removable, remove=remove, required=required, unrequire=unrequire, own_lines=own_lines)[sys.argv[1].replace('-', '_')](*sys.argv[2:]))

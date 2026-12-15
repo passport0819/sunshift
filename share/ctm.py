@@ -250,14 +250,21 @@ class Listener:
 
 # ------------------------------------------------------------------ screens
 
-def neutral_screens(config):
-    """The screens that stay neutral, from Sunshift's settings file; none when it cannot be read."""
+def neutral_screens(config, last=frozenset()):
+    """The screens that stay neutral, from Sunshift's settings file. No file, or none named, is none. A file that
+    cannot be read or is half written (not JSON, no object, no list) keeps the last choice that could be read: a
+    broken file is no choice to make every screen warm (release audit 14.12., A06)."""
     try:
-        found = json.loads(Path(config).read_text()).get('neutral_screens')
-    except (OSError, ValueError, AttributeError, UnicodeError):
+        settings = json.loads(Path(config).read_text())
+    except FileNotFoundError:
         return frozenset()
+    except (OSError, ValueError, UnicodeError):
+        return last
+    if not isinstance(settings, dict):
+        return last
+    found = settings.get('neutral_screens', [])
     if not isinstance(found, list):
-        return frozenset()
+        return last
     return frozenset(name for name in found if isinstance(name, str) and SCREEN_NAME.fullmatch(name))
 
 
@@ -553,7 +560,7 @@ def main(argv=None):
                     found = None
                 if found != stamp:
                     stamp, before = found, neutral
-                    neutral = neutral_screens(args.config)
+                    neutral = neutral_screens(args.config, neutral)
                     dirty[0] = dirty[0] or neutral != before
     finally:
         for conn in clients:

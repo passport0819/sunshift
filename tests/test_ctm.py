@@ -152,7 +152,37 @@ class Settings(TempCase):
                 path.write_text(json.dumps(content))
                 self.assertEqual(ctm.neutral_screens(path), found)
         path.write_text('{broken')
-        self.assertEqual(ctm.neutral_screens(path), frozenset())
+        self.assertEqual(ctm.neutral_screens(path), frozenset())  # nothing read before: none
+        self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), {'DP-1'})  # the last choice stays (A06)
+
+    def test_a_broken_settings_file_keeps_the_last_neutral_screen(self):
+        # Astra's probe D3 (release audit 14.12., A06): the real choice of screens and the real colour matrix.
+        path = self.tmp / 'config.json'
+        outputs = ctm.Outputs()
+        outputs.add(1, 'dp1')
+        outputs.named(1, 'DP-1')
+        outputs.add(2, 'hdmi')
+        outputs.named(2, 'HDMI-A-1')
+        warm = ctm.Sunset(kelvin=4000)
+
+        def shown(neutral):
+            return {proxy: matrix == ctm.IDENTITY for proxy, matrix in outputs.plan(warm, neutral)}
+        path.write_text(json.dumps(dict(neutral_screens=['DP-1'])))
+        neutral = ctm.neutral_screens(path)
+        self.assertEqual(shown(neutral), dict(dp1=True, hdmi=False))
+        for broken in ('{', '{"neutral_screens": ["DP-1"', '[]', '"DP-1"', '{"neutral_screens": "DP-1"}', b'\xff'):
+            with self.subTest(broken=broken):
+                path.write_bytes(broken) if isinstance(broken, bytes) else path.write_text(broken)
+                self.assertEqual(shown(ctm.neutral_screens(path, neutral)), dict(dp1=True, hdmi=False))
+        path.write_text(json.dumps(dict(neutral_screens=['HDMI-A-1'])))  # a new choice, complete
+        neutral = ctm.neutral_screens(path, neutral)
+        self.assertEqual(shown(neutral), dict(dp1=False, hdmi=True))
+        path.write_text(json.dumps(dict(neutral_screens=[])))  # emptied on purpose: every screen follows the plan
+        neutral = ctm.neutral_screens(path, neutral)
+        self.assertEqual(shown(neutral), dict(dp1=False, hdmi=False))
+        path.write_text(json.dumps(dict(neutral_screens=['DP-1'])))
+        path.unlink()  # settings removed: the defaults, none neutral
+        self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), frozenset())
 
     def test_the_socket_is_where_hyprsunset_has_it(self):
         self.assertEqual(ctm.socket_path(dict(XDG_RUNTIME_DIR='/run/user/7', HYPRLAND_INSTANCE_SIGNATURE='abc')),

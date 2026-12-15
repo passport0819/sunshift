@@ -102,6 +102,10 @@ _SEARCH = threading.local()  # the search this thread runs: still on? Checked be
 _REQUEST = threading.local()  # the gate of the request this worker thread sends
 
 
+class _NotSent(OSError):
+    """The gate let nothing out: the request did not leave."""
+
+
 class _Gate:
     """What a request left behind may still send: nothing once its search gave up or ended, or Sunshift was removed.
     The typed text goes out only after the name lookup and connecting, so a request that hung there past the deadline
@@ -117,7 +121,7 @@ class _Gate:
             self.closed = True
         if self.closed:
             self._cut()
-            raise OSError('The search ended before this request was sent')
+            raise _NotSent('The search ended before this request was sent')
 
     def close(self):
         with self.lock:
@@ -132,11 +136,14 @@ class _Gate:
         self.socks.clear()
 
 
-def _within(deadline, work):
+def _within(deadline, work, allowed=None):
     """work() by the deadline, whatever it waits for: name lookup, connecting to each address, reading, nmcli. Left
     behind past the deadline, it sends nothing more, and its connection is cut (review 05.12., F-002, F-005; Codex on
-    1.9.2, F-002)."""
-    box, gate = {}, _Gate(deadline, getattr(_SEARCH, 'on', None))
+    1.9.2, F-002). allowed: the consent this request needs (Wi-Fi location, OpenStreetMap), asked again right before
+    it connects and before it sends: switched off meanwhile, nothing leaves (Codex release review 15.12., F-002,
+    F-003)."""
+    checks = [check for check in (getattr(_SEARCH, 'on', None), allowed) if check is not None]
+    box, gate = {}, _Gate(deadline, (lambda: all(check() for check in checks)) if checks else None)
 
     def run():
         _REQUEST.gate = gate
@@ -171,7 +178,7 @@ def _read_within(response, limit, deadline):
     return b''.join(chunks)
 
 
-def _fetch_json(url, what, deadline=None):
+def _fetch_json(url, what, deadline=None, allowed=None):
     import http.client  # loaded by urllib.request anyway
     import urllib.request
     if deadline is None:
@@ -184,7 +191,7 @@ def _fetch_json(url, what, deadline=None):
         with OPENER.open(request, timeout=timeout) as response:
             return _read_within(response, 512_000, deadline)
     try:
-        payload = json.loads(_within(deadline, ask))
+        payload = json.loads(_within(deadline, ask, allowed))
     except http.client.HTTPException as error:
         # A cut-off answer (IncompleteRead, BadStatusLine) is a network failure like any other.
         raise OSError(f'Broken answer ({type(error).__name__})') from None
@@ -259,14 +266,18 @@ def _polite_done(stream):
     stream.close()
 
 
-def _nominatim(query, country=None, root=None, deadline=None):
+def _nominatim(query, country=None, root=None, deadline=None, allowed=None):
+    """allowed: whether OpenStreetMap is still switched on, asked after the wait for its turn and again when the
+    request leaves (see _within)."""
     params = {'q': query, 'format': 'jsonv2', 'limit': 6, 'addressdetails': 1, 'accept-language': 'en'}
     if country:
         params['countrycodes'] = country.lower()
     from urllib.parse import urlencode
     lock = _polite_wait(root, deadline)
     try:
-        payload = _fetch_json(NOMINATIM_URL + '?' + urlencode(params), 'OpenStreetMap', deadline)
+        if allowed is not None and not allowed():
+            raise OSError('OpenStreetMap was switched off meanwhile')
+        payload = _fetch_json(NOMINATIM_URL + '?' + urlencode(params), 'OpenStreetMap', deadline, allowed)
     finally:
         _polite_done(lock)
     places = []
@@ -451,19 +462,21 @@ def search_locations(query, cache_root=None, online=False, osm=False):
     return find_locations(query, cache_root, online, osm)[0]
 
 
-def find_locations(query, cache_root=None, online=False, osm=False):
-    """See _find_locations. The state folder is held open while the search runs (pin): a removed folder's inode
+def find_locations(query, cache_root=None, online=False, osm=False, osm_allowed=None):
+    """See _find_locations. osm_allowed: whether OpenStreetMap is still switched on as saved, asked before each of
+    its requests leaves: a search that is under way when the switch goes off asks it nothing more (Codex release
+    review 15.12., F-003). Open-Meteo, which needs no switch, is still asked. The state folder is held open while the search runs (pin): a removed folder's inode
     number is then not handed to a new one, which ext4 does at once, so a folder made anew by a later install is
     told apart from it (CI on 1.9.2)."""
     pin = []
     try:
-        return _find_locations(query, cache_root, online, osm, pin)
+        return _find_locations(query, cache_root, online, osm, pin, osm_allowed)
     finally:
         for fd in pin:
             os.close(fd)
 
 
-def _find_locations(query, cache_root, online, osm, pin):
+def _find_locations(query, cache_root, online, osm, pin, osm_allowed=None):
     """Places for the typed text, and whether the answer holds the network's (asked now or its saved answer): the
     panel then offers no second "Search online" (review F-002). The place list shipped with Sunshift, on this computer.
     The network only when asked (online=True, the panel's "Search online"), never because the list found nothing
@@ -488,8 +501,10 @@ def _find_locations(query, cache_root, online, osm, pin):
         folder = found.st_dev, found.st_ino
     country = system_country()
     postal = is_postal(query)
-    offline = _offline_search(query, country, postal)
+    offline, readable = _offline_search(query, country, postal)
     if not online:
+        if not readable:
+            raise ValueError(PLACE_LIST_FAILED)
         return _best(offline), False
     def removed():  # before every request: removed meanwhile, nothing more is asked (Codex on 1.9.2, F-002)
         if folder is not None and _folder(cache_root) != folder:
@@ -505,18 +520,23 @@ def _find_locations(query, cache_root, online, osm, pin):
             return _best(_make_room(offline, cached) + _home_first(cached, country)), True
         removed()  # it may have waited for the searches' lock while uninstall.sh removed the folder (Codex on 1.9.2)
         deadline = time.monotonic() + SEARCH_SECONDS
-        found, failures, local_postal = [], 0, False
+        found, failures, local_postal, switched_off = [], 0, False, False
         if osm:
             try:
-                nominatim = _nominatim(query, country, cache_root, deadline) if postal and country else []
+                nominatim = _nominatim(query, country, cache_root, deadline, osm_allowed) if postal and country else []
                 local_postal = bool(nominatim)
                 if not nominatim and folder is not None and _folder(cache_root) != folder:
                     raise OSError('removed meanwhile')  # counted below, then removed() ends the search
                 if not nominatim:
-                    nominatim = _nominatim(query, None, cache_root, deadline)
+                    nominatim = _nominatim(query, None, cache_root, deadline, osm_allowed)
                 found += nominatim
             except (OSError, ValueError):
-                failures += 1
+                if osm_allowed is not None and not osm_allowed():
+                    # Switched off while this search ran: not a service that is down. The answer is Open-Meteo's
+                    # alone then, and is not kept as the answer of both.
+                    switched_off = True
+                else:
+                    failures += 1
             removed()  # outside the try: this one ends the search
         # A postal code found in this computer's country is the answer; Open-Meteo would only add
         # the same digits abroad, because several countries use five-digit codes.
@@ -533,9 +553,11 @@ def _find_locations(query, cache_root, online, osm, pin):
             if time.monotonic() >= deadline - 0.5:
                 raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
             raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
+        if not readable and not locations:
+            raise ValueError(PLACE_LIST_FAILED)  # the network found nothing, and the list could not be asked
         # Only answers from the network are kept, and only complete ones: a result missing one source would be
         # served for 30 days without that source being asked again.
-        if found and not failures:
+        if found and not failures and not switched_off:
             _cache(cache_root, key, _best(found), asked, folder)
         return locations, True
 
@@ -545,15 +567,23 @@ def _make_room(offline, online):
     return offline[:3] if online else offline
 
 
+PLACE_LIST_FAILED = 'The place list on this computer could not be read. Search online, or reinstall Sunshift.'
+
+
 def _offline_search(query, country, postal, wait=True):
-    """The shipped place list; a damaged or unreadable one counts as finding nothing, so the network can still help."""
+    """The shipped place list: its places, and whether it could be read. A damaged or unreadable list finds nothing,
+    so the network can still help, but it is not "no results" either (Astra on 2.0, A17)."""
     import sqlite3
     import places
     try:
-        return places.search(query, country, postal, wait=wait)
+        if not places.available():
+            # A file of the list is missing (an update cut off): the search would find nothing, which is not "this
+            # place is not in the list" (Codex release review 15.12., F-006).
+            raise OSError('a file of the place list is missing')
+        return places.search(query, country, postal, wait=wait), True
     except (OSError, EOFError, ValueError, sqlite3.Error) as error:
         print(f'sunshift: place list: {error}', file=sys.stderr)
-        return []
+        return [], False
 
 
 def forget_searches(cache_root):
@@ -583,7 +613,10 @@ def suggest_locations(query):
     postal = is_postal(query)
     if not (3 if postal else 2) <= len(query) <= 160:
         return []
-    return _best(_offline_search(query, system_country(), postal, wait=False))
+    found, readable = _offline_search(query, system_country(), postal, wait=False)
+    if not readable:
+        raise ValueError(PLACE_LIST_FAILED)
+    return _best(found)
 
 
 def _home_first(found, country):
@@ -812,7 +845,10 @@ def nearby_wifi():
     return [dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items()]
 
 
-def locate_wifi(build=False):
+WIFI_OFF = 'Wi-Fi location was switched off, so nothing was sent.'
+
+
+def locate_wifi(build=False, allowed=None):
     """Ask BeaconDB where the nearby access points are. Sends their hardware addresses
     and signal strengths, never network names; the answer is rounded to about 1 km. The place list names the town
     and its time zone; its index is built first only when asked (build: the daemon's lookup in the background), never
@@ -824,6 +860,9 @@ def locate_wifi(build=False):
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
     if len(points) < 2:
         raise ValueError('Not enough Wi-Fi networks nearby to find this place. Search for your city instead.')
+    if allowed is not None and not allowed():
+        # Switched off while the networks were listed: nothing is sent (release audit 14.12., A04).
+        raise ValueError(WIFI_OFF)
     body = json.dumps(dict(considerIp=False, wifiAccessPoints=points)).encode()
     import http.client
     import urllib.error
@@ -834,12 +873,18 @@ def locate_wifi(build=False):
         with OPENER.open(request, timeout=max(0.5, min(15., deadline - time.monotonic()))) as response:
             return _read_within(response, 64_000, deadline)
     try:
-        payload = json.loads(_within(deadline, ask))
+        # The consent once more when the request connects and when it sends: switched off while it waited for the
+        # name lookup or the connection, the access points do not leave (Codex release review 15.12., F-002).
+        payload = json.loads(_within(deadline, ask, allowed))
     except urllib.error.HTTPError as error:
         if error.code == 404:
             raise ValueError('BeaconDB does not know the Wi-Fi networks here yet. Search for your city instead.') from None
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
-    except (OSError, ValueError, http.client.HTTPException):  # also an answer cut off on the way
+    except (OSError, ValueError, http.client.HTTPException) as error:  # also an answer cut off on the way
+        # urllib hands on what stopped the request as the error's reason.
+        held_back = isinstance(error, _NotSent) or isinstance(getattr(error, 'reason', None), _NotSent)
+        if held_back and allowed is not None and not allowed():
+            raise ValueError(WIFI_OFF) from None
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
     try:
         lat, lng = float(payload['location']['lat']), float(payload['location']['lng'])
@@ -1065,6 +1110,34 @@ def prepare(root, location, year):
     # are generated locally on demand with the same saved location and offsets.
     for selected_year in (year, year + 1):
         calendar(root, location, selected_year)
+
+
+def prepare_checked(root, location, year, rise_offset, set_offset, twilight=False):
+    """prepare() and check_offsets() for a place about to be saved. A place whose calendars are not there yet is
+    tried in a folder of its own first: only when it passes do its calendars move in (and replace those of the
+    earlier place). A place that is refused leaves nothing behind, neither its name nor its coordinates, and the
+    calendars of the saved place stay (release audit 14.12., A13)."""
+    if cache_path(root, location, year).is_file():
+        prepare(root, location, year)
+        check_offsets(root, location, year, rise_offset, set_offset, twilight)
+        return
+    import tempfile
+    Path(root).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root, prefix='.candidate-') as trial:
+        prepare(trial, location, year)
+        check_offsets(trial, location, year, rise_offset, set_offset, twilight)
+        moved = None
+        for selected_year in (year, year + 1):
+            made, kept = cache_path(trial, location, selected_year), cache_path(root, location, selected_year)
+            try:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(made, kept)
+                moved = kept
+            except OSError:
+                pass  # the calendar only saves building it again (see _calendar)
+        if moved is not None:
+            _tidy(moved, year)
+    _calendar.cache_clear()  # nothing stays cached for the trial folder
 
 
 def check_offsets(root, location, year, rise_offset, set_offset, twilight=False):

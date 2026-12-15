@@ -43,6 +43,19 @@ class Offline(TempCase):
         # Nothing in here may go online.
         self.patch(solar, '_fetch_json', mock.Mock(side_effect=AssertionError('asked the network')))
 
+    def test_checking_a_whole_index_does_not_read_it_whole(self):
+        # A17: the check runs on every suggestion while typing. One row per table, not 400,000 names.
+        db = places.connect()
+        try:
+            steps = []
+            db.set_progress_handler(lambda: steps.append(1), 100)
+            places.probe(db)
+            db.set_progress_handler(None, 0)
+            self.assertGreater(db.execute('SELECT count(*) FROM names').fetchone()[0], 100_000)
+        finally:
+            db.close()
+        self.assertLess(len(steps) * 100, 2_000)
+
     def test_names_in_many_languages_and_scripts(self):
         for query, country, name, zone in [
                 ('München', 'DE', 'München, Bavaria, Germany', 'Europe/Berlin'),
@@ -276,6 +289,27 @@ class Index(TempCase):
             db.close()
         self.assertEqual(places.search('3000', 'CH', postal=True)[0]['timezone'], 'Europe/Zurich')
 
+    def test_the_index_is_the_same_in_batches_of_any_size(self):
+        # The build writes places a batch at a time (Astra on 2.0: its peak was 240 MB). Every batch size gives the
+        # same tables, and a name counts once per place in its first spelling.
+        def content(size):
+            path = self.tmp / f'batch-{size}.sqlite'
+            with mock.patch.object(places, 'BATCH', size):
+                places.build(path)
+            db = sqlite3.connect(path)
+            try:
+                return [db.execute(f'SELECT * FROM {t} ORDER BY 1, 2').fetchall() for t in places.PROBES]  # noqa: S608
+            finally:
+                db.close()
+        whole = content(10_000)
+        for size in (1, 2):
+            with self.subTest(size=size):
+                self.assertEqual(content(size), whole)
+        names = whole[1]
+        self.assertIn(('zurich', 2, '', 341730), names)  # "Zurich" is the same key as "Zürich": the place's own name
+        self.assertIn(('zuerich', 2, 'Zuerich', 341730), names)
+        self.assertEqual(len(names), len(set((k, i) for k, i, *_ in names)))
+
     def test_opening_the_index_loads_no_network_code(self):
         # Path.as_uri() loads urllib.request with ssl and email (17 ms), on every suggestion while typing.
         path = self.tmp / 'empty.sqlite'
@@ -376,6 +410,133 @@ class Index(TempCase):
                 self.assertRaises(sqlite3.DatabaseError):
             places.connect()
         build.assert_called_once()
+
+    # Astra on 2.0, A17: a file with the right table names but empty tables or other columns counted as whole, and
+    # every search then failed with "no such column" or found nothing. Each case is built again once, then searched.
+    def unusable(self, name, script):
+        path = self.tmp / name
+        db = sqlite3.connect(path)
+        db.executescript(script)
+        db.close()
+        builds = []
+        real = places.build
+        with mock.patch.object(places, 'index_path', return_value=path), \
+                mock.patch.object(places, 'build', side_effect=lambda p: builds.append(p) or real(p)):
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+            places.connect().close()  # whole now: not built a second time
+        self.assertEqual(builds, [path])
+
+    def test_an_index_with_empty_tables_is_built_again(self):
+        self.unusable('index-k.sqlite', '''
+            CREATE TABLE places(id INTEGER PRIMARY KEY, name, lat, lon, cc, region, tz, pop);
+            CREATE TABLE names(key, id, label, pop); CREATE TABLE postcodes(code, cc, lat, lon, merged);
+            CREATE TABLE countries(cc, name); CREATE TABLE areas(key, cc, region); CREATE TABLE lengths(cc, n, count);''')
+
+    def test_an_index_with_other_columns_is_built_again(self):
+        self.unusable('index-l.sqlite', '''
+            CREATE TABLE places(a); CREATE TABLE names(a); CREATE TABLE postcodes(a); CREATE TABLE countries(a);
+            CREATE TABLE areas(a); CREATE TABLE lengths(a);
+            INSERT INTO places VALUES (1); INSERT INTO names VALUES (1); INSERT INTO postcodes VALUES (1);
+            INSERT INTO countries VALUES (1); INSERT INTO areas VALUES (1); INSERT INTO lengths VALUES (1);''')
+
+    def test_an_index_missing_one_column_is_built_again(self):
+        path = self.tmp / 'index-m.sqlite'
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+        db = sqlite3.connect(path)
+        db.execute('ALTER TABLE names DROP COLUMN label')
+        db.commit()
+        db.close()
+        with mock.patch.object(places, 'index_path', return_value=path):
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+
+    def test_an_index_with_one_empty_table_is_built_again(self):
+        path = self.tmp / 'index-n.sqlite'
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+            db = sqlite3.connect(path)
+            db.execute('DELETE FROM lengths')
+            db.commit()
+            db.close()
+            self.assertEqual(places.search('3000', 'CH', postal=True)[0]['timezone'], 'Europe/Zurich')
+
+    def test_an_empty_index_that_comes_back_empty_is_an_error_not_no_places(self):
+        # No endless repair: one build, then the caller gets the error.
+        path = self.tmp / 'index-o.sqlite'
+        empty = 'CREATE TABLE places(id, name, lat, lon, cc, region, tz, pop)'
+
+        def build_empty(target):
+            db = sqlite3.connect(target)
+            db.execute(empty)
+            db.close()
+        build_empty(path)
+        with mock.patch.object(places, 'index_path', return_value=path), \
+                mock.patch.object(places, 'build', side_effect=build_empty) as build:
+            with self.assertRaisesRegex(sqlite3.DatabaseError, 'no such table|has no'):
+                places.search('Bern', 'CH')
+        build.assert_called_once()
+
+    def test_damaged_lists_are_an_error_and_leave_no_index(self):
+        # A broken row and a cut-off file: the build fails, nothing half is left, and the next search tries again.
+        for name, damage in (('places.tsv.gz', b'Bern\t\tnot a number\t7.4\tCH\tBern\tEurope/Zurich\t1\n'),
+                             ('postcodes.tsv.gz', None)):
+            with self.subTest(name=name):
+                data = self.tmp / f'data-{name}'
+                shutil.copytree(self.data, data)
+                if damage is None:
+                    whole = (data / name).read_bytes()
+                    (data / name).write_bytes(whole[:len(whole) // 2])
+                else:
+                    with gzip.open(data / name, 'wb') as stream:
+                        stream.write(damage)
+                path = self.tmp / f'index-{name}.sqlite'
+                with mock.patch.object(places, 'DATA', data), mock.patch.object(places, 'index_path', return_value=path):
+                    with self.assertRaises((ValueError, EOFError, OSError)):
+                        places.search('Bern', 'CH')
+                    self.assertFalse(path.exists())
+                    self.assertEqual(list(self.tmp.glob(f'.index-{name}*')), [])
+                    shutil.copy(self.data / name, data / name)
+                    self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+
+    def test_a_full_disk_is_an_error_and_the_next_search_tries_again(self):
+        import errno
+        path = self.tmp / 'index-p.sqlite'
+        real = places._rows
+
+        def full(name):
+            if name == 'postcodes.tsv.gz':
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return real(name)
+        with mock.patch.object(places, 'index_path', return_value=path):
+            with mock.patch.object(places, '_rows', full), self.assertRaisesRegex(OSError, 'No space'):
+                places.connect()
+            self.assertFalse(path.exists())
+            self.assertEqual(list(self.tmp.glob('.index-*')), [])
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+
+    def test_searches_arriving_together_build_the_index_once(self):
+        # Several processes at once, the index not built yet: each one gets the place, one build, no half file.
+        code = ('import sys\n'
+                f'sys.path.insert(0, {str(ROOT / "share")!r})\n'
+                'from pathlib import Path\n'
+                'import places\n'
+                f'places.DATA = Path({str(self.data)!r})\n'
+                'real = places.build\n'
+                'def counted(path):\n'
+                '    print("built", flush=True)\n'
+                '    real(path)\n'
+                'places.build = counted\n'
+                'print(places.search("Bern", "CH")[0]["name"])\n')
+        path = self.tmp / 'together' / 'index.sqlite'
+        env = {**os.environ, 'SUNSHIFT_PLACES_INDEX': str(path)}
+        runs = [subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, env=env) for _ in range(6)]
+        outputs = [run.communicate(timeout=60) for run in runs]
+        self.assertEqual([run.returncode for run in runs], [0] * 6, outputs)
+        lines = [line for out, _ in outputs for line in out.split()]
+        self.assertEqual(sum(1 for out, _ in outputs if out.startswith('built')), 1)
+        self.assertEqual([out.splitlines()[-1] for out, _ in outputs], ['Bern, Switzerland'] * 6, lines)
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ['.index.lock', 'index.sqlite'])
 
     def test_a_folder_name_with_uri_characters(self):
         # Review 01.12.: '#', '?' or '%' in the path cut the address of the index short.
@@ -506,6 +667,7 @@ class Index(TempCase):
 class Nearest(unittest.TestCase):
     def db(self, *rows):
         db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)  # A19: closed, not left to the garbage collector
         db.execute('CREATE TABLE places(id INTEGER PRIMARY KEY, name TEXT, lat REAL, lon REAL, cc TEXT, region TEXT, '
                    'tz TEXT, pop INTEGER)')
         db.executemany('INSERT INTO places(name, lat, lon, cc, region, tz, pop) VALUES (?,?,?,?,?,?,?)', rows)
@@ -571,6 +733,26 @@ class ShippedData(unittest.TestCase):
         notice = (ROOT / 'NOTICE').read_text()
         self.assertIn('GeoNames', notice)
         self.assertIn('CC BY 4.0', notice)
+
+    def test_the_description_is_what_the_next_build_would_write(self):
+        # Astra on 2.0, A20: SOURCE.json and NOTICE said "1,000 people or more", while GeoNames' list also holds smaller
+        # seats and places without a known population. The build now counts them; this runs its description over the
+        # shipped rows and compares it with SOURCE.json, and NOTICE says no strict lower limit.
+        sys.path.insert(0, str(ROOT / 'tools'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'tools'))
+        import build_places
+
+        def rows(name):
+            with gzip.open(places.DATA / name, 'rt', encoding='utf-8') as stream:
+                return [line.rstrip('\n').split('\t') for line in stream]
+        source = json.loads((places.DATA / 'SOURCE.json').read_text())
+        built = build_places.describe(rows('places.tsv.gz'), rows('postcodes.tsv.gz'), rows('areas.tsv.gz'),
+                                      source['downloaded'])
+        self.assertEqual(json.dumps(built, indent=2) + '\n', (places.DATA / 'SOURCE.json').read_text())
+        self.assertGreater(source['places_without_population'], 0)
+        self.assertGreater(source['places_below_1000'], 0)
+        for text in ((ROOT / 'NOTICE').read_text(), source['changes'], (ROOT / 'share' / 'places.py').read_text()):
+            self.assertNotRegex(' '.join(text.split()), r'1,000 people or more|only places (of|with) 1,000')
 
     def test_the_files_have_the_documented_columns(self):
         with gzip.open(places.DATA / 'places.tsv.gz', 'rt', encoding='utf-8') as stream:

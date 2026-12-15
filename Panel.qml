@@ -70,6 +70,7 @@ Panel {
   property int barHeld: 0             // the colour held now (0: none)
   property bool barLate: false        // the late stage of the evening (bedtime) rules the screen now
   property int barPreview: 0          // a colour shown for a moment (a slider moved, the wheel turned), 0: none
+  property int dayMinute: -1          // the time the curve's preview stands at, in minutes of the day; -1: none
   property real wheelRest: 0          // the wheel over the icon: what is left short of a whole notch
   property int wheelNight: 0          // the colour the wheel chose (evening or held), shown beside the icon (0: none)
   property string wheelMode: ""       // what the wheel changed in this turn
@@ -168,7 +169,7 @@ Panel {
   readonly property string rightAction: root.rightClick(root.canStart, root.notRunning, root.setup)
   // Start after Quit, or after the background process died: the service starts it, and the status file says the rest.
   function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false); startedTimer.restart() }
-  Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { statusFile.reload(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
+  Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { root.reloadStatus(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
   // The status file is read every 2 s, the panel's data only every 30 s: the fresher one counts (IMP-03).
   readonly property int temperature: barTemperature > 0 ? barTemperature : info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : 0
 
@@ -207,7 +208,11 @@ Panel {
   function settingsSummary(): string { return ((root.solar ? (root.placeName() || root.tr("sun times")) : (root.cfg.morning || "07:00") + "–" + (root.cfg.evening || "20:00")) + " · " + (Number(root.cfg.night) || 4000) + " K").toUpperCase() }
   function appTip(app: string): string { return app ? root.tr("paused (%1 in front)", app) : root.tr("paused") }
   function screenLabel(s): string { return s.name + (s.description ? " · " + s.description : "") + (s.connected ? "" : " · " + root.tr("not connected")) }
-  function screensValue(i): string { return !i.available ? root.tr("ALL ALIKE") : i.error ? root.tr("ALL ALIKE · SEE BELOW") : i.list.some(function(s) { return s.neutral && s.connected }) ? root.tr("EACH ON ITS OWN") : root.tr("ALL ALIKE") }
+  // What is chosen and what is in effect are told apart: a screen chosen to stay neutral is so only while Sunshift's
+  // helper holds the colours (active). Until then, and after the helper ended, all screens show the same colour
+  // (release audit 14.12., A07).
+  function screensValue(i): string { return !i.available ? root.tr("ALL ALIKE") : i.error ? root.tr("ALL ALIKE · SEE BELOW") : !i.list.some(function(s) { return s.neutral && s.connected }) ? root.tr("ALL ALIKE") : i.active ? root.tr("EACH ON ITS OWN") : root.tr("ALL ALIKE FOR NOW") }
+  function screenButton(s, active: bool): string { return !s.neutral ? root.tr("Follows schedule") : active || !s.connected ? root.tr("Stays neutral") : root.tr("Neutral · not yet") }
   // A dimming profile rules the screen over the slider: the slider's header says so (IMP-06).
   // During a pause the screen is at full for the pause, not for the profile (review F-005).
   function brightnessOverride(profile: string, now: int, chosen: int, paused: bool): string { return profile && !paused && now !== chosen ? root.tr("now %1 % · %2", now, root.profileLabel(profile)) : "" }
@@ -255,7 +260,7 @@ Panel {
     if (seen !== root.lastStatus) { root.lastStatus = seen; if (root.opened) root.refresh() }
   }
   property string lastStatus: ""
-  function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late] : [!!s.stopped, "old"]) }
+  function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late, !!s.each_screen, s.screens_error || ""] : [!!s.stopped, "old"]) }
 
   function refresh() { if (infoProc.running) { root.refreshAgain = true; return }; infoProc.command = root.cmd.concat(["panel"]); infoProc.prepared = root.prepared; infoProc.reads++; infoProc.since = Date.now(); infoProc.running = true }
   // The next read starts once the turn is over: an answer that comes after its process's end still finds the read
@@ -288,7 +293,19 @@ Panel {
   property string statusOld: ""
   function fresher(a: string, b: string): string { var x = root.parse(a) || {}, y = root.parse(b) || {}; return Number(y.updated) > (Number(x.updated) || 0) ? b : a }
 
-  Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: { if (root.runtimeDir !== root.stateDir) oldStatusFile.reload(); statusFile.reload() } }
+  // The service reads the status and shares it (its statusText): the panel then reads no file of its own, also not
+  // while it is closed (Astra on 2.0: both read it every 2 seconds). The tick still judges the age of the status.
+  // Without a service yet the panel reads the file itself. The place of up to 1.8.3 only while it can hold a newer
+  // status: before a service answers, or while Sunshift 1.9's service is still installed beside this one.
+  readonly property bool sharedStatus: !!root.svc && typeof root.svc.statusText === "string"
+  function oldStatusDue(runtimeDir: string, stateDir: string, shared: bool, oldService: bool): bool { return runtimeDir !== stateDir && (!shared || oldService) }
+  Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.statusTick() }
+  function statusTick() { if (root.oldStatusDue(root.runtimeDir, root.stateDir, root.sharedStatus, root.oldService)) oldStatusFile.reload(); else root.statusOld = ""; if (root.sharedStatus) root.sharedRead(); else statusFile.reload() }
+  function sharedRead() { root.statusNew = String(root.svc.statusText); root.readStatus(root.fresher(root.statusNew, root.statusOld)) }
+  // At once, not at the next tick: a change of the status, or the service's process ending or starting.
+  Connections { target: root.sharedStatus ? root.svc : null; ignoreUnknownSignals: true; function onStatusTextChanged() { root.sharedRead() } function onDaemonRunningChanged() { root.sharedRead() } }
+  // After a command of the panel: read now.
+  function reloadStatus() { if (root.sharedStatus) { root.svc.readStatus(); root.sharedRead() } else statusFile.reload() }
   // What the status file does not hold: the "now" mark on the curve, a new day, the sun times.
   Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.readTick() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
@@ -330,7 +347,7 @@ Panel {
   }
 
   function next() {
-    if (actionProc.running || !actionProc.parts.done || root.queue.length === 0) return
+    if (root.revoking > 0 || actionProc.running || !actionProc.parts.done || root.queue.length === 0) return
     var job = root.queue[0]
     root.queue = root.queue.slice(1)
     actionProc.okText = job.okText
@@ -345,8 +362,28 @@ Panel {
   function change(changes, okText, locates) {
     if (!root.loaded) return  // cfg is still empty: a click would save made-up values
     root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, changes) })
+    // A consent taken back (Wi-Fi location, OpenStreetMap) counts from the click: handed to the program at once by
+    // a process of its own (revoker), beside the command under way, behind which the command below may wait while
+    // a lookup or search still reads "on" (Codex re-audit 15.12., F-010); each such click has its own process, so
+    // the second switch does not wait for the first. A switching-on still waiting goes. The queue goes on only once
+    // these processes have ended, so a switch turned on again afterwards is saved after them and stays on (F-011).
+    // The command below runs as before, for its message and the read after it.
+    var back = root.takenBack(changes)
+    if (back) {
+      root.queue = root.queue.filter(function (job) { return !root.grants(job.changes, back) })
+      root.revoking++
+      revokeLimit.restart()
+      revoker.createObject(root, { panel: root, command: root.cmd.concat(["set", JSON.stringify(back)]) }).running = true
+    }
     root.run(["set", JSON.stringify(changes)], okText, locates, changes)
   }
+  property int revoking: 0  // the revokes under way
+  function revoked() { if (root.revoking > 0) root.revoking--; if (root.revoking === 0) { revokeLimit.stop(); root.next() } }
+  // One that never reports back (its process could not start) must not hold the queue up for good.
+  Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revoking = 0; root.next() } }
+  Component { id: revoker; Process { property var panel: null; onRunningChanged: if (!running && panel) { panel.revoked(); destroy() } } }
+  function takenBack(changes) { var back = {}; ["auto_locate", "osm_search"].forEach(function (key) { if (changes[key] === false) back[key] = false }); return Object.keys(back).length ? back : null }
+  function grants(changes, back) { return !!changes && Object.keys(back).some(function (key) { return changes[key] === true }) }
   // Changes still waiting in the queue, or being saved, stay on top of what a read in between brings (review of
   // 1.9.2): it would show the old values, and a search would go to OpenStreetMap after the switch was turned off.
   function withPending(config, running, queue) { var c = Object.assign({}, config); [running].concat(queue.map(function (j) { return j.changes })).forEach(function (ch) { if (ch) Object.assign(c, ch) }); return c }
@@ -463,6 +500,13 @@ Panel {
   function wheelTip(mode: string, value: int, day: int, previewing: bool): string { return mode === "hold" ? "\n" + (value > 0 && (day <= 0 || value < day) ? root.tr("Wheel: holds %1 K", value) : root.tr("Wheel: warmer until the evening")) : value > 0 ? "\n" + (previewing ? root.tr("Wheel: evening colour %1 K · preview on screen", value) : root.tr("Wheel: evening colour %1 K", value)) : "" }
   // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
   function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }
+  // The day preview on the curve (2.1): the time under the pointer or the keys is marked with its colour, and with
+  // show the screen shows that colour for a moment, as a moved colour slider does (the program ends it after 10 s).
+  // Only a time on a curve that is read counts (before, the preview asked for 0 K; Codex re-audit 15.12., F-014), and
+  // only a running Sunshift with a service that previews shows it on the screen (F-015).
+  readonly property bool dayPreviews: !root.notRunning && !!root.svc && typeof root.svc.showPreview === "function"
+  function dayShow(minute: int, show: bool) { var k = Nav.curveAt(root.info.curve, minute); if (k <= 0) return; root.dayMinute = minute; curve.requestPaint(); if (show && root.dayPreviews) root.previewColour(k) }
+  function dayClear() { if (root.dayMinute < 0) return; root.dayMinute = -1; curve.requestPaint() }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
   // Plain text, so an error message from a web service stays text.
@@ -605,7 +649,7 @@ Panel {
       if (said.error && actionProc.changes && "location" in actionProc.changes) root.landing = ""
       if (actionProc.changes && "location" in actionProc.changes) root.placeSaving = false
       root.refresh()
-      statusFile.reload()
+      root.reloadStatus()
       root.next()
     }
     stdout: StdioCollector {
@@ -671,6 +715,8 @@ Panel {
   function prepareEnded(code: int) { root.prepareFailed = code !== 0; if (code !== 0) return; root.prepared++; if (root.opened && !root.cfg.location && !root.configUnreadable) root.refresh() }
   // The label of "Use": "…" while it waits for the place list, its own words (disabled) when the list failed.
   function useText(ready: bool, failed: bool, label: string): string { return ready || failed ? label : "…" }
+  // A place list that cannot be read is said, not shown as "no places" (Astra on 2.0, A17).
+  function liveSaid(d) { if (d.ok) root.results = d.results || []; else if (d.ok === false) { root.results = []; root.say(root.loc(d.error), true) } }
   function prepareSaid(d) { if (d && d.ok === false && root.opened) root.say(root.tr("The place list on this computer could not be prepared: %1", root.loc(d.error)), true) }
 
   Process {
@@ -680,7 +726,7 @@ Panel {
       onStreamFinished: {
         var d = root.parse(text)
         // Show only answers to what is in the field now; a newer text asks again.
-        if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results = d.results || []
+        if (root.live && d && root.liveQuery === root.clean(locationField.text)) root.liveSaid(d)
       }
     }
     onRunningChanged: if (!running && root.live && root.liveQuery !== root.clean(locationField.text)) liveTimer.restart()
@@ -716,6 +762,7 @@ Panel {
     if (i < 0 || i >= list.items.length) return
     var item = list.items[i]
     root.navOn = true; root.navItem = item; root.navIndex = i
+    if (item !== curveStop) root.dayClear()
     // The text field takes the keys while the cursor is on it; every other control leaves them with the panel.
     if (item === locationField) { if (!locationField.activeFocus) locationField.forceActiveFocus() }
     else if (!keyCatcher.activeFocus) keyCatcher.forceActiveFocus()
@@ -871,7 +918,7 @@ Panel {
   onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
   // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
-  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
+  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.panel = root
   Component.onDestruction: if (Registry.panel === root) Registry.panel = null
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
@@ -1132,101 +1179,162 @@ Panel {
           }
 
           // ---------- Today's curve ----------
-          Canvas {
-            id: curve
+          // A control of its own since 2.1: the day preview. The keys walk the day on it, Left and Right a quarter of an
+          // hour (Shift: an hour), Enter shows the colour of the time under the cursor (at first: now), and the screen
+          // shows each time's colour for a moment.
+          CursorSurface {
+            id: curveStop
+            readonly property bool navStop: true
+            readonly property string navName: root.tr("Today's colour curve")
+            function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true) }
+            function navActivate() { root.dayShow(root.dayMinute >= 0 ? root.dayMinute : Nav.dayStep(-1, 0, false, root.info.now_minute), true) }
             width: parent.width
             height: Style.space(76)
-            Accessible.role: Accessible.Graphic
-            Accessible.name: root.tr("Today's colour curve")
-            Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped, root.info.bedtime || null)
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
-
-            onPaint: {
-              var ctx = getContext("2d")
-              ctx.reset()
-              var pts = root.info.curve || []
-              var labelHeight = Style.font.caption + Style.space(6)
-              var left = Style.space(6), right = width - Style.space(6)
-              var top = Style.space(6), bottom = height - labelHeight
-              function x(minute) { return left + (right - left) * minute / 1440 }
-              function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }
-
-              ctx.lineWidth = 1
-              ctx.strokeStyle = root.css(root.fg, 0.12)
-              ctx.beginPath()
-              for (var m = 0; m <= 1440; m += 360) {
-                ctx.moveTo(Math.round(x(m)) + 0.5, top)
-                ctx.lineTo(Math.round(x(m)) + 0.5, bottom)
+            hasCursor: root.navShows(curveStop)
+            foreground: root.fg
+            outline: true
+            Canvas {
+              id: curve
+              anchors.fill: parent
+              Accessible.role: Accessible.Graphic
+              Accessible.name: root.tr("Today's colour curve")
+              Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped, root.info.bedtime || null)
+                + (root.dayMinute >= 0 && Nav.curveAt(root.info.curve, root.dayMinute) > 0 ? " " + root.tr("Preview at %1: %2 K.", Nav.clockOf(root.dayMinute), Nav.curveAt(root.info.curve, root.dayMinute)) : "")
+              onWidthChanged: requestPaint()
+              // The pointer over the curve names the time and its colour; held and dragged, the screen shows the colour.
+              MouseArea {
+                id: dayArea
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.SizeHorCursor
+                function minute(mx) { return Nav.minuteAt(mx, Style.space(6), curve.width - Style.space(6)) }
+                onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }
+                onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }
+                onReleased: root.sliderHeld = false
+                onCanceled: root.sliderHeld = false
+                onExited: if (!dayArea.pressed && !root.navShows(curveStop)) root.dayClear()
+                Component.onDestruction: if (dayArea.pressed) root.sliderHeld = false
               }
-              ctx.stroke()
+              PanelToolTip {
+                visible: dayArea.containsMouse && !dayArea.pressed
+                text: (root.info.curve || []).length < 2 ? root.tr("Today's colour curve is not read yet.")
+                  : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")
+                  : root.tr("Sunshift is not running, so there is no screen colour to preview.")
+                fontFamily: root.fontFamily
+              }
+              onHeightChanged: requestPaint()
 
-              if (pts.length > 1) {
-                var step = 1440 / (pts.length - 1)  // minutes between points: 5 since 1.8.4, 15 before
-                // What high and low mean (UX A6): two small, dim words at the left edge, drawn before the curve so its
-                // line stays on top where the two meet.
-                var th = Style.font.caption, inset = left + Style.space(4), high = root.tr("daylight"), low = root.tr("warm")
-                ctx.font = th + "px \"" + root.fontFamily + "\""
-                ctx.fillStyle = root.css(root.fg, 0.55)
-                ctx.textAlign = "left"
-                ctx.textBaseline = "top"
-                ctx.fillText(high, inset, top)
-                ctx.textBaseline = "bottom"
-                ctx.fillText(low, inset, bottom)
-                var captions = [[inset, top, ctx.measureText(high).width, th], [inset, bottom - th, ctx.measureText(low).width, th]]
+              onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                var pts = root.info.curve || []
+                var labelHeight = Style.font.caption + Style.space(6)
+                var left = Style.space(6), right = width - Style.space(6)
+                var top = Style.space(6), bottom = height - labelHeight
+                function x(minute) { return left + (right - left) * minute / 1440 }
+                function y(kelvin) { return bottom - (kelvin - 1000) / 5500 * (bottom - top) }
 
+                ctx.lineWidth = 1
+                ctx.strokeStyle = root.css(root.fg, 0.12)
                 ctx.beginPath()
-                for (var i = 0; i < pts.length; i++) {
-                  if (i === 0) ctx.moveTo(x(0), y(pts[0]))
-                  else ctx.lineTo(x(i * step), y(pts[i]))
+                for (var m = 0; m <= 1440; m += 360) {
+                  ctx.moveTo(Math.round(x(m)) + 0.5, top)
+                  ctx.lineTo(Math.round(x(m)) + 0.5, bottom)
                 }
-                ctx.lineWidth = 2
-                ctx.strokeStyle = root.css(root.accent, 1)
                 ctx.stroke()
-                ctx.lineTo(x(1440), bottom)
-                ctx.lineTo(x(0), bottom)
-                ctx.closePath()
-                ctx.fillStyle = root.css(root.accent, 0.10)
-                ctx.fill()
 
-                var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
-                var at = Math.min(pts.length - 1, Math.floor(now / step))
-                var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / step - at) : pts[at]
-                var dotR = Style.space(4)
-                ctx.fillStyle = root.css(root.fg, 1)
-                ctx.beginPath()
-                ctx.arc(x(now), y(kelvin), dotR, 0, Math.PI * 2)
-                ctx.fill()
-                // A pause or a profile: a ring where the screen really is (IMP-06).
-                var shown = root.temperature, ringBox = null
-                if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50) {
-                  var ringY = y(Math.max(1000, Math.min(6500, shown)))
-                  ctx.lineWidth = 2
-                  ctx.strokeStyle = root.css(root.fg, 1)
-                  ctx.beginPath()
-                  ctx.arc(x(now), ringY, dotR, 0, Math.PI * 2)
-                  ctx.stroke()
-                  ringBox = [x(now) - dotR - 1, ringY - dotR - 1, 2 * dotR + 2, 2 * dotR + 2]  // with half its line
-                }
-                // "now" at the dot, only where it crosses neither the curve, a caption, the ring nor the hours (UX A6).
-                var word = root.tr("now"), line = []
-                for (var p = 0; p < pts.length; p++) line.push([x(p * step), y(pts[p])])
-                var spot = root.nowLabelSpot(x(now), y(kelvin), dotR, ctx.measureText(word).width, th, left, right, 0, bottom, captions, line, ringBox)
-                if (spot) {
+                if (pts.length > 1) {
+                  var step = 1440 / (pts.length - 1)  // minutes between points: 5 since 1.8.4, 15 before
+                  // What high and low mean (UX A6): two small, dim words at the left edge, drawn before the curve so its
+                  // line stays on top where the two meet.
+                  var th = Style.font.caption, inset = left + Style.space(4), high = root.tr("daylight"), low = root.tr("warm")
+                  ctx.font = th + "px \"" + root.fontFamily + "\""
                   ctx.fillStyle = root.css(root.fg, 0.55)
                   ctx.textAlign = "left"
                   ctx.textBaseline = "top"
-                  ctx.fillText(word, spot[0], spot[1])
-                }
-              }
+                  ctx.fillText(high, inset, top)
+                  ctx.textBaseline = "bottom"
+                  ctx.fillText(low, inset, bottom)
+                  var captions = [[inset, top, ctx.measureText(high).width, th], [inset, bottom - th, ctx.measureText(low).width, th]]
 
-              ctx.fillStyle = root.css(root.fg, 0.55)
-              ctx.font = Style.font.caption + "px \"" + root.fontFamily + "\""
-              ctx.textBaseline = "bottom"
-              var labels = ["00", "06", "12", "18", "24"]
-              for (var j = 0; j < labels.length; j++) {
-                ctx.textAlign = j === 0 ? "left" : (j === labels.length - 1 ? "right" : "center")
-                ctx.fillText(labels[j], j === 0 ? left : (j === labels.length - 1 ? right : x(j * 360)), height)
+                  ctx.beginPath()
+                  for (var i = 0; i < pts.length; i++) {
+                    if (i === 0) ctx.moveTo(x(0), y(pts[0]))
+                    else ctx.lineTo(x(i * step), y(pts[i]))
+                  }
+                  ctx.lineWidth = 2
+                  ctx.strokeStyle = root.css(root.accent, 1)
+                  ctx.stroke()
+                  ctx.lineTo(x(1440), bottom)
+                  ctx.lineTo(x(0), bottom)
+                  ctx.closePath()
+                  ctx.fillStyle = root.css(root.accent, 0.10)
+                  ctx.fill()
+
+                  var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
+                  var at = Math.min(pts.length - 1, Math.floor(now / step))
+                  var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / step - at) : pts[at]
+                  var dotR = Style.space(4)
+                  ctx.fillStyle = root.css(root.fg, 1)
+                  ctx.beginPath()
+                  ctx.arc(x(now), y(kelvin), dotR, 0, Math.PI * 2)
+                  ctx.fill()
+                  // A pause or a profile: a ring where the screen really is (IMP-06).
+                  var shown = root.temperature, ringBox = null
+                  if (!root.stopped && shown > 0 && Math.abs(shown - kelvin) > 50) {
+                    var ringY = y(Math.max(1000, Math.min(6500, shown)))
+                    ctx.lineWidth = 2
+                    ctx.strokeStyle = root.css(root.fg, 1)
+                    ctx.beginPath()
+                    ctx.arc(x(now), ringY, dotR, 0, Math.PI * 2)
+                    ctx.stroke()
+                    ringBox = [x(now) - dotR - 1, ringY - dotR - 1, 2 * dotR + 2, 2 * dotR + 2]  // with half its line
+                  }
+                  // "now" at the dot, only where it crosses neither the curve, a caption, the ring nor the hours (UX A6).
+                  var word = root.tr("now"), line = []
+                  for (var p = 0; p < pts.length; p++) line.push([x(p * step), y(pts[p])])
+                  var spot = root.nowLabelSpot(x(now), y(kelvin), dotR, ctx.measureText(word).width, th, left, right, 0, bottom, captions, line, ringBox)
+                  if (spot) {
+                    ctx.fillStyle = root.css(root.fg, 0.55)
+                    ctx.textAlign = "left"
+                    ctx.textBaseline = "top"
+                    ctx.fillText(word, spot[0], spot[1])
+                  }
+                  // The day preview (2.1): a line at the chosen time, a dot on the curve, and its clock and colour at the
+                  // top, beside the line on the side with room, below the caption "daylight" where they would meet.
+                  if (root.dayMinute >= 0) {
+                    var dx = x(root.dayMinute), dy = y(Nav.curveAt(pts, root.dayMinute))
+                    ctx.lineWidth = 1
+                    ctx.strokeStyle = root.css(root.fg, 0.55)
+                    ctx.beginPath()
+                    ctx.moveTo(Math.round(dx) + 0.5, top)
+                    ctx.lineTo(Math.round(dx) + 0.5, bottom)
+                    ctx.stroke()
+                    ctx.fillStyle = root.css(root.accent, 1)
+                    ctx.beginPath()
+                    ctx.arc(dx, dy, dotR, 0, Math.PI * 2)
+                    ctx.fill()
+                    var tag = Nav.clockOf(root.dayMinute) + " · " + Nav.curveAt(pts, root.dayMinute) + " K"
+                    var tw = ctx.measureText(tag).width, onLeft = dx + Style.space(4) + tw > right
+                    var tx = onLeft ? dx - Style.space(4) - tw : dx + Style.space(4), ty = top
+                    if (tx < captions[0][0] + captions[0][2] + Style.space(4)) ty = top + th + Style.space(2)
+                    ctx.fillStyle = root.css(root.fg, 1)
+                    ctx.textAlign = "left"
+                    ctx.textBaseline = "top"
+                    ctx.fillText(tag, tx, ty)
+                  }
+                }
+
+                ctx.fillStyle = root.css(root.fg, 0.55)
+                ctx.font = Style.font.caption + "px \"" + root.fontFamily + "\""
+                ctx.textBaseline = "bottom"
+                var labels = ["00", "06", "12", "18", "24"]
+                for (var j = 0; j < labels.length; j++) {
+                  ctx.textAlign = j === 0 ? "left" : (j === labels.length - 1 ? "right" : "center")
+                  ctx.fillText(labels[j], j === 0 ? left : (j === labels.length - 1 ? right : x(j * 360)), height)
+                }
               }
             }
           }
@@ -2003,7 +2111,7 @@ Panel {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     enabled: root.loaded
-                    text: screenRow.modelData.neutral ? root.tr("Stays neutral") : root.tr("Follows schedule")
+                    text: root.screenButton(screenRow.modelData, root.screensInfo.active)
                     tooltipText: screenRow.modelData.neutral ? root.tr("Click: this screen follows the schedule again") : root.tr("Click: this screen stays neutral, without colour or dimming")
                     onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")
                   }

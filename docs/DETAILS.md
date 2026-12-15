@@ -13,9 +13,10 @@ full list of commands, the optional extras, privacy in full and the known limits
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
 - `python-pywayland`, only to keep single screens neutral (see [Single screens](#single-screens)); without it every
   screen follows the schedule, as with Omarchy's own night light
-- About 60 MB of disk space: 7 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB), built
-  when you first open the location search (once for each version of the list: an update that ships the same list
-  keeps it)
+- About 60 MB of disk space: 7 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB). It is
+  built in a few seconds (7 on the test laptop) the first time the panel needs it: when you open the panel before a
+  place is chosen, or when you open the location search. Once for each version of the list: an update that ships the
+  same list keeps it
 
 `omarchy plugin add` and `omarchy plugin update` follow the `main` branch.
 
@@ -51,7 +52,9 @@ wakes at once for a click, a key, a screen plugged in or a resume from suspend. 
 minutes, so a colour set by another program without telling Sunshift is put right within 5 minutes.
 
 After `omarchy plugin update passport0819.sunshift` the background process notices the new version on disk and the
-bar starts it again from there within seconds, keeping the colour on the screen. The panel is new only after a
+bar starts it again from there within seconds, keeping the colour on the screen. With screens of their own (see
+[Single screens](#single-screens)) the update ends the helper that sets them apart, and every screen shows neutral
+for those seconds, until the new version has started it again and sent the colours anew. The panel is new only after a
 restart of the bar (`omarchy restart shell`); until then `omarchy-shell passport0819.sunshift version` names both
 versions. The new version is noticed by its number in `share/VERSION`: an update that keeps the number (between
 releases, from the main branch) reaches the schedule only after a restart of the bar.
@@ -94,14 +97,17 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   between the morning and the evening starts the late stage with the evening. The late colour is never cooler than
   the evening colour: set cooler, or with the evening colour moved below it, the evening colour counts. Of Brightness
   and the late brightness the darker one counts (100 % leaves Brightness alone), and the late brightness fades in with
-  the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys, which step from
-  what the screen shows; turning a laptop's own screen up past half, or the brightness-up key at full, sets it to
-  100 %) and it counts alone through the rest of the night and its morning fade, brighter too, also
+  the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys; turning a
+  laptop's own screen up past half, or the brightness-up key at full, sets it to 100 %) and it counts alone through
+  the rest of the night and its morning fade, brighter too, also
   when you choose the value the slider already shows, until you switch the late stage, move the bedtime or choose a
   new late brightness. A pause, a pause for an app, a profile, a
   held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
   the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
-  "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.
+  "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen. The first `Super` +
+  brightness key of the late stage starts from your Brightness slider when that lies on the key's side, as during a
+  profile: brightness up from the brighter of slider and screen, brightness down from the darker. For example, with a
+  late brightness of 60 % and the slider at 100 %, brightness up gives 100 % at once and brightness down 55 %.
 - **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until this
   evening, or until tomorrow evening (the evening starts as your schedule says, at fixed times as
   well). A running pause can be extended by 5 minutes or an hour.
@@ -154,7 +160,12 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
   during a pause, a profile or a held colour a ring shows where the screen really is. High on the curve is daylight,
   low is warm, as its two captions at the left say; "now" stands at the dot where there is room. Hovering over the
-  big Kelvin number says that lower Kelvin is warmer light. Schedule, colours and location,
+  big Kelvin number says that lower Kelvin is warmer light.
+  **The curve is also a preview of the day** (since 2.1): the pointer over it marks a time with its clock and
+  colour; held and dragged along it, the screen shows the colour of each time for a moment, 10 seconds after the
+  last move, as the colour sliders do. With the keyboard the cursor stops on the curve: Left and Right walk the day
+  by a quarter of an hour, Shift + Left or Right by an hour, Enter shows the time under the cursor (at first now).
+  Only the colour is previewed, not the brightness; while Sunshift is not running, the curve says so instead. Schedule, colours and location,
   set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,
   profiles, hold, apps and Quit fit on a small screen.
 - **Location without tracking.** On first start Sunshift suggests the place you set for Omarchy's weather,
@@ -300,11 +311,20 @@ thing Sunshift writes into Hyprland's settings, and only on that click: the file
 and one line in `~/.config/hypr/hyprland.lua` that loads it. Keys you already use for something else are left alone.
 **Remove Super + brightness keys** takes both out again.
 
-If you removed Sunshift without removing the keys first, they do nothing and show no error. To take them out by hand:
+Lines of your own that you add to `sunshift_keys.lua` stay: **Remove** then takes out only Sunshift's three
+shortcuts and keeps the file and the line that loads it for yours. A link in its place is yours too and is never
+replaced or deleted.
+
+If you removed Sunshift without removing the keys first, they do nothing and show no error. To take them out by
+hand, first the line that loads the file (only that line, at the start of a line, not a comment or a similarly named
+module):
 
 ```bash
-sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua
+sed -i '/^[[:space:]]*pcall(require, "hypr\.sunshift_keys")/d' ~/.config/hypr/hyprland.lua
 ```
+
+Then open `~/.config/hypr/sunshift_keys.lua`: if it holds nothing of yours below Sunshift's lines, delete it; if it
+does, keep it and load it again from `hyprland.lua` with a line of your own.
 
 ## Omarchy's night-light icon
 
@@ -343,7 +363,7 @@ install, and nothing changes.
 The panel and Sunshift's messages follow the language picked in Omarchy (Setup > Language, kept in
 `~/.config/omarchy/language`): German or English, English for any other language and for any text without a
 translation. The panel changes language together with the bar; the command line with its next message. Names of
-commands and settings, and machine-readable output such as `status --json`, stay English. Translations lie in
+commands and settings, and machine-readable output such as the JSON of `status`, stay English. Translations lie in
 `i18n/`, one file a language, keyed by the English text.
 
 ## Updating from Sunshift 1.9
@@ -366,12 +386,15 @@ button in the panel's settings. The `sunshift` command is gone; see [Commands](#
 
 ## Removing
 
-`omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
-night-light key and menu entries back to Omarchy. If you added the `Super` + brightness keys, remove them in the panel
-first (or by hand, see [Super + brightness keys](#super--brightness-keys)). If Omarchy's night-light icon is out of
-the bar, bring it back with **Show Omarchy's night-light icon** before you remove Sunshift; afterwards, add
-`"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json` by hand (`omarchy bar set
-omarchy.indicators items '<the list>' --json`). Your settings and what Sunshift remembers stay for a later install;
+First, in the panel, as it is gone once the plugin is removed: if you added the `Super` + brightness keys, remove them
+there (or by hand, see [Super + brightness keys](#super--brightness-keys)), and if the button in the settings says
+**Show Omarchy's night-light icon**, click it. That button shows whenever the icon is out of the bar: after an update
+from 1.9, or after you hid it yourself; after Sunshift only took over the night light, the icon is still in the bar.
+Should you have removed Sunshift first, add `"NightLight"` to the `items` of `omarchy.indicators` in
+`~/.config/omarchy/shell.json` by hand (`omarchy bar set omarchy.indicators items '<the list>' --json`).
+
+Then `omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
+night-light key and menu entries back to Omarchy. Your settings and what Sunshift remembers stay for a later install;
 to remove them too:
 
 ```bash
@@ -395,7 +418,7 @@ Network access happens only when you ask for it:
   asked too only if you switch it on in the search ("Online search also asks OpenStreetMap", or
   `omarchy-shell passport0819.sunshift set '{"osm_search": true}'`); it then also gets the two-letter country code
   of your computer's time zone for a postal code, so codes in your own country come first, and Sunshift keeps to one
-  request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy asks) in
+  request a second. Switched off while a search runs, OpenStreetMap is asked nothing more by that search. Answers from the network are kept for 30 days (as Nominatim's usage policy asks) in
   `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. Older answers are
   deleted the next time Sunshift runs, so while it is off or removed they stay on disk: press **Forget searches**
   before you remove Sunshift, or delete the file. The time zone of an
@@ -403,7 +426,7 @@ Network access happens only when you ask for it:
   no coordinates are sent for it.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
-  after a try that failed (for example without network). Switching it off ends a lookup that is still running.
+  after a try that failed (for example without network). Switching it off ends a lookup that is still running, and a request that has not left by then is not sent.
   Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address
   is not used to guess the location. The result is stored rounded to about 1 km and named after the nearest town of
   the place list on your computer. Choosing a city in the search turns Wi-Fi location off.

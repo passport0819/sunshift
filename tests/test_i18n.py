@@ -103,7 +103,7 @@ PY_INTERNAL = {
     'Invalid temperature (should be an integer in range 1000-20000)', 'Invalid gamma value (should be in range 0-%1%)',
     'removed meanwhile', 'usage: places.py build', 'module %1 has no attribute %2',
 }
-RAISES = {'ValueError', 'RuntimeError', 'OSError', 'SystemExit'}
+RAISES = {'ValueError', 'RuntimeError', 'OSError', 'SystemExit', '_NotSent'}
 # Text that is code, not words: the shortcuts' Lua, a database query, the user agent sent to web services.
 CODE = re.compile(r'(?s)^(?:.*\n|SELECT |pcall\(|omarchy-shell -q |Sunshift/%1 )')
 
@@ -139,7 +139,7 @@ def python_messages():
 # with the paths for %1 …; stop_here() puts its two parts together.
 def migration_messages():
     out = set()
-    for name in ('finish-update.sh', 'common.sh'):
+    for name in ('finish-update.sh', 'common.sh', 'take-over.sh'):
         for m in re.finditer(r'echo "Error: (.*?)" >&2', (ROOT / 'migration' / name).read_text()):
             text = m[1]
             if text.startswith('$1, so nothing was changed'):

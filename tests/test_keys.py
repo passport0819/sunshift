@@ -2,6 +2,8 @@
 import contextlib
 import io
 import json
+import re
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -64,7 +66,16 @@ exit 0
         self.assertRegex(keys.LINE, r'^pcall\(require, "hypr\.sunshift_keys"\)')
         self.assertIn('omarchy-shell -q ', keys.COMMAND)
         readme = (ROOT / 'docs/DETAILS.md').read_text()
-        self.assertIn("sed -i '/hypr.sunshift_keys/d' ~/.config/hypr/hyprland.lua && rm ~/.config/hypr/sunshift_keys.lua", readme)
+        # The way by hand takes out only the real line, not a comment or a similarly named module, and deletes no
+        # file of its own accord (release audit 14.12., A15): the command as the page prints it, run on a sample.
+        command = re.search(r"^sed -i '(.*)' ~/.config/hypr/hyprland.lua$", readme, re.M)
+        self.assertIsNotNone(command)
+        self.assertNotIn('rm ~/.config/hypr/sunshift_keys.lua', readme)
+        sample = self.tmp / 'sample.lua'
+        kept = '-- pcall(require, "hypr.sunshift_keys") was here\nrequire("hypr.sunshift_keys_mine")\n'
+        sample.write_text(kept + '  ' + keys.LINE + '\n')
+        subprocess.run(['sed', '-i', command[1], str(sample)], check=True)
+        self.assertEqual(sample.read_text(), kept)
 
     def test_remove_leaves_the_settings_as_they_were(self):
         keys.add()
@@ -158,13 +169,18 @@ exit 0
         self.assertEqual(list(self.hypr.iterdir()), [])
         self.assertFalse(keys.installed())
 
-    def test_a_link_in_place_of_the_file_is_replaced_not_followed(self):
+    def test_a_link_in_place_of_the_file_is_the_users_and_stays(self):
+        # Until 2.0.0 add() replaced such a link and remove() deleted it; Sunshift never writes a link, so it is the
+        # user's (release audit 14.12., A15).
         target = self.tmp / 'elsewhere.lua'
         target.write_text('-- mine\n')
         self.file.symlink_to(target)
-        keys.add()
-        self.assertFalse(self.file.is_symlink())
+        with self.assertRaisesRegex(ValueError, 'is not Sunshift.s own'):
+            keys.add()
+        keys.remove()
+        self.assertTrue(self.file.is_symlink())
         self.assertEqual(target.read_text(), '-- mine\n')
+        self.assertEqual(self.main.read_text(), MAIN)
 
     def test_a_file_that_is_not_utf8_or_unreadable_is_never_replaced(self):
         # release re-audit 13.12.: Codex F-006, a file that cannot be read as text counted as Sunshift's own
@@ -190,12 +206,78 @@ exit 0
         self.assertEqual(self.file.read_text(), '-- mine\n')
         self.assertEqual(self.main.read_text(), MAIN)
 
-    def test_a_file_with_sunshifts_header_is_replaced(self):
-        self.file.write_text('-- Written by Sunshift (older text)\no.bind("x")\n')
+    def test_a_file_of_sunshift_with_another_header_is_replaced(self):
+        shortcut = keys.KEYS.splitlines()[3]
+        self.file.write_text(f'-- Written by Sunshift (older text)\n{shortcut}\n')
         keys.add()
         self.assertEqual(self.file.read_text(), keys.KEYS)
         keys.remove()
         self.assertFalse(self.file.exists())
+
+    def test_a_shortcut_of_the_user_that_calls_sunshift_stays(self):
+        # Codex release review 15.12., F-001: every line that called Sunshift counted as Sunshift's own, so Remove
+        # deleted a key the user had made for a Sunshift command, with the file when it was the only line added.
+        for mine in ('o.bind("SUPER + F9", "Sunshift: reading", "omarchy-shell -q passport0819.sunshift profile reading")\n',
+                     '-- my own keys for passport0819.sunshift\n',
+                     keys.KEYS.splitlines()[3].replace('repeating = true', 'repeating = false') + '\n',
+                     '-- Written by Sunshift? No, this note is mine.\n',
+                     f'o.bind("SUPER + F8", "mine", "{keys.COMMAND} up")\n'):
+            with self.subTest(mine=mine):
+                self.file.unlink(missing_ok=True)
+                self.main.write_text(MAIN)
+                keys.add()
+                self.file.write_text(self.file.read_text() + mine)
+                answer = keys.remove()
+                self.assertIn('your own lines stay', answer['note'])
+                self.assertEqual(self.file.read_text(), keys.KEPT_HEADER + mine)
+                self.assertIn(keys.LINE, self.main.read_text())
+                # Re-audit 15.12., F-009: the user's key for the same command is not Sunshift's three, so the panel
+                # offers Add again, not Remove for ever.
+                self.assertFalse(keys.installed())
+                keys.add()
+                self.assertEqual(self.file.read_text(), keys.KEYS + mine)
+                self.assertTrue(keys.installed())
+
+    def test_own_lines_in_sunshifts_file_stay(self):
+        # release audit 14.12., A15 (M5): a comment and a shortcut added below Sunshift's header
+        mine = '-- custom mapping\no.bind("SUPER + K", "mine", "kitty")\n'
+        keys.add()
+        self.file.write_text(self.file.read_text() + mine)
+        self.assertTrue(keys.installed())
+        answer = keys.remove()
+        self.assertIn('your own lines stay', answer['note'])
+        self.assertTrue(self.file.read_text().startswith('-- Written by Sunshift'))
+        # Its first line is a whole sentence, not the first half of the file's old two-line note (hardware check
+        # 15.12.: "… Take it away with the same" stood there alone).
+        self.assertEqual(self.file.read_text().splitlines()[0] + '\n', keys.KEPT_HEADER)
+        self.assertTrue(keys.KEPT_HEADER.endswith('.\n'))
+        self.assertTrue(self.file.read_text().endswith(mine))
+        self.assertNotIn('passport0819.sunshift', self.file.read_text())
+        self.assertIn(keys.LINE, self.main.read_text(), 'the line stays, so the own lines are still loaded')
+        self.assertFalse(keys.installed())
+        # Added again: Sunshift's lines come back, the user's stay below them, once.
+        keys.add()
+        self.assertEqual(self.file.read_text(), keys.KEYS + mine)
+        self.assertEqual(self.main.read_text().count('sunshift_keys'), 1)
+        self.assertTrue(keys.installed())
+
+    def test_the_line_inside_lua_text_is_not_sunshifts(self):
+        # release audit 14.12., A14: a long string or long comment with the line in it is text
+        for opening, closing in (('[[', ']]'), ('[=[', ']=]'), ('--[==[', ']==]')):
+            with self.subTest(opening=opening):
+                text = f'{MAIN}local s = {opening}\n{keys.LINE}\n{closing}\n'
+                self.main.write_text(text)
+                self.assertFalse(keys.installed())
+                keys.add()
+                self.assertEqual(self.main.read_text(), text + '\n' + keys.LINE + '\n')
+                keys.remove()
+                self.assertEqual(self.main.read_text(), text)
+
+    def test_an_unchanged_file_goes_with_its_line(self):
+        keys.add()
+        keys.remove()
+        self.assertFalse(self.file.exists())
+        self.assertEqual(self.main.read_text(), MAIN)
 
     def test_the_command_and_the_panel_data(self):
         def command(*words):

@@ -66,6 +66,54 @@ class Functions(unittest.TestCase):
                  'for (const m of ["0", "15", "", "x", "-5", "90"]) ipc(m); console.log(JSON.stringify(seen))'
         self.assertEqual(self.node(script), [0, 15, 60, 60, 60, 90])
 
+    def test_a_place_list_that_cannot_be_read_is_said_while_typing(self):
+        # Astra on 2.0, A17: a broken index looked like "no places" while typing. Now its error is said.
+        script = '''
+const said = []
+const root = { results: ["old"], say: (t, e) => said.push([t, e]), loc: t => "de:" + t }
+LIVE
+root.liveSaid = liveSaid
+root.liveSaid({ ok: true, results: [{ name: "Bern" }] }); const found = root.results.length
+root.liveSaid({ ok: true, results: [] }); const none = root.results.length
+root.liveSaid({ ok: false, error: "The place list on this computer could not be read." })
+console.log(JSON.stringify([found, none, root.results.length, said]))
+'''.replace('LIVE', function('liveSaid'))
+        self.assertEqual(self.node(script), [1, 0, 0, [['de:The place list on this computer could not be read.', True]]])
+
+
+    def test_the_closed_panel_reads_no_status_file_of_its_own_with_a_service(self):
+        # Astra on 2.0, A17 idle: the panel read status.json every 2 seconds, also while closed, besides the service.
+        # With a service it takes the service's statusText; the place of up to 1.8.3 only while Sunshift 1.9's
+        # service is installed beside it, or while no service answers yet.
+        script = '''
+const reads = []
+const statusFile = { reload: () => reads.push("new") }, oldStatusFile = { reload: () => reads.push("old") }
+const root = { runtimeDir: "/run/user/1/sunshift", stateDir: "/home/u/.local/state/sunshift", statusOld: "x",
+  oldService: false, svc: { statusText: "{\\"updated\\": 5}", readStatus: () => reads.push("svc") }, read: [],
+  readStatus(t) { this.read.push(t) }, fresher: (a, b) => a }
+Object.defineProperty(root, "sharedStatus", { get() { return !!root.svc && typeof root.svc.statusText === "string" } })
+DUE
+STATUSTICK
+SHARED
+RELOAD
+Object.assign(root, { oldStatusDue, statusTick, sharedRead, reloadStatus })
+const out = []
+function round() { reads.length = 0; root.read = []; root.statusTick(); out.push([reads.slice(), root.read.slice(), root.statusOld]) }
+round()                                       // a service: no file read, its text judged
+root.oldService = true; round()               // 1.9 beside it: the old place too
+root.oldService = false; root.svc = null; round()  // no service yet: both files
+root.stateDir = root.runtimeDir; round()      // no runtime folder: one place only
+root.svc = { statusText: "{}", readStatus: () => reads.push("svc") }; reads.length = 0; root.reloadStatus(); out.push(reads.slice())
+console.log(JSON.stringify(out))
+'''.replace('DUE', function('oldStatusDue')).replace('STATUSTICK', function('statusTick')) \
+            .replace('SHARED', function('sharedRead')).replace('RELOAD', function('reloadStatus'))
+        self.assertEqual(self.node(script), [
+            [[], ['{"updated": 5}'], ''],
+            [['old'], ['{"updated": 5}'], ''],
+            [['old', 'new'], [], ''],
+            [['new'], [], ''],
+            ['svc']])
+
     def test_a_first_start_names_the_fixed_times(self):
         # UX C1: with no place yet the fixed times rule; the row under the curve names them, warm from evening to morning.
         script = function('firstPlaceText') + '\nconsole.log(JSON.stringify([' \
@@ -129,7 +177,8 @@ const layout = { forceLayout() {} }, locationColumn = layout, settingsBlock = la
 const searchRow = { height: 30, mapToItem: () => ({ y: 900 }) }, scrollArea = { contentItem: { contentY: 0, height: 400 } }
 const off = { running: false, stop() {} }, searchProc = off, liveProc = off, searchLimit = off, liveTimer = off
 const Nav = { relocate: () => 0 }
-const root = { opened: true, navOn: false, navItem: null, navIndex: -1, picked: -1, searchFrom: null, searchSeq: 0,
+const curveStop = {}  // the day curve's stop (2.1)
+const root = { opened: true, navOn: false, navItem: null, navIndex: -1, picked: -1, searchFrom: null, searchSeq: 0, dayClear() {},
   results: [], _editing: false,
   get editingLocation() { return this._editing },
   set editingLocation(v) { const was = this._editing; this._editing = v; if (was !== v) with (root) { CLOSED } },
@@ -264,6 +313,54 @@ console.log(JSON.stringify(out))
         for line in ('if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)',
                      'root.run(["set", JSON.stringify(changes)], okText, locates, changes)', 'actionProc.changes = job.changes'):
             self.assertIn(line, QML)
+
+    def test_a_consent_taken_back_is_saved_at_once_beside_the_queue(self):
+        # Codex re-audit 15.12., F-010: the switch showed "off" at once, but its command waited in the panel's queue
+        # behind another, while a search or the background lookup still read "on" from the settings and could send.
+        script = function('takenBack') + '\n' + function('grants') + '\nconsole.log(JSON.stringify([' \
+            'takenBack({osm_search: false}), takenBack({auto_locate: false, night: 3000}), takenBack({osm_search: true}), ' \
+            'takenBack({night: 3000}), grants({osm_search: true}, {osm_search: false}), ' \
+            'grants({auto_locate: true}, {osm_search: false}), grants(null, {osm_search: false}), ' \
+            'grants({osm_search: false}, {osm_search: false})]))'
+        self.assertEqual(self.node(script), [{'osm_search': False}, {'auto_locate': False}, None, None, True, False, False, False])
+        # Re-audit 15.12., second round (F-010 rest, F-011): the process beside the queue is the panel's own, and the
+        # queue waits for it, so "on" clicked right after "off" is saved after it. Another command is under way when
+        # the clicks come; it ends, then the revoke ends.
+        functions = []
+        for name in ('run', 'next', 'change'):
+            found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
+            functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
+        script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked')) + '''
+const started = [], beside = []
+function proc(label) { let on = false; return { parts: { done: true }, command: [], get running() { return on },
+  set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
+const actionProc = proc("queue")
+const revokeLimit = { restart() {}, stop() {} }
+const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.command = o.command; beside.push(p); return p } }
+const root = { queue: [], revoking: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked }
+function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked() }
+root.run(["pause"], "")                       // under way, holding up the queue
+root.change({ osm_search: true }, "")         // waits; the "off" below takes it out
+root.change({ auto_locate: false }, "")
+root.change({ osm_search: false }, "")        // the second switch right after the first: not behind it
+const atClick = started.slice()
+root.change({ osm_search: true }, "")         // on again right after
+ended(actionProc)
+ended(beside[0])
+const whileRevoking = started.slice()
+ended(beside[1]); ended(actionProc); ended(actionProc); ended(actionProc)
+console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, root.revoking]))
+'''
+        at_click, while_revoking, started, queued, revoking = self.node(script)
+        off, on, wifi = 'set {"osm_search":false}', 'set {"osm_search":true}', 'set {"auto_locate":false}'
+        self.assertEqual(at_click, ['queue pause', f'beside {wifi}', f'beside {off}'], 'each handed over at its click')
+        self.assertEqual(while_revoking, at_click, 'the queue waits for all of them')
+        self.assertEqual(started, at_click + [f'queue {wifi}', f'queue {off}', f'queue {on}'])
+        self.assertEqual((queued, revoking), (0, 0))
+        self.assertIn('Component { id: revoker; Process { property var panel: null; onRunningChanged: if (!running && panel) { panel.revoked(); destroy() } } }', QML)
+        self.assertIn('revoker.createObject(root, { panel: root, command: ', QML)
+        self.assertIn('Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revoking = 0; root.next() } }', QML)
+        self.assertIn("CONSENTS = ('auto_locate', 'osm_search')", (ROOT / 'share/sunshift.py').read_text())
 
     def test_the_hold_slider_starts_at_the_screens_colour(self):
         script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \
@@ -457,7 +554,7 @@ console.log(JSON.stringify(out))
         self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }', QML)
         self.assertIn('function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }', QML)
         # The keyboard moves the slider as well (gate N8): each key press previews the colour as a drag does.
-        adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML).group(1)
+        adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML[QML.index('component SliderBlock: Column {'):]).group(1)
         self.assertIn('if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))', adjust)
 
     def test_only_a_change_the_panel_shows_reads_it_again(self):
@@ -522,10 +619,11 @@ const stops = [{ name: "Show settings", y: 300, h: 30 }, { name: "Fixed times", 
                { name: "Sun times", y: 520, h: 30 }, { name: "Change", y: 1300, h: 30 }]
 const result = { name: "a result", y: 1500, h: 30 }
 const Nav = { relocate: () => 0 }
+const curveStop = {}  // the day curve's stop (2.1)
 let ok = null
 const sets = []
 const root = {
-  cfg: {}, landing: "", settingsOpen: false, navOn: false, navItem: null, navIndex: -1, picked: -1, _open: true,
+  cfg: {}, landing: "", settingsOpen: false, navOn: false, navItem: null, navIndex: -1, picked: -1, _open: true, dayClear() {},
   loaded: true, searchSeq: 0, placeSaving: false,
   get editingLocation() { return this._open },
   // onEditingLocationChanged: the search closes and the cursor is sent to the Change button.
@@ -698,7 +796,7 @@ console.log(JSON.stringify([log, root.landing, scrollArea.contentItem.contentY])
         script = f'''
 const settleTimer = {{ stop() {{}} }}, statusFile = {{ reload() {{}} }}
 const actionProc = {{ parts: {{}}, okText: "", locates: false, changes: null }}
-const root = {{ placeSaving: true, landing: "saving", say() {{}}, refresh() {{}}, next() {{}},
+const root = {{ placeSaving: true, landing: "saving", say() {{}}, refresh() {{}}, next() {{}}, reloadStatus() {{}},
   outcome: (o, okText) => "code" in o ? (o.code ? {{ text: "no", error: true }} : {{ text: "ok", error: false }}) : null }}
 function arrived(part, value) {{\n{arrived}\n}}
 const out = []
@@ -1147,7 +1245,7 @@ const actionProc = { parts: { done: true }, changes: null }
 const root = { info: {}, get loaded() { return this.info.ok === true }, loadError: "", refreshAgain: false,
   cmd: ["sunshift"], opened: true, cfg: {}, prepared: 0, prepareFailed: false, suggestionSeen: 0, queue: [],
   remaining: 0, holdRemaining: 0, note: "", said: [], landing: "", settingsOpen: false,
-  say(t, e) { this.said.push([t, e]) }, withPending: c => c, placeSettled() {}, checkSetup() {}, navReset() {},
+  say(t, e) { this.said.push([t, e]) }, withPending: c => c, placeSettled() {}, checkSetup() {}, navReset() {}, dayClear() {},
   prepareFirstPlace() {},
   get canUse() { return suggestionReady(prepareProc.running, this.prepareFailed, this.prepared, this.suggestionSeen) } }
 for (const f of ''' + json.dumps(self.READING) + ''') root[f] = eval(f)
@@ -1502,6 +1600,109 @@ class Keyboard(unittest.TestCase):
                          [4100, 3500, 6500, 1800, 65, 100])
 
 
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class DayPreview(unittest.TestCase):
+    """2.1: the day's curve as a preview. The pointer or the keys stand at a time of day; the panel names it and its
+    colour, and while the button is held (or a key moves it) the screen shows that colour for a moment."""
+
+    node = Keyboard.node
+
+    CURVE = [6500] * 200 + [6500 - 25 * i for i in range(1, 61)] + [5000] * 29  # 289 points, every 5 minutes
+
+    def test_the_colour_at_a_time_is_the_curves(self):
+        pts = json.dumps(self.CURVE)
+        # 1000 min is point 200, the first step down (6475 K); 1150 min is point 230 (5725 K); in between it is read in
+        # between (5712.5 rounds to 5713).
+        self.assertEqual(self.node(f'[N.curveAt({pts}, 0), N.curveAt({pts}, 1000), N.curveAt({pts}, 1150), '
+                                   f'N.curveAt({pts}, 1152.5), N.curveAt({pts}, 1440), N.curveAt({pts}, -30), N.curveAt({pts}, 2000)]'),
+                         [6500, 6475, 5725, 5713, 5000, 6500, 5000])
+
+    def test_no_curve_yet_is_no_colour(self):
+        self.assertEqual(self.node('[N.curveAt([], 600), N.curveAt(null, 600), N.curveAt([4000], 600)]'), [0, 0, 0])
+
+    def test_the_pointer_stands_at_a_time_on_five_minutes(self):
+        # Left edge 6, right edge 294: 288 pixels for 1440 minutes, so one pixel is five minutes.
+        self.assertEqual(self.node('[N.minuteAt(6, 6, 294), N.minuteAt(150, 6, 294), N.minuteAt(151.4, 6, 294), '
+                                   'N.minuteAt(294, 6, 294), N.minuteAt(-40, 6, 294), N.minuteAt(400, 6, 294), N.minuteAt(50, 6, 6)]'),
+                         [0, 720, 725, 1440, 0, 1440, 0])
+
+    def test_the_keys_walk_the_day_by_a_quarter_hour_and_an_hour_with_shift(self):
+        # The first key starts from now (on five minutes); then each moves on, never past midnight at either end.
+        self.assertEqual(self.node('[N.dayStep(-1, 1, false, 812.4), N.dayStep(-1, -1, true, 812.4), N.dayStep(600, 1, false, 0), '
+                                   'N.dayStep(600, -1, true, 0), N.dayStep(1430, 1, false, 0), N.dayStep(10, -1, true, 0)]'),
+                         [825, 750, 615, 540, 1440, 0])
+
+    def test_a_time_reads_as_a_clock(self):
+        self.assertEqual(self.node('[N.clockOf(0), N.clockOf(725), N.clockOf(1440), N.clockOf(65.4)]'),
+                         ['00:00', '12:05', '24:00', '01:05'])
+
+
+class DayPreviewInPanel(unittest.TestCase):
+    """The curve in Panel.qml uses the logic above: the pointer, the keys and the screen's preview."""
+
+    def curve(self):
+        start = QML.index("// ---------- Today's curve ----------")
+        return QML[start:QML.index('// No place yet (UX C1)', start)]
+
+    def test_holding_and_dragging_shows_the_colour_on_the_screen_and_hovering_only_names_it(self):
+        curve = self.curve()
+        self.assertIn('onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }', curve)
+        self.assertIn('onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }', curve)
+        self.assertIn('preventStealing: true', curve)
+        self.assertIn('readonly property bool dayPreviews: !root.notRunning && !!root.svc && typeof root.svc.showPreview === "function"', QML)
+        # The panel's scrolling is held while the button is down, and let go with it.
+        self.assertIn('onReleased: root.sliderHeld = false', curve)
+        self.assertIn('onCanceled: root.sliderHeld = false', curve)
+
+    def day_show(self, setup):
+        # dayShow as the panel has it, with the panel, the curve and PanelNav.js stood in for.
+        script = 'const Module = require("module"); const fs = require("fs");\n' \
+                 'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' \
+                 f'const Nav = require({json.dumps(str(ROOT / "PanelNav.js"))});\n' \
+                 'const shown = [], curve = { requestPaint() {} };\n' \
+                 'const root = { dayMinute: -1, dayPreviews: true, info: {}, previewColour: k => shown.push(k) };\n' \
+                 + function('dayShow') + '\n' + setup + '\nconsole.log(JSON.stringify([root.dayMinute, shown]))'
+        return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_no_curve_yet_previews_nothing_and_marks_no_time(self):
+        # Codex re-audit (GPT-6.3 Astra) 15.12., F-014: before the panel had read today's curve, the preview asked for
+        # 0 K (which the program refuses), a screen reader said "0 K", and the mark stayed at 00:00 once it came.
+        self.assertEqual(self.day_show('dayShow(720, true)'), [-1, []])
+        self.assertEqual(self.day_show('root.info = { curve: [5000] }; dayShow(720, true)'), [-1, []])
+        self.assertEqual(self.day_show('root.info = { curve: [6500, 3000, 6500] }; dayShow(720, true)'), [720, [3000]])
+        # A screen reader hears the time and colour only for a time on a curve.
+        self.assertIn('(root.dayMinute >= 0 && Nav.curveAt(root.info.curve, root.dayMinute) > 0 ? " " + root.tr("Preview at %1', self.curve())
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_without_a_running_sunshift_the_curve_only_names_the_time(self):
+        # F-015: Sunshift not running (also stopped by a crash, or an old service until the bar restarts): the mark
+        # and its words stay, nothing goes to the screen, and the hint says why instead of "drag".
+        self.assertEqual(self.day_show('root.dayPreviews = false; root.info = { curve: [6500, 3000, 6500] }; dayShow(720, true)'), [720, []])
+        curve = self.curve()
+        self.assertIn('text: (root.info.curve || []).length < 2 ? root.tr("Today\'s colour curve is not read yet.")\n'
+                      '                  : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")\n'
+                      '                  : root.tr("Sunshift is not running, so there is no screen colour to preview.")', curve)
+
+    def test_the_keys_reach_the_curve(self):
+        curve = self.curve()
+        self.assertIn('readonly property bool navStop: true', curve)
+        self.assertIn('function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true) }', curve)
+        # Enter shows the colour of the time under the cursor, at first of now.
+        self.assertIn('function navActivate() { root.dayShow(root.dayMinute >= 0 ? root.dayMinute : Nav.dayStep(-1, 0, false, root.info.now_minute), true) }', curve)
+        self.assertIn('hasCursor: root.navShows(curveStop)', curve)
+        # The mark goes when the cursor moves on, and when the panel closes.
+        self.assertIn('if (item !== curveStop) root.dayClear()', QML[QML.index('function navGo('):QML.index('function navCheck(')])
+        self.assertIn('root.dayClear()', function('panelOpened'))
+
+    def test_the_mark_and_its_words_are_painted_and_said(self):
+        curve = self.curve()
+        self.assertIn('if (root.dayMinute >= 0)', curve)
+        self.assertIn('Nav.clockOf(root.dayMinute) + " · " + Nav.curveAt(pts, root.dayMinute) + " K"', curve)
+        self.assertIn('root.tr("Preview at %1: %2 K.", Nav.clockOf(root.dayMinute), Nav.curveAt(root.info.curve, root.dayMinute))', curve)
+        self.assertIn('root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")', curve)
+
+
 def qml_objects(text):
     """The QML objects in text: (type, start, end, parent) for each `Type {` ... `}`, with strings and comments skipped.
     A `component Name: Type {` counts as an object of type Type; other braces (JavaScript) are not objects."""
@@ -1693,6 +1894,8 @@ class KeyboardInPanel(unittest.TestCase):
 
 
 class Text(unittest.TestCase):
+    node = Functions.node
+
     def block(self, key):
         # Each block up to the closing brace at its own indentation (the settings fold moved them in, IMP-08).
         return next(b for _, b in re.findall(r'\n( +)SliderBlock \{(.*?)\n\1\}', QML, re.S) if f'key: "{key}"' in b)
@@ -1922,7 +2125,7 @@ class Text(unittest.TestCase):
         settings = QML[QML.index('id: settingsBlock'):]
         block = settings[settings.index('// ---------- Screens ----------'):settings.index('// ---------- Location ----------')]
         self.assertIn('model: root.screensInfo.available ? root.screensInfo.list : []', block)
-        self.assertIn('text: screenRow.modelData.neutral ? root.tr("Stays neutral") : root.tr("Follows schedule")', block)
+        self.assertIn('text: root.screenButton(screenRow.modelData, root.screensInfo.active)', block)
         self.assertIn('onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")', block)
         self.assertIn('visible: !root.screensInfo.available || !!root.screensInfo.error', block)
         self.assertIn('text: root.screensInfo.error || root.screensInfo.hint || ""', block)
@@ -1936,12 +2139,38 @@ class Text(unittest.TestCase):
             'screensValue({available: false, list: []}), ' \
             'screensValue({available: true, list: [{neutral: false, connected: true}]}), ' \
             'screensValue({available: true, list: [{neutral: true, connected: false}]}), ' \
-            'screensValue({available: true, list: [{neutral: true, connected: true}]}), ' \
+            'screensValue({available: true, active: true, list: [{neutral: true, connected: true}]}), ' \
             'screensValue({available: true, error: "broke", list: [{neutral: true, connected: true}]})]))'
         script = WORDS + 'const root = { ...WORDS }\n' + script
         out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ['DP-1 · Dell U2720Q', 'HDMI-A-1 · not connected', 'ALL ALIKE', 'ALL ALIKE', 'ALL ALIKE',
                                'EACH ON ITS OWN', 'ALL ALIKE · SEE BELOW'])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_the_screens_part_tells_the_choice_from_what_is_in_effect(self):
+        # Astra's probe I3 (release audit 14.12., A07): one screen chosen to stay neutral, through the helper's start,
+        # its running, its failure, its next start and the fall back to shared colours.
+        script = WORDS + 'const root = { ...WORDS }\n' + function('screensValue') + '\n' + function('screenButton') + \
+            '\nroot.screensValue = screensValue\n' + """
+const list = [{name: "DP-1", neutral: true, connected: true}, {name: "HDMI-A-1", neutral: false, connected: true},
+              {name: "DP-2", neutral: true, connected: false}]
+const states = [{active: false, error: null}, {active: true, error: null}, {active: false, error: null},
+                {active: true, error: null}, {active: false, error: "the helper ended"}]
+console.log(JSON.stringify(states.map(s => [screensValue({available: true, list: list, ...s}),
+                                            list.map(x => screenButton(x, s.active))])))"""
+        out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        waiting = ['Neutral · not yet', 'Follows schedule', 'Stays neutral']
+        running = ['Stays neutral', 'Follows schedule', 'Stays neutral']
+        self.assertEqual(out, [['ALL ALIKE FOR NOW', waiting], ['EACH ON ITS OWN', running], ['ALL ALIKE FOR NOW', waiting],
+                               ['EACH ON ITS OWN', running], ['ALL ALIKE · SEE BELOW', waiting]])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_change_of_the_helper_reads_the_open_panel_again(self):
+        script = function('statusKey') + """
+const a = {paused: false, phase: "day", updated: 1, each_screen: false}
+const keys = [a, {...a, each_screen: true}, {...a, screens_error: "the helper ended"}].map(s => statusKey(s, true))
+console.log(JSON.stringify(new Set(keys).size))"""
+        self.assertEqual(self.node(script), 3)
 
     def test_default_place_in_the_bar(self):
         manifest = json.loads((ROOT / 'manifest.json').read_text())
@@ -2033,7 +2262,7 @@ class Text(unittest.TestCase):
         typed = re.search(r'function typed\(\) \{(.*?)\n  \}', QML, re.S)[1]
         self.assertIn('root.results = []', typed)
         self.assertLess(typed.index('root.results = []'), typed.index('liveTimer.restart()'))
-        self.assertIn('if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results', QML)
+        self.assertIn('if (root.live && d && root.liveQuery === root.clean(locationField.text)) root.liveSaid(d)', QML)
 
     def test_opening_the_search_prepares_the_place_list(self):
         self.assertIn('Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"])', QML)

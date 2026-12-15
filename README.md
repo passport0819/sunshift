@@ -15,7 +15,8 @@ own panels, and takes the place of Omarchy's own night light.
   itself while a photo editor or a film is in front, or in full screen.
 - **The colour you want, right now**: quick profiles (Reading, Movie, Candlelight, Late night), a colour you hold for
   as long as you like, and the mouse wheel over the icon: by day a warmer screen until the evening, from the evening
-  on a warmer or cooler evening, with a 10-second preview.
+  on a warmer or cooler evening, with a 10-second preview. Drag along today's curve in the panel to see the colour
+  of any time of day on your screen.
 - **Darker than the screen allows**, with a slider or, if you add them, `Super` + the brightness keys.
 - **One key for everything**: `Super + Alt + N` and the menu's night-light entries pause and resume Sunshift; every
   screen follows, also ones plugged in later, and single screens can stay neutral if you like.
@@ -51,14 +52,17 @@ the panel is new as well.
 
 ## Remove
 
-```bash
-omarchy plugin remove passport0819.sunshift
-```
+1. In the panel first, as it is gone afterwards: remove the `Super` + brightness keys if you added them, and if the
+   button in the settings says **Show Omarchy's night-light icon**, click it (after an update from 1.9 the icon is
+   out of the bar even if you never took it out).
+2. Then remove the plugin:
 
-This ends Sunshift, sets every screen back to neutral, and gives the night-light key back to Omarchy. First, in the
-panel: remove the `Super` + brightness keys if you added them, and if the button in the settings says **Show Omarchy's
-night-light icon**, click it (after an update from 1.9 the icon is out of the bar even if you never took it out).
-Your settings and the place index (about 51 MB in `~/.cache/sunshift`) stay for a later install;
+   ```bash
+   omarchy plugin remove passport0819.sunshift
+   ```
+
+This ends Sunshift, sets every screen back to neutral, and gives the night-light key back to Omarchy. Your settings
+and the place index (about 51 MB in `~/.cache/sunshift`) stay for a later install;
 [DETAILS](docs/DETAILS.md#removing) says how to remove them too.
 
 ## Commands

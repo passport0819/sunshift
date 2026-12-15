@@ -60,20 +60,34 @@ function nightlightStatus(v) {
 // Omarchy's `nightlight toggle`, `enable` and `disable`: pause and resume, as the night-light key does. Returns what
 // to answer at once, the program's command to run (or null), and whether to start Sunshift first (after Quit, or when
 // its process died). legacy: the service of Sunshift 1.9 is still in charge, and this one stays out of its way.
-function nightlightAction(action, v, legacy) {
+// wish: what the night-light commands still on their way lead to (nightWish below); the status was written before
+// them, so two quick clicks would both read "on" and both pause (Codex release review 15.12., F-005).
+function nightlightAction(action, v, legacy, wish) {
   var on = v.running && !v.paused
+  if (v.running && (wish === true || wish === false)) on = wish
   var word = function(enabled) { return enabled ? "enabled" : "disabled" }
   if (legacy) return { answer: word(on), run: null, start: false }
   if (action === "toggle") action = on ? "disable" : "enable"
   if (action === "enable") {
     if (!v.running) return { answer: "enabled", run: ["resume"], start: true }
-    return { answer: "enabled", run: v.paused ? ["resume"] : null, start: false }
+    return { answer: "enabled", run: on ? null : ["resume"], start: false }
   }
   if (action === "disable") {
     // The key's own length: an hour. Off for longer is the panel's pause, or Quit.
     return { answer: "disabled", run: on ? ["pause", "--minutes", "60"] : null, start: false }
   }
   return { answer: word(on), run: null, start: false }
+}
+
+// What Omarchy's night-light commands that were sent lead to: on (true) or paused (false), or null when the status
+// says it. While one of them waits or runs (waiting), and after the last ended (endedAt) until the status the
+// background process writes agrees, 2 seconds at most.
+var WISH_SETTLES_MS = 2000
+function nightWish(wish, waiting, endedAt, v, nowMs) {
+  if (wish !== true && wish !== false) return null
+  if (waiting > 0) return wish
+  if ((v.running && !v.paused) === wish || nowMs - endedAt >= WISH_SETTLES_MS) return null
+  return wish
 }
 
 // How long to wait before the background process is started again: 1, 2, 4 ... seconds, a minute at most.
@@ -187,6 +201,20 @@ function result(name, out, err, code) {
 }
 
 // The last line of what "Finish the update" printed when it failed, without its "Error: ".
+// Which script the panel's update button runs: the tidying up after Sunshift 1.9 only when check.sh found something
+// of it, else only the take-over of Omarchy's night light, which changes no file (release audit 14.12., A01).
+function updateScript(check) {
+  var c = String(check || "").trim()
+  return c === "service" || c === "leftovers" ? "migration/finish-update.sh" : "migration/take-over.sh"
+}
+
+// The outcome of the update's script once both its exit code and its error text are in, whichever came first
+// (release audit 14.12., A02): null while one of them is missing, "" when it succeeded, else the error to show.
+function updateOutcome(code, said, heard) {
+  if (code === null || code === undefined || code < 0 || !heard) return null
+  return code === 0 ? "" : lastError(said)
+}
+
 function lastError(text) {
   var lines = String(text || "").trim().split("\n").filter(function(line) { return line.trim() })
   return lines.length ? lines[lines.length - 1].replace(/^Error: /, "") : "The update did not finish."
@@ -274,10 +302,18 @@ function dequeue(q) {
   return { q: { busy: true, waiting: q.waiting.length > 1 ? q.waiting.slice(1) : null }, send: q.waiting[0] }
 }
 
+// A command of the program that runs beside the queue of Service.run: a location search may wait for the network.
+function apart(args) { return !!args && args[0] === "locate" }
+
+// Whether the 2-second tick reads the status file itself (Service.qml): while it is missing (its folder may not be
+// there yet, and a missing folder cannot be watched), and otherwise every 15th tick in case the watcher stopped.
+var FALLBACK_TICKS = 15
+function readDue(statusText, tick) { return String(statusText || "") === "" || tick % FALLBACK_TICKS === 0 }
+
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
-    nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
-    mayStart: mayStart, updateState: updateState, command: command, result: result, lastError: lastError,
+  module.exports = { apart: apart, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
+    nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
+    mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
 }

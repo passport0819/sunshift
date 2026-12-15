@@ -35,9 +35,11 @@ Item {
 
   // The bar's own night-light indicator reads `enabled` from whoever took the night light over. Sunshift's icon
   // already shows its state, so that indicator stays in its quiet form instead of showing the same thing twice;
-  // `nightlight status` says what is going on. Clicking the indicator still pauses and resumes (setNightlight).
+  // `nightlight status` says what is going on. Its click sends the opposite of `enabled`, so always "on": Omarchy's
+  // indicator is the only caller of setNightlight, and a click there pauses and resumes in turn, whatever it sends
+  // (release audit 14.12., A09). The commands `nightlight enable` and `disable` come through the IPC target below.
   readonly property bool enabled: false
-  function setNightlight(value) { root.nightlight(value ? "enable" : "disable") }
+  function setNightlight(value) { root.nightlight("toggle") }
 
   // ------------------------------------------------------------ state
   property string statusText: ""
@@ -51,6 +53,7 @@ Item {
   property bool wanted: true          // false once the plugin is switched off: nothing is started any more
   property int failures: 0            // starts in a row that ended by accident
   property real startedAt: 0
+  property bool coloursLeft: false    // the last process ended without resetting the colours (an update, a crash)
   property string check: ""           // what migration/check.sh said: service, leftovers or nothing
   property bool checked: false
   property bool startPending: true    // the background process is still to be started once the check allows it
@@ -84,9 +87,14 @@ Item {
     onLoaded: { root.now = Date.now() / 1000; root.statusText = text() }
     onLoadFailed: { root.now = Date.now() / 1000; root.statusText = "" }
   }
-  // The status is written when it changes (by Sunshift 1.9 also every 5 seconds); this keeps `now` current for
-  // the age of a status that no process of this bar writes.
-  Timer { interval: 2000; running: true; repeat: true; onTriggered: root.readStatus() }
+  // The status is written when it changes, and the watcher above reads it within milliseconds (tried 15.12. with
+  // Quickshell: made, replaced, removed and made again). This keeps `now` current for the age of a status that no
+  // process of this bar writes. The file itself is read again only while it is missing, because a folder that is
+  // not there yet cannot be watched, and otherwise every 30 seconds in case the watcher stops. Up to 2.0 it was read
+  // every 2 seconds besides the watcher, and the panel read it once more (Astra on 2.0, A17 idle).
+  property int ticks: 0
+  Timer { interval: 2000; running: true; repeat: true; onTriggered: root.tick() }
+  function tick() { root.now = Date.now() / 1000; if (Logic.readDue(root.statusText, ++root.ticks)) statusFile.reload() }
 
   // ------------------------------------------------------------ the background process
   function startDaemon(resume) {
@@ -100,8 +108,9 @@ Item {
     id: daemon
     property bool resume: false
     command: root.program.concat(["daemon", "--child"], daemon.resume ? ["--resume"] : [])
-    onStarted: root.startedAt = Date.now()
+    onStarted: { root.startedAt = Date.now(); root.coloursLeft = false }
     onExited: function(exitCode, exitStatus) {
+      root.coloursLeft = !(exitStatus === 0 && exitCode === 0)  // 0: Quit or the end of the session, reset by itself
       var next = Logic.afterExit({ code: exitStatus === 0 ? exitCode : -1, wanted: root.wanted && Logic.mayStart(root.check), failures: root.failures, ranMs: Date.now() - root.startedAt })
       root.failures = next.failures
       if (next.restart) { restartTimer.interval = next.delayMs; restartTimer.restart() }
@@ -151,9 +160,37 @@ Item {
     }
   }
 
-  // Runs the program with these arguments; done(result) is called when it has ended.
+  // Runs the program with these arguments; done(result) is called when it has ended. One command at a time, in the
+  // order they came: started together, the processes took the program's locks in whichever order Python got there,
+  // so a resume pressed right after a pause could run first and the pause win (Astra on 2.0, open risks). A location
+  // search runs apart (Logic.apart): it may take half a minute and must not hold up a key. A command still running
+  // after 30 seconds no longer holds up the next one.
+  property var jobs: []
+  property int jobRunning: 0          // the number of the command the queue waits for; 0: none
+  property int jobCount: 0
   function run(name, args, done) {
-    var job = runner.createObject(root, { name: name, done: done || null })
+    // Every way in (the panel, the bar's commands, the keys, Omarchy's night light): a command that ends the preview
+    // in the program also drops the one waiting here (release audit 14.12., A08).
+    if (Logic.endsPreview(args[0])) root.dropPreview()
+    if (Logic.apart(args)) { root.launch(name, args, done || null); return }
+    root.jobs = root.jobs.concat([{ name: name, args: args, done: done || null }])
+    root.nextJob()
+  }
+  function nextJob() {
+    if (root.jobRunning !== 0 || root.jobs.length === 0) return
+    var next = root.jobs[0], number = ++root.jobCount
+    root.jobs = root.jobs.slice(1)
+    root.jobRunning = number
+    jobLimit.restart()
+    root.launch(next.name, next.args, function(result) {
+      if (root.jobRunning === number) { root.jobRunning = 0; jobLimit.stop() }
+      if (next.done) next.done(result)
+      root.nextJob()
+    })
+  }
+  Timer { id: jobLimit; interval: 30000; onTriggered: { root.jobRunning = 0; root.nextJob() } }
+  function launch(name, args, done) {
+    var job = runner.createObject(root, { name: name, done: done })
     job.command = root.program.concat(args)
     job.running = true
   }
@@ -176,12 +213,15 @@ Item {
   property var previewQueue: Logic.idle()
   property var stepQueue: Logic.idle()
 
-  function showPreview(kelvin) { root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
+  // When the colour waiting (or the one about to run) was asked for: the program leaves it out when a pause, a
+  // profile, a hold or Quit came after it, also one still on its way (release audit 14.12., A08).
+  property real previewAsked: 0
+  function showPreview(kelvin) { root.previewAsked = Date.now() / 1000; root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
   // A command that ends the preview in the program: the one waiting here must not start after it (review 13.12., F-005).
   function dropPreview() { root.previewQueue = Logic.drop(root.previewQueue) }
   function previewNext(step) {
     root.previewQueue = step.q
-    if (step.send !== null) root.run("preview", ["preview", String(step.send)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })
+    if (step.send !== null) root.run("preview", ["preview", String(step.send), "--asked", String(root.previewAsked)], function() { root.previewNext(Logic.dequeue(root.previewQueue)) })
   }
 
   // steps: up is warmer. By day the program holds the new colour on the screen until the evening; from the evening on
@@ -198,10 +238,21 @@ Item {
   }
 
   // ------------------------------------------------------------ Omarchy's night light
+  // What the commands sent from here lead to, for the next one to go by (Logic.nightWish): a second click right
+  // after the first reads a status written before it.
+  property var nightWish: null
+  property int nightWaiting: 0
+  property real nightEnded: 0
   function nightlight(action) {
-    var step = Logic.nightlightAction(action, root.freshView(), !Logic.mayStart(root.check))
+    var v = root.freshView()
+    root.nightWish = Logic.nightWish(root.nightWish, root.nightWaiting, root.nightEnded, v, Date.now())
+    var step = Logic.nightlightAction(action, v, !Logic.mayStart(root.check), root.nightWish)
     if (step.start) root.start()
-    if (step.run) root.run("nightlight " + action, step.run)
+    if (step.run) {
+      root.nightWish = step.run[0] === "resume"
+      root.nightWaiting++
+      root.run("nightlight " + action, step.run, function() { root.nightWaiting--; root.nightEnded = Date.now() })
+    }
     return step.answer
   }
 
@@ -298,9 +349,15 @@ Item {
     }
   }
 
+  // The update button: finish-update.sh after Sunshift 1.9, else take-over.sh, which only enables the plugin once more
+  // (release audit 14.12., A01).
   function finishUpdate() {
     if (finishProc.running || root.update === "") return false
     root.updateError = ""
+    finishProc.said = ""
+    finishProc.code = -1
+    finishProc.heard = false
+    finishProc.script = Logic.updateScript(root.check)
     root.finishing = true
     finishProc.running = true
     return true
@@ -309,16 +366,29 @@ Item {
   Process {
     id: finishProc
     property string said: ""
-    command: ["bash", root.here + "migration/finish-update.sh"]
+    property int code: -1
+    property bool heard: false
+    property string script: Logic.updateScript("service")
+    command: ["bash", root.here + finishProc.script]
     stdout: StdioCollector { waitForEnd: true }
-    stderr: StdioCollector { waitForEnd: true; onStreamFinished: finishProc.said = text }
+    stderr: StdioCollector { waitForEnd: true; onStreamFinished: { finishProc.said = text; finishProc.heard = true; finishProc.settle() } }
+    // The error text may come before or after the exit code: the outcome waits for both (release audit 14.12., A02),
+    // and for the text at most two seconds, should something the script started still hold its error output.
     onExited: function(exitCode) {
+      finishProc.code = exitCode
+      if (!finishProc.heard) finishGrace.restart()
+      finishProc.settle()
+    }
+    function settle() {
+      var outcome = Logic.updateOutcome(finishProc.code, finishProc.said, finishProc.heard)
+      if (outcome === null || !root.finishing) return
+      finishGrace.stop()
       root.finishing = false
-      // The error text may arrive a moment after the exit code.
-      if (exitCode !== 0) Qt.callLater(function() { root.updateError = Logic.lastError(finishProc.said) })
+      root.updateError = outcome
       Qt.callLater(root.recheck)
     }
   }
+  Timer { id: finishGrace; interval: 2000; onTriggered: { finishProc.heard = true; finishProc.settle() } }
 
   // ------------------------------------------------------------ coming and going
   Component.onCompleted: {
@@ -340,17 +410,22 @@ Item {
   // F-001). Without the lock's file the reset runs as it is. A reset that fails is no error when nothing can hold a
   // colour any more: no hyprsunset runs and no socket of it (or of Sunshift's helper, which ends when no next process
   // takes it over) is left, so every screen is neutral (review of 13.12., Antigravity F-005).
+  // Also when no process runs right now but the last one left its colours: an update hands them to the next one,
+  // and a process that died may have had no time to reset them. Switched off in that moment, nothing would start to
+  // take them over (Astra on 2.0, open risks). And a colour hyprsunset shows that is not the one Sunshift last said
+  // is someone else's, Omarchy's own night light switched on meanwhile: the late reset leaves it (gamma is reset).
   Component.onDestruction: {
     root.wanted = false
     if (Registry.service === root) Registry.service = null
-    if (!daemon.running) return
+    if (!daemon.running && !root.coloursLeft) return
     Quickshell.execDetached(["sh", "-c",
       'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
       'kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
-      'reset() { e=null; hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
+      'reset() { e=null; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); now=$(hyprctl hyprsunset temperature 2>/dev/null); ' +
+      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && [ "$now" != "$mine" ]; then :; else hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; fi; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       'printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$2.tmp" && mv -f "$2.tmp" "$2"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',
-      "sunshift-teardown", String(daemon.processId), root.runtimeDir + "/status.json", root.stateDir + "/daemon.lock", Logic.NOT_NEUTRAL])
+      "sunshift-teardown", daemon.running ? String(daemon.processId) : "", root.runtimeDir + "/status.json", root.stateDir + "/daemon.lock", Logic.NOT_NEUTRAL])
   }
 }
