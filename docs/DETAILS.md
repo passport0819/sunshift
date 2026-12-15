@@ -13,9 +13,10 @@ full list of commands, the optional extras, privacy in full and the known limits
 - NetworkManager, only for the optional Wi-Fi location (Omarchy's default)
 - `python-pywayland`, only to keep single screens neutral (see [Single screens](#single-screens)); without it every
   screen follows the schedule, as with Omarchy's own night light
-- About 60 MB of disk space: 7 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB), built
-  when you first open the location search (once for each version of the list: an update that ships the same list
-  keeps it)
+- About 60 MB of disk space: 7 MB for the place list, and an index of it in `~/.cache/sunshift` (about 51 MB). It is
+  built in a few seconds (7 on the test laptop) the first time the panel needs it: when you open the panel before a
+  place is chosen, or when you open the location search. Once for each version of the list: an update that ships the
+  same list keeps it
 
 `omarchy plugin add` and `omarchy plugin update` follow the `main` branch.
 
@@ -51,7 +52,9 @@ wakes at once for a click, a key, a screen plugged in or a resume from suspend. 
 minutes, so a colour set by another program without telling Sunshift is put right within 5 minutes.
 
 After `omarchy plugin update passport0819.sunshift` the background process notices the new version on disk and the
-bar starts it again from there within seconds, keeping the colour on the screen. The panel is new only after a
+bar starts it again from there within seconds, keeping the colour on the screen. With screens of their own (see
+[Single screens](#single-screens)) the update ends the helper that sets them apart, and every screen shows neutral
+for those seconds, until the new version has started it again and sent the colours anew. The panel is new only after a
 restart of the bar (`omarchy restart shell`); until then `omarchy-shell passport0819.sunshift version` names both
 versions. The new version is noticed by its number in `share/VERSION`: an update that keeps the number (between
 releases, from the main branch) reaches the schedule only after a restart of the bar.
@@ -94,14 +97,17 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   between the morning and the evening starts the late stage with the evening. The late colour is never cooler than
   the evening colour: set cooler, or with the evening colour moved below it, the evening colour counts. Of Brightness
   and the late brightness the darker one counts (100 % leaves Brightness alone), and the late brightness fades in with
-  the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys, which step from
-  what the screen shows; turning a laptop's own screen up past half, or the brightness-up key at full, sets it to
-  100 %) and it counts alone through the rest of the night and its morning fade, brighter too, also
+  the late colour. Set Brightness during the late stage (the slider or the `Super` + brightness keys; turning a
+  laptop's own screen up past half, or the brightness-up key at full, sets it to 100 %) and it counts alone through
+  the rest of the night and its morning fade, brighter too, also
   when you choose the value the slider already shows, until you switch the late stage, move the bedtime or choose a
   new late brightness. A pause, a pause for an app, a profile, a
   held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
   the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
-  "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen.
+  "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen. The first `Super` +
+  brightness key of the late stage starts from your Brightness slider when that lies on the key's side, as during a
+  profile: brightness up from the brighter of slider and screen, brightness down from the darker. For example, with a
+  late brightness of 60 % and the slider at 100 %, brightness up gives 100 % at once and brightness down 55 %.
 - **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until this
   evening, or until tomorrow evening (the evening starts as your schedule says, at fixed times as
   well). A running pause can be extended by 5 minutes or an hour.
@@ -352,7 +358,7 @@ install, and nothing changes.
 The panel and Sunshift's messages follow the language picked in Omarchy (Setup > Language, kept in
 `~/.config/omarchy/language`): German or English, English for any other language and for any text without a
 translation. The panel changes language together with the bar; the command line with its next message. Names of
-commands and settings, and machine-readable output such as `status --json`, stay English. Translations lie in
+commands and settings, and machine-readable output such as the JSON of `status`, stay English. Translations lie in
 `i18n/`, one file a language, keyed by the English text.
 
 ## Updating from Sunshift 1.9
@@ -375,12 +381,15 @@ button in the panel's settings. The `sunshift` command is gone; see [Commands](#
 
 ## Removing
 
-`omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
-night-light key and menu entries back to Omarchy. If you added the `Super` + brightness keys, remove them in the panel
-first (or by hand, see [Super + brightness keys](#super--brightness-keys)). If Omarchy's night-light icon is out of
-the bar, bring it back with **Show Omarchy's night-light icon** before you remove Sunshift; afterwards, add
-`"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json` by hand (`omarchy bar set
-omarchy.indicators items '<the list>' --json`). Your settings and what Sunshift remembers stay for a later install;
+First, in the panel, as it is gone once the plugin is removed: if you added the `Super` + brightness keys, remove them
+there (or by hand, see [Super + brightness keys](#super--brightness-keys)), and if the button in the settings says
+**Show Omarchy's night-light icon**, click it. That button shows whenever the icon is out of the bar: after an update
+from 1.9, or after you hid it yourself; after Sunshift only took over the night light, the icon is still in the bar.
+Should you have removed Sunshift first, add `"NightLight"` to the `items` of `omarchy.indicators` in
+`~/.config/omarchy/shell.json` by hand (`omarchy bar set omarchy.indicators items '<the list>' --json`).
+
+Then `omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
+night-light key and menu entries back to Omarchy. Your settings and what Sunshift remembers stay for a later install;
 to remove them too:
 
 ```bash

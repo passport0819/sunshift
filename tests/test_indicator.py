@@ -225,6 +225,25 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual((self.items(), len(self.calls())), (['NightLight', 'Dnd', 'StayAwake'], 2))
         self.assertFalse(self.memory.exists())
 
+    def test_a_list_written_right_after_is_read_back_and_both_changes_stay(self):
+        # Astra on 2.0, open risks (R2): another program writes the list it read before Sunshift's ask, plus an
+        # indicator of its own, right after the bar took Sunshift's list. Read back, the night light is there again:
+        # it is taken out once more from that list, and the other program's indicator stays.
+        import subprocess
+        run = subprocess.run
+
+        def other(*args, **kwargs):
+            done = run(*args, **kwargs)
+            if len(self.calls()) == 1:
+                self.bar(items=['Reminder', 'Dnd', 'NightLight', 'StayAwake'])
+            return done
+        self.bar(items=['Dnd', 'NightLight', 'StayAwake'])
+        with mock.patch.object(subprocess, 'run', other):
+            self.assertEqual(indicator.hide(), dict(indicator='hidden', note=indicator.HIDDEN))
+        self.assertEqual(self.items(), ['Reminder', 'Dnd', 'StayAwake'])
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(json.loads(self.memory.read_text()), dict(entry='NightLight', index=2))
+
     def test_an_ask_that_ran_out_of_time_but_was_carried_out_counts(self):
         # The bar may still carry out an ask it did not answer in time: the next look finds it done.
         import subprocess

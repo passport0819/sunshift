@@ -1,8 +1,9 @@
-"""Offline place search: GeoNames places of 1,000 people or more and postal codes of about 120 countries,
-shipped with Sunshift (share/places, CC BY 4.0). Nothing here goes online.
+"""Offline place search: the places of GeoNames' cities1000 list (more than 1,000 people, and seats of administrative
+divisions) and postal codes of about 120 countries, shipped with Sunshift (share/places, CC BY 4.0). Nothing here
+goes online.
 
 The shipped lists are packed text. The first search unpacks them into an SQLite index in the user's cache folder
-(about half a minute, once per version of the lists: an update that ships the same lists keeps it); every later
+(a few seconds, once per version of the lists: an update that ships the same lists keeps it); every later
 search reads only the rows it needs."""
 import fcntl
 import gzip
@@ -19,6 +20,7 @@ DATA = Path(__file__).resolve().parent / 'places'
 FILES = ('places.tsv.gz', 'postcodes.tsv.gz', 'countries.tsv', 'areas.tsv.gz')
 SCHEMA = 8  # raise when the index layout changes
 LIMIT = 6
+BATCH = 5000  # places written at a time while the index is built
 
 
 _NON_WORD = re.compile(r'[\W_]+')
@@ -113,15 +115,24 @@ def build(path):
             CREATE TABLE countries(cc TEXT PRIMARY KEY, name TEXT);
             CREATE TABLE areas(key TEXT, cc TEXT, region TEXT, PRIMARY KEY(key, cc, region)) WITHOUT ROWID;
         ''')
-        places, names = [], {}
+        # A batch of places at a time, inside the one transaction: all 170,000 places with their 420,000 names held at
+        # once made the build's peak 240 MB (Astra on 2.0). A name counts once per place, so the names seen are kept
+        # for one place only; its first spelling stays.
+        batch, names = [], []
         for number, (name, others, lat, lon, cc, region, tz, pop) in enumerate(_rows('places.tsv.gz'), 1):
-            places.append((number, name, float(lat), float(lon), cc, region, tz, int(pop)))
+            batch.append((number, name, float(lat), float(lon), cc, region, tz, int(pop)))
+            seen = set()
             for label in [name, *filter(None, others.split('|'))]:
                 key = norm(label)
-                if key and (key, number) not in names:
-                    names[key, number] = ('' if label == name else label, int(pop))
-        db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', places)
-        db.executemany('INSERT INTO names VALUES (?,?,?,?)', ((k, i, label, size) for (k, i), (label, size) in names.items()))
+                if key and key not in seen:
+                    seen.add(key)
+                    names.append((key, number, '' if label == name else label, int(pop)))
+            if len(batch) == BATCH:
+                db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', batch)
+                db.executemany('INSERT INTO names VALUES (?,?,?,?)', names)
+                batch, names = [], []
+        db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', batch)
+        db.executemany('INSERT INTO names VALUES (?,?,?,?)', names)
         db.executemany('INSERT OR IGNORE INTO postcodes VALUES (?,?,?,?,?)',
                        ((code, cc, float(lat), float(lon), int(mark == '*'))
                         for cc, code, lat, lon, mark in _rows('postcodes.tsv.gz')))
@@ -194,15 +205,21 @@ def connect(wait=True, retry=True):
     return connect(wait, retry=False)
 
 
-PROBES = ('SELECT 1 FROM places LIMIT 1', 'SELECT 1 FROM names LIMIT 1', 'SELECT 1 FROM postcodes LIMIT 1',
-          'SELECT 1 FROM countries LIMIT 1', 'SELECT 1 FROM areas LIMIT 1', 'SELECT 1 FROM lengths LIMIT 1')
+# Each table with exactly the columns the search reads, and one row at least: a file with the right table names but
+# empty tables or other columns opened fine, and every search then failed or found nothing (Astra on 2.0, A17).
+# One row per table: an intact index is never read whole on a keystroke.
+PROBES = {'places': 'id, name, lat, lon, cc, region, tz, pop', 'names': 'key, id, label, pop',
+          'postcodes': 'code, cc, lat, lon, merged', 'countries': 'cc, name', 'areas': 'key, cc, region',
+          'lengths': 'cc, n, count'}
 
 
 def probe(db):
-    """Raises sqlite3.DatabaseError if the index is not whole: each table the search reads must answer (a file that
-    lost a table still opened, and every search then found nothing; release re-audit 13.12., F-002)."""
-    for query in PROBES:
-        db.execute(query).fetchone()
+    """Raises sqlite3.DatabaseError if the index is not whole: each table the search reads must answer with the
+    columns it reads (a file that lost a table still opened, and every search then found nothing; release re-audit
+    13.12., F-002) and hold a row (A17)."""
+    for table, columns in PROBES.items():
+        if db.execute(f'SELECT {columns} FROM {table} LIMIT 1').fetchone() is None:  # noqa: S608 - PROBES' own names
+            raise sqlite3.DatabaseError(f'the place index has no {table}')
 
 
 def _discard(path, wait):
@@ -442,6 +459,6 @@ def search(query, country=None, postal=False, wait=True):
 if __name__ == '__main__':
     import sys
     if sys.argv[1:] == ['build']:
-        connect()
+        connect().close()  # A19: closed here too, not left to the end of the process
     else:
         raise SystemExit('usage: places.py build')

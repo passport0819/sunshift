@@ -96,6 +96,27 @@ class Details(unittest.TestCase):
         # No older version was measured, so no minimum is claimed.
         self.assertNotRegex(part.lower(), r'minimum|at least|or newer|or later')
 
+    def test_every_command_example_reaches_a_command_of_the_bar(self):
+        # Astra on 2.0, A18: an example (status --json) asked for what the program does not know. Each
+        # `omarchy-shell passport0819.sunshift …` in README and DETAILS names a function of the service's IPC target
+        # with as many arguments as it takes, words in quotes counted as one.
+        import shlex
+        service = (ROOT / 'Service.qml').read_text()
+        takes = {}
+        for m in re.finditer(r'function (\w+)\(([^)]*)\): string', service):
+            takes.setdefault(m[1], set()).add(len([a for a in m[2].split(',') if a.strip()]))
+        seen = 0
+        for name in ('README.md', 'docs/DETAILS.md'):
+            for m in re.finditer(r'omarchy-shell passport0819\.sunshift ([^`\n|)]*)', (ROOT / name).read_text()):
+                text = m[1].split(' #')[0].strip()
+                if text in ('', '…'):
+                    continue
+                words = shlex.split(text)
+                seen += 1
+                with self.subTest(name=name, example=text):
+                    self.assertIn(len(words) - 1, takes.get(words[0], set()))
+        self.assertGreater(seen, 40)
+
 class Pictures(unittest.TestCase):
     def test_lists_each_wanted_picture_with_name_and_size(self):
         pictures = read(PICTURES_PATH)

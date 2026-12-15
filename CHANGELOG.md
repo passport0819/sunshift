@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.1.0 (not released yet)
+
+Fixes from an audit of 2.0 (20 findings), none of which changes how Sunshift is used.
+
+### Fixed
+
+- The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
+  your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
+  and a second run after the cause is gone finishes the update.
+- Switching the Wi-Fi location or OpenStreetMap off takes effect also when other settings are broken, and also in the
+  middle of a lookup; a place that is refused leaves no calendars behind, and the wait after a failed lookup survives
+  a restart.
+- A pause sets the screens neutral also with broken settings, and an older colour preview can no longer undo it.
+  Rapid opposite commands from the keys, the menu or the command line now run in the order they came.
+- A pause, a profile or a held colour that has ended stays ended when the clock is set back.
+- Switching the plugin off in the seconds of an update no longer leaves a warm screen behind, and the late reset
+  leaves Omarchy's own night light alone if it was switched on meanwhile.
+- Omarchy's night-light icon in the bar pauses and resumes Sunshift; a screen kept neutral keeps its choice when the
+  settings file is damaged, and the panel tells the chosen and the working choice apart.
+- A brightness set by another program is shown as it is; a brightness raised in the late stage counts for that
+  night only; a damaged profile file no longer blocks the schedule.
+- A place index that opens but is unusable (empty tables, other columns) is built again once; a place list that
+  cannot be read is said as such instead of "no places".
+- Hiding Omarchy's night-light icon reads the list back and keeps an indicator another program added meanwhile.
+
+### Changed
+
+- Building the place index needs about 33 MB of memory instead of 240 MB (and is a little faster), with the same
+  content.
+- The bar reads Sunshift's status file only when it changes: about 2 reads a minute instead of 60 while nothing
+  happens. The panel uses the service's copy instead of reading the file again.
+- The details describe the late stage's brightness keys, the moment the place index is built, the screens during an
+  update and the order of the steps to remove Sunshift correctly; the place data's description names its real
+  selection (GeoNames' cities1000, which also holds smaller seats and places without a known population).
+
 ## 2.0.0 (2026-12-14)
 
 Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://github.com/passport0819/sunshift.git

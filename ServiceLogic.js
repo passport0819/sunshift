@@ -288,9 +288,17 @@ function dequeue(q) {
   return { q: { busy: true, waiting: q.waiting.length > 1 ? q.waiting.slice(1) : null }, send: q.waiting[0] }
 }
 
+// A command of the program that runs beside the queue of Service.run: a location search may wait for the network.
+function apart(args) { return !!args && args[0] === "locate" }
+
+// Whether the 2-second tick reads the status file itself (Service.qml): while it is missing (its folder may not be
+// there yet, and a missing folder cannot be watched), and otherwise every 15th tick in case the watcher stopped.
+var FALLBACK_TICKS = 15
+function readDue(statusText, tick) { return String(statusText || "") === "" || tick % FALLBACK_TICKS === 0 }
+
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
+  module.exports = { apart: apart, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }

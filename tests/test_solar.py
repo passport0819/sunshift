@@ -659,10 +659,27 @@ class SearchFlow(TempCase):
                  mock.patch.object(places, 'search', side_effect=damage), \
                  mock.patch.object(places, 'connect', side_effect=damage), \
                  mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
-                self.assertEqual(solar.search_locations('Bern', self.tmp), [])  # the network only when asked
+                # Said, not "no results" (Astra on 2.0, A17); the network only when asked, and it still helps.
+                with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
+                    solar.search_locations('Bern', self.tmp)
                 self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp, online=True)], ['Bern'])
-                self.assertEqual(solar.suggest_locations('Bern'), [])
+                with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
+                    solar.suggest_locations('Bern')
                 self.assertEqual(solar._offline_zone('CH', 46.9, 7.4), 'Europe/Zurich')
+
+    def test_a_damaged_place_list_and_no_place_online_is_said(self):
+        import sqlite3
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', side_effect=sqlite3.DatabaseError('no such column: n.key')), \
+             mock.patch.object(solar, '_open_meteo', return_value=[]):
+            with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
+                solar.search_locations('Nowhereville', self.tmp, online=True)
+
+    def test_no_places_in_a_whole_list_stays_no_places(self):
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]):
+            self.assertEqual(solar.search_locations('Nowhereville', self.tmp), [])
+            self.assertEqual(solar.suggest_locations('Nowhereville'), [])
 
     def test_openstreetmap_only_when_switched_on(self):
         _, osm, weather = self.search(osm=False)

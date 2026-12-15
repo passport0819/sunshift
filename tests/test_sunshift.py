@@ -572,7 +572,8 @@ class LocateCommand(TempCase):
         path.write_bytes(os.urandom(700))
         with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': str(path)}):
             self.assertEqual(self.run_locate('--prepare'), dict(ok=True))
-            self.assertEqual(sqlite3.connect(path).execute('SELECT count(*) > 0 FROM places').fetchone(), (1,))
+            with contextlib.closing(sqlite3.connect(path)) as db:  # A19
+                self.assertEqual(db.execute('SELECT count(*) > 0 FROM places').fetchone(), (1,))
             path.write_bytes(os.urandom(700))
             out = io.StringIO()
             with mock.patch.object(places, 'build', side_effect=OSError('No space left on device')), \
@@ -970,6 +971,41 @@ class Curve(TempCase):
 
 
 class Pause(TempCase):
+    def test_an_ended_pause_profile_or_hold_does_not_come_back_with_the_clock_set_back(self):
+        # Astra on 2.0, open risks (R4): only the end time was saved, so a wall clock set back after the end (by hand,
+        # or by a time service after a suspend) made them active again. The daemon writes them down as over.
+        start = 1_800_000_000.0
+        with mock.patch.object(sunshift.time, 'time', lambda: start):
+            sunshift.pause_action('pause', 15)
+        sunshift.profile_action('reading', start)
+        later, back = start + 20 * 60, start + 5 * 60
+        self.assertTrue(sunshift.paused(sunshift.read_pause(), back))  # what happened before
+        sunshift.end_expired(later)
+        self.assertFalse(sunshift.paused(sunshift.read_pause(), back))
+        sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='reading', until=start + 600, started=start))
+        sunshift.end_expired(later)
+        self.assertIsNone(sunshift.active_profile(back))
+        sunshift.hold_action(3300, minutes=15, now=start)
+        sunshift.end_expired(later)
+        self.assertIsNone(sunshift.active_profile(back))
+
+    def test_what_has_not_ended_stays(self):
+        start = 1_800_000_000.0
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': -1})
+        sunshift.hold_action(3300, minutes=0, now=start)
+        sunshift.end_expired(start + 10 ** 6)
+        self.assertEqual(sunshift.read_pause(), {'until': -1})
+        self.assertEqual(sunshift.active_profile(start + 10 ** 6)['temperature'], 3300)
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': start + 60})
+        sunshift.profile_action('reading', start)
+        sunshift.end_expired(start + 30)
+        self.assertEqual(sunshift.read_pause(), {'until': start + 60})
+        sunshift.end_expired(start + 90)  # its end time stays for the status, marked as over
+        self.assertEqual(sunshift.read_pause(), {'until': start + 60, 'ended': True})
+        sunshift.pause_action('pause', 15)  # a new pause is not over
+        self.assertNotIn('ended', sunshift.read_pause())
+        self.assertEqual(sunshift.active_profile(start + 30)['key'], 'reading')
+
     def test_pausing_is_serialized(self):
         sunshift.pause_action('pause', 10)
         before = sunshift.read_pause()['until']
@@ -4979,6 +5015,23 @@ class Bedtime(TempCase):
                 c = sunshift.load_config()
                 self.assertEqual(c['brightness'], slider)
                 self.assertEqual(sunshift.schedule_gamma(c, night), slider)
+
+    def test_the_late_stage_example_of_the_details_is_what_the_keys_do(self):
+        # Astra on 2.0, A18 (D5): the details said the keys step from what the screen shows; from 60 % late with the
+        # slider at 100 %, brightness up gives 100 % at once. The example is read from the text and run.
+        text = " ".join((Path(__file__).resolve().parents[1] / "docs" / "DETAILS.md").read_text().split())
+        late, slider, up, down = map(int, re.search(
+            r'with a late brightness of (\d+) % and the slider at (\d+) %, brightness up gives (\d+) % at once and '
+            r'brightness down (\d+) %', text).groups())
+        for direction, want in (('up', up), ('down', down)):
+            with self.subTest(direction):
+                (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink(missing_ok=True)
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=late, brightness=slider))
+                night = self.local(2026, 6, 1, 23, 45)
+                self.assertEqual(sunshift.schedule_gamma(sunshift.load_config(), night), late)
+                with mock.patch.object(sunshift.time, 'time', lambda: night):  # noqa: B023
+                    sunshift.step_brightness(direction)
+                self.assertEqual(sunshift.schedule_gamma(sunshift.load_config(), night), want)
 
     def test_pause_profile_and_hold_still_win(self):
         c = self.c(bedtime_brightness=50)

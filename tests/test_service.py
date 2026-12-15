@@ -72,6 +72,14 @@ class Logic(unittest.TestCase):
                  f'const L = require({json.dumps(str(ROOT / "ServiceLogic.js"))});\nconsole.log(JSON.stringify({expression}))'
         return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
 
+    def test_the_status_file_is_read_again_only_while_missing_or_as_a_fallback(self):
+        # Astra on 2.0, A17 idle: the service read the status every 2 seconds besides its watcher. Now the tick reads
+        # it while it is missing (a folder not there yet cannot be watched) and every 15th tick (30 s) otherwise.
+        due = self.node('[1, 2, 14, 15, 16, 30].map(t => [L.readDue("", t), L.readDue("{}", t), L.readDue(null, t)])')
+        self.assertEqual(due, [[True, False, True], [True, False, True], [True, False, True], [True, True, True],
+                               [True, False, True], [True, True, True]])
+        self.assertEqual(self.node('L.FALLBACK_TICKS'), 15)
+
     def test_the_status_file_is_read_as_the_program_writes_it(self):
         texts = [status(), status(paused=True, temperature=6500), status(updated=NOW - 60),
                  json.dumps(dict(stopped=True, updated=NOW, error=None)),
@@ -384,15 +392,18 @@ class Teardown(unittest.TestCase):
         (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
         (self.fake / 'sleep').chmod(0o755)
 
-    def run_it(self):
-        # The background process stands in as `sleep`, which ends at SIGUSR1 as Sunshift's does.
-        daemon = subprocess.Popen(['sleep', '60'])
+    def run_it(self, running=True):
+        # The background process stands in as `sleep`, which ends at SIGUSR1 as Sunshift's does. Not running: the
+        # service passes no process (an update or a crash left the colours, and no next process came yet).
+        daemon = subprocess.Popen(['sleep', '60' if running else '0'])
         self.addCleanup(daemon.wait)
         self.addCleanup(daemon.kill)
+        if not running:
+            daemon.wait()
         # hyprsunset's socket is looked for in the test's own folder, never the desktop's.
         env = dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}', XDG_RUNTIME_DIR=str(self.tmp),
                    HYPRLAND_INSTANCE_SIGNATURE='test')
-        subprocess.run(['sh', '-c', self.command, 'sunshift-teardown', str(daemon.pid), str(self.status), str(self.lock),
+        subprocess.run(['sh', '-c', self.command, 'sunshift-teardown', str(daemon.pid) if running else '', str(self.status), str(self.lock),
                         sunshift.NOT_NEUTRAL],
                        env=env, check=True, timeout=30)
         self.assertIsNotNone(daemon.poll())
@@ -406,10 +417,35 @@ class Teardown(unittest.TestCase):
         self.assertEqual(json.loads(self.status.read_text())['temperature'], 3000)
 
     def test_with_no_new_process_the_screens_go_neutral(self):
-        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, None))
         self.assertGreater(said['updated'], 1)
+
+    def test_colours_left_by_an_update_are_reset_when_no_process_runs(self):
+        # Astra on 2.0, open risks (R1): an update ends the process and leaves the colours for the next one. Switched
+        # off in that moment, the service had no process and reset nothing: a warm screen with nothing behind it.
+        self.quickly()
+        self.assertEqual(self.run_it(running=False), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertTrue(json.loads(self.status.read_text())['stopped'])
+
+    def test_a_colour_someone_else_set_meanwhile_stays(self):
+        # R1, the other order: Omarchy's own night light (here 4000 K) switched on while the reset waited for a next
+        # process. Sunshift's last colour was 3000 K: the reset leaves hyprsunset's colour and resets only the gamma.
+        self.quickly()
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n'
+                                          '[ "$*" = "hyprsunset temperature" ] && echo 4000\nexit 0\n')
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset gamma 100'])
+        self.assertTrue(json.loads(self.status.read_text())['stopped'])
+        # Sunshift's own colour still shown: reset as before.
+        self.status.write_text('{\n  "temperature": 4000,\n  "night": 3000\n}')
+        self.log.unlink()
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+
+    def test_the_service_tears_down_also_when_its_last_process_left_the_colours(self):
+        self.assertIn('if (!daemon.running && !root.coloursLeft) return', SERVICE)
+        self.assertIn('onStarted: { root.startedAt = Date.now(); root.coloursLeft = false }', SERVICE)
+        self.assertIn('root.coloursLeft = !(exitStatus === 0 && exitCode === 0)', SERVICE)
 
     def test_a_reset_that_failed_is_said(self):
         self.hyprctl(1)
@@ -424,7 +460,7 @@ class Teardown(unittest.TestCase):
         self.quickly()
         self.hyprctl(3)
         self.pgrep(1)
-        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, None))
 
@@ -449,7 +485,7 @@ class Teardown(unittest.TestCase):
         # status, and the reset then wrote over both. Now the reset happens under the lock.
         flock = shutil.which('flock')
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\n{flock} -n {self.lock} true; echo "$* free=$?" >> {self.log}\n')
-        self.assertEqual(self.run_it(), ['hyprsunset identity free=1', 'hyprsunset gamma 100 free=1'])
+        self.assertEqual(self.run_it(), ['hyprsunset temperature free=1', 'hyprsunset identity free=1', 'hyprsunset gamma 100 free=1'])
         self.assertTrue(json.loads(self.status.read_text())['stopped'])
         with open(self.lock, 'w') as free:
             fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)  # and it is let go of afterwards
@@ -458,7 +494,7 @@ class Teardown(unittest.TestCase):
         (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
         (self.fake / 'sleep').chmod(0o755)
         self.lock = self.tmp / 'gone' / 'daemon.lock'
-        self.assertEqual(self.run_it(), ['hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
         self.assertTrue(json.loads(self.status.read_text())['stopped'])
 
     def test_a_process_that_starts_after_the_last_look_keeps_its_colours(self):
@@ -496,6 +532,56 @@ class Teardown(unittest.TestCase):
 class Text(unittest.TestCase):
     """Service.qml cannot run in a test: these hold what the rest relies on."""
     node = Logic.node
+
+    def test_commands_of_the_bar_run_one_at_a_time_in_the_order_they_came(self):
+        # Astra on 2.0, open risks (R3): each command was a process of its own, and a resume pressed right after a
+        # pause could take the program's lock first, so the pause won. Here the first command's process answers late
+        # and the others wait for it; a location search runs apart; a command hanging 30 s lets the next go.
+        functions = []
+        for name in ('run', 'nextJob', 'launch'):
+            found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', SERVICE, re.S)
+            functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
+        script = ('const Module = require("module"); const fs = require("fs");\n'
+                  'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n'
+                  f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))});\n' + '''
+const started = [], waiting = [], order = []
+const jobLimit = { restart() {}, stop() {} }
+const runner = { createObject: (parent, o) => { const job = { name: o.name, done: o.done, set running(v) {
+  started.push(job.command.slice(3).join(" ")); waiting.push(job) } }; return job } }
+const root = { jobs: [], jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
+FUNCTIONS
+Object.assign(root, { run, nextJob, launch })
+function answer(job) { waiting.splice(waiting.indexOf(job), 1); job.done && job.done({ ok: true }) }
+root.run("pause", ["pause", "--minutes", "60"], () => order.push("pause"))
+root.run("resume", ["resume"], () => order.push("resume"))
+root.run("locate", ["locate", "Bern"], () => order.push("locate"))
+const first = started.slice()
+answer(waiting.find(j => j.command[3] === "locate"))
+answer(waiting.find(j => j.command[3] === "pause"))
+const second = started.slice()
+answer(waiting[0])
+root.run("quit", ["quit"]); root.run("toggle", ["toggle"])
+const hung = started.slice()
+root.jobRunning = 0; root.nextJob()  // jobLimit: 30 s passed
+console.log(JSON.stringify([first, second, order, hung, started, root.jobs.length]))
+'''.replace('FUNCTIONS', '\n'.join(functions)))
+        out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        first, second, order, hung, started, left = out
+        self.assertEqual(first, ['pause --minutes 60', 'locate Bern'])  # resume waits; the search does not
+        self.assertEqual(second, ['pause --minutes 60', 'locate Bern', 'resume'])
+        self.assertEqual(order, ['locate', 'pause', 'resume'])
+        self.assertEqual(hung, ['pause --minutes 60', 'locate Bern', 'resume', 'quit'])
+        self.assertEqual(started[-1], 'toggle')
+        self.assertEqual(left, 0)
+
+    def test_the_status_is_watched_and_the_tick_reads_it_only_when_due(self):
+        # A17 idle: watched (made, replaced, removed and made again are seen within milliseconds); the 2-second tick
+        # keeps the time current and reads the file only when ServiceLogic.readDue says so.
+        self.assertRegex(SERVICE, r'id: statusFile\n\s+path: root.runtimeDir \+ "/status.json"\n\s+watchChanges: true')
+        self.assertIn('onFileChanged: reload()', SERVICE)
+        self.assertIn('Timer { interval: 2000; running: true; repeat: true; onTriggered: root.tick() }', SERVICE)
+        self.assertIn('function tick() { root.now = Date.now() / 1000; if (Logic.readDue(root.statusText, ++root.ticks)) statusFile.reload() }', SERVICE)
+        self.assertEqual(len(re.findall(r'onTriggered: root\.readStatus\(\)', SERVICE)), 0)
 
     def handlers(self, target):
         block = SERVICE[SERVICE.index(f'target: {target}'):]

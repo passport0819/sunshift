@@ -12,8 +12,10 @@
     "zip/allCountries.zip"
   ],
   "places": 172220,
+  "places_without_population": 11818,
+  "places_below_1000": 11173,
   "postcodes": 405042,
   "areas": 3938,
   "postcode_countries": 123,
-  "changes": "Only places with 1,000 people or more; other names limited to the country's languages and, for places of 50,000 or more, 25 widely used languages; postal codes without spaces, rounded to 0.01 degrees, neighbours within 3 km merged into their shared prefix of at least 4 characters; no postal codes for AE; other names of countries and regions in their own and the widely used languages."
+  "changes": "The places of GeoNames' cities1000 list as it is: places of more than 1,000 people and seats of administrative divisions down to the third level, also smaller ones (11,173 with fewer than 1,000 people, 11,818 without a known population, kept as 0); other names limited to the country's languages and, for places of 50,000 or more, 25 widely used languages; postal codes without spaces, rounded to 0.01 degrees, neighbours within 3 km merged into their shared prefix of at least 4 characters; no postal codes for AE; other names of countries and regions in their own and the widely used languages."
 }

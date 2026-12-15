@@ -168,7 +168,7 @@ Panel {
   readonly property string rightAction: root.rightClick(root.canStart, root.notRunning, root.setup)
   // Start after Quit, or after the background process died: the service starts it, and the status file says the rest.
   function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false); startedTimer.restart() }
-  Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { statusFile.reload(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
+  Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { root.reloadStatus(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
   // The status file is read every 2 s, the panel's data only every 30 s: the fresher one counts (IMP-03).
   readonly property int temperature: barTemperature > 0 ? barTemperature : info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : 0
 
@@ -292,7 +292,19 @@ Panel {
   property string statusOld: ""
   function fresher(a: string, b: string): string { var x = root.parse(a) || {}, y = root.parse(b) || {}; return Number(y.updated) > (Number(x.updated) || 0) ? b : a }
 
-  Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: { if (root.runtimeDir !== root.stateDir) oldStatusFile.reload(); statusFile.reload() } }
+  // The service reads the status and shares it (its statusText): the panel then reads no file of its own, also not
+  // while it is closed (Astra on 2.0: both read it every 2 seconds). The tick still judges the age of the status.
+  // Without a service yet the panel reads the file itself. The place of up to 1.8.3 only while it can hold a newer
+  // status: before a service answers, or while Sunshift 1.9's service is still installed beside this one.
+  readonly property bool sharedStatus: !!root.svc && typeof root.svc.statusText === "string"
+  function oldStatusDue(runtimeDir: string, stateDir: string, shared: bool, oldService: bool): bool { return runtimeDir !== stateDir && (!shared || oldService) }
+  Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.statusTick() }
+  function statusTick() { if (root.oldStatusDue(root.runtimeDir, root.stateDir, root.sharedStatus, root.oldService)) oldStatusFile.reload(); else root.statusOld = ""; if (root.sharedStatus) root.sharedRead(); else statusFile.reload() }
+  function sharedRead() { root.statusNew = String(root.svc.statusText); root.readStatus(root.fresher(root.statusNew, root.statusOld)) }
+  // At once, not at the next tick: a change of the status, or the service's process ending or starting.
+  Connections { target: root.sharedStatus ? root.svc : null; ignoreUnknownSignals: true; function onStatusTextChanged() { root.sharedRead() } function onDaemonRunningChanged() { root.sharedRead() } }
+  // After a command of the panel: read now.
+  function reloadStatus() { if (root.sharedStatus) { root.svc.readStatus(); root.sharedRead() } else statusFile.reload() }
   // What the status file does not hold: the "now" mark on the curve, a new day, the sun times.
   Timer { interval: 30000; running: root.opened; repeat: true; onTriggered: root.readTick() }
   Timer { interval: 1000; running: root.opened && root.remaining > 0; repeat: true; onTriggered: root.remaining = Math.max(0, root.remaining - 1) }
@@ -609,7 +621,7 @@ Panel {
       if (said.error && actionProc.changes && "location" in actionProc.changes) root.landing = ""
       if (actionProc.changes && "location" in actionProc.changes) root.placeSaving = false
       root.refresh()
-      statusFile.reload()
+      root.reloadStatus()
       root.next()
     }
     stdout: StdioCollector {
@@ -675,6 +687,8 @@ Panel {
   function prepareEnded(code: int) { root.prepareFailed = code !== 0; if (code !== 0) return; root.prepared++; if (root.opened && !root.cfg.location && !root.configUnreadable) root.refresh() }
   // The label of "Use": "…" while it waits for the place list, its own words (disabled) when the list failed.
   function useText(ready: bool, failed: bool, label: string): string { return ready || failed ? label : "…" }
+  // A place list that cannot be read is said, not shown as "no places" (Astra on 2.0, A17).
+  function liveSaid(d) { if (d.ok) root.results = d.results || []; else if (d.ok === false) { root.results = []; root.say(root.loc(d.error), true) } }
   function prepareSaid(d) { if (d && d.ok === false && root.opened) root.say(root.tr("The place list on this computer could not be prepared: %1", root.loc(d.error)), true) }
 
   Process {
@@ -684,7 +698,7 @@ Panel {
       onStreamFinished: {
         var d = root.parse(text)
         // Show only answers to what is in the field now; a newer text asks again.
-        if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results = d.results || []
+        if (root.live && d && root.liveQuery === root.clean(locationField.text)) root.liveSaid(d)
       }
     }
     onRunningChanged: if (!running && root.live && root.liveQuery !== root.clean(locationField.text)) liveTimer.restart()

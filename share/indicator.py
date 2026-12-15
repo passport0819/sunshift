@@ -152,7 +152,8 @@ def set_items(build):
     when nothing is left to write; late says that an earlier ask ran out of time, which the bar may still have carried
     out. So an indicator added or moved while the bar was busy is not written over (review of 13.12., Codex F-002).
     Omarchy has no way to change one entry or to write only when nothing changed, so a change in the moment between
-    the read and the ask can still be lost. True once the bar took the list, else the answer or False."""
+    the read and the ask can still be lost; one written right after the ask is read back and kept. True once the bar
+    took the list and it holds the change, else the answer or False."""
     import subprocess  # loaded only here, as in keys.py: the panel's look at the status runs without it
     try:
         patience = float(os.environ.get('SUNSHIFT_BAR_PATIENCE') or 60)
@@ -167,7 +168,14 @@ def set_items(build):
         command = ['omarchy', 'bar', 'set', WIDGET, 'items', json.dumps(items), '--json']
         try:
             if subprocess.run(command, capture_output=True, timeout=10).returncode == 0:
-                return True
+                # Read back: a list another program wrote right after this one may have undone the change. Then it
+                # is made again on that list, which keeps the other change (Astra on 2.0, open risks).
+                if isinstance(build(True), dict):
+                    return True
+                late = True
+                if time.monotonic() >= deadline:
+                    return False
+                continue
         except OSError:
             return False  # no omarchy command: asking again does not help
         except subprocess.TimeoutExpired:

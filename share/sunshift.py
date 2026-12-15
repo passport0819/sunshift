@@ -225,6 +225,8 @@ def load_config():
 
 def paused(state, now):
     until = state.get('until', 0)
+    if state.get('ended') is True:
+        return False  # written down as over by end_expired: a clock set back does not bring it back
     return isinstance(until, (int, float)) and (until == -1 or until > now)
 
 
@@ -1222,6 +1224,26 @@ def read_pause(config=None):
     return state
 
 
+def end_expired(now):
+    """A pause, profile or held colour whose end has passed is written down as over, so a clock set back afterwards
+    (by hand, or by a time service after a suspend) does not bring it back: only its end time was saved (Astra on 2.0,
+    open risks). Each under the lock its own commands take, so a new pause or profile chosen meanwhile stays."""
+    try:
+        with open_lock(STATE / 'pause.lock') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            state = read_pause()
+            until = state.get('until')
+            if type(until) in (int, float) and until not in (0, -1) and until <= now and state.get('ended') is not True:
+                atomic_json(STATE / 'pause.json', read_json(STATE / 'pause.json', {}) | {'ended': True})
+        with config_lock():
+            state = read_json(STATE / 'profile.json', {})
+            until = state.get('until')
+            if isinstance(state.get('key'), str) and type(until) in (int, float) and until != -1 and until <= now:
+                atomic_json(STATE / 'profile.json', {})
+    except OSError:
+        pass  # a full disk keeps the old file: the next round tries again
+
+
 PAUSE_COMMANDS = ('pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow')
 
 
@@ -2102,6 +2124,7 @@ def daemon(resume=False, child=False):
                     child_fd = pidfd(locator.pid)  # its end wakes the daemon
                 elif not c['auto_locate']:
                     locate_due = 0.
+                end_expired(now)
                 pause = read_pause(c)
                 timed = paused(pause, now)
                 watch.follow = bool(c['pause_apps']) or c['pause_fullscreen']

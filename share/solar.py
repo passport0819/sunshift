@@ -488,8 +488,10 @@ def _find_locations(query, cache_root, online, osm, pin):
         folder = found.st_dev, found.st_ino
     country = system_country()
     postal = is_postal(query)
-    offline = _offline_search(query, country, postal)
+    offline, readable = _offline_search(query, country, postal)
     if not online:
+        if not readable:
+            raise ValueError(PLACE_LIST_FAILED)
         return _best(offline), False
     def removed():  # before every request: removed meanwhile, nothing more is asked (Codex on 1.9.2, F-002)
         if folder is not None and _folder(cache_root) != folder:
@@ -533,6 +535,8 @@ def _find_locations(query, cache_root, online, osm, pin):
             if time.monotonic() >= deadline - 0.5:
                 raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
             raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
+        if not readable and not locations:
+            raise ValueError(PLACE_LIST_FAILED)  # the network found nothing, and the list could not be asked
         # Only answers from the network are kept, and only complete ones: a result missing one source would be
         # served for 30 days without that source being asked again.
         if found and not failures:
@@ -545,15 +549,19 @@ def _make_room(offline, online):
     return offline[:3] if online else offline
 
 
+PLACE_LIST_FAILED = 'The place list on this computer could not be read. Search online, or reinstall Sunshift.'
+
+
 def _offline_search(query, country, postal, wait=True):
-    """The shipped place list; a damaged or unreadable one counts as finding nothing, so the network can still help."""
+    """The shipped place list: its places, and whether it could be read. A damaged or unreadable list finds nothing,
+    so the network can still help, but it is not "no results" either (Astra on 2.0, A17)."""
     import sqlite3
     import places
     try:
-        return places.search(query, country, postal, wait=wait)
+        return places.search(query, country, postal, wait=wait), True
     except (OSError, EOFError, ValueError, sqlite3.Error) as error:
         print(f'sunshift: place list: {error}', file=sys.stderr)
-        return []
+        return [], False
 
 
 def forget_searches(cache_root):
@@ -583,7 +591,10 @@ def suggest_locations(query):
     postal = is_postal(query)
     if not (3 if postal else 2) <= len(query) <= 160:
         return []
-    return _best(_offline_search(query, system_country(), postal, wait=False))
+    found, readable = _offline_search(query, system_country(), postal, wait=False)
+    if not readable:
+        raise ValueError(PLACE_LIST_FAILED)
+    return _best(found)
 
 
 def _home_first(found, country):

@@ -66,6 +66,54 @@ class Functions(unittest.TestCase):
                  'for (const m of ["0", "15", "", "x", "-5", "90"]) ipc(m); console.log(JSON.stringify(seen))'
         self.assertEqual(self.node(script), [0, 15, 60, 60, 60, 90])
 
+    def test_a_place_list_that_cannot_be_read_is_said_while_typing(self):
+        # Astra on 2.0, A17: a broken index looked like "no places" while typing. Now its error is said.
+        script = '''
+const said = []
+const root = { results: ["old"], say: (t, e) => said.push([t, e]), loc: t => "de:" + t }
+LIVE
+root.liveSaid = liveSaid
+root.liveSaid({ ok: true, results: [{ name: "Bern" }] }); const found = root.results.length
+root.liveSaid({ ok: true, results: [] }); const none = root.results.length
+root.liveSaid({ ok: false, error: "The place list on this computer could not be read." })
+console.log(JSON.stringify([found, none, root.results.length, said]))
+'''.replace('LIVE', function('liveSaid'))
+        self.assertEqual(self.node(script), [1, 0, 0, [['de:The place list on this computer could not be read.', True]]])
+
+
+    def test_the_closed_panel_reads_no_status_file_of_its_own_with_a_service(self):
+        # Astra on 2.0, A17 idle: the panel read status.json every 2 seconds, also while closed, besides the service.
+        # With a service it takes the service's statusText; the place of up to 1.8.3 only while Sunshift 1.9's
+        # service is installed beside it, or while no service answers yet.
+        script = '''
+const reads = []
+const statusFile = { reload: () => reads.push("new") }, oldStatusFile = { reload: () => reads.push("old") }
+const root = { runtimeDir: "/run/user/1/sunshift", stateDir: "/home/u/.local/state/sunshift", statusOld: "x",
+  oldService: false, svc: { statusText: "{\\"updated\\": 5}", readStatus: () => reads.push("svc") }, read: [],
+  readStatus(t) { this.read.push(t) }, fresher: (a, b) => a }
+Object.defineProperty(root, "sharedStatus", { get() { return !!root.svc && typeof root.svc.statusText === "string" } })
+DUE
+STATUSTICK
+SHARED
+RELOAD
+Object.assign(root, { oldStatusDue, statusTick, sharedRead, reloadStatus })
+const out = []
+function round() { reads.length = 0; root.read = []; root.statusTick(); out.push([reads.slice(), root.read.slice(), root.statusOld]) }
+round()                                       // a service: no file read, its text judged
+root.oldService = true; round()               // 1.9 beside it: the old place too
+root.oldService = false; root.svc = null; round()  // no service yet: both files
+root.stateDir = root.runtimeDir; round()      // no runtime folder: one place only
+root.svc = { statusText: "{}", readStatus: () => reads.push("svc") }; reads.length = 0; root.reloadStatus(); out.push(reads.slice())
+console.log(JSON.stringify(out))
+'''.replace('DUE', function('oldStatusDue')).replace('STATUSTICK', function('statusTick')) \
+            .replace('SHARED', function('sharedRead')).replace('RELOAD', function('reloadStatus'))
+        self.assertEqual(self.node(script), [
+            [[], ['{"updated": 5}'], ''],
+            [['old'], ['{"updated": 5}'], ''],
+            [['old', 'new'], [], ''],
+            [['new'], [], ''],
+            ['svc']])
+
     def test_a_first_start_names_the_fixed_times(self):
         # UX C1: with no place yet the fixed times rule; the row under the curve names them, warm from evening to morning.
         script = function('firstPlaceText') + '\nconsole.log(JSON.stringify([' \
@@ -698,7 +746,7 @@ console.log(JSON.stringify([log, root.landing, scrollArea.contentItem.contentY])
         script = f'''
 const settleTimer = {{ stop() {{}} }}, statusFile = {{ reload() {{}} }}
 const actionProc = {{ parts: {{}}, okText: "", locates: false, changes: null }}
-const root = {{ placeSaving: true, landing: "saving", say() {{}}, refresh() {{}}, next() {{}},
+const root = {{ placeSaving: true, landing: "saving", say() {{}}, refresh() {{}}, next() {{}}, reloadStatus() {{}},
   outcome: (o, okText) => "code" in o ? (o.code ? {{ text: "no", error: true }} : {{ text: "ok", error: false }}) : null }}
 function arrived(part, value) {{\n{arrived}\n}}
 const out = []
@@ -2061,7 +2109,7 @@ console.log(JSON.stringify(new Set(keys).size))"""
         typed = re.search(r'function typed\(\) \{(.*?)\n  \}', QML, re.S)[1]
         self.assertIn('root.results = []', typed)
         self.assertLess(typed.index('root.results = []'), typed.index('liveTimer.restart()'))
-        self.assertIn('if (root.live && d && d.ok && root.liveQuery === root.clean(locationField.text)) root.results', QML)
+        self.assertIn('if (root.live && d && root.liveQuery === root.clean(locationField.text)) root.liveSaid(d)', QML)
 
     def test_opening_the_search_prepares_the_place_list(self):
         self.assertIn('Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"])', QML)
