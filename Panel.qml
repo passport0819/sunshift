@@ -502,7 +502,10 @@ Panel {
   function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }
   // The day preview on the curve (2.1): the time under the pointer or the keys is marked with its colour, and with
   // show the screen shows that colour for a moment, as a moved colour slider does (the program ends it after 10 s).
-  function dayShow(minute: int, show: bool) { root.dayMinute = minute; curve.requestPaint(); if (show) root.previewColour(Nav.curveAt(root.info.curve, minute)) }
+  // Only a time on a curve that is read counts (before, the preview asked for 0 K; Codex re-audit 15.12., F-014), and
+  // only a running Sunshift with a service that previews shows it on the screen (F-015).
+  readonly property bool dayPreviews: !root.notRunning && !!root.svc && typeof root.svc.showPreview === "function"
+  function dayShow(minute: int, show: bool) { var k = Nav.curveAt(root.info.curve, minute); if (k <= 0) return; root.dayMinute = minute; curve.requestPaint(); if (show && root.dayPreviews) root.previewColour(k) }
   function dayClear() { if (root.dayMinute < 0) return; root.dayMinute = -1; curve.requestPaint() }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
@@ -1196,7 +1199,7 @@ Panel {
               Accessible.role: Accessible.Graphic
               Accessible.name: root.tr("Today's colour curve")
               Accessible.description: root.curveText(root.info.curve, root.info.now_minute, root.temperature, root.stopped, root.info.bedtime || null)
-                + (root.dayMinute >= 0 ? " " + root.tr("Preview at %1: %2 K.", Nav.clockOf(root.dayMinute), Nav.curveAt(root.info.curve, root.dayMinute)) : "")
+                + (root.dayMinute >= 0 && Nav.curveAt(root.info.curve, root.dayMinute) > 0 ? " " + root.tr("Preview at %1: %2 K.", Nav.clockOf(root.dayMinute), Nav.curveAt(root.info.curve, root.dayMinute)) : "")
               onWidthChanged: requestPaint()
               // The pointer over the curve names the time and its colour; held and dragged, the screen shows the colour.
               MouseArea {
@@ -1216,8 +1219,9 @@ Panel {
               }
               PanelToolTip {
                 visible: dayArea.containsMouse && !dayArea.pressed
-                text: root.stopped || root.canStart ? root.tr("Sunshift is not running, so there is no screen colour to preview.")
-                  : root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")
+                text: (root.info.curve || []).length < 2 ? root.tr("Today's colour curve is not read yet.")
+                  : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")
+                  : root.tr("Sunshift is not running, so there is no screen colour to preview.")
                 fontFamily: root.fontFamily
               }
               onHeightChanged: requestPaint()

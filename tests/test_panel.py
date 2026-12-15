@@ -1649,11 +1649,40 @@ class DayPreviewInPanel(unittest.TestCase):
         self.assertIn('onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }', curve)
         self.assertIn('onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }', curve)
         self.assertIn('preventStealing: true', curve)
-        self.assertIn('function dayShow(minute: int, show: bool) { root.dayMinute = minute; curve.requestPaint(); '
-                      'if (show) root.previewColour(Nav.curveAt(root.info.curve, minute)) }', QML)
+        self.assertIn('readonly property bool dayPreviews: !root.notRunning && !!root.svc && typeof root.svc.showPreview === "function"', QML)
         # The panel's scrolling is held while the button is down, and let go with it.
         self.assertIn('onReleased: root.sliderHeld = false', curve)
         self.assertIn('onCanceled: root.sliderHeld = false', curve)
+
+    def day_show(self, setup):
+        # dayShow as the panel has it, with the panel, the curve and PanelNav.js stood in for.
+        script = 'const Module = require("module"); const fs = require("fs");\n' \
+                 'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' \
+                 f'const Nav = require({json.dumps(str(ROOT / "PanelNav.js"))});\n' \
+                 'const shown = [], curve = { requestPaint() {} };\n' \
+                 'const root = { dayMinute: -1, dayPreviews: true, info: {}, previewColour: k => shown.push(k) };\n' \
+                 + function('dayShow') + '\n' + setup + '\nconsole.log(JSON.stringify([root.dayMinute, shown]))'
+        return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_no_curve_yet_previews_nothing_and_marks_no_time(self):
+        # Codex re-audit (GPT-6.3 Astra) 15.12., F-014: before the panel had read today's curve, the preview asked for
+        # 0 K (which the program refuses), a screen reader said "0 K", and the mark stayed at 00:00 once it came.
+        self.assertEqual(self.day_show('dayShow(720, true)'), [-1, []])
+        self.assertEqual(self.day_show('root.info = { curve: [5000] }; dayShow(720, true)'), [-1, []])
+        self.assertEqual(self.day_show('root.info = { curve: [6500, 3000, 6500] }; dayShow(720, true)'), [720, [3000]])
+        # A screen reader hears the time and colour only for a time on a curve.
+        self.assertIn('(root.dayMinute >= 0 && Nav.curveAt(root.info.curve, root.dayMinute) > 0 ? " " + root.tr("Preview at %1', self.curve())
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_without_a_running_sunshift_the_curve_only_names_the_time(self):
+        # F-015: Sunshift not running (also stopped by a crash, or an old service until the bar restarts): the mark
+        # and its words stay, nothing goes to the screen, and the hint says why instead of "drag".
+        self.assertEqual(self.day_show('root.dayPreviews = false; root.info = { curve: [6500, 3000, 6500] }; dayShow(720, true)'), [720, []])
+        curve = self.curve()
+        self.assertIn('text: (root.info.curve || []).length < 2 ? root.tr("Today\'s colour curve is not read yet.")\n'
+                      '                  : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")\n'
+                      '                  : root.tr("Sunshift is not running, so there is no screen colour to preview.")', curve)
 
     def test_the_keys_reach_the_curve(self):
         curve = self.curve()

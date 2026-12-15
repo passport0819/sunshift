@@ -11,9 +11,13 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   dragged along it the screen shows the colour of each time for a moment (10 seconds after the last move, as the
   colour sliders do). With the keyboard the cursor stops on the curve: Left and Right walk the day by a quarter of an
   hour (Shift: an hour), Enter shows the time under the cursor, at first now. Only the colour is previewed, not the
-  brightness.
+  brightness. Before the curve is read it does nothing, and while Sunshift is not running it names the time and its
+  colour but says that the screen cannot show them.
 
 ### Fixed
+
+- After "Remove Super + brightness keys" with lines of your own in the key file, its first line is a whole sentence
+  instead of the first half of Sunshift's old note.
 
 - The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
   your own lines in the key file and another program's service stay. A step that fails is reported in the panel,

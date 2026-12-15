@@ -88,6 +88,10 @@ def reload():
 
 HEADER = KEYS.split(' (')[0]  # '-- Written by Sunshift'
 SHORTCUTS = [line for line in KEYS.splitlines() if line.startswith('o.bind(')]
+# The first line of the file once Sunshift's keys are gone and the user's own lines stay: a whole sentence (the first
+# line of KEYS alone stops mid-sentence), beginning with HEADER so the file is still known as Sunshift's. A line of
+# the file, not a message for the panel, so it is not translated (it ends with its newline, as KEYS does).
+KEPT_HEADER = HEADER + '; its keys are removed, the lines below are your own and stay.\n'
 
 
 def foreign(file):
@@ -180,7 +184,7 @@ def remove():
     file = folder / FILE
     mine = [] if foreign(file) else own_lines(current(file))
     if mine:
-        lua().write(file, KEYS.splitlines()[0] + '\n' + ''.join(line + '\n' for line in mine))
+        lua().write(file, KEPT_HEADER + ''.join(line + '\n' for line in mine))
         reload()
         return dict(shortcuts=False, note=f'Super + brightness keys removed · your own lines stay in {file}')
     if main.is_file() and loaded(main):

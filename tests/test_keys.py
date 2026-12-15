@@ -229,7 +229,7 @@ exit 0
                 self.file.write_text(self.file.read_text() + mine)
                 answer = keys.remove()
                 self.assertIn('your own lines stay', answer['note'])
-                self.assertEqual(self.file.read_text(), keys.KEYS.splitlines()[0] + '\n' + mine)
+                self.assertEqual(self.file.read_text(), keys.KEPT_HEADER + mine)
                 self.assertIn(keys.LINE, self.main.read_text())
                 # Re-audit 15.12., F-009: the user's key for the same command is not Sunshift's three, so the panel
                 # offers Add again, not Remove for ever.
@@ -247,6 +247,10 @@ exit 0
         answer = keys.remove()
         self.assertIn('your own lines stay', answer['note'])
         self.assertTrue(self.file.read_text().startswith('-- Written by Sunshift'))
+        # Its first line is a whole sentence, not the first half of the file's old two-line note (hardware check
+        # 15.12.: "… Take it away with the same" stood there alone).
+        self.assertEqual(self.file.read_text().splitlines()[0] + '\n', keys.KEPT_HEADER)
+        self.assertTrue(keys.KEPT_HEADER.endswith('.\n'))
         self.assertTrue(self.file.read_text().endswith(mine))
         self.assertNotIn('passport0819.sunshift', self.file.read_text())
         self.assertIn(keys.LINE, self.main.read_text(), 'the line stays, so the own lines are still loaded')
