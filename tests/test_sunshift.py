@@ -3000,6 +3000,39 @@ class DaemonRound(TempCase):
         (device / 'max_brightness').write_text('100\n')
         (device / 'brightness').write_text(f'{level}\n')
 
+    def test_a_status_file_that_is_gone_is_written_again_in_the_next_round(self):
+        # opencode review 15.12., F-204: nothing changed, so nothing was written, and the panel showed no colour.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.patch(sunshift, 'hyprland_events', lambda: None)
+        self.patch(sunshift, 'restart_colors', lambda: None)
+        self.patch(sunshift, 'ensure_hyprsunset', lambda: True)
+        self.patch(sunshift, 'ipc', lambda *args: '')
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        status, seen = sunshift.RUNTIME / 'status.json', []
+
+        def wait(sock, seconds, watch, check=None):
+            seen.append(json.loads(status.read_text()) if status.exists() else None)
+            if len(seen) == 3:
+                raise self.Stop
+            if len(seen) == 1:
+                status.unlink()
+            return sock, False
+        self.patch(sunshift, 'Sleeper', sleeping(wait))
+        locks, flock = [], sunshift.fcntl.flock
+        self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
+        now = time.time()
+        try:
+            with mock.patch.object(sunshift.time, 'time', lambda: now), self.assertRaises(self.Stop):
+                sunshift.daemon()
+        finally:
+            for lock in locks:
+                lock.close()
+        self.assertIsNotNone(seen[1])  # back after the round that found it gone
+        self.assertEqual(seen[1], seen[0])
+        self.assertEqual(seen[2], seen[1])  # and with the file there, an unchanged status is not written again
+
     def test_a_click_or_key_wakes_the_daemon(self):
         # A click in the panel is followed within a fifth of a second, not at the next round a second later.
         for name, change in (('pause', lambda: sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))),
@@ -3869,6 +3902,10 @@ class Robustness(TempCase):
         self.assertFalse(sunshift.status_due(status, dict(status), 100, 102))
         self.assertFalse(sunshift.status_due(status, dict(status), 100, 100 + 3600))
         self.assertTrue(sunshift.status_due(status, status | dict(temperature=3999), 100, 100.1))
+        # opencode review 15.12., F-204: a status file that is gone is written again, whatever it said.
+        self.assertTrue(sunshift.status_due(status, dict(status), 100, 102, True))
+        self.assertFalse(sunshift.status_due(status, dict(status), 100, 102, False))
+
 
     def test_small_colour_steps_wait_during_a_slow_fade(self):
         # Fable R-008: one hyprctl call per Kelvin in a scheduled fade. Quick changes are exact; the goal of a slow
@@ -5106,6 +5143,26 @@ class Bedtime(TempCase):
                 self.assertEqual(c['brightness'], slider)
                 self.assertEqual(sunshift.schedule_gamma(c, night), slider)
 
+    def test_the_keys_step_from_the_slider_while_a_hold_or_profile_shows_it(self):
+        # opencode review 15.12., F-201: under a held colour or a profile without its own brightness the screen shows
+        # the slider's brightness, also in the late stage. The keys stepped from the late 60 % all the same: one press
+        # went from 100 % to 55 %.
+        night = self.local(2026, 6, 1, 23, 45)
+        starts = dict(hold=lambda: sunshift.hold_action(3300, minutes=30, now=night),
+                      reading=lambda: sunshift.profile_action('reading', night))
+        for name, start in starts.items():
+            for direction, slider, want in (('down', 100, 95), ('up', 90, 95)):
+                with self.subTest(name=name, direction=direction):
+                    (sunshift.STATE / sunshift.LATE_BRIGHTNESS).unlink(missing_ok=True)
+                    sunshift.atomic_json(sunshift.CONFIG / 'config.json', self.c(bedtime_brightness=60, brightness=slider))
+                    with mock.patch.object(sunshift.time, 'time', lambda: night):
+                        start()  # noqa: B023
+                        profile = sunshift.active_profile(night)
+                        self.assertEqual(sunshift.target_gamma(sunshift.load_config(), False, night, profile), slider)
+                        self.assertEqual(sunshift.step_brightness(direction)['brightness'], want)  # noqa: B023
+                    # The late stage still comes back once the hold or profile is over.
+                    self.assertEqual(sunshift.schedule_gamma(sunshift.load_config(), night), 60)
+
     def test_the_late_stage_example_of_the_details_is_what_the_keys_do(self):
         # Astra on 2.0, A18 (D5): the details said the keys step from what the screen shows; from 60 % late with the
         # slider at 100 %, brightness up gives 100 % at once. The example is read from the text and run.
@@ -5308,6 +5365,43 @@ class ReleaseAuditPause(TempCase):
                 self.assertEqual(sunshift.active_profile(time.time())['key'], 'reading')
                 self.assertEqual(json.loads((sunshift.STATE / 'profile.json.broken').read_text()), content)
                 self.assertIsNone(sunshift.profile_problem())
+
+    def test_a_profile_or_hold_with_unusable_fields_is_named_too(self):
+        # opencode review 15.12., F-205: a known key with fields nothing can use ended the hold or profile without a
+        # word. Named like any damage, unless its end is readable and over: then nothing is lost.
+        path = sunshift.STATE / 'profile.json'
+        later = time.time() + 600
+        for content in (dict(key='hold'), dict(key='hold', temperature='3300', until=-1),
+                        dict(key='hold', temperature=3300, until='soon'), dict(key='hold', temperature=3300, until=True),
+                        dict(key='hold', temperature=3300, until=later, mode='weird'),
+                        dict(key='hold', temperature=3300, until=later, mode='evening'),  # no start
+                        dict(key='hold', temperature=3350, until=later), dict(key='reading'),
+                        dict(key='reading', until='soon'), dict(key='hold', temperature='3300', until=1.5)):
+            with self.subTest(content=content):
+                sunshift.atomic_json(path, content)
+                (sunshift.STATE / 'profile.json.broken').unlink(missing_ok=True)
+                self.assertIsNone(sunshift.active_profile(time.time()))
+                if content.get('until') == 1.5:  # over long ago: nothing to report
+                    self.assertIsNone(sunshift.profile_problem())
+                    continue
+                self.assertEqual(sunshift.profile_problem(), sunshift.PROFILE_DAMAGED)
+                sunshift.hold_action(3000, minutes=30)
+                self.assertEqual(json.loads((sunshift.STATE / 'profile.json.broken').read_text()), content)
+                self.assertIsNone(sunshift.profile_problem())
+
+    def test_every_state_sunshift_saves_itself_is_sound(self):
+        now = time.time()
+        for save in (lambda: sunshift.profile_action('reading'), lambda: sunshift.profile_action('candlelight'),
+                     lambda: sunshift.hold_action(3000, minutes=30), lambda: sunshift.hold_action(3000, minutes=0),
+                     lambda: sunshift.hold_action(3000, until='evening'), lambda: sunshift.hold_action(3000, until='tomorrow'),
+                     lambda: sunshift.hold_action(None), lambda: sunshift.profile_action('off')):
+            save()
+            self.assertIsNone(sunshift.profile_problem(), (sunshift.STATE / 'profile.json').read_text())
+        # Over, with an end only, as versions before 2.1 saved it.
+        sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3000, until=now - 5))
+        self.assertIsNone(sunshift.profile_problem())
+        sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='movie', until=now - 5))
+        self.assertIsNone(sunshift.profile_problem())
 
     def test_valid_profiles_and_holds_work_as_before(self):
         self.assertIsNone(sunshift.profile_problem())  # no file

@@ -108,6 +108,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   brightness key of the late stage starts from your Brightness slider when that lies on the key's side, as during a
   profile: brightness up from the brighter of slider and screen, brightness down from the darker. For example, with a
   late brightness of 60 % and the slider at 100 %, brightness up gives 100 % at once and brightness down 55 %.
+  Under a held colour or a profile without its own brightness the screen shows the slider's brightness, so the keys
+  step from that.
 - **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until this
   evening, or until tomorrow evening (the evening starts as your schedule says, at fixed times as
   well). A running pause can be extended by 5 minutes or an hour.
@@ -315,9 +317,10 @@ Lines of your own that you add to `sunshift_keys.lua` stay: **Remove** then take
 shortcuts and keeps the file and the line that loads it for yours. A link in its place is yours too and is never
 replaced or deleted.
 
-If you removed Sunshift without removing the keys first, they do nothing and show no error. To take them out by
-hand, first the line that loads the file (only that line, at the start of a line, not a comment or a similarly named
-module):
+Removing Sunshift takes the keys out too, as long as Sunshift is switched on then (see [Removing](#removing)).
+If you removed it while it was switched off, without removing the keys first, they stay, do nothing and show no
+error. To take them out by hand, first the line that loads the file (only that line, at the start of a line, not a
+comment or a similarly named module):
 
 ```bash
 sed -i '/^[[:space:]]*pcall(require, "hypr\.sunshift_keys")/d' ~/.config/hypr/hyprland.lua

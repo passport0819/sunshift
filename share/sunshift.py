@@ -496,7 +496,9 @@ def step_brightness(direction):
         level = saved.get('brightness', 100)
         if type(level) is not int or not 40 <= level <= 100:
             level = 100  # a broken value counts as full brightness, the default
-        shown = ended if ended is not None else late_gamma(saved, time.time())
+        # Under a held colour or a profile without its own brightness the screen shows the slider's, also in the late
+        # stage (target_gamma): the late brightness is then not what a step starts from (opencode review 15.12., F-201).
+        shown = ended if ended is not None else None if profile else late_gamma(saved, time.time())
         if shown is not None:
             # From what the screen shows: brighter never gets darker, darker never brighter.
             level = max(level, shown) if direction == 'up' else min(level, shown)
@@ -1076,7 +1078,11 @@ def active_profile(now):
     """The quick profile or held colour in use now, with its key, or None. A damaged file (a key that is no profile's
     name) counts as none: the daemon and the panel stay usable, and profile_problem() names it (release audit 14.12.,
     A12)."""
-    state = read_json(STATE / 'profile.json', {})
+    return active_profile_of(read_json(STATE / 'profile.json', {}), now)
+
+
+def active_profile_of(state, now):
+    """active_profile() for a state that is read already."""
     key = state.get('key')
     if key == 'hold':
         return active_hold(state, now)
@@ -1098,8 +1104,10 @@ PROFILE_DAMAGED = ('profile.json is damaged and is ignored. Choosing a profile o
 
 
 def profile_problem():
-    """What is wrong with the saved profile, or None: a file that is no JSON object, or whose key names no profile.
-    No file and an empty one ({}: no profile) are fine."""
+    """What is wrong with the saved profile, or None: a file that is no JSON object, whose key names no profile, or
+    whose fields nothing can use (a held colour without its Kelvin, an end that is no number: opencode review 15.12.,
+    F-205). No file and an empty one ({}: no profile) are fine, and so is one whose end is readable and over, whatever
+    else it holds: nothing is lost with it."""
     path = STATE / 'profile.json'
     try:
         state = json.loads(path.read_text())
@@ -1110,9 +1118,17 @@ def profile_problem():
     if not isinstance(state, dict):
         return PROFILE_DAMAGED
     key = state.get('key')
-    if 'key' in state and not (isinstance(key, str) and (key in PROFILES or key == 'hold')):
+    if 'key' not in state:
+        return None
+    if not (isinstance(key, str) and (key in PROFILES or key == 'hold')):
         return PROFILE_DAMAGED
-    return None
+    until = state.get('until')
+    if type(until) not in (int, float):
+        return PROFILE_DAMAGED
+    if until != -1 and until <= time.time():
+        return None
+    # Still in use by its end: then it must be one active_profile() can use, at a time before that end.
+    return None if active_profile_of(state, until - 1 if until != -1 else time.time()) else PROFILE_DAMAGED
 
 
 def save_profile(state):
@@ -2313,7 +2329,7 @@ def daemon(resume=False, child=False):
                     stamp = watched_files()
             # The time of writing: restarting the colors above can take seconds. A full disk must not end the daemon.
             # Only when it changed, else as a heartbeat (Neon F-003, Fable R-015).
-            if status_due(written, status, written_at, time.monotonic()):
+            if status_due(written, status, written_at, time.monotonic(), not (RUNTIME / 'status.json').exists()):
                 with contextlib.suppress(OSError):
                     atomic_json(RUNTIME / 'status.json', status | dict(updated=time.time()))
                     written, written_at = status, time.monotonic()
@@ -2383,10 +2399,12 @@ def notice_zone_change(known):
     return stamp
 
 
-def status_due(written, status, written_at, now):
-    """Whether status.json needs writing: only when its content (without the time) changed. Whether the daemon
-    runs is told by its lock (daemon_runs) and, in the bar, by its process, not by the age of this file."""
-    return written is None or status != written
+def status_due(written, status, written_at, now, gone=False):
+    """Whether status.json needs writing: only when its content (without the time) changed, or the file is gone
+    (deleted by hand or a clean-up: the panel would show a running Sunshift without its colour until the next change;
+    opencode review 15.12., F-204). Whether the daemon runs is told by its lock (daemon_runs) and, in the bar, by its
+    process, not by the age of this file."""
+    return written is None or status != written or gone
 
 
 def send_temperature(sent, value, quick):

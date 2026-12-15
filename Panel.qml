@@ -499,12 +499,13 @@ Panel {
   Connections { target: root.svc; ignoreUnknownSignals: true; function onWheelAnswersChanged() { root.wheelNight = root.svc.wheelKelvin; wheelShown.restart() } }
   function wheelTip(mode: string, value: int, day: int, previewing: bool): string { return mode === "hold" ? "\n" + (value > 0 && (day <= 0 || value < day) ? root.tr("Wheel: holds %1 K", value) : root.tr("Wheel: warmer until the evening")) : value > 0 ? "\n" + (previewing ? root.tr("Wheel: evening colour %1 K · preview on screen", value) : root.tr("Wheel: evening colour %1 K", value)) : "" }
   // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
-  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }
+  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) root.svc.showPreview(kelvin) }
   // The day preview on the curve (2.1): the time under the pointer or the keys is marked with its colour, and with
   // show the screen shows that colour for a moment, as a moved colour slider does (the program ends it after 10 s).
   // Only a time on a curve that is read counts (before, the preview asked for 0 K; Codex re-audit 15.12., F-014), and
-  // only a running Sunshift with a service that previews shows it on the screen (F-015).
-  readonly property bool dayPreviews: !root.notRunning && !!root.svc && typeof root.svc.showPreview === "function"
+  // only a running Sunshift with a service that previews shows it on the screen (F-015); not the service of 1.9,
+  // which knows no preview (opencode review 15.12., F-202).
+  readonly property bool dayPreviews: !root.notRunning && !root.oldService && !!root.svc && typeof root.svc.showPreview === "function"
   // The first colour shown on the screen this way ends the one-time line under the curve, for good (preview_tried).
   property bool previewTriedNow: false
   readonly property bool previewTried: root.cfg.preview_tried === true || root.previewTriedNow
@@ -1241,6 +1242,7 @@ Panel {
                 visible: dayArea.containsMouse && !dayArea.pressed
                 text: (root.info.curve || []).length < 2 ? root.tr("Today's colour curve is not read yet.")
                   : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")
+                  : root.oldService ? root.tr("Finish the update first: until then the screen shows no preview.")
                   : root.tr("Sunshift is not running, so there is no screen colour to preview.")
                 fontFamily: root.fontFamily
               }
@@ -1995,7 +1997,7 @@ Panel {
 
             Note {
               brief: root.info.shortcuts ? root.tr("Super + brightness keys change Brightness in 5 % steps; brightness up at full ends the dimming.") : root.tr("Super + brightness keys can change Brightness in 5 % steps.")
-              more: root.info.shortcuts ? root.tr("They stay in Hyprland's settings when Sunshift is removed and do nothing then; remove them here first, or by hand as the README says.") : root.tr("The button adds them to Hyprland's settings (one file and one line), and takes them out again.")
+              more: root.info.shortcuts ? root.tr("Removing Sunshift takes them out too, as long as Sunshift is switched on then. Switched off before, they stay in Hyprland's settings and do nothing: remove them here first, or by hand as the README says.") : root.tr("The button adds them to Hyprland's settings (one file and one line), and takes them out again.")
             }
 
             // Omarchy's own night-light icon says what Sunshift's icon says. Sunshift changes the bar only on this

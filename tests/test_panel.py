@@ -552,10 +552,20 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
         for title in ('DAYTIME', 'FADE', 'BRIGHTNESS'):
             self.assertNotIn('preview:', block(title), title)
         self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }', QML)
-        self.assertIn('function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart) root.svc.showPreview(kelvin) }', QML)
+        self.assertIn('function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) root.svc.showPreview(kelvin) }', QML)
         # The keyboard moves the slider as well (gate N8): each key press previews the colour as a drag does.
         adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML[QML.index('component SliderBlock: Column {'):]).group(1)
         self.assertIn('if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))', adjust)
+
+    def test_no_preview_while_the_service_of_1_9_is_in_charge(self):
+        # opencode review 15.12., F-202: until "Finish the update" the old service rules the screen and knows no
+        # preview; the panel sent one all the same, and the curve's tooltip promised a colour on the screen.
+        script = STATES + f'Object.defineProperty(root, "dayPreviews", {{ get: () => {binding("dayPreviews")} }})\n' + \
+            function('previewColour') + '\nconst sent = []\n' \
+            'const svc = check => ({ check: check, showPreview: k => sent.push([check, k]) })\n' \
+            'const offered = ["service", "", "ready"].map(check => { state({ svc: svc(check) }); previewColour(3000); ' \
+            'return root.dayPreviews })\nconsole.log(JSON.stringify([offered, sent]))'
+        self.assertEqual(self.node(script), [[False, True, True], [['', 3000], ['ready', 3000]]])
 
     def test_only_a_change_the_panel_shows_reads_it_again(self):
         script = function('statusKey') + """
@@ -1649,7 +1659,7 @@ class DayPreviewInPanel(unittest.TestCase):
         self.assertIn('onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }', curve)
         self.assertIn('onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }', curve)
         self.assertIn('preventStealing: true', curve)
-        self.assertIn('readonly property bool dayPreviews: !root.notRunning && !!root.svc && typeof root.svc.showPreview === "function"', QML)
+        self.assertIn('readonly property bool dayPreviews: !root.notRunning && !root.oldService && !!root.svc && typeof root.svc.showPreview === "function"', QML)
         # The panel's scrolling is held while the button is down, and let go with it.
         self.assertIn('onReleased: root.sliderHeld = false', curve)
         self.assertIn('onCanceled: root.sliderHeld = false', curve)
@@ -1682,6 +1692,7 @@ class DayPreviewInPanel(unittest.TestCase):
         curve = self.curve()
         self.assertIn('text: (root.info.curve || []).length < 2 ? root.tr("Today\'s colour curve is not read yet.")\n'
                       '                  : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")\n'
+                      '                  : root.oldService ? root.tr("Finish the update first: until then the screen shows no preview.")\n'
                       '                  : root.tr("Sunshift is not running, so there is no screen colour to preview.")', curve)
 
     def test_the_keys_reach_the_curve(self):

@@ -24,6 +24,15 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 
 - After "Remove Super + brightness keys" with lines of your own in the key file, its first line is a whole sentence
   instead of the first half of Sunshift's old note.
+- In the late stage, under a held colour or a profile without its own brightness (Reading, Movie), the `Super` +
+  brightness keys step from the brightness the screen shows, the slider's. Before, one press could take the slider
+  from 100 % to 55 %.
+- Until "Finish the update" after an update from 1.9, the curve and the colour sliders no longer send a preview the
+  old service cannot show, and the curve's tooltip says so.
+- The note under the `Super` + brightness keys in the panel says that removing Sunshift takes them out, instead of
+  asking to remove them first.
+- A status file that is gone is written again in the daemon's next round, and a saved profile or held colour with
+  unusable values is reported as damaged in the panel instead of ending without a word.
 
 - The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
   your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
