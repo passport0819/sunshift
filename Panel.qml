@@ -346,7 +346,7 @@ Panel {
   }
 
   function next() {
-    if (actionProc.running || !actionProc.parts.done || root.queue.length === 0) return
+    if (root.revoking > 0 || actionProc.running || !actionProc.parts.done || root.queue.length === 0) return
     var job = root.queue[0]
     root.queue = root.queue.slice(1)
     actionProc.okText = job.okText
@@ -361,8 +361,28 @@ Panel {
   function change(changes, okText, locates) {
     if (!root.loaded) return  // cfg is still empty: a click would save made-up values
     root.info = Object.assign({}, root.info, { config: Object.assign({}, root.cfg, changes) })
+    // A consent taken back (Wi-Fi location, OpenStreetMap) counts from the click: handed to the program at once by
+    // a process of its own (revoker), beside the command under way, behind which the command below may wait while
+    // a lookup or search still reads "on" (Codex re-audit 15.12., F-010); each such click has its own process, so
+    // the second switch does not wait for the first. A switching-on still waiting goes. The queue goes on only once
+    // these processes have ended, so a switch turned on again afterwards is saved after them and stays on (F-011).
+    // The command below runs as before, for its message and the read after it.
+    var back = root.takenBack(changes)
+    if (back) {
+      root.queue = root.queue.filter(function (job) { return !root.grants(job.changes, back) })
+      root.revoking++
+      revokeLimit.restart()
+      revoker.createObject(root, { panel: root, command: root.cmd.concat(["set", JSON.stringify(back)]) }).running = true
+    }
     root.run(["set", JSON.stringify(changes)], okText, locates, changes)
   }
+  property int revoking: 0  // the revokes under way
+  function revoked() { if (root.revoking > 0) root.revoking--; if (root.revoking === 0) { revokeLimit.stop(); root.next() } }
+  // One that never reports back (its process could not start) must not hold the queue up for good.
+  Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revoking = 0; root.next() } }
+  Component { id: revoker; Process { property var panel: null; onRunningChanged: if (!running && panel) { panel.revoked(); destroy() } } }
+  function takenBack(changes) { var back = {}; ["auto_locate", "osm_search"].forEach(function (key) { if (changes[key] === false) back[key] = false }); return Object.keys(back).length ? back : null }
+  function grants(changes, back) { return !!changes && Object.keys(back).some(function (key) { return changes[key] === true }) }
   // Changes still waiting in the queue, or being saved, stay on top of what a read in between brings (review of
   // 1.9.2): it would show the old values, and a search would go to OpenStreetMap after the switch was turned off.
   function withPending(config, running, queue) { var c = Object.assign({}, config); [running].concat(queue.map(function (j) { return j.changes })).forEach(function (ch) { if (ch) Object.assign(c, ch) }); return c }

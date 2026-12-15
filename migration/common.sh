@@ -149,7 +149,12 @@ shortcuts_of_1_9() {
   [[ -f $f && ! -L $f ]] || return 1
   IFS= read -r first 2>/dev/null < "$f" || [[ -n $first ]] || return 1
   [[ $first == "-- Written by Sunshift's install.sh, removed by uninstall.sh." ]] || return 1
-  ! python3 "$(dirname "${BASH_SOURCE[0]}")/menu.py" own-lines "$f" 2>/dev/null
+  # Only the answer "no line of the user's own" (exit 1) makes it 1.9's: a check that could not run (no python3,
+  # a signal) leaves the file alone (F-012).
+  local answer=0
+  python3 "$(dirname "${BASH_SOURCE[0]}")/menu.py" own-lines "$f" 2>/dev/null || answer=$?
+  [[ $answer -eq 1 ]] || return 1
+  # Python itself ends with 1 on an error it did not catch; own-lines catches the ones reading can raise.
 }
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }

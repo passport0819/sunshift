@@ -681,6 +681,19 @@ class SearchFlow(TempCase):
             self.assertEqual(solar.search_locations('Nowhereville', self.tmp), [])
             self.assertEqual(solar.suggest_locations('Nowhereville'), [])
 
+    def test_a_missing_file_of_the_place_list_is_said_not_no_places(self):
+        # Codex release review 15.12., F-006: with a file of the list missing the search found nothing, and the panel
+        # said the place is not in the list and offered the online search.
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'DATA', self.tmp / 'missing'), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(places.available())
+            with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
+                solar.search_locations('Bern', self.tmp)
+            with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
+                solar.suggest_locations('Bern')
+            self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp, online=True)], ['Bern'])
+
     def test_openstreetmap_only_when_switched_on(self):
         _, osm, weather = self.search(osm=False)
         self.assertEqual((osm.call_count, weather.call_count), (0, 1))
@@ -984,6 +997,71 @@ class SearchFlow(TempCase):
         with held.used(), solar._held_search(folder, solar._folder(folder)), self.assertRaises(OSError):
             self.ask(time.monotonic() + 15)
         self.assertIn('sent', held.seen)
+
+    def test_a_consent_taken_back_while_connecting_sends_nothing(self):
+        # Codex release review 15.12., F-002 and F-003: the consent (Wi-Fi location, OpenStreetMap) was asked once
+        # before the request was built; switched off while it waited for the name lookup or the connection, it left.
+        consent = [True]
+        held = self.HeldConnection(before=lambda: consent.__setitem__(0, False))
+        held.go.set()
+        with held.used(), self.assertRaises(OSError):
+            solar._fetch_json('https://example.test/?q=Bern', 'Test', time.monotonic() + 15, lambda: consent[0])
+        self.assertNotIn('sent', held.seen)
+        # The counter case: still switched on, it goes out.
+        held = self.HeldConnection()
+        held.go.set()
+        with held.used(), self.assertRaises(OSError):
+            solar._fetch_json('https://example.test/?q=Bern', 'Test', time.monotonic() + 15, lambda: True)
+        self.assertIn('sent', held.seen)
+
+    def test_wifi_location_switched_off_while_connecting_sends_no_access_points(self):
+        consent = [True]
+        held = self.HeldConnection(before=lambda: consent.__setitem__(0, False))
+        held.go.set()
+        points = [dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-50), dict(macAddress='aa:bb:cc:dd:ee:02', signalStrength=-60)]
+        with held.used(), mock.patch.object(solar, 'nearby_wifi', return_value=points), \
+                self.assertRaisesRegex(ValueError, 'switched off, so nothing was sent'):
+            solar.locate_wifi(allowed=lambda: consent[0])
+        self.assertNotIn('sent', held.seen)
+        # Still on: the request leaves (its answer here is a broken one, which is said as such).
+        held = self.HeldConnection()
+        held.go.set()
+        with held.used(), mock.patch.object(solar, 'nearby_wifi', return_value=points), \
+                self.assertRaisesRegex(ValueError, 'unavailable right now'):
+            solar.locate_wifi(allowed=lambda: True)
+        self.assertIn('sent', held.seen)
+
+    def test_openstreetmap_switched_off_during_a_search_is_asked_nothing_more(self):
+        # F-003: a postal code is asked in this computer's country first; the switch goes off while that request is
+        # away, and the second request, without the country, must not leave. Open-Meteo is still asked, the answer
+        # is not an error, and it is not kept as the answer of both services.
+        folder = self.tmp / 'state'
+        consent, asked = [True], []
+
+        def fetch(url, what, deadline=None, allowed=None):
+            asked.append(url)
+            consent[0] = False
+            return []
+        with mock.patch.object(solar, 'system_country', return_value='CH'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar, '_fetch_json', side_effect=fetch), \
+             mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as open_meteo:
+            found, online = solar.find_locations('3011', folder, online=True, osm=True, osm_allowed=lambda: consent[0])
+        self.assertEqual(len(asked), 1)
+        self.assertIn('countrycodes=ch', asked[0])
+        open_meteo.assert_called_once()
+        self.assertEqual(([place['name'] for place in found], online), ([self.BERN[0]['name']], True))
+        self.assertFalse(solar.has_searches(folder))
+
+    def test_openstreetmap_switched_off_while_waiting_its_turn_is_not_asked(self):
+        folder = self.tmp / 'state'
+        folder.mkdir()
+        with mock.patch.object(solar, '_fetch_json') as fetch, self.assertRaises(OSError):
+            solar._nominatim('Bern', None, folder, time.monotonic() + 5, lambda: False)
+        fetch.assert_not_called()
+        with mock.patch.object(solar, '_fetch_json', return_value=[]) as fetch:
+            self.assertEqual(solar._nominatim('Bern', None, folder, time.monotonic() + 5, lambda: True), [])
+        fetch.assert_called_once()
 
     def test_a_search_that_waited_for_the_removal_asks_nothing(self):
         # The other side: the search found uninstall.sh holding the lock, waited, and the folder was gone after.

@@ -238,10 +238,21 @@ Item {
   }
 
   // ------------------------------------------------------------ Omarchy's night light
+  // What the commands sent from here lead to, for the next one to go by (Logic.nightWish): a second click right
+  // after the first reads a status written before it.
+  property var nightWish: null
+  property int nightWaiting: 0
+  property real nightEnded: 0
   function nightlight(action) {
-    var step = Logic.nightlightAction(action, root.freshView(), !Logic.mayStart(root.check))
+    var v = root.freshView()
+    root.nightWish = Logic.nightWish(root.nightWish, root.nightWaiting, root.nightEnded, v, Date.now())
+    var step = Logic.nightlightAction(action, v, !Logic.mayStart(root.check), root.nightWish)
     if (step.start) root.start()
-    if (step.run) root.run("nightlight " + action, step.run)
+    if (step.run) {
+      root.nightWish = step.run[0] === "resume"
+      root.nightWaiting++
+      root.run("nightlight " + action, step.run, function() { root.nightWaiting--; root.nightEnded = Date.now() })
+    }
     return step.answer
   }
 

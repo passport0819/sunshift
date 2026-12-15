@@ -617,6 +617,60 @@ sent"""
                          ['pause', 'resume', 'pause', 'resume'])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_quick_clicks_go_by_the_commands_on_their_way_not_by_the_old_status(self):
+        # Codex release review 15.12., F-005: the click was turned into pause or resume by the status of that moment.
+        # Two clicks before the background process wrote the next status both read "on", and both paused. Here the
+        # status never changes while the clicks come, and the commands answer only afterwards.
+        found = re.search(r'\n  function nightlight\(([^)]*)\) \{\n(.*?)\n  \}\n', SERVICE, re.S)
+        script = ('const Module = require("module"); const fs = require("fs");\n'
+                  'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n'
+                  f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))});\n'
+                  f'function nightlight({found[1]}) {{\n{found[2]}\n}}\n' + '''
+let view = { running: true, paused: false }, sent = [], waiting = []
+const root = { nightWish: null, nightWaiting: 0, nightEnded: 0, check: "", freshView: () => view, start() {},
+  run: (name, args, done) => { sent.push(args[0]); waiting.push(done) } }
+const answers = []
+for (let click = 0; click < 4; click++) answers.push(nightlight("toggle"))
+const clicks = sent.slice()
+answers.push(nightlight("disable"), nightlight("enable"), nightlight("enable"))
+const all = sent.slice()
+// The commands end; the status still shows the old state for a moment, then the new one.
+waiting.forEach(done => done({ ok: true }))
+const behind = { running: true, paused: true }
+const stale = Logic.nightWish(root.nightWish, root.nightWaiting, root.nightEnded, behind, root.nightEnded + 100)
+const late = Logic.nightWish(root.nightWish, root.nightWaiting, root.nightEnded, behind, root.nightEnded + Logic.WISH_SETTLES_MS)
+const agreed = Logic.nightWish(root.nightWish, root.nightWaiting, root.nightEnded, view, root.nightEnded + 100)
+view = behind; root.nightEnded -= 5000  // paused elsewhere, seconds later
+nightlight("toggle")
+console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slice(all.length), root.nightWaiting]))
+''')
+        out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        clicks, answers, everything, stale, late, agreed, after, waiting = out
+        self.assertEqual(clicks, ['pause', 'resume', 'pause', 'resume'])
+        self.assertEqual(answers, ['disabled', 'enabled', 'disabled', 'enabled', 'disabled', 'enabled', 'enabled'])
+        self.assertEqual(everything[4:], ['pause', 'resume'], 'disable then enable ends switched on; a second enable sends nothing')
+        self.assertIs(stale, True, 'right after the last command the wish still counts')
+        self.assertIsNone(late, 'and no longer once the status had time to follow')
+        self.assertIsNone(agreed, 'nor once the status agrees')
+        self.assertEqual((after, waiting), (['resume'], 1), 'paused elsewhere meanwhile: the status says so, the click resumes')
+
+    def test_the_wish_of_commands_on_their_way_decides(self):
+        on, paused = dict(running=True, paused=False), dict(running=True, paused=True)
+        hour = ['pause', '--minutes', '60']
+        for action, view, wish, run in (('toggle', on, False, ['resume']), ('toggle', paused, True, hour),
+                                        ('enable', on, False, ['resume']), ('enable', paused, True, None),
+                                        ('disable', paused, True, hour), ('disable', on, False, None),
+                                        ('toggle', on, None, hour), ('toggle', paused, None, ['resume'])):
+            with self.subTest(action=action, view=view, wish=wish):
+                step = self.node(f'L.nightlightAction({json.dumps(action)}, {json.dumps(view)}, false, {json.dumps(wish)})')
+                self.assertEqual(step['run'], run)
+        # Not running: the wish of an earlier command does not keep Sunshift from being started.
+        self.assertEqual(self.node('L.nightlightAction("enable", {running: false, paused: false}, false, true)'),
+                         dict(answer='enabled', run=['resume'], start=True))
+        self.assertEqual(self.node(f'[L.nightWish(null, 3, 0, {json.dumps(on)}, 5), L.nightWish(false, 1, 0, {json.dumps(on)}, 99999), '
+                                   f'L.nightWish(false, 0, 0, {json.dumps(paused)}, 5)]'), [None, False, None])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_switching_on_twice_never_pauses(self):
         # The separate commands keep their meaning: `nightlight enable` twice stays on, `disable` twice stays off.
         on, paused = dict(running=True, paused=False), dict(running=True, paused=True)

@@ -252,19 +252,29 @@ if shortcuts_of_1_9 && ! $keep_line; then
 fi
 
 if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU"; then
-  if python3 "$SRC/menu.py" remove "$MENU" && ! grep -q '// sunshift:begin' "$MENU"; then
-    # Sunshift made the file, or added the braces to one that had none.
-    # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
-    if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
-      rm -f -- "$MENU"
-    elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
-                                                    cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
-      cp -p -- "$BACKUP/omarchy-menu.jsonc" "$(readlink -f -- "$MENU")" ||
-        { echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2; exit 1; }
-    fi
-  else
+  if ! python3 "$SRC/menu.py" remove "$MENU" || grep -q '// sunshift:begin' "$MENU"; then
     echo "Error: Sunshift's rows could not be taken out of $MENU. The install backup stays in $BACKUP. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again." >&2
     exit 1
+  fi
+fi
+# What 1.9 left around its rows, by its install backup. Looked at in every run, not only in the one that took the rows
+# out: a run cut off right after that finds no rows the next time, and the backup, which goes at the end, was then
+# the last copy of the file as it was (Codex release review 15.12., F-004).
+if [[ -e $MENU ]]; then
+  # Sunshift made the file, or added the braces to one that had none.
+  # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
+  if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
+    rm -f -- "$MENU"
+  elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
+                                                  cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
+    # Through a copy beside it, moved into place: the file is whole at every moment, as it was or as it will be.
+    real=$(readlink -f -- "$MENU")
+    if copy=$(mktemp "$real.XXXXXX.sunshift-new") && cp -p -- "$BACKUP/omarchy-menu.jsonc" "$copy" && mv -f -- "$copy" "$real"; then :
+    else
+      rm -f -- "${copy:-}"
+      echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2
+      exit 1
+    fi
   fi
 fi
 # Only when a shortcut file or its line went: a reload nobody needs would only make the screen flicker.

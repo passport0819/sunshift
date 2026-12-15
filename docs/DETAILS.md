@@ -413,7 +413,7 @@ Network access happens only when you ask for it:
   asked too only if you switch it on in the search ("Online search also asks OpenStreetMap", or
   `omarchy-shell passport0819.sunshift set '{"osm_search": true}'`); it then also gets the two-letter country code
   of your computer's time zone for a postal code, so codes in your own country come first, and Sunshift keeps to one
-  request a second. Answers from the network are kept for 30 days (as Nominatim's usage policy asks) in
+  request a second. Switched off while a search runs, OpenStreetMap is asked nothing more by that search. Answers from the network are kept for 30 days (as Nominatim's usage policy asks) in
   `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. Older answers are
   deleted the next time Sunshift runs, so while it is off or removed they stay on disk: press **Forget searches**
   before you remove Sunshift, or delete the file. The time zone of an
@@ -421,7 +421,7 @@ Network access happens only when you ask for it:
   no coordinates are sent for it.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
-  after a try that failed (for example without network). Switching it off ends a lookup that is still running.
+  after a try that failed (for example without network). Switching it off ends a lookup that is still running, and a request that has not left by then is not sent.
   Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address
   is not used to guess the location. The result is stored rounded to about 1 km and named after the nearest town of
   the place list on your computer. Choosing a city in the search turns Wi-Fi location off.

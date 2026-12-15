@@ -87,6 +87,7 @@ def reload():
 
 
 HEADER = KEYS.split(' (')[0]  # '-- Written by Sunshift'
+SHORTCUTS = [line for line in KEYS.splitlines() if line.startswith('o.bind(')]
 
 
 def foreign(file):
@@ -105,10 +106,15 @@ def foreign(file):
 
 def own_lines(text):
     """The lines of Sunshift's file that Sunshift did not write: comments and shortcuts the user added below its
-    header. Sunshift's own are the lines of KEYS, the header of any version and a shortcut that calls Sunshift."""
+    header. Sunshift's own are exactly the lines it wrote (KEYS, the same since the shortcuts came with 2.0; a line
+    that changes in a later version is added here as written before) and its header line. Any other line is the
+    user's, also one that calls or names Sunshift: a key of their own for a Sunshift command (Codex release review
+    15.12., F-001)."""
     ours = set(KEYS.splitlines())
-    return [line for line in text.splitlines()
-            if line.strip() and line not in ours and not line.startswith(HEADER) and 'passport0819.sunshift' not in line]
+    # The header is the file's first line, in any version's wording; a note further down that begins like it is the
+    # user's (Codex re-audit 15.12.).
+    return [line for number, line in enumerate(text.splitlines())
+            if line.strip() and line not in ours and not (number == 0 and line.startswith(HEADER))]
 
 
 def current(file):
@@ -127,9 +133,12 @@ def loaded(main):
 
 
 def installed():
-    """Whether the shortcuts are set up: the file holds them and hyprland.lua loads it."""
+    """Whether the shortcuts are set up: the file holds Sunshift's own three, as it wrote them, and hyprland.lua loads
+    it. A key of the user's that calls the same command is not them: after Remove it stays, and the panel offers Add
+    again (Codex re-audit 15.12., F-009)."""
     folder = hypr()
-    return COMMAND in current(folder / FILE) and loaded(folder / 'hyprland.lua')
+    lines = current(folder / FILE).splitlines()
+    return all(shortcut in lines for shortcut in SHORTCUTS) and loaded(folder / 'hyprland.lua')
 
 
 def add():

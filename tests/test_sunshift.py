@@ -252,6 +252,85 @@ class Locking(TempCase):
         sunshift.relocate()
         self.assertEqual((sunshift.load_config()['auto_locate'], sunshift.load_config()['location']), (False, ZURICH))
 
+    def test_a_place_found_but_not_saved_is_looked_up_again_soon_also_after_a_restart(self):
+        # Codex release review 15.12., F-007: the lookup was noted as a success before the place was taken over. When
+        # that failed, a restarted service read the success and waited 12 hours instead of 15 minutes.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45))
+
+        def refused(c):
+            raise ValueError('The evening would start after the morning there.')
+        self.patch(sunshift, 'solar_settings', refused)
+        with self.assertRaises(SystemExit):
+            sunshift.relocate()
+        located = sunshift.read_json(sunshift.STATE / 'locate.json', {})
+        self.assertEqual(located['error'], 'The evening would start after the morning there.')
+        now = located['time'] + 5
+        self.assertEqual(sunshift.next_wifi_lookup(now, located), located['time'] + sunshift.RELOCATE_RETRY)
+        self.assertEqual(sunshift.wifi_due(0., now, located), located['time'] + sunshift.RELOCATE_RETRY)  # after a restart
+        self.assertEqual(sunshift.load_config()['location'], ZURICH)
+
+    def test_a_lookup_ended_before_the_place_is_taken_over_has_not_counted(self):
+        # Codex re-audit 15.12. (rest of F-007): the success was noted before the lookup waited for the settings; the
+        # bar restarting then ended the lookup, and the next start waited 12 hours with the old place.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        old = dict(time=time.time() - sunshift.RELOCATE_EVERY - 60, error=None)
+        sunshift.atomic_json(sunshift.STATE / 'locate.json', old)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45))
+
+        class Ended(BaseException):
+            """The service ends the lookup (SIGTERM)."""
+
+        def ended():
+            raise Ended
+        lock = sunshift.config_lock
+        self.patch(sunshift, 'config_lock', ended)
+        with self.assertRaises(Ended):
+            sunshift.relocate()
+        located = sunshift.read_json(sunshift.STATE / 'locate.json', {})
+        self.assertEqual(located, old)
+        self.assertLessEqual(sunshift.next_wifi_lookup(time.time(), located), time.time())  # due now
+        # Not ended: the place is taken over, and only then noted as found.
+        self.patch(sunshift, 'config_lock', lock)
+        sunshift.relocate()
+        located = sunshift.read_json(sunshift.STATE / 'locate.json', {})
+        self.assertIsNone(located['error'])
+        self.assertGreater(located['time'], old['time'])
+        self.assertEqual(sunshift.load_config()['location']['name'], 'Bern')
+
+    def test_a_consent_taken_back_counts_while_it_waits_for_the_settings_lock(self):
+        # Codex re-audit 15.12., F-010: "off" was saved only once the settings' lock was free; a command holding it
+        # (working out the sun calendar takes seconds) left "on" in the file, and a request under way could leave.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, osm_search=True, mode='solar', location=ZURICH))
+        self.assertTrue(sunshift.osm_search() and sunshift.wifi_allowed())
+        note = sunshift.RUNTIME / 'osm_search.off'
+        with sunshift.config_lock():
+            waiting = threading.Thread(target=sunshift.revoke, args=(dict(osm_search=False),), daemon=True)
+            waiting.start()
+            for _ in range(500):
+                if note.exists():
+                    break
+                time.sleep(.01)
+            self.assertTrue(waiting.is_alive(), 'it waits for the lock')
+            self.assertIs(sunshift.read_config()['osm_search'], True, 'not saved yet')
+            self.assertFalse(sunshift.osm_search(), 'but it counts already')
+            self.assertTrue(sunshift.wifi_allowed(), 'the other consent is untouched')
+        waiting.join(30)
+        self.assertIs(sunshift.read_config()['osm_search'], False)
+        self.assertFalse(note.exists())
+        # A switching-on that saves while a newer revoke waits behind it leaves that revoke's note alone (re-audit
+        # 15.12., third round): only the revoke itself takes it away. One left behind by a revoke that was ended
+        # stops counting after two minutes.
+        note.touch()
+        sunshift.set_config(dict(osm_search=True))
+        self.assertTrue(note.exists())
+        self.assertFalse(sunshift.osm_search())
+        os.utime(note, (time.time() - 300, time.time() - 300))
+        self.assertTrue(sunshift.osm_search())
+        (sunshift.RUNTIME / 'auto_locate.off').touch()
+        self.assertFalse(sunshift.wifi_allowed())
+
     def test_a_place_chosen_while_wifi_is_switched_on_stays(self):
         # Codex on 1.9.2 (F-003): switching Wi-Fi location on looks the place up before the lock; a city chosen
         # meanwhile was overwritten by that older lookup, which also switched Wi-Fi location back on.
@@ -535,7 +614,8 @@ class LocateCommand(TempCase):
             sunshift.set_config(dict(osm_search=True))
             self.run_locate('--online', '--', 'Bern')
         self.assertEqual([c.kwargs for c in search.call_args_list],
-                         [dict(online=False, osm=False), dict(online=True, osm=True)])
+                         [dict(online=False, osm=False, osm_allowed=sunshift.osm_search),
+                          dict(online=True, osm=True, osm_allowed=sunshift.osm_search)])
         with self.assertRaisesRegex(ValueError, r'^osm_search: Use true or false\.$'):
             sunshift.set_config(dict(osm_search='yes'))
 
@@ -547,7 +627,8 @@ class LocateCommand(TempCase):
             self.run_locate('--online', '--no-osm', '--', 'Bern')
             self.run_locate('--online', '--', 'Bern')
         self.assertEqual([c.kwargs for c in search.call_args_list],
-                         [dict(online=True, osm=False), dict(online=True, osm=True)])
+                         [dict(online=True, osm=False, osm_allowed=sunshift.osm_search),
+                          dict(online=True, osm=True, osm_allowed=sunshift.osm_search)])
 
     def test_offline_is_said_out_loud(self):
         # Marketplace review of 1.9.0 (#16856): a newer panel over an older program reached a search that went online
@@ -5128,6 +5209,20 @@ class ReleaseAuditPause(TempCase):
         self.assertEqual(self.screen, dict(temperature=6500, identity=True, gamma=100))
         self.assertIs(status.get('paused'), True)
         self.assertEqual((status.get('temperature'), status.get('brightness')), (6500, 100))
+        self.assertIn('transition', status.get('error') or '')
+
+    def test_a_pause_with_broken_settings_is_set_again_when_the_screen_was_coloured_behind_it(self):
+        # Codex release review 15.12., F-008: with settings that cannot be used, the pause set neutral once and then
+        # went by what it had sent. A colour set behind it (hyprsunset's own profile time) stayed, under "Paused".
+        status = {}
+        later = 40 + sunshift.REASSERT_EVERY + 30
+        self.live(self.local(2026, 6, 1, 23, 30), seconds=later + 10, brightness=60, happen=[
+            (30, lambda: sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(transition='invalid')), 'files'),
+            (33, lambda: sunshift.pause_action('pause'), 'files'),
+            (40, lambda: self.screen.update(temperature=4000, identity=False, gamma=60), None),
+            self.status_at(later, status)])
+        self.assertEqual(self.screen, dict(temperature=6500, identity=True, gamma=100))
+        self.assertIs(status.get('paused'), True)
         self.assertIn('transition', status.get('error') or '')
 
     def test_before_the_pause_broken_settings_leave_the_screen_as_it_was(self):

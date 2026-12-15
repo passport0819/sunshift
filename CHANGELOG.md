@@ -2,7 +2,8 @@
 
 ## 2.1.0 (2026-12-15)
 
-Fixes from an audit of 2.0 (20 findings), none of which changes how Sunshift is used.
+Fixes from an audit of 2.0 (20 findings) and from a review of this version before its release (12 findings), none
+of which changes how Sunshift is used.
 
 ### Fixed
 
@@ -24,6 +25,19 @@ Fixes from an audit of 2.0 (20 findings), none of which changes how Sunshift is 
 - A place index that opens but is unusable (empty tables, other columns) is built again once; a place list that
   cannot be read is said as such instead of "no places".
 - Hiding Omarchy's night-light icon reads the list back and keeps an indicator another program added meanwhile.
+- A key or a note of your own in Sunshift's key file stays also when it calls or names Sunshift: "Remove Super +
+  brightness keys" and the update from 1.9 take out only the lines Sunshift wrote, exactly as it wrote them. With
+  a key of your own left in the file, the panel offers "Add Super + brightness keys" again.
+- Wi-Fi location or OpenStreetMap switched off while a request still waits for its connection: the request does not
+  leave. A search under way then goes on with Open-Meteo alone. The panel saves such a switch at once, also while
+  another of its commands is still running.
+- A menu file that the update from 1.9 puts back as it was is replaced in one step; a run cut off there is finished
+  by the next one instead of losing the saved copy.
+- Two quick clicks on Omarchy's night-light icon pause and resume, instead of pausing twice.
+- A missing file of the place list is said as such when searching, not as "not in the place list".
+- A place found via Wi-Fi that could not be taken over is looked up again after 15 minutes also when the bar was
+  restarted meanwhile, not after 12 hours.
+- A pause with broken settings sets the screens neutral again when another program coloured them behind it.
 
 ### Changed
 

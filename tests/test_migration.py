@@ -852,6 +852,39 @@ class Interrupted(MigrationCase):
         self.assertEqual(self.check(), '')
 
 
+class MenuPutBack(MigrationCase):
+    """Codex release review 15.12., F-004: a menu file that held only comments got braces and Sunshift's rows from
+    1.9; the update takes the rows out and puts the file back as it was. That copy was written straight over the
+    file, and a run cut off there left no rows for the next run to go by, which then removed the last whole copy."""
+
+    def test_a_copy_that_fails_leaves_the_file_whole_and_the_next_run_puts_it_back(self):
+        mine = '// my notes for the menu\n'
+        self.menu.parent.mkdir(parents=True, exist_ok=True)
+        self.menu.write_text(mine)
+        self.install_1_9()
+        self.assertIn('// sunshift:begin', self.menu.read_text())
+        backup = self.home / '.local/state/sunshift/install-backup'
+        self.assertEqual((backup / 'omarchy-menu.jsonc').read_text(), mine)
+        self.update()
+        # cp writes half of the file and fails (a full disk).
+        stub = self.tmp / 'tools/cp'
+        stub.write_text('#!/bin/bash\nif [[ ${*: -2:1} == */install-backup/omarchy-menu.jsonc ]]; then '
+                        'printf "// my" > "${*: -1}"; echo "No space left on device" >&2; exit 1; fi\nexec /usr/bin/cp "$@"\n')
+        stub.chmod(0o755)
+        self.addCleanup(lambda: stub.unlink(missing_ok=True))
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('could not be put back', done.stderr)
+        self.assertNotIn('// sunshift:begin', self.menu.read_text())
+        self.assertIn(mine, self.menu.read_text(), 'whole: the comments and the braces, not half a copy')
+        self.assertEqual([f.name for f in self.menu.parent.iterdir()], [self.menu.name], 'no half copy left beside it')
+        self.assertEqual((backup / 'omarchy-menu.jsonc').read_text(), mine)
+        stub.unlink()
+        self.finished()
+        self.assertEqual(self.menu.read_text(), mine)
+        self.assertEqual(self.check(), '')
+
+
 class LuaText(MigrationCase):
     """Release audit 14.12., A14: the line inside Lua text (long strings and long comments of any level) is text; the
     real line right after it is taken out, and a module of a similar name stays."""
@@ -893,6 +926,62 @@ class OwnShortcutsOf19(MigrationCase):
         self.assertEqual(module.read_text(), mine)
         self.assertIn('require("hypr.sunshift")', self.lua.read_text())
         self.assertEqual(self.check(), '')
+
+    def test_own_lines_that_call_or_name_sunshift_keep_the_file(self):
+        # Codex release review 15.12., F-001: every line with the word Sunshift counted as 1.9's own, and so did
+        # every comment, so the update deleted the file with a key or note the user had added.
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        written = module.read_text()
+        command = re.search(r'''"('[^"]*/sunshift') toggle"''', written)[1]
+        for mine in (f'o.bind("SUPER + F9", "Sunshift: reading", "{command} profile reading")\n',
+                     '-- my key for Sunshift below\n', '-- a note of my own\n',
+                     written.splitlines()[1].replace('SUPER + ALT + N', 'SUPER + ALT + M') + '\n'):
+            with self.subTest(mine=mine):
+                module.write_text(written + mine)
+                done = subprocess.run(['python3', str(ROOT / 'migration/menu.py'), 'own-lines', str(module)], env=self.environment)
+                self.assertEqual(done.returncode, 0)
+        # Re-audit 15.12.: the folder of the night-light command changed to one of the user's own.
+        folder = re.search(r'local first = \{ "([^"]*)", omarchy', written)[1]
+        self.assertTrue(folder.endswith('/sunshift/omarchy-bin'), folder)
+        for other in ('/opt/my-tools/bin', folder + '-mine', '/srv/moved/sunshift/omarchy-bin'):
+            with self.subTest(other=other):
+                module.write_text(written.replace(folder, other))
+                done = subprocess.run(['python3', str(ROOT / 'migration/menu.py'), 'own-lines', str(module)], env=self.environment)
+                self.assertEqual(done.returncode, 0)
+        module.write_text(written + '-- my key for Sunshift below\n')
+        self.update()
+        self.assertIn('holds lines of your own', self.finished())
+        self.assertEqual(module.read_text(), written + '-- my key for Sunshift below\n')
+        self.assertIn('require("hypr.sunshift")', self.lua.read_text())
+
+    def test_a_file_that_cannot_be_read_to_the_end_stays(self):
+        # Codex re-audit 15.12., F-012: a line in another text encoding made the check fail, and a failed check
+        # counted as "no line of the user's own", so the update deleted the file and the line that loads it.
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        mine = module.read_bytes() + 'o.bind("SUPER + K", "für mich", "kitty")\n'.encode('latin-1')
+        module.write_bytes(mine)
+        done = subprocess.run(['python3', str(ROOT / 'migration/menu.py'), 'own-lines', str(module)], env=self.environment)
+        self.assertEqual(done.returncode, 0)
+        self.update()
+        self.assertIn('holds lines of your own', self.finished())
+        self.assertEqual(module.read_bytes(), mine)
+        self.assertIn('require("hypr.sunshift")', self.lua.read_text())
+
+    def test_every_form_1_9_wrote_is_its_own(self):
+        # The file as 1.9.3 writes it here, with the keys taken (its two notes instead), and as 1.3 wrote it.
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        written = module.read_text().splitlines()
+        self.assertIn('SUPER + ALT + N', written[1])
+        taken = [written[0], '-- Super + Alt + N was already used when Sunshift was installed.', written[2],
+                 '-- Super + brightness keys were already used when Sunshift was installed.', '', *written[5:]]
+        first = [*written[:2], '', *written[written.index('') + 1:]]
+        for lines in (written, taken, first):
+            module.write_text('\n'.join(lines) + '\n')
+            done = subprocess.run(['python3', str(ROOT / 'migration/menu.py'), 'own-lines', str(module)], env=self.environment)
+            self.assertEqual(done.returncode, 1, lines)
 
     def test_the_file_as_1_9_wrote_it_goes(self):
         self.install_1_9()

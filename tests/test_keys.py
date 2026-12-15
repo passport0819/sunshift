@@ -206,13 +206,37 @@ exit 0
         self.assertEqual(self.file.read_text(), '-- mine\n')
         self.assertEqual(self.main.read_text(), MAIN)
 
-    def test_an_older_file_of_sunshift_is_replaced(self):
-        older = 'o.bind("SUPER + XF86MonBrightnessUp", "Sunshift: brighter", "omarchy-shell -q passport0819.sunshift brightness up")'
-        self.file.write_text(f'-- Written by Sunshift (older text)\n{older}\n')
+    def test_a_file_of_sunshift_with_another_header_is_replaced(self):
+        shortcut = keys.KEYS.splitlines()[3]
+        self.file.write_text(f'-- Written by Sunshift (older text)\n{shortcut}\n')
         keys.add()
         self.assertEqual(self.file.read_text(), keys.KEYS)
         keys.remove()
         self.assertFalse(self.file.exists())
+
+    def test_a_shortcut_of_the_user_that_calls_sunshift_stays(self):
+        # Codex release review 15.12., F-001: every line that called Sunshift counted as Sunshift's own, so Remove
+        # deleted a key the user had made for a Sunshift command, with the file when it was the only line added.
+        for mine in ('o.bind("SUPER + F9", "Sunshift: reading", "omarchy-shell -q passport0819.sunshift profile reading")\n',
+                     '-- my own keys for passport0819.sunshift\n',
+                     keys.KEYS.splitlines()[3].replace('repeating = true', 'repeating = false') + '\n',
+                     '-- Written by Sunshift? No, this note is mine.\n',
+                     f'o.bind("SUPER + F8", "mine", "{keys.COMMAND} up")\n'):
+            with self.subTest(mine=mine):
+                self.file.unlink(missing_ok=True)
+                self.main.write_text(MAIN)
+                keys.add()
+                self.file.write_text(self.file.read_text() + mine)
+                answer = keys.remove()
+                self.assertIn('your own lines stay', answer['note'])
+                self.assertEqual(self.file.read_text(), keys.KEYS.splitlines()[0] + '\n' + mine)
+                self.assertIn(keys.LINE, self.main.read_text())
+                # Re-audit 15.12., F-009: the user's key for the same command is not Sunshift's three, so the panel
+                # offers Add again, not Remove for ever.
+                self.assertFalse(keys.installed())
+                keys.add()
+                self.assertEqual(self.file.read_text(), keys.KEYS + mine)
+                self.assertTrue(keys.installed())
 
     def test_own_lines_in_sunshifts_file_stay(self):
         # release audit 14.12., A15 (M5): a comment and a shortcut added below Sunshift's header

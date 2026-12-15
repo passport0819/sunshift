@@ -313,6 +313,54 @@ console.log(JSON.stringify(out))
                      'root.run(["set", JSON.stringify(changes)], okText, locates, changes)', 'actionProc.changes = job.changes'):
             self.assertIn(line, QML)
 
+    def test_a_consent_taken_back_is_saved_at_once_beside_the_queue(self):
+        # Codex re-audit 15.12., F-010: the switch showed "off" at once, but its command waited in the panel's queue
+        # behind another, while a search or the background lookup still read "on" from the settings and could send.
+        script = function('takenBack') + '\n' + function('grants') + '\nconsole.log(JSON.stringify([' \
+            'takenBack({osm_search: false}), takenBack({auto_locate: false, night: 3000}), takenBack({osm_search: true}), ' \
+            'takenBack({night: 3000}), grants({osm_search: true}, {osm_search: false}), ' \
+            'grants({auto_locate: true}, {osm_search: false}), grants(null, {osm_search: false}), ' \
+            'grants({osm_search: false}, {osm_search: false})]))'
+        self.assertEqual(self.node(script), [{'osm_search': False}, {'auto_locate': False}, None, None, True, False, False, False])
+        # Re-audit 15.12., second round (F-010 rest, F-011): the process beside the queue is the panel's own, and the
+        # queue waits for it, so "on" clicked right after "off" is saved after it. Another command is under way when
+        # the clicks come; it ends, then the revoke ends.
+        functions = []
+        for name in ('run', 'next', 'change'):
+            found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
+            functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
+        script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked')) + '''
+const started = [], beside = []
+function proc(label) { let on = false; return { parts: { done: true }, command: [], get running() { return on },
+  set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
+const actionProc = proc("queue")
+const revokeLimit = { restart() {}, stop() {} }
+const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.command = o.command; beside.push(p); return p } }
+const root = { queue: [], revoking: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked }
+function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked() }
+root.run(["pause"], "")                       // under way, holding up the queue
+root.change({ osm_search: true }, "")         // waits; the "off" below takes it out
+root.change({ auto_locate: false }, "")
+root.change({ osm_search: false }, "")        // the second switch right after the first: not behind it
+const atClick = started.slice()
+root.change({ osm_search: true }, "")         // on again right after
+ended(actionProc)
+ended(beside[0])
+const whileRevoking = started.slice()
+ended(beside[1]); ended(actionProc); ended(actionProc); ended(actionProc)
+console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, root.revoking]))
+'''
+        at_click, while_revoking, started, queued, revoking = self.node(script)
+        off, on, wifi = 'set {"osm_search":false}', 'set {"osm_search":true}', 'set {"auto_locate":false}'
+        self.assertEqual(at_click, ['queue pause', f'beside {wifi}', f'beside {off}'], 'each handed over at its click')
+        self.assertEqual(while_revoking, at_click, 'the queue waits for all of them')
+        self.assertEqual(started, at_click + [f'queue {wifi}', f'queue {off}', f'queue {on}'])
+        self.assertEqual((queued, revoking), (0, 0))
+        self.assertIn('Component { id: revoker; Process { property var panel: null; onRunningChanged: if (!running && panel) { panel.revoked(); destroy() } } }', QML)
+        self.assertIn('revoker.createObject(root, { panel: root, command: ', QML)
+        self.assertIn('Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revoking = 0; root.next() } }', QML)
+        self.assertIn("CONSENTS = ('auto_locate', 'osm_search')", (ROOT / 'share/sunshift.py').read_text())
+
     def test_the_hold_slider_starts_at_the_screens_colour(self):
         script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \
                  'console.log(JSON.stringify([4321, 4350, 1000, 9000, 0, NaN].map(t => holdStart(t, r))))'

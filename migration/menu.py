@@ -10,6 +10,7 @@ menu.py required HYPRLAND-LUA                   exit 0: it requires hypr.sunshif
 menu.py unrequire HYPRLAND-LUA                  take that line out again
 menu.py own-lines SUNSHIFT-LUA                  exit 0: the shortcut file of 1.9 holds lines of the user's own
 """
+import json
 import os
 import re
 import sys
@@ -154,17 +155,57 @@ PATH_BLOCK = {
 }
 
 
+# Its comments, the same in every one of those versions (1.3 wrote the first and the last three only).
+COMMENTS_OF_1_9 = {
+    "-- Written by Sunshift's install.sh, removed by uninstall.sh.",
+    '-- Super + Alt + N was already used when Sunshift was installed.',
+    "-- Super + brightness keys dim the picture below the screen's own minimum (Sunshift's brightness slider).",
+    '-- Super + brightness keys were already used when Sunshift was installed.',
+    "-- Omarchy's own night-light script would set the temperature behind Sunshift's back, so",
+    '-- omarchy-toggle-nightlight reaches Sunshift instead. This folder holds only that command;',
+    "-- Omarchy's commands stay in front of everything else, as Omarchy arranges them.",
+}
+
+
+def filled_of_1_9():
+    """The lines it filled in, exactly as its install.sh wrote them on this computer: its four shortcuts, each with
+    the installed command's path (quoted for the shell by jq's @sh, then for Lua by @json), and the folder of its
+    night-light command. Exactly: a line with another path in it, also one that ends the same, was changed by the
+    user (Codex re-audits 15.12., F-001)."""
+    home = os.environ.get('HOME', '')
+    data = (os.environ.get('XDG_DATA_HOME') or home + '/.local/share') + '/sunshift'
+
+    def lua(text):
+        return json.dumps(text, ensure_ascii=False)
+
+    def run(words):
+        return lua("'" + (home + '/.local/bin/sunshift').replace("'", "'\\''") + "' " + words)
+    return {
+        f'o.bind("SUPER + ALT + N", "Sunshift: pause / resume", {run("toggle")})',
+        f'o.bind("SUPER + XF86MonBrightnessUp", "Sunshift: brighter", {run("brightness up")}, {{ locked = true, repeating = true }})',
+        f'o.bind("SUPER + XF86MonBrightnessDown", "Sunshift: darker", {run("brightness down")}, {{ locked = true, repeating = true }})',
+        f'o.bind("XF86MonBrightnessUp", "Sunshift: end the dimming at full brightness", {run("brightness key")}, {{ locked = true }})',
+        f'local first = {{ {lua(data + "/omarchy-bin")}, omarchy .. "/bin" }}',
+    }
+
+
 def own_lines(path):
-    """Exit 0 when the shortcut file of 1.9 holds a line it did not write: a shortcut or setting of the user's own.
-    The file then stays as it is, and so does the line in hyprland.lua that loads it (release audit 14.12., A15)."""
-    with open(path, encoding='utf-8') as stream:
-        for line in stream:
-            line = line.strip()
-            if not line or line.startswith('--') or 'sunshift' in line.lower() or line in PATH_BLOCK:
-                continue
-            if line.startswith('local first = {') and line.endswith('omarchy .. "/bin" }'):
-                continue
-            return 0
+    """Exit 0 when the shortcut file of 1.9 holds a line it did not write: a shortcut, setting or comment of the
+    user's own. The file then stays as it is, and so does the line in hyprland.lua that loads it (release audit
+    14.12., A15). Only the lines 1.9 wrote, as it wrote them, are its own: a line of the user's that calls or names
+    Sunshift keeps the file too (Codex release review 15.12., F-001)."""
+    filled = filled_of_1_9()
+    try:
+        with open(path, encoding='utf-8') as stream:
+            for line in stream:
+                line = line.strip()
+                if not line or line in COMMENTS_OF_1_9 or line in PATH_BLOCK or line in filled:
+                    continue
+                return 0
+    except (OSError, UnicodeError):
+        # Not readable to the end (another text encoding, no permission): 1.9 wrote plain UTF-8, so what is in it is
+        # the user's, and the file stays (Codex re-audit 15.12., F-012).
+        return 0
     return 1
 
 

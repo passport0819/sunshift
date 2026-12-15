@@ -2281,7 +2281,11 @@ def daemon(resume=False, child=False):
                     pause = read_pause()
                     if paused(pause, now):
                         try:
-                            if sent_value != 6500 or gamma_sent != 100 or not neutral:
+                            # Set again as on a good day: every few minutes, and right after one of hyprsunset's
+                            # own profile times, which would colour the screen behind the pause (Codex release
+                            # review 15.12., F-008).
+                            if (sent_value != 6500 or gamma_sent != 100 or not neutral
+                                    or time.monotonic() - last_sent >= REASSERT_EVERY or after_profile_time(profiles, now)):
                                 ipc('temperature', 6500)
                                 ipc('identity')
                                 ipc('gamma', 100)
@@ -2665,15 +2669,36 @@ def list_apps():
 CONSENTS = ('auto_locate', 'osm_search')
 
 
+def consent_off(key):
+    """Whether this consent is being taken back right now: revoke() is on its way to saving it. Its note counts for
+    two minutes, far longer than the settings' lock is ever held: one left behind by a revoke that was ended must not
+    keep a switch that shows "on" from working until the next login."""
+    try:
+        return abs(time.time() - (RUNTIME / f'{key}.off').stat().st_mtime) < 120
+    except OSError:
+        return False
+
+
 def revoke(changes):
     """Switch Wi-Fi location or the online search off without checking the rest of the settings: a schedule that would
     no longer pass (a hand edit, an older file) must not keep a consent alive (release audit 14.12., A03). Only these
     keys change; the file is otherwise saved as it is. Returns the settings as the panel shows them."""
+    # From this moment, before the wait for the settings' lock, which another command may hold for seconds: a lookup
+    # or search under way asks consent_off() right before it sends (Codex re-audit 15.12., F-010).
+    with contextlib.suppress(OSError):
+        RUNTIME.mkdir(parents=True, exist_ok=True)
+        for key in changes:
+            (RUNTIME / f'{key}.off').touch()
     with config_lock():
         saved = read_config()
         if not isinstance(saved, dict):
             saved = {}
         atomic_json(CONFIG / 'config.json', saved | changes)
+        # Saved as off: the settings say it now. Only here: a switching-on that saves at this moment must not take
+        # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010).
+        for key in changes:
+            with contextlib.suppress(OSError):
+                (RUNTIME / f'{key}.off').unlink(missing_ok=True)
     try:
         return load_config()
     except (ValueError, TypeError):
@@ -2764,13 +2789,14 @@ REMOVED = 'Sunshift was removed meanwhile, so nothing was saved.'
 def wifi_allowed():
     """Whether Wi-Fi location is still switched on, as saved: read without the rest of the checks."""
     try:
-        return read_config().get('auto_locate') is True
+        return not consent_off('auto_locate') and read_config().get('auto_locate') is True
     except (ValueError, TypeError, OSError, AttributeError):
         return False
 
 
-def wifi_location(build=False, allowed=None):
-    """Look the place up via Wi-Fi and note when, so the panel can say so. The lookup takes up to 20 seconds: when
+def wifi_location(build=False, allowed=None, found=True):
+    """Look the place up via Wi-Fi and note when, so the panel can say so. found=False: the caller notes a place
+    that was found itself, once it has taken it over (relocate). The lookup takes up to 20 seconds: when
     uninstall.sh took the state folder away meanwhile, nothing is written and the caller saves nothing either, or the
     place just found would bring the removed folders back (Neon on 1.9.2, F-002)."""
     STATE.mkdir(parents=True, exist_ok=True)
@@ -2782,7 +2808,8 @@ def wifi_location(build=False, allowed=None):
         raise
     if not STATE.is_dir():
         raise ValueError(REMOVED)
-    atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
+    if found:
+        atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
     return location
 
 
@@ -2793,14 +2820,27 @@ def relocate():
             return
         # In the background: this one may build the index of the place list. The consent is asked again right before
         # the request leaves, so a switch turned off while the networks are listed stops it (release audit 14.12., A04).
-        location = wifi_location(build=True, allowed=wifi_allowed)
-        with config_lock():
-            before = c = load_config()
-            if c['auto_locate'] and c['location'] != location:
-                c = solar_settings(c | dict(location=location))
-                atomic_json(CONFIG / 'config.json', c)
-                profile_follows_morning(time.time(), c, before)
-                pause_follows_schedule(time.time(), c, before)
+        # Noted as found only once the place is taken over: ended while it waits for the settings (the bar restarts),
+        # the lookup has not counted, and the next start asks again instead of waiting 12 hours (Codex re-audit 15.12.).
+        location = wifi_location(build=True, allowed=wifi_allowed, found=False)
+        try:
+            with config_lock():
+                before = c = load_config()
+                if c['auto_locate'] and c['location'] != location:
+                    c = solar_settings(c | dict(location=location))
+                    atomic_json(CONFIG / 'config.json', c)
+                    profile_follows_morning(time.time(), c, before)
+                    pause_follows_schedule(time.time(), c, before)
+            if STATE.is_dir():
+                atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
+        except (ValueError, TypeError, OSError) as error:
+            # Found, but not taken over (the sun times there do not fit the settings, the file could not be written):
+            # noted as a lookup that failed, so the next one follows in 15 minutes also after the bar restarted, not
+            # in 12 hours (Codex release review 15.12., F-007).
+            if STATE.is_dir():
+                with contextlib.suppress(OSError):
+                    atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
+            raise
     except (ValueError, TypeError, OSError):
         raise SystemExit(1)  # noqa: B904
 
@@ -2897,8 +2937,8 @@ def nightlight_refresh():
 def osm_search():
     """The OpenStreetMap switch alone: a broken other setting must not stop the search that fixes the location."""
     try:
-        return read_config().get('osm_search') is True
-    except (ValueError, AttributeError):
+        return not consent_off('osm_search') and read_config().get('osm_search') is True
+    except (ValueError, AttributeError, OSError):
         return False
 
 
@@ -2976,7 +3016,8 @@ def main():
             answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
         else:
             def search():
-                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=not args.no_osm and osm_search())
+                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=not args.no_osm and osm_search(),
+                                                        osm_allowed=osm_search)
                 return dict(results=results, online=online)
             answer(search)
     elif args.command == 'quit':

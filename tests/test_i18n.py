@@ -103,7 +103,7 @@ PY_INTERNAL = {
     'Invalid temperature (should be an integer in range 1000-20000)', 'Invalid gamma value (should be in range 0-%1%)',
     'removed meanwhile', 'usage: places.py build', 'module %1 has no attribute %2',
 }
-RAISES = {'ValueError', 'RuntimeError', 'OSError', 'SystemExit'}
+RAISES = {'ValueError', 'RuntimeError', 'OSError', 'SystemExit', '_NotSent'}
 # Text that is code, not words: the shortcuts' Lua, a database query, the user agent sent to web services.
 CODE = re.compile(r'(?s)^(?:.*\n|SELECT |pcall\(|omarchy-shell -q |Sunshift/%1 )')
 
