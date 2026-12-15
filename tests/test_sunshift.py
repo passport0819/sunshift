@@ -5376,17 +5376,24 @@ class ReleaseAuditPause(TempCase):
                         dict(key='hold', temperature=3300, until=later, mode='weird'),
                         dict(key='hold', temperature=3300, until=later, mode='evening'),  # no start
                         dict(key='hold', temperature=3350, until=later), dict(key='reading'),
-                        dict(key='reading', until='soon'), dict(key='hold', temperature='3300', until=1.5)):
+                        dict(key='reading', until='soon'), dict(key='hold', temperature='3300', until=1.5),
+                        # Astra re-audit 15.12., F-018: an end no calendar holds (milliseconds, not a number) counted
+                        # as valid, and the panel then failed on its clock time.
+                        dict(key='reading', until=later * 1000), dict(key='hold', temperature=3300, until=later * 1000),
+                        dict(key='reading', until=float('inf')), dict(key='hold', temperature=3300, until=float('nan')),
+                        dict(key='reading', until=1e300), dict(key='reading', until=-1)):
             with self.subTest(content=content):
                 sunshift.atomic_json(path, content)
                 (sunshift.STATE / 'profile.json.broken').unlink(missing_ok=True)
                 self.assertIsNone(sunshift.active_profile(time.time()))
+                self.assertIsNone(sunshift.panel_data()['profile'])  # and the panel still loads
                 if content.get('until') == 1.5:  # over long ago: nothing to report
                     self.assertIsNone(sunshift.profile_problem())
                     continue
                 self.assertEqual(sunshift.profile_problem(), sunshift.PROFILE_DAMAGED)
                 sunshift.hold_action(3000, minutes=30)
-                self.assertEqual(json.loads((sunshift.STATE / 'profile.json.broken').read_text()), content)
+                kept = json.loads((sunshift.STATE / 'profile.json.broken').read_text())
+                self.assertEqual(repr(kept), repr(content))  # repr: not a number is not equal to itself
                 self.assertIsNone(sunshift.profile_problem())
 
     def test_every_state_sunshift_saves_itself_is_sound(self):

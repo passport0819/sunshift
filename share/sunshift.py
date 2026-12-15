@@ -780,6 +780,13 @@ def hold_kelvin(value):
     return value
 
 
+def end_stamp(until):
+    """Whether a saved end is a moment a clock can show: a number of seconds before the year 3000 (or -1, a hold's
+    "until the user lets go"). Not milliseconds, infinity or not-a-number: such an end counted as valid and the panel
+    then failed on its clock time (Astra re-audit 15.12., F-018)."""
+    return type(until) in (int, float) and -1 <= until < 32503680000
+
+
 def active_hold(state, now):
     """The held colour in use now, or None; -1 is until the user lets go. The end is the one saved: a hold until an
     evening follows a schedule saved in Sunshift (hold_follows_schedule), never a file changed by hand, which could
@@ -789,7 +796,7 @@ def active_hold(state, now):
     except ValueError:
         return None
     until, mode, started = state.get('until'), state.get('mode'), state.get('started')
-    if type(until) not in (int, float) or mode not in (None, 'evening', 'tomorrow'):
+    if not end_stamp(until) or mode not in (None, 'evening', 'tomorrow'):
         return None
     if mode and type(started) not in (int, float):
         return None
@@ -1089,7 +1096,7 @@ def active_profile_of(state, now):
     if not isinstance(key, str) or key not in PROFILES:
         return None
     until = state.get('until')
-    if type(until) not in (int, float) or until <= now:
+    if not end_stamp(until) or until <= now:
         return None
     # When it was chosen: tells two choices of the same profile apart. Files from before have none.
     started = state.get('started') if type(state.get('started')) in (int, float) else None

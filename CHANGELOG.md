@@ -32,7 +32,8 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - The note under the `Super` + brightness keys in the panel says that removing Sunshift takes them out, instead of
   asking to remove them first.
 - A status file that is gone is written again in the daemon's next round, and a saved profile or held colour with
-  unusable values is reported as damaged in the panel instead of ending without a word.
+  unusable values (also an end no clock can show) is reported as damaged in the panel instead of ending without a
+  word or keeping the panel from loading.
 
 - The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
   your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
