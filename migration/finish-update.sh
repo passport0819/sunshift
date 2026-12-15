@@ -43,7 +43,19 @@ if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU" 2>/dev/null && ! python
   exit 1
 fi
 lua=$HYPR/hyprland.lua
-if [[ -e $lua ]] && ! $keep_line && python3 "$SRC/menu.py" required "$lua" 2>/dev/null; then
+# Whether hyprland.lua loads Sunshift's shortcut file: 0 yes, 1 no. Anything else is no answer (the file cannot be
+# read, python3 is missing): then nothing is changed, or the shortcut file would go while its line stays behind and
+# Hyprland reports an error at every start (Codex re-audit 15.12., F-013).
+loads=1
+if [[ -e $lua ]] && ! $keep_line; then
+  loads=0
+  python3 "$SRC/menu.py" required "$lua" 2>/dev/null || loads=$?
+  if [[ $loads -gt 1 ]]; then
+    echo "Error: $lua cannot be read, so nothing was changed. Make it readable, then try again." >&2
+    exit 1
+  fi
+fi
+if [[ $loads -eq 0 ]]; then
   target=$(readlink -f -- "$lua")
   if [[ ! -w $target || ! -w $(dirname -- "$target") ]]; then
     echo "Error: $lua cannot be written, so Sunshift's line could not be taken out of it and nothing was changed. Make it writable, then try again." >&2
@@ -236,7 +248,13 @@ changed_hypr=false
 if $keep_line; then
   echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays, and so does the line in hyprland.lua that loads it."
 elif [[ -e $lua ]]; then
-  if python3 "$SRC/menu.py" required "$lua"; then
+  loads=0
+  python3 "$SRC/menu.py" required "$lua" || loads=$?
+  if [[ $loads -gt 1 ]]; then
+    echo "Error: $lua cannot be read any more, so Sunshift's line and its shortcut file stay. The install backup stays in $BACKUP. Make it readable, then try again." >&2
+    exit 1
+  fi
+  if [[ $loads -eq 0 ]]; then
     changed_hypr=true
     # Also a line that lost its final newline, was indented or edited (Neon F-007, Fable R-009).
     # A step after the first change that fails stops here: nothing more is changed, and the install backup stays.

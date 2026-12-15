@@ -2,6 +2,7 @@
 tests/legacy-1.9.3), then the check and the "Finish the update" script of this version, with fake desktop tools."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -968,6 +969,39 @@ class OwnShortcutsOf19(MigrationCase):
         self.assertIn('holds lines of your own', self.finished())
         self.assertEqual(module.read_bytes(), mine)
         self.assertIn('require("hypr.sunshift")', self.lua.read_text())
+
+    def test_hyprland_lua_in_another_encoding_still_loses_only_sunshifts_line(self):
+        # Codex re-audit 15.12., F-013: a comment that is not UTF-8 made the look for Sunshift's line fail; the line
+        # stayed, the shortcut file behind it went, and the update said it had finished.
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        note = '-- Tasten für mich\n'.encode('latin-1')
+        self.lua.write_bytes(note + self.lua.read_bytes())
+        self.update()
+        self.assertEqual(self.check(), 'service')
+        self.finished()
+        self.assertFalse(module.exists())
+        self.assertTrue(self.lua.read_bytes().startswith(note), 'its other bytes are as they were')
+        self.assertNotIn(b'hypr.sunshift"', self.lua.read_bytes())
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
+    def test_hyprland_lua_that_cannot_be_read_changes_nothing(self):
+        self.install_1_9()
+        module = self.lua.with_name('sunshift.lua')
+        self.update()
+        mode = self.lua.stat().st_mode & 0o7777
+        before = snapshot(self.home, NOISE)
+        self.lua.chmod(0)
+        self.addCleanup(self.lua.chmod, mode)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.lua.chmod(mode)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('cannot be read, so nothing was changed', done.stderr)
+        self.assertTrue(module.exists())
+        self.assertEqual(snapshot(self.home, NOISE), before)
+        self.finished()
+        self.assertFalse(module.exists())
+        self.assertNotIn('hypr.sunshift"', self.lua.read_text())
 
     def test_every_form_1_9_wrote_is_its_own(self):
         # The file as 1.9.3 writes it here, with the keys taken (its two notes instead), and as 1.3 wrote it.

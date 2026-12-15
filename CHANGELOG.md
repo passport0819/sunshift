@@ -2,7 +2,7 @@
 
 ## 2.1.0 (2026-12-15)
 
-Fixes from an audit of 2.0 (20 findings) and from a review of this version before its release (12 findings), none
+Fixes from an audit of 2.0 (20 findings) and from a review of this version before its release (13 findings), none
 of which changes how Sunshift is used.
 
 ### Fixed
@@ -34,6 +34,8 @@ of which changes how Sunshift is used.
 - A menu file that the update from 1.9 puts back as it was is replaced in one step; a run cut off there is finished
   by the next one instead of losing the saved copy.
 - Two quick clicks on Omarchy's night-light icon pause and resume, instead of pausing twice.
+- A hyprland.lua that holds text in another encoding no longer keeps the update from 1.9 from finding Sunshift's
+  line in it, and one that cannot be read stops the update before anything changes.
 - A missing file of the place list is said as such when searching, not as "not in the place list".
 - A place found via Wi-Fi that could not be taken over is looked up again after 15 minutes also when the bar was
   restarted meanwhile, not after 12 hours.

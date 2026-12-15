@@ -128,7 +128,7 @@ def current(file):
 def loaded(main):
     try:
         return lua().required(main, LOADS) == 0
-    except (OSError, UnicodeError):
+    except (OSError, UnicodeError):  # required() says 2 for a file it cannot read: not loaded either
         return False
 
 
@@ -158,7 +158,7 @@ def add():
     mine = own_lines(current(folder / FILE))
     tools.write(folder / FILE, KEYS + ''.join(line + '\n' for line in mine))
     if not loaded(main):
-        tools.write(main, main.read_text() + '\n' + LINE + '\n')
+        tools.write(main, tools.lua_text(main) + '\n' + LINE + '\n')
     reload()
     errors = config_errors()
     if errors and errors != before:

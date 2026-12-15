@@ -3,6 +3,8 @@
   "%1 K until the morning": "%1 K bis zum Morgen",
   "%1 K · %2 % brightness until the morning": "%1 K · %2 % Helligkeit bis zum Morgen",
   "%1 added · true colours while it is in front": "%1 hinzugefügt · echte Farben, solange es im Vordergrund ist",
+  "%1 cannot be read any more, so Sunshift's line and its shortcut file stay. The install backup stays in %2. Make it readable, then try again.": "%1 lässt sich nicht mehr lesen, also bleiben Sunshifts Zeile und seine Tastendatei. Die Installationssicherung bleibt in %2. Mach die Datei lesbar und versuch es dann noch mal.",
+  "%1 cannot be read, so nothing was changed. Make it readable, then try again.": "%1 lässt sich nicht lesen, also wurde nichts geändert. Mach die Datei lesbar und versuch es dann noch mal.",
   "%1 cannot be written, so Sunshift's line could not be taken out of it and nothing was changed. Make it writable, then try again.": "%1 lässt sich nicht schreiben, deshalb konnte Sunshifts Zeile nicht entfernt werden, und nichts wurde geändert. Mach die Datei beschreibbar und versuch es dann noch einmal.",
   "%1 could not be put back; the saved copy stays in %2.": "%1 ließ sich nicht zurücklegen; die gesicherte Kopie bleibt in %2.",
   "%1 could not be read, so Sunshift changed nothing.": "%1 ließ sich nicht lesen, also hat Sunshift nichts geändert.",

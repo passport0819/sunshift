@@ -33,7 +33,7 @@ def write(path, text):
     target = os.path.realpath(path)
     descriptor, new = tempfile.mkstemp(prefix=os.path.basename(target) + '.', suffix='.sunshift-new', dir=os.path.dirname(target))
     try:
-        with os.fdopen(descriptor, 'w') as stream:
+        with os.fdopen(descriptor, 'w', encoding='utf-8', errors='surrogateescape') as stream:
             stream.write(text)
         if os.path.exists(target):
             os.chmod(new, os.stat(target).st_mode & 0o7777)
@@ -117,14 +117,26 @@ def require_lines(lines, pattern=REQUIRE):
     return found
 
 
+def lua_text(path):
+    """hyprland.lua as text. Bytes that are not UTF-8 (a comment saved in an older encoding) are carried through
+    and written back as they were: they must not make the file look as if it did not load Sunshift (Codex re-audit
+    15.12., F-013)."""
+    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
+        return stream.read()
+
+
 def required(path, pattern=REQUIRE):
-    with open(path) as stream:
-        return 0 if require_lines(stream.read().split('\n'), pattern) else 1
+    """Exit 0: the line is there; 1: it is not; 2: the file could not be read, which is neither."""
+    try:
+        text = lua_text(path)
+    except OSError as error:
+        print(f'Error: {path} could not be read: {error.strerror}', file=sys.stderr)
+        return 2
+    return 0 if require_lines(text.split('\n'), pattern) else 1
 
 
 def unrequire(path, pattern=REQUIRE):
-    with open(path) as stream:
-        lines = stream.read().split('\n')
+    lines = lua_text(path).split('\n')
     at = require_lines(lines, pattern)
     if at:
         kept = 0
