@@ -246,6 +246,8 @@ a preview of the day on today's curve.
 - For those who work on Sunshift's code: the two tests of the tidying on removal that slept half a second and hoped
   the helper had started by then wait for what it notes it has done (`SUNSHIFT_REMOVAL_TRACE`, for tests only), so
   a slow start under load no longer turns them red (final review, update-4).
+- "Known limits" in the details say that Sunshift started while an idle dimmer holds the laptop's screen down
+  takes the screen's way back as turning it up, as it never saw the dip (final review, dienst-2).
 
 ## 2.0.0 (2026-12-14)
 

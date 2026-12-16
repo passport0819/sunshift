@@ -542,6 +542,10 @@ Like any web request, these services see your IP address. Their own privacy poli
   the computer was left alone. The half hour is time the computer runs; time asleep does not count. A light sensor
   that makes the screen brighter than it was before, or brings it back part of the way after more than half an
   hour, still sets Brightness to 100 %.
+- Sunshift knows only the dips it saw. When it starts while an idle dimmer holds the laptop's screen down (it is
+  started again after a crash, after an update, or when the bar restarts while the computer is left alone), it does
+  not know the level from before, and the screen's way back past half counts as turning it up: Brightness goes to
+  100 %, and in the late stage that counts until the morning. Move the Brightness slider back where it was.
 - Single screens need `python-pywayland`; without it every screen gets the same colour.
 - hyprsunset older than 0.4.0 works, but the first fade after a start begins from neutral instead of the colour the
   screen had.
