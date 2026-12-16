@@ -557,8 +557,9 @@ def turned_up(before, after, dips=None, now=0.):
     dips: for each screen that got darker, the level it stood at before and when it fell last (on the clock of now),
     kept by the caller from round to round. A screen that comes back to at most that level within RESTORE_WITHIN was
     not turned up: an idle dimmer (hypridle: `brightnessctl -s set 10`, then `-r`) or a light sensor brought it back,
-    and that set the slider to 100 % for good each time the computer was left alone (bildschirme-2). Past that level,
-    or later, it counts as before. Without dips every rise counts."""
+    and that set the slider to 100 % for good each time the computer was left alone (bildschirme-2). Later, only a
+    return to just that level in one go is the dimmer's: it puts back what it saved, however long the computer was
+    left alone, while keys go in steps. Past that level it counts as before. Without dips every rise counts."""
     dips = {} if dips is None else dips
     for name in [name for name in dips if name not in after]:
         del dips[name]  # the screen is gone
@@ -567,13 +568,11 @@ def turned_up(before, after, dips=None, now=0.):
         if name not in before:
             continue
         stood, fell = dips.get(name, (None, 0.))
-        if stood is not None and now - fell > RESTORE_WITHIN:
-            del dips[name]
-            stood = None
+        late = stood is not None and now - fell > RESTORE_WITHIN
         if level < before[name]:
-            dips[name] = (before[name] if stood is None else max(stood, before[name]), now)
+            dips[name] = (before[name] if stood is None or late else max(stood, before[name]), now)
         elif level > before[name]:
-            if stood is not None and level <= stood + .5:
+            if stood is not None and level <= stood + .5 and (not late or level >= stood - .5):
                 continue  # on its way back; the dip stays for the steps that follow
             dips.pop(name, None)
             up = up or level > 50
@@ -2427,7 +2426,7 @@ def keep_schedule(child):
                               wheel=wheel_mode(c, now, timed, app, profile, days),
                               late=not is_paused and not profile and late_share(c, now, days) >= .0005,
                               held=profile['temperature'] if profile and profile['key'] == 'hold' else None)
-                failing, missing, revives = False, None, 0
+                failing, missing, revives, revive_due = False, None, 0, 0.  # one that goes again is started at once
                 each.answered()
                 # Asleep until the next thing is due (next_wait); a step of a fade is due soon.
                 if quick_transition:

@@ -2611,8 +2611,16 @@ class Brightness(TempCase):
 
     def test_a_dip_counts_for_half_an_hour(self):
         # Turned down in the evening and up again an hour later is the user's wish, not a dimmer's way back.
+        late = sunshift.RESTORE_WITHIN + 1
         self.assertEqual(self.walk(80, 10, 80, every=sunshift.RESTORE_WITHIN), [False, False])
-        self.assertEqual(self.walk(80, 10, 80, every=sunshift.RESTORE_WITHIN + 1), [False, True])
+        self.assertEqual(self.walk(80, 10, 70, every=late), [False, True])
+        self.assertEqual(self.walk(80, 10, 40, 80, every=late), [False, False, True])  # in steps, as the keys do it
+        # Review of bildschirme-2: a laptop on mains, dimmed while idle and left alone for an hour. The dimmer puts
+        # back exactly what it saved, in one go, however long that takes; this set the slider to 100 % all the same.
+        self.assertEqual(self.walk(80, 10, 80, every=late), [False, False])
+        self.assertEqual(self.walk(80, 10, 80, 10, 80, every=late), [False] * 4)
+        self.assertEqual(self.walk(80, 10, 80, 85, every=late), [False, False, True])  # further up: the user
+        self.assertEqual(self.walk(80, 10, 81, every=late), [False, True])
         self.assertEqual(self.walk(80, 40, 10, 80, every=sunshift.RESTORE_WITHIN - 1), [False, False, False])  # from the last fall
         dips = {}
         self.walk(80, 10, dips=dips)
@@ -2976,7 +2984,7 @@ exit 0''',
         env = dict(PATH=self.path(fake), HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.tmp / 'cfg'),
                    XDG_STATE_HOME=str(self.tmp / 'st'), XDG_RUNTIME_DIR=str(self.tmp / 'run'), TZ='Europe/Zurich',
                    HYPRLAND_INSTANCE_SIGNATURE='test', **PYTHON_ENV,
-                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20', **(environment or {}))
+                   SUNSHIFT_BACKLIGHT=str(self.tmp / 'backlight'), SUNSHIFT_FADE_SPEED='20') | (environment or {})
         self.daemon_env = env
         # A group of its own: at the end the stand-ins it started go with it, so none of them writes into the test's
         # folder while that is removed (seen under the load of a parallel run).
@@ -3072,8 +3080,9 @@ exit 0''',
         # process comes. What the service leaves behind (its command, word for word) finds the colour on the screen
         # in the status and sets the screens neutral. Before, in about every second moment of a fade, it did not.
         import test_service
-        now = dt.datetime.now(ZoneInfo('Europe/Zurich'))
-        process = self.start(remembers=True, transition=60,
+        # In UTC: no hour comes twice there. In the one of Zurich's autumn the fade stood still for 15 minutes.
+        now = dt.datetime.now(dt.UTC)
+        process = self.start(remembers=True, transition=60, environment=dict(TZ='UTC'),
                              evening=(now - dt.timedelta(minutes=15)).strftime('%H:%M'),
                              morning=(now + dt.timedelta(hours=8)).strftime('%H:%M'))
         kelvin = self.tmp / 'kelvin'
@@ -3968,9 +3977,9 @@ class DaemonRound(TempCase):
             sunshift.quit_sunshift()
         self.assertTrue(sunshift.quit_marked())  # off, as the message says
 
-    def without_hyprsunset(self, installed, rounds, runs=False):
+    def without_hyprsunset(self, installed, rounds, runs=False, answers=()):
         """The daemon while hyprctl finds no hyprsunset to talk to, one round every 10 seconds. Returns the error of
-        each round's status and the programs it started."""
+        each round's status and the programs it started. answers: the rounds in which hyprsunset is there after all."""
         mono, errors, started = [1000.], [], []
         self.patch(sunshift.time, 'monotonic', lambda: mono[0])
         self.patch(sunshift.shutil, 'which', lambda name: None if name == 'hyprsunset' and not installed else f'/usr/bin/{name}')
@@ -3984,12 +3993,19 @@ class DaemonRound(TempCase):
 
         self.patch(subprocess, 'Popen', Program)
 
+        turn = [1]
+
         def hyprctl(*args):
-            raise RuntimeError("Couldn't connect to hyprsunset socket")
+            if turn[0] not in answers:
+                raise RuntimeError("Couldn't connect to hyprsunset socket")
+            return ''
 
         def wait(n):
             errors.append(self.said().get('error'))
             mono[0] += 10
+            turn[0] = n + 1
+            # Something to send in every round, as during a fade: only a send finds out that hyprsunset is gone.
+            sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=90 - n))
             if n == rounds:
                 signal.raise_signal(signal.SIGTERM)
         self.assertIsNone(self.live(wait, hyprctl=hyprctl, hyprsunset_runs=lambda: runs))
@@ -4011,6 +4027,13 @@ class DaemonRound(TempCase):
         self.assertEqual(set(errors), {sunshift.HYPRSUNSET_SILENT})
         self.assertEqual(started, [['/usr/bin/uwsm-app', '--', 'hyprsunset']] * 7)  # at 0 to 50 seconds, and at 110
         self.assertEqual(len(self.without_hyprsunset(installed=True, rounds=24)[1]), 9)  # then at 170 and 230
+
+    def test_a_hyprsunset_that_goes_again_right_after_coming_back_is_started_at_once(self):
+        # Review of robustheit-4: gone for a minute (the next start a minute away), back for one round, gone again.
+        # The old minute still counted: no start for 30 seconds, and hyprctl's own words in the panel meanwhile.
+        errors, started = self.without_hyprsunset(installed=True, rounds=11, answers={8})
+        self.assertEqual(errors[7:], [None] + [sunshift.HYPRSUNSET_SILENT] * 3)
+        self.assertEqual(len(started), 6 + 3)  # at 0 to 50 seconds, then at 80, 90 and 100
 
     def test_an_error_of_a_running_hyprsunset_is_said_in_its_own_words(self):
         # One that runs and answers with an error is not "missing": its own text stays, as before.

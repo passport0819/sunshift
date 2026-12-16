@@ -64,8 +64,9 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   colour only every 4 K, the status named the step between, and the reset took the screen's colour for another
   program's. The status now names the colour sent (`sent`), and the reset compares with that (bildschirme-1).
 - A laptop screen that an idle dimmer or a light sensor darkens and brings back no longer sets Brightness to 100 %.
-  Coming back to at most where the screen stood, within half an hour, is no turning up; further up still ends the
-  dimming at once (bildschirme-2).
+  Coming back to at most where the screen stood, within half an hour, is no turning up, and neither is a return to
+  exactly that level in one go later on, as after a long time away; further up still ends the dimming at once
+  (bildschirme-2).
 - `quit` waits 24 seconds instead of 12 for the screens to be reset, which a hyprsunset that hangs can take. Before,
   it could say "it stays on" about a Sunshift that then went off. Should even that not be enough, Sunshift is
   started again, as the message says (leiste-2).

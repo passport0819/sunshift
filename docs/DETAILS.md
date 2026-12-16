@@ -159,7 +159,7 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   day and night. `Super` + the brightness keys (if you add them) change it in 5 % steps; turning a laptop's own
   screen up past half brightness, or pressing the brightness-up key when it is already at full, sets it back to
   100 % at once (external monitors do not). A screen that got darker and comes back to where it stood within half an
-  hour was not turned up: an idle dimmer or a light sensor did that, and the slider stays. `Super` + brightness down during a timed pause ends the pause and dims;
+  hour, or later in one go, was not turned up: an idle dimmer or a light sensor did that, and the slider stays. `Super` + brightness down during a timed pause ends the pause and dims;
   during a pause for an app it only moves the slider. After "Quit Sunshift" the keys do nothing. While dimmed, the
   bar icon's tooltip says how bright the screen is. Off (100 %) by default.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift sets the colour of all
@@ -492,8 +492,11 @@ Like any web request, these services see your IP address. Their own privacy poli
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
 - Sunshift cannot tell who made a laptop's screen brighter. A screen that comes back from a dip to at most where it
   stood, within half an hour, counts as an idle dimmer's or a light sensor's doing, also when you did it by hand;
-  turn it up further, or use the slider, to end the dimming. A light sensor that makes the screen brighter than it
-  was before, or brings it back after more than half an hour, still sets Brightness to 100 %.
+  turn it up further, or use the slider, to end the dimming. After half an hour only a return to exactly where it
+  stood, in one go, still counts as the dimmer's, as that is how an idle dimmer puts the screen back however long
+  the computer was left alone. The half hour is time the computer runs; time asleep does not count. A light sensor
+  that makes the screen brighter than it was before, or brings it back part of the way after more than half an
+  hour, still sets Brightness to 100 %.
 - Single screens need `python-pywayland`; without it every screen gets the same colour.
 - hyprsunset older than 0.4.0 works, but the first fade after a start begins from neutral instead of the colour the
   screen had.
