@@ -146,7 +146,7 @@ class Settings(TempCase):
         path = self.tmp / 'config.json'
         self.assertEqual(ctm.neutral_screens(path), frozenset())
         for content, found in ((dict(neutral_screens=['DP-1', 'HDMI-A-1']), {'DP-1', 'HDMI-A-1'}),
-                               (dict(neutral_screens='DP-1'), set()), (dict(neutral_screens=['DP-1', 5, '../x']), {'DP-1'}),
+                               (dict(neutral_screens='DP-1'), set()), (dict(neutral_screens=['DP-1', 5, '../x']), set()),
                                ([], set()), (dict(night=3000), set())):
             with self.subTest(content=content):
                 path.write_text(json.dumps(content))
@@ -176,7 +176,11 @@ class Settings(TempCase):
         path.write_text(json.dumps(dict(neutral_screens=['DP-1'])))
         neutral = ctm.neutral_screens(path)
         self.assertEqual(shown(neutral), dict(dp1=True, hdmi=False))
-        for broken in ('{', '{"neutral_screens": ["DP-1"', '[]', '"DP-1"', '{"neutral_screens": "DP-1"}', b'\xff'):
+        # F-305: a list with a damaged entry, or longer than the settings take, counts as a whole or not at all.
+        for broken in ('{"neutral_screens":[null]}', '{"neutral_screens":["HDMI-A-1",3]}',
+                       json.dumps(dict(neutral_screens=['HDMI-A-1'] * 17)), '{"neutral_screens":[["DP-1"]]}',
+                       '{"neutral_screens":[""]}', '{"neutral_screens":["DP-1\\n"]}', '{"neutral_screens":null}',
+                       '{', '{"neutral_screens": ["DP-1"', '[]', '"DP-1"', '{"neutral_screens": "DP-1"}', b'\xff'):
             with self.subTest(broken=broken):
                 path.write_bytes(broken) if isinstance(broken, bytes) else path.write_text(broken)
                 self.assertEqual(shown(ctm.neutral_screens(path, neutral)), dict(dp1=True, hdmi=False))
@@ -190,11 +194,119 @@ class Settings(TempCase):
         path.unlink()  # settings removed: the defaults, none neutral
         self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), frozenset())
 
+    def test_sixteen_screens_are_taken_and_seventeen_keep_the_last_choice(self):
+        path = self.tmp / 'config.json'
+        last = frozenset({'DP-1'})
+        names = [f'HDMI-A-{n}' for n in range(1, 18)]
+        path.write_text(json.dumps(dict(neutral_screens=names[:16])))
+        self.assertEqual(ctm.neutral_screens(path, last), frozenset(names[:16]))
+        path.write_text(json.dumps(dict(neutral_screens=names)))
+        self.assertEqual(ctm.neutral_screens(path, last), last)
+
+    def test_the_settings_and_the_helper_refuse_the_same_lists(self):
+        # F-305: two rules let the daemon call a file broken while the helper took half of its list.
+        import sunshift
+        names = [f'HDMI-A-{n}' for n in range(1, 18)]
+        for screens, valid in (([], True), (['DP-1'], True), (['DP-1', 'DP-1'], True), (names[:16], True),
+                               (['DP-1'] * 16, True), (names, False), (['DP-1'] * 17, False), ([None], False),
+                               (['DP-1', 5], False), ([['DP-1']], False), ([''], False), (['DP-1\n'], False),
+                               ('DP-1', False), (None, False), (dict.fromkeys(['DP-1'], 1), False)):
+            with self.subTest(screens=screens):
+                self.assertIs(bool(ctm.valid_screens(screens)), valid)
+                try:
+                    sunshift.validate(sunshift.DEFAULT | dict(neutral_screens=screens))
+                    taken = True
+                except ValueError:
+                    taken = False
+                self.assertIs(taken, valid)
+
     def test_the_socket_is_where_hyprsunset_has_it(self):
         self.assertEqual(ctm.socket_path(dict(XDG_RUNTIME_DIR='/run/user/7', HYPRLAND_INSTANCE_SIGNATURE='abc')),
                          Path('/run/user/7/hypr/abc/.hyprsunset.sock'))
         self.assertEqual(ctm.socket_path(dict(XDG_RUNTIME_DIR='/run/user/7')), Path('/run/user/7/hypr/.hyprsunset.sock'))
         self.assertEqual(ctm.socket_path({}), Path(f'/run/user/{os.getuid()}/hypr/.hyprsunset.sock'))
+
+
+class Loop(TempCase):
+    """The helper's own loop (ctm.main) with a stand-in for the Wayland binding: what it hands to the screens when
+    the settings file changes under it. No waiting: the stand-in drives the steps and the clock."""
+
+    def run_loop(self, contents, same_time=False):
+        """The plans the loop applies while the settings file takes each of `contents` in turn, one per pass."""
+        import signal
+        import types
+        test, config, plans = self, self.tmp / 'config.json', []
+        wake, poke = os.pipe()
+        self.addCleanup(os.close, wake)
+        self.addCleanup(os.close, poke)
+        steps = iter(contents)
+
+        def save(content):
+            fresh = self.tmp / 'config.json.new'
+            fresh.write_text(content)
+            if same_time:  # a coarse clock, or one set back: two saves that carry the same time
+                os.utime(fresh, ns=(10**18, 10**18))
+            os.replace(fresh, config)
+
+        class Wayland:
+            manager, blocked = object(), False
+
+            def __init__(self, manager_class, outputs, on_change):
+                outputs.add(1, 'dp1')
+                outputs.named(1, 'DP-1')
+                outputs.add(2, 'hdmi')
+                outputs.named(2, 'HDMI-A-1')
+
+            def apply(self, plan):
+                plans.append({proxy: matrix == ctm.IDENTITY for proxy, matrix in plan})
+
+            def fileno(self):
+                return wake
+
+            def pending(self):  # once per pass, after the plan of that pass: the next step of the test
+                content = next(steps, None)
+                if content is None:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                else:
+                    save(content)
+                os.write(poke, b'x')  # the loop does not wait for the screens
+
+            def read(self):
+                os.read(wake, 1)
+                return True
+
+            def close(self):
+                test.closed = True
+
+        ticks = iter(range(1, 10**6))
+        self.patch(ctm, 'time', types.SimpleNamespace(monotonic=lambda: float(next(ticks))))  # every pass looks at the file
+        self.patch(ctm, 'load_protocol', lambda cache: object)
+        self.patch(ctm, 'state_of', lambda ask: ctm.Sunset(kelvin=4000))
+        self.patch(ctm, 'stop_hyprsunset', lambda: True)
+        self.patch(ctm, 'Wayland', Wayland)
+        self.env(XDG_RUNTIME_DIR=str(self.tmp / 'run'), HYPRLAND_INSTANCE_SIGNATURE='test')
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        save(json.dumps(dict(neutral_screens=['DP-1'])))
+        self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache')]), 0)
+        self.assertTrue(self.closed)
+        return plans
+
+    def test_a_damaged_list_keeps_the_neutral_screen_until_it_is_repaired(self):
+        # F-305: the loop hands the last choice on. Without that, a screen that was to stay neutral was coloured
+        # half a second after a list with a damaged entry was saved, and no test noticed.
+        dp1, hdmi = dict(dp1=True, hdmi=False), dict(dp1=False, hdmi=True)
+        for broken in ('{"neutral_screens":[null]}', '{"neutral_screens":["HDMI-A-1",3]}', '{'):
+            with self.subTest(broken=broken):
+                plans = self.run_loop([broken, broken, json.dumps(dict(neutral_screens=['HDMI-A-1'])), '{}'])
+                self.assertEqual(plans, [dp1, hdmi, dict(dp1=False, hdmi=False)])
+
+    def test_two_saves_at_the_same_time_are_both_seen(self):
+        # The file's time alone misses a save where the clock is coarse or was set back; the daemon reads by time
+        # and file number for the same reason.
+        plans = self.run_loop([json.dumps(dict(neutral_screens=['HDMI-A-1'])), json.dumps(dict(neutral_screens=[]))],
+                              same_time=True)
+        self.assertEqual(plans, [dict(dp1=True, hdmi=False), dict(dp1=False, hdmi=True), dict(dp1=False, hdmi=False)])
 
 
 class TakeOver(TempCase):

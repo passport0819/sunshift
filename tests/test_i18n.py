@@ -218,6 +218,29 @@ class Catalogue(unittest.TestCase):
             self.assertIn('Optionen', DE[key], key)
             self.assertNotIn('Einstellungen', DE[key], key)
 
+    def test_the_wifi_note_names_the_waits_the_program_keeps(self):
+        # F-309: the note said "when you log in and every 12 hours"; the lookup runs right at the switch, and a
+        # login within the wait sends nothing. The numbers are the program's, so a changed wait shows up here.
+        import sunshift
+        panel = (ROOT / 'Panel.qml').read_text()
+        note = panel[panel.index('function locatedMore()'):]
+        english = re.findall(r'root\.tr\("([^"]+)"\)', note[:note.index('\n  }')])
+        self.assertEqual(len(english), 2)
+        details = (ROOT / 'docs' / 'DETAILS.md').read_text()
+        details = details[details.index('- **Wi-Fi location** (off by default)'):]
+        details = ' '.join(details[:details.index('\n- **', 1)].split())
+        every, retry = sunshift.RELOCATE_EVERY // 3600, sunshift.RELOCATE_RETRY // 60
+        self.assertEqual((every * 3600, retry * 60), (sunshift.RELOCATE_EVERY, sunshift.RELOCATE_RETRY))
+        for text, hours, minutes, login in ((english[0], 'hours', 'minutes', 'log in'), (english[1], 'hours', 'minutes', 'log in'),
+                                            (DE[english[0]], 'Stunden', 'Minuten', 'anmeldest'),
+                                            (DE[english[1]], 'Stunden', 'Minuten', 'anmeldest'),
+                                            (details, 'hours', 'minutes', 'at login')):
+            with self.subTest(text=text[:40]):
+                self.assertIn(f'at most once every {every} {hours}' if hours == 'hours' else f'höchstens einmal alle {every} {hours}', text)
+                self.assertIn(f'every {retry} {minutes}' if minutes == 'minutes' else f'alle {retry} {minutes}', text)
+                self.assertNotIn(login, text)
+                self.assertRegex(text, 'right when you switch|sofort beim Einschalten')
+
     def test_the_catalogue_is_sorted_by_its_keys(self):
         # Review of U3: "NONE" and "NOT PAUSED" stood after "OFF". The keys are in character-code order (capitals
         # before small letters), so an entry has one place to be found and added.

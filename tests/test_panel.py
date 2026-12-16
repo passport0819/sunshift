@@ -2591,7 +2591,9 @@ console.log(JSON.stringify(new Set(keys).size))"""
         self.assertIn('root.searching = false }; root.run(["locate", "--forget"]', QML)
         self.assertIn('A town or postal code is enough, no street address.', QML)
         self.assertIn('GeoNames (CC BY 4.0)', QML)
-        self.assertIn('when you log in and every 12 hours, after a failed try every 15 minutes.', QML)
+        # F-309: the lookups start with the switch, not with a login, and a failing one is repeated.
+        self.assertIn('at most once every 12 hours while Sunshift runs. While a lookup fails, it is repeated every 15 minutes.', QML)
+        self.assertNotIn('when you log in and every 12 hours', QML)
 
     def test_the_wifi_note_names_all_that_is_sent(self):
         # PR review 29.11.: while Wi-Fi location is on, the sentence in sight names the signal strengths too.
@@ -2631,9 +2633,11 @@ class FirstUse(unittest.TestCase):
     def test_the_big_number_says_in_a_word_how_warm_it_is(self):
         # Kelvin was explained only in a tooltip; now a word stands under the number all the time.
         script = 'const r = ' + function('kelvinWord').replace('function kelvinWord', 'function') + \
-                 '\nconsole.log(JSON.stringify([0, -1, 6500, 6000, 5999, 4500, 4499, 3000, 2999, 1000].map(k => r.call(null, k))))'
+                 '\nconsole.log(JSON.stringify([0, -1, 6500, 6499, 6000, 5999, 4500, 4499, 3000, 2999, 1000].map(k => r.call(null, k))))'
+        # Only 6500 K sets no filter at all (the daemon sends identity then); 6000 K already takes blue away (I-003).
         self.assertEqual(self.node(script.replace('root.tr', 'root.tr')),
-                         ['', '', 'neutral', 'neutral', 'slightly warm', 'slightly warm', 'warm', 'warm', 'very warm', 'very warm'])
+                         ['', '', 'neutral', 'almost neutral', 'almost neutral', 'slightly warm', 'slightly warm', 'warm', 'warm',
+                          'very warm', 'very warm'])
         hero = QML[QML.index('// ---------- Hero:'):QML.index("// ---------- Today's curve ----------")]
         self.assertIn('text: root.kelvinWord(root.temperature)', hero)
         self.assertIn('anchors.right: heroKelvinBox.left', hero)

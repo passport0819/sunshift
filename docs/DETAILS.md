@@ -65,8 +65,9 @@ Sunshift's manifest says that it takes the place of Omarchy's own night light (`
 so while the plugin is on, the bar switches Omarchy's night light off and hands its commands to Sunshift:
 
 - `Super + Alt + N` and the menu's night-light entries pause Sunshift for an hour, or resume it; after Quit they start
-  it again. They run Omarchy's own `omarchy-toggle-nightlight`, which sets Omarchy's colour and then tells the bar;
-  so the screen may show Omarchy's colour for a moment before Sunshift's.
+  it again. While a listed app or a full-screen window pauses Sunshift, they start no pause of their own. They run
+  Omarchy's own `omarchy-toggle-nightlight`, which sets Omarchy's colour and then tells the bar; so the screen may
+  show Omarchy's colour for a moment before Sunshift's.
 - `omarchy-shell nightlight status`, `toggle`, `enable` and `disable` are answered by Sunshift. `enabled` means
   Sunshift runs and is not paused, also by day when the screen is neutral.
 - The bar's night-light indicator stays in its quiet form, because Sunshift's own icon already shows the state;
@@ -135,7 +136,9 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   it (for example from Candlelight's 60 % with the slider at 90 % to 95 %, at most 100 %). Otherwise `Super` + the
   brightness keys step 5 % from what the screen shows, so brighter is always brighter and darker always darker. The
   bar icon shows a light bulb and the tooltip names the profile while one is in use. Moving the morning time while a
-  profile runs moves its end, too.
+  profile runs moves its end, too. With fixed times the morning is the one on your computer's clock: when its time
+  zone changes while Sunshift runs (a trip), the profile ends at the morning of the new clock, or at once if that
+  has passed there. A colour held until the evening follows the new clock the same way.
 - **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
   at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
   three hours, until this evening, until tomorrow evening, or until you let go. It holds day and night. While it
@@ -199,7 +202,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
 Click the icon in the bar to open the panel. The icon shows the time of day: sun, sunset, moon or sunrise, a pause
 sign while paused, a light bulb during a profile or a held colour, a warning sign when something went wrong, and a
 power sign after you quit Sunshift. Right-click the icon to pause for an hour or resume, or to start Sunshift again
-after quitting it. While Sunshift is not running and this bar cannot start it (an update from 1.9 that is not
+after quitting it. While a listed app or a full-screen window pauses Sunshift, the right click starts no pause of
+its own: that pause ends when the app leaves the front. While Sunshift is not running and this bar cannot start it (an update from 1.9 that is not
 finished), the right click opens the panel instead.
 
 Turn the mouse wheel over the icon to make the screen warmer (up) or cooler (down) by 100 K a notch, without opening
@@ -213,7 +217,10 @@ small movements add up to whole notches. What the wheel changes depends on the t
   back to the day colour, or cooler, the hold ends at once.
 - **From the evening fade on** (the evening, the night and the morning fade), and during a pause, a pause for an app or
   a profile, it changes the evening colour, within the slider's range and never cooler than the day, and the screen
-  shows the new colour at once for 10 seconds (see the preview above).
+  shows the new colour at once for 10 seconds (see the preview above). Once the late stage has begun and the schedule
+  rules the screen, those 10 seconds show what the schedule gives with the new evening colour (the late colour, or
+  the colour on the way to it), so a notch up never shows a cooler screen; the number beside the icon is still the
+  evening colour.
 - **After Quit** it only saves the evening colour.
 
 The panel works with the keyboard alone, with the keys of Omarchy's own panels. The first key shows a cursor (the
@@ -367,6 +374,11 @@ keeps the colours: the process that goes asks it to wait, and the next one takes
 seconds, it ends and the screens go neutral. Without `python-pywayland` the panel says which package to
 install, and nothing changes.
 
+A list in `neutral_screens` that Sunshift cannot read (edited by hand: an entry that is no screen name, more than 16
+entries, a damaged file) is taken as a whole or not at all: the last choice that could be read stays, the panel
+names the error, and the repaired list counts at once. An empty list, or a settings file that was removed, ends the
+exception for every screen.
+
 ## Language
 
 The panel and Sunshift's messages follow the language picked in Omarchy (Setup > Language, kept in
@@ -442,8 +454,11 @@ Network access happens only when you ask for it:
   OpenStreetMap result is taken from the nearest town in the place list (or the time-zone table on your computer);
   no coordinates are sent for it.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
-  access points to [BeaconDB](https://beacondb.net), at login and every 12 hours while it is on, and every 15 minutes
-  after a try that failed (for example without network). Switching it off ends a lookup that is still running, and a request that has not left by then is not sent;
+  access points to [BeaconDB](https://beacondb.net) right when you switch it on, and after that at most once every
+  12 hours while Sunshift runs: a new login or a restart of the bar within that time sends nothing, and after a
+  longer break the lookup follows at the next start. While a lookup fails (for example without network), it is
+  repeated every 15 minutes. If the very first lookup fails, the switch stays off.
+  Switching it off ends a lookup that is still running, and a request that has not left by then is not sent;
   that also holds for the first lookup right after it was switched on, and for a switching-off sent with the `set`
   command of the bar, which does not wait behind the commands before it. Other settings saved during that first
   lookup stop it too: switch it on again then.

@@ -511,7 +511,7 @@ Panel {
   readonly property bool previewTried: root.cfg.preview_tried === true || root.previewTriedNow
   function dayShow(minute: int, show: bool) { var k = Nav.curveAt(root.info.curve, minute); if (k <= 0) return; root.dayMinute = minute; curve.requestPaint(); if (show && root.dayPreviews) { root.previewColour(k); if (!root.previewTried) { root.previewTriedNow = true; root.change({ preview_tried: true }, "") } } }
   // How warm a colour is, in a word under the big number (2.1, first-use review).
-  function kelvinWord(k: int): string { return k <= 0 ? "" : k >= 6000 ? root.tr("neutral") : k >= 4500 ? root.tr("slightly warm") : k >= 3000 ? root.tr("warm") : root.tr("very warm") }
+  function kelvinWord(k: int): string { return k <= 0 ? "" : k >= 6500 ? root.tr("neutral") : k >= 6000 ? root.tr("almost neutral") : k >= 4500 ? root.tr("slightly warm") : k >= 3000 ? root.tr("warm") : root.tr("very warm") }
   function dayClear() { if (root.dayMinute < 0) return; root.dayMinute = -1; curve.requestPaint() }
 
   // A note's short sentence and the rest, all at once: "Show hints" is the one click (the user's choice, 03.12.).
@@ -601,8 +601,8 @@ Panel {
 
   function locatedMore() {
     if (root.locating || root.info.consent_unknown) return ""
-    return root.cfg.auto_locate ? root.tr("They are sent when you log in and every 12 hours, after a failed try every 15 minutes. Network names are not sent.")
-      : root.tr("On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB when you log in and every 12 hours, after a failed try every 15 minutes. Network names are not sent.")
+    return root.cfg.auto_locate ? root.tr("They are sent right when you switch this on, and after that at most once every 12 hours while Sunshift runs. While a lookup fails, it is repeated every 15 minutes. Network names are not sent.")
+      : root.tr("On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB right when you switch it on, and after that at most once every 12 hours while Sunshift runs. While a lookup fails, it is repeated every 15 minutes. Network names are not sent.")
   }
 
   // The first place took away the reason the settings were open, and they folded before its sun times could be

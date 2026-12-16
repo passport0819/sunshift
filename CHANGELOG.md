@@ -16,8 +16,8 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - Removing the plugin tidies up after itself: it takes the `Super` + brightness keys out (your own lines in their
   file stay) and brings Omarchy's night-light icon back if Sunshift took it out of the bar. Before, both had to be
   done in the panel first. It needs Sunshift switched on while it is removed.
-- For newcomers: a word under the big Kelvin number says how warm the colour is (neutral, slightly warm, warm, very
-  warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
+- For newcomers: a word under the big Kelvin number says how warm the colour is (neutral, almost neutral, slightly
+  warm, warm, very warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
   ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows the panel of 2.1.
 
 ### Fixed
@@ -121,6 +121,22 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - A file nested too deeply to be read as JSON counts as damaged, like any other broken file: the settings are named
   with their path, in German too, a state file is ignored, a bar file is left alone. Before, the panel answered
   "Unexpected answer (RecursionError)" without naming the file.
+- A list of neutral screens with a damaged entry or more than 16 entries (edited by hand) no longer colours a screen
+  that was to stay neutral: the helper for single screens keeps the last choice it could read until the list is
+  repaired, as the settings refuse such a list as a whole, and the panel names the error. Two saves of the settings
+  that carry the same time are both seen by the helper (F-305).
+- In the hour that comes twice when the clocks go back, today's curve and the preview started from "now" follow the
+  pass that is running. Before, the second pass drew that hour as the first (F-308).
+- The panel and DETAILS.md say when Wi-Fi lookups really run: right when switched on, then at most once every 12
+  hours while Sunshift runs, and every 15 minutes while a lookup fails. They said "when you log in" (F-309).
+- With fixed times, a quick profile's morning and the evening a colour is held until follow a new time zone of the
+  computer (a trip) while Sunshift runs, as a pause until the evening did. Before, a profile chosen at 21:00 in New
+  York lasted until 13:00 in Berlin.
+- A right-click on the icon, `toggle` or the night-light key while a listed app or a full-screen window pauses
+  Sunshift no longer starts an hour's pause of its own. Before, the screen stayed neutral for up to an hour after
+  the app had gone, though the icon had offered "resume".
+- In the late stage, a notch of the wheel over the icon no longer shows the evening colour for 10 seconds, which
+  made "warmer" a cooler screen: the screen shows what the schedule gives with the new evening colour.
 
 ### Changed
 

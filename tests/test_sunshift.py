@@ -395,6 +395,15 @@ class Locking(TempCase):
         self.assertTrue(sunshift.set_config(dict(auto_locate=True))['auto_locate'])
         sunshift.relocate()
 
+    def test_a_first_lookup_that_fails_leaves_the_switch_off(self):
+        # What the panel's note and DETAILS.md promise (F-309): no lookups follow a switch that never came on.
+        def lookup(build=False, allowed=None):
+            raise ValueError('Wi-Fi location is unavailable right now.')
+        self.patch(solar, 'locate_wifi', lookup)
+        with self.assertRaisesRegex(ValueError, 'unavailable'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertFalse(sunshift.load_config()['auto_locate'])
+
     def test_only_the_background_lookup_builds_the_place_index(self):
         # Neon on 1.9.2 (F-005): the panel's queue waits for the switch, so that lookup must not build the index
         # (15 s and more on top of the 20 s limit); the daemon's own lookup in the background may.
@@ -1309,6 +1318,68 @@ class Panel(TempCase):
         self.assertEqual(self.panel('Europe/Zurich', 2026, 3, 29, 23, 30)['now_minute'], 1410)
         self.assertEqual(self.panel('Europe/Zurich', 2026, 7, 1, 0, 0)['now_minute'], 0)
 
+    def in_zone(self, zone):
+        self.addCleanup(time.tzset)  # registered first, so it runs after the zone below is taken back
+        self.env(TZ=zone)
+        time.tzset()
+
+    def curve_at(self, settings, now):
+        """The curve the panel draws at this moment, its point for now, and what the schedule sets then."""
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', settings)
+        self.env(XDG_STATE_HOME=str(self.tmp / 'xdg'))
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            data = sunshift.panel_data()
+        self.assertEqual(data['now_minute'] % 5, 0)
+        return data['curve'], data['curve'][round(data['now_minute']) // 5], round(sunshift.schedule_temperature(settings, now))
+
+    def twice(self, zone, *when):
+        """Both passes of a time the clocks show twice in autumn."""
+        return [dt.datetime(*when, fold=fold, tzinfo=ZoneInfo(zone)).timestamp() for fold in (0, 1)]
+
+    def test_the_curve_follows_the_pass_that_runs_of_an_hour_that_comes_twice(self):
+        # F-308: in the second pass the curve read that hour as the first, and "now" on it showed a colour the
+        # screen did not have.
+        self.in_zone('Europe/Zurich')
+        settings = config(morning='02:00', evening='20:00', transition=60)
+        first, second = self.twice('Europe/Zurich', 2026, 10, 25, 2, 30)
+        self.assertEqual(second - first, 3600)
+        self.assertEqual(self.curve_at(settings, first)[1:], (5250, 5250))
+        self.assertEqual(self.curve_at(settings, second)[1:], (6500, 6500))
+        for name, changes in (('evening', dict(morning='07:00', evening='02:30', transition=30)),
+                              ('late stage', dict(bedtime=True, bedtime_start='02:15', bedtime_night=2700))):
+            for wall in ((2, 0), (2, 30), (2, 55)):
+                for fold, now in enumerate(self.twice('Europe/Zurich', 2026, 10, 25, *wall)):
+                    with self.subTest(name=name, wall=wall, fold=fold):
+                        _, drawn, set_then = self.curve_at(config(**changes), now)
+                        self.assertEqual(drawn, set_then)
+
+    def test_the_curve_of_a_place_in_another_zone_follows_the_pass_too(self):
+        # Sun times run on the place's clock (a time with a zone, another branch than fixed times).
+        self.in_zone('America/New_York')
+        settings = config(mode='solar', location=ZURICH | dict(timezone='Europe/Zurich'), bedtime=True,
+                          bedtime_start='02:15', bedtime_night=2700)
+        seen = []
+        for now in self.twice('Europe/Zurich', 2026, 10, 25, 2, 30):
+            _, drawn, set_then = self.curve_at(settings, now)
+            self.assertEqual(drawn, set_then)
+            seen.append(drawn)
+        self.assertNotEqual(seen[0], seen[1])  # the late stage begins between the two passes
+
+    def test_only_the_hour_that_comes_twice_differs_between_its_passes(self):
+        self.in_zone('Europe/Zurich')
+        settings = config(morning='02:00', evening='20:00', transition=60)
+        first, second = (self.curve_at(settings, now)[0] for now in self.twice('Europe/Zurich', 2026, 10, 25, 2, 30))
+        self.assertEqual(len(first), 289)
+        self.assertEqual([step for step in range(289) if first[step] != second[step]], list(range(24, 36)))
+
+    def test_the_curve_is_the_schedule_on_the_day_with_23_hours(self):
+        self.in_zone('Europe/Zurich')
+        settings = config(morning='02:00', evening='20:00', transition=60)
+        for wall in ((1, 30), (3, 30), (12, 0)):
+            with self.subTest(wall=wall):
+                _, drawn, set_then = self.curve_at(settings, at('Europe/Zurich', 2026, 3, 29, *wall))
+                self.assertEqual(drawn, set_then)
+
     def test_status_follows_the_schedule_when_nothing_else_applies(self):
         self.assertEqual(sunshift.status_text({}), 'Following your schedule')
 
@@ -1331,6 +1402,94 @@ class Panel(TempCase):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=REYKJAVIK))
         with mock.patch.object(sunshift.time, 'time', return_value=at('Atlantic/Reykjavik', 2026, 6, 21, 20, 0)):
             self.assertTrue(sunshift.panel_data()['next_sunset_today'])
+
+
+class ZoneChange(TempCase):
+    """zeitplan-1: with fixed times the schedule runs on the computer's clock. When its time zone changes under the
+    running daemon (a trip), a profile's morning and the evening a colour is held until are those of the new clock,
+    as a pause until the evening already was."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(time.tzset)  # registered first, so it runs after the zone below is taken back
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(morning='07:00', evening='20:00'))
+
+    def zone(self, name):
+        self.env(TZ=name)
+        time.tzset()
+
+    def saved(self):
+        return sunshift.read_json(sunshift.STATE / 'profile.json', {})
+
+    def test_a_profile_ends_at_the_morning_of_the_new_clock(self):
+        for first, second in (('America/New_York', 'Europe/Berlin'), ('Europe/Berlin', 'America/New_York')):
+            with self.subTest(first=first, second=second):
+                self.zone(first)
+                chosen = at(first, 2026, 12, 15, 21, 0)
+                sunshift.profile_action('late-night', chosen)
+                self.assertEqual(self.saved()['until'], at(first, 2026, 12, 16, 7, 0))
+                self.zone(second)
+                sunshift.follow_zone(chosen + 1800)
+                self.assertEqual(self.saved()['until'], at(second, 2026, 12, 16, 7, 0))
+                self.assertEqual(sunshift.active_profile(chosen + 1800)['key'], 'late-night')
+                sunshift.follow_zone(chosen + 3600)  # nothing more to follow: the file stays as it is
+                self.assertEqual(self.saved()['until'], at(second, 2026, 12, 16, 7, 0))
+
+    def test_a_profile_ends_when_the_morning_of_the_new_clock_has_passed(self):
+        self.zone('America/New_York')
+        chosen = at('America/New_York', 2026, 12, 15, 21, 0)
+        sunshift.profile_action('late-night', chosen)
+        self.zone('Asia/Tokyo')  # 11:00 there, on the day the profile was to end
+        sunshift.follow_zone(chosen)
+        self.assertEqual(self.saved(), {})
+
+    def test_a_colour_held_until_the_evening_ends_at_the_evening_of_the_new_clock(self):
+        for first, second in (('America/New_York', 'Europe/Berlin'), ('Europe/Berlin', 'America/New_York')):
+            with self.subTest(first=first, second=second):
+                self.zone(first)
+                held = at(first, 2026, 12, 15, 10, 0)
+                sunshift.hold_action(5000, until='evening', now=held)
+                self.assertEqual(self.saved()['until'], at(first, 2026, 12, 15, 20, 0))
+                self.zone(second)
+                sunshift.follow_zone(held + 1800)
+                self.assertEqual(self.saved()['until'], at(second, 2026, 12, 15, 20, 0))
+                self.assertEqual(sunshift.active_profile(held + 1800)['temperature'], 5000)
+
+    def test_a_held_colour_ends_when_the_evening_of_the_new_clock_has_begun(self):
+        # Before, it covered the evening and the late stage for as many hours as the zones are apart.
+        self.zone('America/New_York')
+        held = at('America/New_York', 2026, 12, 15, 15, 0)  # 21:00 in Berlin
+        sunshift.hold_action(5000, until='evening', now=held)
+        self.zone('Europe/Berlin')
+        sunshift.follow_zone(held + 60)
+        self.assertEqual(self.saved(), {})
+        self.assertIsNone(sunshift.active_profile(held + 60))
+
+    def test_ends_by_the_clock_and_sun_times_stay_as_they_are(self):
+        self.zone('America/New_York')
+        now = at('America/New_York', 2026, 12, 15, 10, 0)
+        sunshift.hold_action(5000, minutes=60, now=now)
+        before = self.saved()
+        self.zone('Europe/Berlin')
+        sunshift.follow_zone(now + 60)
+        self.assertEqual(self.saved(), before)  # an hour is an hour on every clock
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='solar', location=ZURICH))
+        self.zone('America/New_York')
+        sunshift.profile_action('reading', now)
+        before = self.saved()
+        self.zone('Asia/Tokyo')
+        sunshift.follow_zone(now + 60)
+        self.assertEqual(self.saved(), before)  # sun times run on the place's clock, wherever the computer's stands
+
+    def test_settings_that_cannot_be_read_change_nothing(self):
+        self.zone('America/New_York')
+        now = at('America/New_York', 2026, 12, 15, 21, 0)
+        sunshift.profile_action('late-night', now)
+        before = self.saved()
+        (sunshift.CONFIG / 'config.json').write_text('{')
+        self.zone('Europe/Berlin')
+        sunshift.follow_zone(now + 60)
+        self.assertEqual(self.saved(), before)
 
 
 class ZoneHint(TempCase):
@@ -1588,6 +1747,49 @@ class Pause(TempCase):
             sunshift.pause_action('toggle')  # a pause runs: the toggle ends it
             self.assertEqual(sunshift.read_pause(), dict(until=0))
             sunshift.pause_action('toggle')  # none runs: an hour
+            self.assertEqual(sunshift.read_pause(), dict(until=now + 3600))
+
+    def test_the_toggle_during_a_pause_for_an_app_starts_no_pause_of_its_own(self):
+        # zustand-1: the icon shows a pause while a listed app or a full-screen window is in front, and its tooltip
+        # says "resume". The right-click then started an hour's pause nobody saw begin: after the film the screen
+        # stayed neutral for up to an hour.
+        now = dt.datetime(2026, 3, 3, 21, 0).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            running(paused=True, app='mpv')
+            sunshift.pause_action('toggle')
+            self.assertEqual(sunshift.read_pause(), dict(until=0))
+            self.assertFalse(sunshift.paused(sunshift.read_pause(), now))
+            running(paused=True, app=None)  # a status without an app: the pause is the saved one, or none
+            sunshift.pause_action('toggle')
+            self.assertEqual(sunshift.read_pause(), dict(until=now + 3600))
+            sunshift.pause_action('toggle')  # a pause of its own under the app's: the toggle ends it, as before
+            self.assertEqual(sunshift.read_pause(), dict(until=0))
+            running()  # no pause at all: an hour, as before
+            sunshift.pause_action('toggle')
+            self.assertEqual(sunshift.read_pause(), dict(until=now + 3600))
+
+    def test_the_other_pause_commands_work_during_a_pause_for_an_app(self):
+        # Only the toggle asks what the icon shows; a pause chosen in the panel is a pause.
+        now = dt.datetime(2026, 3, 3, 21, 0).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            running(paused=True, app='mpv')
+            sunshift.pause_action('pause', 30)
+            self.assertEqual(sunshift.read_pause(), dict(until=now + 1800))
+            sunshift.pause_action('resume')
+            sunshift.pause_action('pause', 0)
+            self.assertEqual(sunshift.read_pause(), dict(until=-1))
+
+    def test_a_status_left_by_a_daemon_that_is_gone_names_no_app_pause(self):
+        # What a daemon that ended without a word left behind is no pause: the toggle pauses for an hour.
+        now = dt.datetime(2026, 3, 3, 21, 0).timestamp()
+        with mock.patch.object(sunshift.time, 'time', return_value=now):
+            running(paused=True, app='mpv', updated=now - 60)
+            self.assertIsNot(sunshift.daemon_runs(), True)
+            sunshift.pause_action('toggle')
+            self.assertEqual(sunshift.read_pause(), dict(until=now + 3600))
+            sunshift.pause_action('resume')
+            sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=now, stopped=True, error=None, app='mpv', paused=True))
+            sunshift.pause_action('toggle')
             self.assertEqual(sunshift.read_pause(), dict(until=now + 3600))
 
     def test_an_evening_moved_before_the_pause_ends_it(self):
@@ -4662,6 +4864,62 @@ class EveningSteps(TempCase):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=4050, day=6500))
         self.assertEqual(self.step(-1)['night'], 4150)  # a value set by hand steps on from where it is
 
+    def late(self, **changes):
+        """The late stage from 22:00 with 2700 K; the wheel is turned at 23:30, when it has arrived."""
+        settings = dict(night=4000, day=6000, morning='07:00', evening='20:00', bedtime=True, bedtime_start='22:00',
+                        bedtime_night=2700) | changes
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(**settings))
+        return sunshift.load_config()
+
+    def test_in_the_late_stage_a_step_warmer_shows_no_cooler_colour(self):
+        # zustand-2: the screen has the late colour (2700 K) then, and a step warmer showed the evening colour
+        # (3900 K) for ten seconds: cooler by 1200 K, then back.
+        c = self.late()
+        self.assertEqual(sunshift.schedule_temperature(c, self.now), 2700)
+        running(phase='night', temperature=2700, target=2700)
+        answer = self.step(1)
+        self.assertEqual((answer['step'], answer['kelvin'], answer['night'], answer['preview']), ('evening', 3900, 3900, True))
+        self.assertEqual(self.night(), 3900)  # the evening colour is what the wheel changes, and the number it names
+        self.assertEqual(sunshift.active_preview(self.now)['temperature'], 2700)  # what the screen has with it
+        self.step(-3)  # cooler: the evening colour moves, the screen stays at the late colour
+        self.assertEqual((self.night(), sunshift.active_preview(self.now)['temperature']), (4200, 2700))
+
+    def test_an_evening_colour_below_the_late_colour_shows_as_it_is_set(self):
+        # The late stage is never cooler than the evening colour, so there the wheel moves the screen.
+        self.late(night=2600)
+        running(phase='night', temperature=2600, target=2600)
+        self.step(1)
+        self.assertEqual((self.night(), sunshift.active_preview(self.now)['temperature']), (2500, 2500))
+
+    def test_while_the_late_stage_fades_in_the_preview_is_the_schedules_colour(self):
+        c = self.late()
+        self.now = dt.datetime(2026, 6, 1, 22, 10).timestamp()
+        before = sunshift.schedule_temperature(c, self.now)
+        self.assertTrue(2700 < before < 4000)  # on the way from the evening colour to the late one
+        running(phase='night', temperature=round(before), target=round(before))
+        self.step(1)
+        shown = sunshift.active_preview(self.now)['temperature']
+        self.assertEqual(shown, round(sunshift.schedule_temperature(sunshift.load_config(), self.now)))
+        self.assertLess(shown, before)  # warmer than the screen was
+        self.assertGreater(shown, 2700)
+        self.step(-2)
+        self.assertGreater(sunshift.active_preview(self.now)['temperature'], before)  # and cooler when turned that way
+
+    def test_in_the_late_stage_under_a_pause_or_a_profile_the_evening_colour_shows(self):
+        # The schedule does not rule the screen then: the preview shows the colour that is being changed, as before.
+        for name, begin in (('pause', lambda: sunshift.pause_action('pause', 30)),
+                            ('app', lambda: running(phase='night', paused=True, app='mpv')),
+                            ('profile', lambda: sunshift.profile_action('reading', self.now)),
+                            ('hold', lambda: sunshift.hold_action(3000, 30, now=self.now))):
+            with self.subTest(name), mock.patch.object(sunshift.time, 'time', return_value=self.now):
+                self.late()
+                running(phase='night')
+                begin()
+                self.step(1)
+                self.assertEqual(sunshift.active_preview(self.now)['temperature'], 3900)
+                sunshift.pause_action('resume')
+                sunshift.profile_action('off', self.now)
+
     def test_at_night_the_screen_shows_it_at_once(self):
         # Left to the schedule, the screen fades to the new colour and trails behind the wheel.
         running(phase='night', temperature=4000, target=4000)
@@ -4917,6 +5175,57 @@ class DaemonPreview(TempCase):
         self.assertTrue(all(0 <= s <= 60 for s in steps), steps)  # 3000 K over 60 s: 50 K a second
         self.assertEqual(after[-1], 6500)
         self.assertGreater(len([v for v in after if v < 6500]), 50)  # about a minute on the way
+
+    def test_the_toggle_during_a_pause_for_an_app_leaves_none_behind(self):
+        # zustand-1, through the running daemon: by the right-click (the command) and by Omarchy's night-light key,
+        # whose script sets 4000 K over the neutral screen and then says `refresh`.
+        def right_click(clock):
+            sunshift.pause_action('toggle')
+
+        def key(clock):
+            self.patch(sunshift, 'ipc', lambda *args: self.sent.append(args) or ('4000' if args == ('temperature',) else ''))
+            sunshift.atomic_json(sunshift.RUNTIME / sunshift.TOGGLE_REQUEST, {})
+        for name, toggle in (('right-click', right_click), ('key', key)):
+            with self.subTest(name):
+                front = ['mpv']
+                self.patch(sunshift, 'front_info', lambda: (front[0], 0))
+                rounds = self.run_daemon([self.later(1), toggle, self.later(1), lambda clock: front.__setitem__(0, 'kitty'),
+                                          self.later(1), self.later(1)], pause_apps=['mpv'])
+                seen = [(r['paused'], r['app'], r['until']) for r, _ in rounds]
+                self.assertEqual(seen[:4], [(True, 'mpv', 0)] * 4)  # the app's pause, before and after the toggle
+                self.assertEqual(seen[4:], [(False, None, 0)] * 3)  # the app left: the schedule again, no hour's pause
+                self.assertFalse(sunshift.paused(sunshift.read_pause(), dt.datetime(2026, 6, 1, 12, 1).timestamp()))
+                self.assertFalse((sunshift.RUNTIME / sunshift.TOGGLE_REQUEST).exists())
+            self.doCleanups()
+            self.setUp()
+
+    def test_a_new_time_zone_moves_the_end_of_a_running_profile(self):
+        # zeitplan-1: the daemon noticed the new zone but left the profile's morning on the old clock: chosen in
+        # New York, "until the morning" lasted until 13:00 in Berlin.
+        self.addCleanup(time.tzset)
+        self.env(TZ='America/New_York')
+        time.tzset()
+        zones = self.tmp / 'zones'
+        zones.mkdir()
+        (zones / 'a').write_text('a')
+        (zones / 'b').write_text('b')
+        localtime = self.tmp / 'localtime'
+        localtime.symlink_to(zones / 'a')
+        self.patch(sunshift, 'LOCALTIME', localtime)
+        ends = []
+
+        def note(clock):
+            ends.append(sunshift.read_json(sunshift.STATE / 'profile.json', {}).get('until'))
+            clock[0] += 1
+
+        def travel(clock):
+            os.environ['TZ'] = 'Europe/Berlin'  # taken back with self.env above
+            localtime.unlink()
+            localtime.symlink_to(zones / 'b')
+            note(clock)
+        rounds = self.run_daemon([note, travel, note, note], prepare=lambda clock: sunshift.profile_action('reading', clock[0]))
+        self.assertEqual(ends, [at('America/New_York', 2026, 6, 2, 7, 0)] * 2 + [at('Europe/Berlin', 2026, 6, 2, 7, 0)] * 2)
+        self.assertEqual([r['profile'] for r, _ in rounds][-1], 'Reading')  # still in use, with its new end
 
     def test_by_day_the_colour_shows_at_once_and_ten_seconds_later_the_schedule_again(self):
         rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000), self.later(4), self.later(5.5),

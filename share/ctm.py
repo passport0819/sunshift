@@ -250,10 +250,19 @@ class Listener:
 
 # ------------------------------------------------------------------ screens
 
+def valid_screens(names):
+    """Whether this is a list the settings take: up to 16 names as Hyprland gives them. The one rule for the
+    settings (sunshift.validate) and the helper, so both refuse the same lists."""
+    return isinstance(names, list) and len(names) <= 16 and all(
+        isinstance(name, str) and SCREEN_NAME.fullmatch(name) for name in names)
+
+
 def neutral_screens(config, last=frozenset()):
     """The screens that stay neutral, from Sunshift's settings file. No file, or none named, is none. A file that
-    cannot be read or is half written (not JSON, no object, no list) keeps the last choice that could be read: a
-    broken file is no choice to make every screen warm (release audit 14.12., A06)."""
+    cannot be read or is half written (not JSON, no object, no list, an entry that is no screen name, more than 16)
+    keeps the last choice that could be read: a broken file is no choice to make every screen warm (release audit
+    14.12., A06). A list counts as a whole or not at all: the daemon refuses a list with one damaged entry, and
+    the helper that took the rest of it coloured a screen that was to stay neutral (F-305)."""
     try:
         settings = json.loads(Path(config).read_text())
     except FileNotFoundError:
@@ -263,9 +272,7 @@ def neutral_screens(config, last=frozenset()):
     if not isinstance(settings, dict):
         return last
     found = settings.get('neutral_screens', [])
-    if not isinstance(found, list):
-        return last
-    return frozenset(name for name in found if isinstance(name, str) and SCREEN_NAME.fullmatch(name))
+    return frozenset(found) if valid_screens(found) else last
 
 
 class Outputs:
@@ -555,7 +562,8 @@ def main(argv=None):
                     break
                 listener.reclaim()
                 try:
-                    found = os.stat(args.config).st_mtime_ns
+                    info = os.stat(args.config)
+                    found = (info.st_mtime_ns, info.st_ino)  # as the daemon: a coarse clock, or one set back
                 except OSError:
                     found = None
                 if found != stamp:

@@ -219,7 +219,7 @@ def validate(config):
             raise ValueError('Offsets must be in 30-minute steps, between −6 and +6 hours.')
     import ctm
     screens = c['neutral_screens']
-    if not isinstance(screens, list) or len(screens) > 16 or not all(isinstance(s, str) and ctm.SCREEN_NAME.fullmatch(s) for s in screens):
+    if not ctm.valid_screens(screens):
         raise ValueError('neutral_screens: List up to 16 screens by the names Hyprland gives them, e.g. ["DP-1"].')
     c['neutral_screens'] = list(dict.fromkeys(screens))
     return {key: c[key] for key in DEFAULT}
@@ -1048,22 +1048,28 @@ def night_step(steps, now=None, asked=None):
     until the evening starts, from the day colour or the colour held now; one back at the day colour or cooler lets
     go. Otherwise it changes the evening colour, within the slider's range and never cooler than the day, and the
     screen shows that at once for PREVIEW_SECONDS, also at night: left to the schedule, the screen would fade to it and
-    trail behind the wheel. While Sunshift is off the evening colour is only saved. The answer says which happened
-    (step: hold, day or evening) and the colour (kelvin). asked: when the wheel was turned (the bar says so; without
-    it, when this call started). A pause, a profile, a hold or Quit that came after it wins: the evening colour is
-    saved all the same, only its preview is left out, as preview_action does (preview: False; F-303)."""
+    trail behind the wheel. Once the late stage has begun and the schedule rules the screen, the screen shows what
+    the schedule gives with the new evening colour: the late colour, or the colour on the way to it. Shown as the
+    evening colour, a step warmer made a screen at 2700 K cooler for those seconds (zustand-2). While Sunshift is off
+    the evening colour is only saved. The answer says which happened (step: hold, day or evening) and the colour
+    (kelvin; in the late stage still the evening colour, which is what changed). asked: when the wheel was turned
+    (the bar says so; without it, when this call started). A pause, a profile, a hold or Quit that came after it
+    wins: the evening colour is saved all the same, only its preview is left out, as preview_action does (preview:
+    False; F-303)."""
     if type(steps) is not int or not 0 < abs(steps) <= MAX_NIGHT_STEPS:
         raise ValueError(f'Steps must be a whole number from 1 to {MAX_NIGHT_STEPS}.')
     if asked is None:
         asked = time.time()  # the wall clock, as the end of a preview is noted by it
     now = time.time() if now is None else now
     state = snapshot()
-    shown = sunshift_runs(state)
+    shown, scheduled = sunshift_runs(state), False
     if shown:
         c = load_config()  # a broken file is reported, not overwritten
         app = state.get('app') if isinstance(state.get('app'), str) else None
-        if wheel_mode(c, now, paused(read_pause(c), now), app, active_profile(now)) == 'hold':
+        timed, profile = paused(read_pause(c), now), active_profile(now)
+        if wheel_mode(c, now, timed, app, profile) == 'hold':
             return wheel_hold(steps, c, now)
+        scheduled = not (timed or app or profile)
     with config_lock():
         c = load_config()
         night = max(HOLD['minimum'], min(c['day'], c['night'] - steps * HOLD['step']))
@@ -1071,7 +1077,10 @@ def night_step(steps, now=None, asked=None):
             c = c | dict(night=night)
             atomic_json(CONFIG / 'config.json', c)
     if shown:
-        shown = not preview_action(night, now, asked=asked).get('late', False)
+        seen = night
+        if scheduled and late_share(c, now) > 0:
+            seen = round(schedule_temperature(c, now))
+        shown = not preview_action(seen, now, asked=asked).get('late', False)
     return dict(step='evening', kelvin=night, night=night, preview=shown, config=c, note=f'Evening colour {night} K')
 
 
@@ -1242,6 +1251,21 @@ def profile_follows_morning(now, config, before=None):
     atomic_json(STATE / 'profile.json', state)
 
 
+def follow_zone(now):
+    """After this computer's time zone changed under the running daemon (a trip): with fixed times the schedule runs
+    on the computer's clock, so a profile's morning and the evening a colour is held until are those of the new
+    clock, or over if that time has passed there, as a pause until the evening is read (zeitplan-1). Before, both
+    kept the moment of the old clock: a profile chosen at 21:00 in New York lasted until 13:00 in Berlin. Ends by the
+    clock (a hold for an hour) stay, and so does everything under sun times, which run on the place's clock.
+    Settings that cannot be read change nothing: the daemon names them, and the saved end stays as it is."""
+    try:
+        with config_lock():
+            c = load_config()
+            profile_follows_morning(now, c, c)
+    except (ValueError, OSError):
+        pass
+
+
 def profile_action(key, now=None):
     """Use a quick profile until the next morning, or end it with 'off'. The schedule is not changed."""
     if key != 'off' and key not in PROFILES:
@@ -1319,7 +1343,14 @@ def pause_action(action, duration=60):
         current = read_pause()
         now = time.time()
         active = paused(current, now)
-        if action == 'resume' or (action == 'toggle' and active):
+        shown = active
+        if action == 'toggle' and not active:
+            # A pause for an app or a full-screen window shows as a pause too, and the icon offers "resume" then: the
+            # toggle starts no hour of its own under it, which would keep the screen neutral after the app has gone
+            # (zustand-1). As the daemon says it; a status left by one that is gone names no pause.
+            state = snapshot()
+            shown = sunshift_runs(state) and state.get('paused') is True and isinstance(state.get('app'), str)
+        if action == 'resume' or (action == 'toggle' and shown):
             until = 0
         elif action == 'extend':
             if not active or current.get('until', 0) == -1:
@@ -2138,7 +2169,9 @@ def daemon(resume=False, child=False):
                     last_sent = float('-inf')
                 if now >= profiles_due or why == 'files':
                     profiles, profiles_due = read_profile_times(), now + 60
-                zone = notice_zone_change(zone)
+                known, zone = zone, notice_zone_change(zone)
+                if known is not None and zone != known:
+                    follow_zone(now)  # before this round reads the profile: its end is that of the new clock
                 levels = backlight()
                 requested = undim_on_request()
                 undimmed = requested or turned_up(screens, levels)
@@ -2566,8 +2599,13 @@ def panel_data():
     # Every 5 minutes, so a 5-minute fade looks like one; the day's events are worked out once, at noon, for all
     # points (IMP-03: 700 calendar reads per call before).
     events = schedule_events(c, (midnight + dt.timedelta(hours=12)).timestamp())
-    curve = [round(schedule_temperature(c, (midnight + dt.timedelta(minutes=5 * step)).timestamp(), events))
-             for step in range(289)]
+
+    def sample(step):
+        # The hour that comes twice in autumn: during its second pass the curve, and the preview started from
+        # now, follow that pass (F-308). In spring the hour that does not exist reads as the one after it.
+        wall = midnight + dt.timedelta(minutes=5 * step)
+        return round(schedule_temperature(c, wall.replace(fold=clock.fold).timestamp(), events))
+    curve = [sample(step) for step in range(289)]
     sun = None
     if c['location']:
         location_tz = ZoneInfo(c['location']['timezone'])
