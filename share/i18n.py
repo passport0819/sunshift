@@ -88,8 +88,8 @@ def format_text(text, args=()):
     return re.sub(r'%(\d)', fill, str(text))
 
 
-def translate(cat, key, args=(), count=None):
-    value = pick(cat.get(key), (args[0] if args else 0) if count is None else count)
+def translate(cat, key, args=()):
+    value = pick(cat.get(key), args[0] if args else 0)
     return format_text(value if isinstance(value, str) and value else key, args)
 
 

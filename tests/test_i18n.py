@@ -1,6 +1,7 @@
 """The German interface (gate N7): every word a person sees comes from the catalogues in i18n/, the panel and the
 program pick the same words, and German fits where the English did."""
 import ast
+import inspect
 import json
 import os
 from pathlib import Path
@@ -433,6 +434,15 @@ CASES = [
     ('l', 'hyprctl: something odd happened', []),
     ('l', '', []),
 ]
+
+
+class NoCountOfItsOwn(unittest.TestCase):
+    def test_translate_takes_the_plural_from_the_first_value_only(self):
+        # wartbarkeit-4: a separate count was passed by i18n.tn alone, which is gone; no caller on either side
+        # names one, so the plural form goes by the first value, in the program and in the panel alike.
+        self.assertEqual(list(inspect.signature(i18n.translate).parameters), ['cat', 'key', 'args'])
+        self.assertIn('function translate(catalogue, key, args) {', (ROOT / 'I18n.js').read_text())
+        self.assertEqual(i18n.translate({'%1 h': dict(one='%1 Stunde', other='%1 Stunden')}, '%1 h', (1,)), '1 Stunde')
 
 
 @unittest.skipUnless(node_available(), 'node is not installed')

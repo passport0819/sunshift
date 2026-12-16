@@ -474,13 +474,15 @@ class Guard(unittest.TestCase):
         self.assertFalse(g.may_start(10_000))
         # bedienung-3: "Screens of their own stopped working" read like a broken monitor, and "Choose again" named
         # nothing to click. The sentence says what is seen and what to do, without a button's name (that changes).
+        # It names the wait between the two clicks: "click twice" read like a double click, which starts nothing
+        # (EachScreen.test_two_clicks_before_the_panel_redraws_start_nothing_so_the_message_says_to_wait).
         self.assertEqual(g.error, 'A screen could not be set on its own, so all screens show the same colour for now. '
-                                  'To try again, click twice on the button of the screen that is to stay neutral '
-                                  '(off and on again).')
+                                  'To try again, click the button of the screen that is to stay neutral, wait until '
+                                  'its text changes, then click it again.')
         german = json.loads((ROOT / 'i18n/de.json').read_text())[g.error]
         self.assertEqual(german, 'Ein Bildschirm ließ sich nicht einzeln einstellen, darum haben gerade alle dieselbe '
-                                 'Farbe. Für einen neuen Versuch klick zweimal auf den Knopf des Bildschirms, der '
-                                 'neutral bleiben soll (aus und wieder an).')
+                                 'Farbe. Für einen neuen Versuch klick auf den Knopf des Bildschirms, der neutral '
+                                 'bleiben soll, warte, bis sein Text wechselt, und klick dann noch einmal.')
         g.forgive()  # the user changed the screens' choice: try again
         self.assertTrue(g.may_start(10_000))
         self.assertIsNone(g.error)

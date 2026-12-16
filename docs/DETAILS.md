@@ -372,11 +372,11 @@ over hyprsunset's colour, ends your hyprsunset (only your own), sets each screen
 hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no screen stays neutral, the helper ends
 and hyprsunset is back. Should the helper end by accident, Sunshift starts it again; after three failures within ten
 minutes, or at once when another program holds the screens' colours, every screen follows the schedule through
-hyprsunset and the panel says why. After three failures it also says how to try again: click twice on the button of
-the screen that is to stay neutral, off and on again. Across a reload of the bar's settings the helper stays and
-keeps the colours: the process that goes asks it to wait, and the next one takes it over; when none comes within 20
-seconds, it ends and the screens go neutral. Without `python-pywayland` the panel says which package to
-install, and nothing changes.
+hyprsunset and the panel says why. After three failures it also says how to try again: click the button of the
+screen that is to stay neutral, wait until its text changes, then click it again (two clicks faster than the panel
+redraws both switch the screen off). Across a reload of the bar's settings the helper stays and keeps the colours:
+the process that goes asks it to wait, and the next one takes it over; when none comes within 20 seconds, it ends
+and the screens go neutral. Without `python-pywayland` the panel says which package to install, and nothing changes.
 
 A list in `neutral_screens` that Sunshift cannot read (edited by hand: an entry that is no screen name, more than 16
 entries, a damaged file) is taken as a whole or not at all: the last choice that could be read stays, the panel

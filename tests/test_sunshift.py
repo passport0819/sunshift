@@ -5971,15 +5971,15 @@ class EachScreen(TempCase):
             each.step(['DP-1'], now)
         self.assertEqual(len(self.helpers), self.ctm.Guard.TRIES)
         self.assertFalse(each.active)
-        self.assertIn('click twice on the button of the screen that is to stay neutral (off and on again)', each.error)
+        self.assertIn('click the button of the screen that is to stay neutral, wait until its text changes', each.error)
         # A new choice in the panel tries again.
         self.assertTrue(each.step(['DP-1', 'HDMI-A-1'], now))
         self.assertTrue(each.active)
         self.assertIsNone(each.error)
 
     def test_what_the_message_says_to_click_starts_the_helper_again(self):
-        # bedienung-3: the message asks for two clicks on the screen's button, off and on again. The same choice
-        # alone starts nothing, however long one waits.
+        # bedienung-3: the message asks for two clicks on the screen's button, off and then on again. The same
+        # choice alone starts nothing, however long one waits.
         each, now = sunshift.EachScreen(self.spawn), 0
         each.step(['DP-1'], now)
         for _ in range(self.ctm.Guard.TRIES):
@@ -5995,6 +5995,46 @@ class EachScreen(TempCase):
         self.assertEqual((len(self.helpers), each.error), (tried, None))
         each.step(['DP-1'], now + 100_002)  # the second: it is to stay neutral again
         self.assertEqual((len(self.helpers), each.active, each.error), (tried + 1, True, None))
+
+    def test_two_clicks_before_the_panel_redraws_start_nothing_so_the_message_says_to_wait(self):
+        # The panel takes the command from what the button shows at the click, and shows the new choice only after
+        # the command ran and the panel loaded again. Two clicks faster than that both say "follow": the screen is
+        # no longer chosen, nothing is tried, and the message is gone. So the message names the wait.
+        self.assertIn('onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral '
+                      '? "follow" : "neutral"], "")', (ROOT / 'Panel.qml').read_text())
+
+        def click(shown):
+            """What the panel sends for a click while it shows `shown`, and what the daemon reads next."""
+            return sunshift.set_screen('DP-1', 'follow' if 'DP-1' in shown else 'neutral')['config']['neutral_screens']
+
+        def failed():
+            each, now = sunshift.EachScreen(self.spawn), 0
+            chosen = click([])
+            each.step(chosen, now)
+            for _ in range(self.ctm.Guard.TRIES):
+                self.helpers[-1].returncode = 1
+                now += 101
+                each.step(chosen, now)
+                each.step(chosen, now + 50)
+            self.assertTrue(each.error)
+            return each, now + 100, chosen
+
+        each, now, shown = failed()
+        tried = len(self.helpers)
+        click(shown)
+        chosen = click(shown)  # the button still showed the old choice
+        each.step(chosen, now)
+        self.assertEqual((chosen, len(self.helpers), each.active, each.error), ([], tried, False, None))
+
+        each, now, shown = failed()
+        tried = len(self.helpers)
+        self.assertIn('wait until its text changes, then click it again', each.error)
+        self.assertNotIn('twice', each.error)
+        shown = click(shown)
+        each.step(shown, now)  # the panel shows "Follows schedule" by now
+        shown = click(shown)
+        each.step(shown, now + 1)
+        self.assertEqual((shown, len(self.helpers), each.active, each.error), (['DP-1'], tried + 1, True, None))
 
     def test_a_helper_that_no_longer_answers_counts_as_failed(self):
         each = sunshift.EachScreen(self.spawn)

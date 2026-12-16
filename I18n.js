@@ -45,9 +45,9 @@ function format(text, args) {
 }
 
 // The text for key, in the catalogue's language: catalogue maps English keys to the words of the language in use
-// (with English below them); count picks a plural form.
-function translate(catalogue, key, args, count) {
-  var value = pick((catalogue || {})[key], count === undefined ? (args && args.length ? args[0] : 0) : count)
+// (with English below them); the first value picks a plural form.
+function translate(catalogue, key, args) {
+  var value = pick((catalogue || {})[key], args && args.length ? args[0] : 0)
   return format(typeof value === "string" && value.length > 0 ? value : key, args)
 }
 

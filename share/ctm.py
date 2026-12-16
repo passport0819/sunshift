@@ -380,9 +380,12 @@ class Guard:
         self.failures = [when for when in self.failures if now - when < self.WINDOW] + [now]
         if len(self.failures) >= self.TRIES:
             # What is seen and what to do, without a button's name: the button reads "Neutral · not yet" by then
-            # (bedienung-3). The same choice alone starts nothing; off and on again does (EachScreen.step).
+            # (bedienung-3). The same choice alone starts nothing; off and on again does (EachScreen.step). The wait
+            # is part of it: the panel takes the command from what the button shows, so two clicks before it has
+            # redrawn both switch the screen off.
             self.error = ('A screen could not be set on its own, so all screens show the same colour for now. To try '
-                          'again, click twice on the button of the screen that is to stay neutral (off and on again).')
+                          'again, click the button of the screen that is to stay neutral, wait until its text '
+                          'changes, then click it again.')
         self.next_start = now + self.DELAYS[min(len(self.failures), len(self.DELAYS)) - 1]
 
     def may_start(self, now):

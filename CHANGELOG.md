@@ -170,9 +170,9 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   it was chosen, but not that it was a button, and could not be pressed. Whether a screen reader reaches the panel
   at all is Omarchy's to decide and was not tried (bedienung-2).
 - When a screen that is to stay neutral could not be set three times in ten minutes, the panel says "A screen could
-  not be set on its own, so all screens show the same colour for now", and how to try again: two clicks on that
-  screen's button, off and on again. Before, it said "Screens of their own stopped working" and "Choose again to
-  retry" (bedienung-3).
+  not be set on its own, so all screens show the same colour for now", and how to try again: click that screen's
+  button, wait until its text changes, then click it again. Before, it said "Screens of their own stopped working"
+  and "Choose again to retry" (bedienung-3).
 
 ### Changed
 
@@ -181,13 +181,14 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - The bar reads Sunshift's status file only when it changes: about 2 reads a minute instead of 60 while nothing
   happens. The panel uses the service's copy instead of reading the file again.
 - For those who work on Sunshift's code: one test failed in the evening and at night because it read the real
-  clock, and two failed on a computer whose time zone is far from Zurich's; all three now set their own time
-  (wartbarkeit-1).
+  clock, and one failed on a computer whose clock is four or five hours from Zurich's; both now set their own
+  time, as does a third that shared the second's assumption without failing (wartbarkeit-1).
 - The tests try every limit of the panel's sliders on the program itself, also the daytime colour's, which no test
   held; the half hour of the late fade in the panel's words is tied to the program's, and the panel takes the 12
   seconds after which a status is too old from the bar instead of a number of its own (wartbarkeit-3).
-- Code that nothing used is gone: `solar.search_locations`, which only the tests called, `i18n.tn`, and a check in
-  `revoke` that could never apply (wartbarkeit-4).
+- Code that nothing used is gone: `solar.search_locations`, which only the tests called, `i18n.tn` with the separate
+  count that only it passed to `translate` (in the program and in the panel), and a check in `revoke` that could
+  never apply (wartbarkeit-4).
 - The details describe the late stage's brightness keys, the moment the place index is built, the screens during an
   update and the order of the steps to remove Sunshift correctly; the place data's description names its real
   selection (GeoNames' cities1000, which also holds smaller seats and places without a known population).
