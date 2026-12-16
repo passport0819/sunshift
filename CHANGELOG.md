@@ -90,8 +90,10 @@ a preview of the day on today's curve.
   cannot be read is said as such instead of "no places".
 - Hiding Omarchy's night-light icon reads the list back and keeps an indicator another program added meanwhile.
 - A key or a note of your own in Sunshift's key file stays also when it calls or names Sunshift: "Remove Super +
-  brightness keys" and the update from 1.9 take out only the lines Sunshift wrote, exactly as it wrote them. With
-  a key of your own left in the file, the panel offers "Add Super + brightness keys" again.
+  brightness keys" takes out only the lines Sunshift wrote, exactly as it wrote them, and the update from 1.9 counts
+  only those lines as its own: a shortcut file of 1.9 with any other line in it stays whole, with the line in
+  `hyprland.lua` that loads it. With a key of your own left in the file, the panel offers "Add Super + brightness
+  keys" again.
 - Wi-Fi location or OpenStreetMap switched off while a request still waits for its connection: the request does not
   leave. A search under way then goes on with Open-Meteo alone. The panel saves such a switch at once, also while
   another of its commands is still running.

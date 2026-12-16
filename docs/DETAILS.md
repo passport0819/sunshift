@@ -41,7 +41,8 @@ is given the time it needs.
 ## How it runs
 
 Sunshift is a plugin of the bar and nothing else: no installer, no background service of the system, no command in
-your home folder, and no change to Hyprland's or hyprsunset's settings.
+your home folder, and no change to hyprsunset's settings. Hyprland's settings change only if you add the optional
+`Super` + brightness keys: a file of their own and one line in `hyprland.lua`.
 
 | What | How |
 |---|---|
@@ -155,14 +156,14 @@ enables the plugin once more and changes no file; from a terminal the same is
   the profile. Brightness stays with its slider. A new colour for a running hold (the slider let go, the wheel over
   the bar icon by day, `holdColour`) shows at once; a new hold fades in within seconds. The bar icon shows a light bulb and its tooltip says "Hold" while a
   colour is held; a timed hold counts down in the panel like a pause.
-- **See a colour before the evening.** Moving the Evening slider or the Hold slider shows its colour on the screen
-  at once, also by day, until 10 seconds after the slider last moved; then the screen goes back to what the schedule
+- **See a colour before the evening.** Moving the Evening slider, the Hold slider or the late colour slider under
+  Bedtime shows its colour on the screen at once, also by day, until 10 seconds after the slider last moved; then the screen goes back to what the schedule
   says. The wheel over the bar icon does the same for the evening colour from the evening on. A preview shows over a pause, a profile or
   a held colour. Pausing, resuming, making a pause longer (+5 min, +1 hour), choosing a profile, holding or letting
   go of a colour, the night-light key and Quit end it at once, as does a restart of the bar; so does `Super` +
   brightness down during a timed pause, which ends the pause. Saving a setting does not, nor do the brightness keys
-  at other times. Notches of the wheel that had not run yet when any of these comes, or a `Super` + brightness key,
-  are dropped, and the number beside the icon shows the evening colour that was saved; a notch already on its way is
+  at other times. Notches of the wheel that had not run yet when any of these comes (except the night-light key, which only
+  leaves out their preview), or a `Super` + brightness key, are dropped, and the number beside the icon shows the evening colour that was saved; a notch already on its way is
   still saved, without its preview.
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys (if you add them) change it in 5 % steps; turning a laptop's own
@@ -243,7 +244,7 @@ as in Omarchy's own panels, so it stays recognisable under the cursor); then:
 |---|---|
 | `Tab`, `Shift + Tab` | the next or previous control, one by one; past the last one, on to the next panel of the bar |
 | Arrow keys or `h` `j` `k` `l` | up and down between rows, left and right along a row |
-| `Left`, `Right` on a slider | move it one step, with `Shift` five steps; saved once you stop pressing (the Evening and Hold sliders show their colour as they move) |
+| `Left`, `Right` on a slider | move it one step, with `Shift` five steps; saved once you stop pressing (the Evening, Hold and late colour sliders show their colour as they move) |
 | `Enter` or `Space` | press the button, or choose the place under the cursor |
 | `Home`, `End` | the first or last control |
 | `Delete` or `x` | on an app's **Remove**: take the app off the list |
@@ -468,7 +469,8 @@ rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift
 
 Out of the box Sunshift sends nothing anywhere. The suggested location comes from your time zone and the
 time-zone table on your computer, or from the place Omarchy's weather already uses (read from Omarchy's
-settings on disk; its time zone is looked up in the same table). Sunrise and sunset are calculated locally.
+settings on disk; its time zone comes from the nearest town in the place list on your computer, or from the
+time-zone table). Sunrise and sunset are calculated locally.
 Window titles are dropped as soon as Hyprland hands them over, never stored or sent.
 
 Network access happens only when you ask for it:

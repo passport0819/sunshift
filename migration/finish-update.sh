@@ -146,7 +146,7 @@ if [[ -e $latest || -L $latest ]]; then has_latest=true; saved=$latest; fi
 # A link in its place is the user's: Sunshift never puts one there.
 holds_note() { [[ ! -e $conf && ! -L $conf ]] || { [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; }
 # A run cut off (a power cut, kill -9) as it put hyprsunset.conf back or began a copy beside it left that file behind,
-# and no later run took it away (final review of 2.1, update-3). Only the names this script makes, only plain files,
+# and no later run took it away (final review of 2.1, update-3; the first copy's bare name too, review of the texts). Only the names this script makes, only plain files,
 # and only what is sure to be such a leftover: an empty file, or a temporary copy that holds a saved version. A file of
 # the user's own stays, and so does a whole copy beside it, which put_beside below takes as made.
 saved_versions=()
@@ -161,7 +161,7 @@ holds_a_saved_version() {
 for left in "$conf".sunshift-??????; do
   if [[ -f $left && ! -L $left ]] && { [[ ! -s $left ]] || holds_a_saved_version "$left"; }; then rm -f -- "$left"; fi
 done
-for left in "$conf".before-sunshift.??????; do
+for left in "$conf".before-sunshift "$conf".before-sunshift.??????; do
   if [[ -f $left && ! -L $left && ! -s $left ]] && ! holds_a_saved_version "$left"; then rm -f -- "$left"; fi
 done
 # The copies beside it are made first, while nothing is removed yet, and each one is checked: one that cannot be made

@@ -1170,6 +1170,27 @@ class Interrupted(MigrationCase):
         self.assertEqual(self.sunset.read_text(), 'profile { time = 9:00 }\n')
         self.assertEqual(self.check(), '')
 
+    def test_a_run_killed_while_the_first_copy_is_put_beside_leaves_no_empty_copy(self):
+        """The same for the first copy, under the bare name hyprsunset.conf.before-sunshift: the cleanup knew only the
+        names with a random ending, so the empty file stayed for good and the next copy took a random name instead
+        (review of the 2.1 texts, 16.12.)."""
+        install = self.tmp / 'checkout/install.sh'
+        for hour in (8, 9):
+            self.sunset.write_text(f'profile {{ time = {hour}:00 }}\n')
+            done = subprocess.run([str(install)], env=self.environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.update()
+        cp = killing(self.tmp, 'cp', '*/hyprsunset.conf.before-sunshift', ': > "$last"')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 137, done.stdout + done.stderr)
+        self.assertEqual(self.sunset.with_name('hyprsunset.conf.before-sunshift').read_text(), '', 'left empty')
+        cp.unlink()
+        self.finished()
+        copies = sorted(self.sunset.parent.glob('hyprsunset.conf.before-sunshift*'))
+        self.assertEqual(sorted(p.read_text() for p in copies), ['profile { time = 7:00 }\n', 'profile { time = 8:00 }\n'])
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 9:00 }\n')
+        self.assertEqual(self.check(), '')
+
     def test_a_copy_that_cannot_be_made_does_not_remove_one_of_an_earlier_run(self):
         """Only the copies of this run go when one of them fails, not one a run before it left there."""
         install = self.tmp / 'checkout/install.sh'
