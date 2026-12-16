@@ -191,9 +191,9 @@ a preview of the day on today's curve.
   showed it. When systemd did not answer, a next run asks it again (final review, update-1).
 - **Finish the update** no longer says that your newer `hyprsunset.conf` is put back when that file was changed
   since and stays as it is (final review, update-2).
-- A run of **Finish the update** cut off (a power cut, say) as it put `hyprsunset.conf` back or began a copy beside
-  it no longer leaves an empty or temporary file next to it for good: the next run takes it away (final review,
-  update-3).
+- A run of **Finish the update** cut off (a power cut, say) as it put `hyprsunset.conf` or the menu file back, or
+  began a copy beside `hyprsunset.conf`, no longer leaves an empty or temporary file next to it for good: the next
+  run takes it away (final review, update-3).
 
 ### Changed
 

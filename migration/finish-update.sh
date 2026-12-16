@@ -337,6 +337,10 @@ fi
 # out: a run cut off right after that finds no rows the next time, and the backup, which goes at the end, was then
 # the last copy of the file as it was (Codex release review 15.12., F-004).
 if [[ -e $MENU ]]; then
+  # A copy a run cut off left beside the real file (below): empty, or the saved one (final review of 2.1, update-3).
+  for left in "$(readlink -f -- "$MENU")".??????.sunshift-new; do
+    if [[ -f $left && ! -L $left ]] && { [[ ! -s $left ]] || cmp -s -- "$left" "$BACKUP/omarchy-menu.jsonc"; }; then rm -f -- "$left"; fi
+  done
   # Sunshift made the file, or added the braces to one that had none.
   # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
   if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then

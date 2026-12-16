@@ -1224,6 +1224,31 @@ class MenuPutBack(MigrationCase):
         self.assertEqual(self.check(), '')
 
 
+    def killed_while_put_back(self, first):
+        """Final review of 2.1, update-3: as with hyprsunset.conf, a run cut off as it put the menu file back left its
+        copy beside it for good, empty or whole."""
+        mine = '// my notes for the menu\n'
+        self.menu.parent.mkdir(parents=True, exist_ok=True)
+        self.menu.write_text(mine)
+        self.install_1_9()
+        self.update()
+        stub = killing(self.tmp, 'cp', '*/omarchy-menu.jsonc.*.sunshift-new', first)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 137, done.stdout + done.stderr)
+        self.assertEqual(len(list(self.menu.parent.glob('omarchy-menu.jsonc.*.sunshift-new'))), 1, 'the copy is left behind')
+        stub.unlink()
+        self.finished()
+        self.assertEqual([f.name for f in self.menu.parent.iterdir()], [self.menu.name])
+        self.assertEqual(self.menu.read_text(), mine)
+        self.assertEqual(self.check(), '')
+
+    def test_a_run_killed_before_the_menu_file_is_copied_back_leaves_no_copy(self):
+        self.killed_while_put_back('')
+
+    def test_a_run_killed_after_the_menu_file_is_copied_back_leaves_no_copy(self):
+        self.killed_while_put_back('/usr/bin/cp "$@"')
+
+
 class LuaText(MigrationCase):
     """Release audit 14.12., A14: the line inside Lua text (long strings and long comments of any level) is text; the
     real line right after it is taken out, and a module of a similar name stays."""
