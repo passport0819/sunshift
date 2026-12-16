@@ -586,8 +586,13 @@ def undim():
 
 
 def slider_full():
-    """The slider back to 100 %. Under the settings lock."""
-    c = load_config()
+    """The slider back to 100 %. Under the settings lock. Settings that cannot be read are left alone: the slider
+    cannot be set in them, and the round reports them as broken right after, with a pause still kept (external
+    review of 2.1, F-005)."""
+    try:
+        c = load_config()
+    except (ValueError, TypeError):
+        return
     if c['brightness'] != 100:
         atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
 

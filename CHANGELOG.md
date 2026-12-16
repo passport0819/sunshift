@@ -202,6 +202,9 @@ a preview of the day on today's curve.
 - With Wi-Fi location on and fixed times chosen, Sunshift sleeps between its rounds as it does without Wi-Fi
   location. Before, the resting lookup woke it 20 times a second, about 72,000 times an hour, which cost a laptop
   battery for as long as that setting stayed (external review of 2.1, F-001).
+- Turning the laptop screen up during a pause while the settings file cannot be read keeps the pause in the status
+  and ends a profile's own dimming (Candlelight, Late night). Before, the status lost "paused" for a second, and the
+  turn-up was lost: once the file was repaired, the profile dimmed the screen again (external review of 2.1, F-005).
 
 ### Changed
 

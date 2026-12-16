@@ -6741,6 +6741,41 @@ class ReleaseAuditPause(TempCase):
         self.assertNotIn('paused', status)
         self.assertIn('transition', status.get('error') or '')
 
+    def test_turning_up_during_a_pause_with_broken_settings_keeps_the_pause_and_ends_the_profile_brightness(self):
+        # External review of 2.1, F-005: the slider could not be set in settings that cannot be read, and that error
+        # left the round before the pause was set again (paused missing from the status for a round) and before a
+        # profile's own dimming ended. The turn-up was used up, so the dimming came back once the file was repaired.
+        device = self.tmp / 'backlight/intel_backlight'
+        device.mkdir(parents=True)
+        (device / 'max_brightness').write_text('100\n')
+
+        def level(percent):
+            (device / 'brightness').write_text(f'{percent}\n')
+        level(30)
+
+        def broken():
+            sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(transition='invalid'))
+
+        def key():
+            sunshift.atomic_json(sunshift.RUNTIME / sunshift.UNDIM_REQUEST, dict(config=sunshift.config_stamp()))
+        for name, turn_up, wakes in (('turned up past half', lambda: level(80), None),
+                                     ('brightness key at full', key, 'files')):
+            with self.subTest(name):
+                (sunshift.STATE / 'profile.json').unlink(missing_ok=True)
+                level(30)
+                seen = []
+                self.live(self.local(2026, 6, 1, 23, 30), seconds=60, brightness=60, happen=[
+                    (20, lambda: sunshift.profile_action('candlelight'), 'files'), (30, broken, 'files'),
+                    (33, lambda: sunshift.pause_action('pause'), 'files'), (50, turn_up, wakes)] + [
+                    (at + .5, lambda: seen.append(sunshift.read_json(sunshift.RUNTIME / 'status.json', {})), None)
+                    for at in range(45, 58)])
+                for status in seen:
+                    self.assertIs(status.get('paused'), True, status)
+                    self.assertEqual(status.get('brightness'), 100, status)
+                    self.assertIn('transition', status.get('error') or '')
+                self.assertIs(sunshift.read_json(sunshift.STATE / 'profile.json', {}).get('slider'), True)
+                sunshift.pause_action('resume')
+
     def test_a_pause_that_cannot_reach_the_screen_is_not_reported_as_one(self):
         status = {}
 
