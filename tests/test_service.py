@@ -165,6 +165,12 @@ class Logic(unittest.TestCase):
         self.assertEqual(exits[5], dict(restart=False, delayMs=0, failures=0))
         self.assertEqual(exits[6], dict(restart=False, delayMs=0, failures=0))
 
+    def test_a_quit_given_up_on_is_started_again(self):
+        # leiste-2: `quit` said "it stays on" and took its mark away; the process that ended all the same says so with
+        # a code of its own, which is no 0 (off) and no UPDATED, so the bar starts Sunshift again.
+        ended = self.node(f'L.afterExit({{code: {sunshift.QUIT_WITHDRAWN}, wanted: true, failures: 0, ranMs: 3600000}})')
+        self.assertEqual(ended, dict(restart=True, delayMs=1000, failures=1))
+
     def test_a_new_version_on_disk_is_started_at_once(self):
         # Gate N3: after `omarchy plugin update` the daemon ends with its own code; the new one starts at once, and
         # that is no failed start.
@@ -559,6 +565,16 @@ class PreviewEnders(TempCase):
 
 
 @unittest.skipUnless(shutil.which('node') and shutil.which('flock'), 'node or flock is not installed')
+def teardown_command():
+    """The shell command Service.qml leaves behind when it goes, word for word as the bar hands it to sh."""
+    end = SERVICE[SERVICE.index('Component.onDestruction'):]
+    expression = end[end.index('["sh", "-c",') + len('["sh", "-c",'):end.index(',\n      "sunshift-teardown"')]
+    script = f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))}); console.log({expression})'
+    script = 'const Module = require("module"); const fs = require("fs");\n' \
+             'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' + script
+    return subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout.rstrip('\n')
+
+
 class Teardown(unittest.TestCase):
     """The command Service.qml leaves behind when it goes, run as the bar runs it."""
 
@@ -566,12 +582,7 @@ class Teardown(unittest.TestCase):
         holder = tempfile.TemporaryDirectory(prefix='sunshift-test-')
         self.addCleanup(holder.cleanup)
         self.tmp = Path(holder.name)
-        end = SERVICE[SERVICE.index('Component.onDestruction'):]
-        expression = end[end.index('["sh", "-c",') + len('["sh", "-c",'):end.index(',\n      "sunshift-teardown"')]
-        script = f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))}); console.log({expression})'
-        script = 'const Module = require("module"); const fs = require("fs");\n' \
-                 'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n' + script
-        self.command = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout.rstrip('\n')
+        self.command = teardown_command()
         self.fake = self.tmp / 'bin'
         self.fake.mkdir()
         self.log = self.tmp / 'log'
@@ -643,6 +654,44 @@ class Teardown(unittest.TestCase):
         self.status.write_text('{\n  "temperature": 4000,\n  "night": 3000\n}')
         self.log.unlink()
         self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+
+    def answers(self, kelvin):
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n'
+                                          f'[ "$*" = "hyprsunset temperature" ] && echo {kelvin}\nexit 0\n')
+
+    def test_the_colour_sent_last_counts_not_the_one_the_fade_stands_at(self):
+        # bildschirme-1 = leiste-1: a slow fade sends a colour only every 4 K, while the status named the step between.
+        # Switched off in such a moment, the reset took Sunshift's own colour for someone else's and left the screen
+        # warm, with no error said. The status now names the colour sent, and the reset compares with that one.
+        self.quickly()
+        reset = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
+        for status, shown, own in (('{"temperature": 6064, "sent": 6067}', 6067, True),
+                                   ('{\n  "sent": 6067,\n  "temperature": 6064\n}', 6067, True),
+                                   ('{"temperature": 6064, "sent": 6067}', 6064, False),  # the fade's step: never on the screen
+                                   ('{"temperature": 6064, "sent": 6067}', 4000, False),
+                                   ('{"preview": {"temperature": 3000}, "sent": 6067, "temperature": 6064}', 6067, True)):
+            with self.subTest(status=status, shown=shown):
+                self.status.write_text(status)
+                self.log.unlink(missing_ok=True)
+                self.answers(shown)
+                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[2]])
+                said = json.loads(self.status.read_text())
+                self.assertEqual((said['stopped'], said['error']), (True, None))
+
+    def test_a_status_without_the_colour_sent_counts_within_a_fades_step(self):
+        # A status that names no colour sent (written by a process of a version before, or by hand): the colour of
+        # the fade counts, and one less than the 4 K of a fade's step away from it is still Sunshift's own.
+        self.quickly()
+        reset = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
+        for status, shown, own in (('{"temperature": 3000}', 3002, True), ('{"temperature": 3000}', 2997, True),
+                                   ('{"temperature": 3000}', 3004, False), ('{"temperature": 3000}', 2996, False),
+                                   ('{"temperature": 3000, "sent": null}', 3003, True),
+                                   ('{"temperature": 3000, "sent": null}', 4000, False)):
+            with self.subTest(status=status, shown=shown):
+                self.status.write_text(status)
+                self.log.unlink(missing_ok=True)
+                self.answers(shown)
+                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[2]])
 
     def test_the_service_tears_down_also_when_its_last_process_left_the_colours(self):
         self.assertIn('if (!daemon.running && !root.coloursLeft) return', SERVICE)

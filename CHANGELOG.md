@@ -59,6 +59,23 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - A pause, a profile or a held colour that has ended stays ended when the clock is set back.
 - Switching the plugin off in the seconds of an update no longer leaves a warm screen behind, and the late reset
   leaves Omarchy's own night light alone if it was switched on meanwhile.
+- Switching the plugin off or removing it during the evening or morning fade sets the screens neutral. Before, in
+  about every second moment of a fade, the screen stayed slightly warm and no error was said: a slow fade sends a
+  colour only every 4 K, the status named the step between, and the reset took the screen's colour for another
+  program's. The status now names the colour sent (`sent`), and the reset compares with that (bildschirme-1).
+- A laptop screen that an idle dimmer or a light sensor darkens and brings back no longer sets Brightness to 100 %.
+  Coming back to at most where the screen stood, within half an hour, is no turning up; further up still ends the
+  dimming at once (bildschirme-2).
+- `quit` waits 24 seconds instead of 12 for the screens to be reset, which a hyprsunset that hangs can take. Before,
+  it could say "it stays on" about a Sunshift that then went off. Should even that not be enough, Sunshift is
+  started again, as the message says (leiste-2).
+- When Sunshift's program ends by an error, the panel names the error and then says NOT RUNNING. Before, it said
+  "Off · all screens neutral", as after Quit, and said no reason when the program failed before its first round
+  (robustheit-1).
+- Without hyprsunset the panel says so in a sentence: that it is not installed and how to install it, or that it
+  is not running and Sunshift keeps trying to start it. Before, it showed "Couldn't connect to hyprsunset socket".
+  One that is not installed is no longer started every 10 seconds, and one that does not come up is tried once a
+  minute after the first minute (robustheit-4).
 - Omarchy's night-light icon in the bar pauses and resumes Sunshift; a screen kept neutral keeps its choice when the
   settings file is damaged, and the panel tells the chosen and the working choice apart.
 - A brightness set by another program is shown as it is; a brightness raised in the late stage counts for that

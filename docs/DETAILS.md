@@ -39,9 +39,9 @@ your home folder, and no change to Hyprland's or hyprsunset's settings.
 
 | What | How |
 |---|---|
-| The schedule | The bar runs Sunshift's program from the plugin's folder (`~/.config/omarchy/plugins/passport0819.sunshift/`) for as long as the plugin is on, and starts it again should it ever end by accident (after 1, 2, 4 … seconds, a minute at most) |
+| The schedule | The bar runs Sunshift's program from the plugin's folder (`~/.config/omarchy/plugins/passport0819.sunshift/`) for as long as the plugin is on, and starts it again should it ever end by accident (after 1, 2, 4 … seconds, a minute at most). After such an end the panel names the error for some seconds and then says NOT RUNNING; it does not say "Off", which only Quit does |
 | Omarchy's night light | The bar hands it over to Sunshift while the plugin is on; see [Omarchy's night light](#omarchys-night-light) |
-| hyprsunset | Sunshift starts it if it does not run, and leaves `~/.config/hypr/hyprsunset.conf` alone. Should that file set a colour at a time of its own (Omarchy's sets neutral at 07:00), Sunshift sets its colour again within seconds |
+| hyprsunset | Sunshift starts it if it does not run (every 10 seconds for a minute, then once a minute, and the panel says that it is not running; one that is not installed is not started, and the panel says how to install it), and leaves `~/.config/hypr/hyprsunset.conf` alone. Should that file set a colour at a time of its own (Omarchy's sets neutral at 07:00), Sunshift sets its colour again within seconds |
 | `Super` + brightness keys | Optional, see [Super + brightness keys](#super--brightness-keys) |
 | Omarchy's night-light icon in the bar | Stays unless you hide it, see [Omarchy's night-light icon](#omarchys-night-light-icon) |
 | Your settings | `~/.config/sunshift/config.json` |
@@ -158,7 +158,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
 - **Darker than the screen allows, if you like.** "Brightness" darkens the screen below its own minimum,
   day and night. `Super` + the brightness keys (if you add them) change it in 5 % steps; turning a laptop's own
   screen up past half brightness, or pressing the brightness-up key when it is already at full, sets it back to
-  100 % at once (external monitors do not). `Super` + brightness down during a timed pause ends the pause and dims;
+  100 % at once (external monitors do not). A screen that got darker and comes back to where it stood within half an
+  hour was not turned up: an idle dimmer or a light sensor did that, and the slider stays. `Super` + brightness down during a timed pause ends the pause and dims;
   during a pause for an app it only moves the slider. After "Quit Sunshift" the keys do nothing. While dimmed, the
   bar icon's tooltip says how bright the screen is. Off (100 %) by default.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift sets the colour of all
@@ -166,6 +167,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
   start it again (panel, right-click on the icon, `Super + Alt + N` or `omarchy-shell passport0819.sunshift start`)
   or log in next time, also across a restart of the bar. Its tooltip and the note right under the button say so.
+  The `quit` command waits up to 24 seconds for the screens to be reset; should that take longer (a hyprsunset that
+  hangs), it says that Sunshift stays on, and the bar starts Sunshift again.
   After Quit, and when Sunshift has stopped unexpectedly (the PAUSE header then says NOT RUNNING), the panel hides
   pause, profiles and hold, which only a running Sunshift carries out, and offers **Start Sunshift** instead.
 - **Today at a glance.** The panel draws today's temperature curve in 5-minute steps and marks the current time;
@@ -411,7 +414,8 @@ button in the panel's settings. The `sunshift` command is gone; see [Commands](#
 ## Removing
 
 `omarchy plugin remove passport0819.sunshift` ends Sunshift, sets every screen back to neutral, and gives the
-night-light key and menu entries back to Omarchy. Removed while it is switched on, Sunshift also tidies up after
+night-light key and menu entries back to Omarchy. A colour that is not the one Sunshift sent last stays: Omarchy's
+own night light was switched on meanwhile. Removed while it is switched on, Sunshift also tidies up after
 itself: it takes its `Super` + brightness keys out of Hyprland's settings (a key or note of your own in
 `~/.config/hypr/sunshift_keys.lua` stays, and the file with it), and it puts Omarchy's night-light icon back at its
 place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-light icon** or in the update from 1.9.
@@ -486,6 +490,10 @@ Like any web request, these services see your IP address. Their own privacy poli
   own settings, which Sunshift changes only on that click.
 - After `omarchy plugin update`, the panel is new only after a restart of the bar.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
+- Sunshift cannot tell who made a laptop's screen brighter. A screen that comes back from a dip to at most where it
+  stood, within half an hour, counts as an idle dimmer's or a light sensor's doing, also when you did it by hand;
+  turn it up further, or use the slider, to end the dimming. A light sensor that makes the screen brighter than it
+  was before, or brings it back after more than half an hour, still sets Brightness to 100 %.
 - Single screens need `python-pywayland`; without it every screen gets the same colour.
 - hyprsunset older than 0.4.0 works, but the first fade after a start begins from neutral instead of the colour the
   screen had.

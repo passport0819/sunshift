@@ -464,8 +464,11 @@ Item {
   // takes it over) is left, so every screen is neutral (review of 13.12., Antigravity F-005).
   // Also when no process runs right now but the last one left its colours: an update hands them to the next one,
   // and a process that died may have had no time to reset them. Switched off in that moment, nothing would start to
-  // take them over (Astra on 2.0, open risks). And a colour hyprsunset shows that is not the one Sunshift last said
+  // take them over (Astra on 2.0, open risks). And a colour hyprsunset shows that is not the one Sunshift sent last
   // is someone else's, Omarchy's own night light switched on meanwhile: the late reset leaves it (gamma is reset).
+  // The colour sent is the status file's "sent", not its "temperature": a slow fade sends only every 4 K, and the
+  // steps between were never on the screen (bildschirme-1). A status without "sent" names the fade's colour only,
+  // so one less than 4 K away from it still counts as Sunshift's own.
   Component.onDestruction: {
     root.wanted = false
     if (Registry.service === root) Registry.service = null
@@ -476,8 +479,9 @@ Item {
     Quickshell.execDetached(["sh", "-c",
       'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
       'kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
-      'reset() { e=null; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); now=$(hyprctl hyprsunset temperature 2>/dev/null); ' +
-      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && [ "$now" != "$mine" ]; then :; else hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; fi; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
+      'reset() { e=null; near=0; mine=$(sed -n "s/.*\\"sent\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); ' +
+      '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(hyprctl hyprsunset temperature 2>/dev/null); ' +
+      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; fi; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       'printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$2.tmp" && mv -f "$2.tmp" "$2"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',

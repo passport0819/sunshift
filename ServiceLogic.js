@@ -98,8 +98,9 @@ function backoffMs(failures) {
 
 // The background process ended. code: its exit code, -1 when a signal ended it. wanted: the service still wants it
 // (the plugin is on, no Sunshift 1.9 is in charge). Asked to end (0: Quit, or the service stopped it) it stays off;
-// after anything else it is started again, later each time it fails in a row. A newer version on disk (UPDATED) is
-// started at once and is no failure.
+// after anything else it is started again, later each time it fails in a row: an accident, another Sunshift holding
+// the lock (LOCKED), or a Quit the command gave up on and said "it stays on" (the program's QUIT_WITHDRAWN). A newer
+// version on disk (UPDATED) is started at once and is no failure.
 function afterExit(o) {
   var failures = Number(o.failures) || 0
   if (Number(o.ranMs) >= STEADY_AFTER) failures = 0

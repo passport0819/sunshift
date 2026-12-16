@@ -1079,7 +1079,7 @@ class LocateCommand(TempCase):
         sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'old': [old, []]})
         sunshift.forget_old_searches()
         self.assertFalse((sunshift.STATE / 'search-cache.json').exists())
-        self.assertIn('forget_old_searches()', inspect.getsource(sunshift.daemon))
+        self.assertIn('forget_old_searches()', inspect.getsource(sunshift.keep_schedule))
 
     def test_forget_removes_the_saved_searches(self):
         sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'5:0:CH:bern': [time.time(), []]})
@@ -2586,6 +2586,45 @@ class Brightness(TempCase):
         self.assertFalse(sunshift.turned_up({}, {'x': 90}))  # a screen that just appeared
         self.assertFalse(sunshift.turned_up({'x': 90}, {}))
 
+    def walk(self, *levels, every=60, dips=None):
+        """The screen at each of levels in turn, `every` seconds apart: what turned_up said at each change."""
+        dips, said = {} if dips is None else dips, []
+        for step, (before, after) in enumerate(itertools.pairwise(levels)):
+            said.append(sunshift.turned_up({'x': before}, {'x': after}, dips, 1000. + step * every))
+        return said
+
+    def test_coming_back_from_a_dip_is_no_turning_up(self):
+        # bildschirme-2: an idle dimmer (hypridle with `brightnessctl -s set 10` and `-r`) or a light sensor darkens
+        # the screen and brings it back. That looked like the user turning it up and set the slider to 100 % for good.
+        self.assertEqual(self.walk(80, 10, 80), [False, False])
+        self.assertEqual(self.walk(80, 55, 60), [False, False])  # a sensor that comes back part of the way
+        self.assertEqual(self.walk(80, 50, 10, 40, 80), [False] * 4)  # in steps, down and up
+        self.assertEqual(self.walk(80, 10, 80, 10, 80), [False] * 4)  # every time the computer was left alone
+        self.assertEqual(self.walk(100, 10, 100), [False, False])
+        # Past where it stood before, the user did it: as ever.
+        self.assertEqual(self.walk(80, 10, 90), [False, True])
+        self.assertEqual(self.walk(80, 10, 80, 85), [False, False, True])
+        self.assertEqual(self.walk(30, 45, 80), [False, True])  # no dip before
+        self.assertEqual(self.walk(80, 70, 90), [False, True])
+        # Above the old level and still under half: nothing, and the dip is forgotten.
+        self.assertEqual(self.walk(30, 10, 40, 30, 35, 60), [False, False, False, False, True])
+
+    def test_a_dip_counts_for_half_an_hour(self):
+        # Turned down in the evening and up again an hour later is the user's wish, not a dimmer's way back.
+        self.assertEqual(self.walk(80, 10, 80, every=sunshift.RESTORE_WITHIN), [False, False])
+        self.assertEqual(self.walk(80, 10, 80, every=sunshift.RESTORE_WITHIN + 1), [False, True])
+        self.assertEqual(self.walk(80, 40, 10, 80, every=sunshift.RESTORE_WITHIN - 1), [False, False, False])  # from the last fall
+        dips = {}
+        self.walk(80, 10, dips=dips)
+        sunshift.turned_up({'x': 10}, {}, dips, 2000.)  # the screen went (a lid, a dock): its dip goes with it
+        self.assertEqual(dips, {})
+
+    def test_each_screen_has_its_own_dip(self):
+        dips = {}
+        self.assertFalse(sunshift.turned_up({'a': 80, 'b': 30}, {'a': 10, 'b': 30}, dips, 0.))
+        self.assertTrue(sunshift.turned_up({'a': 10, 'b': 30}, {'a': 80, 'b': 60}, dips, 60.))  # b was turned up
+        self.assertFalse(sunshift.turned_up({'a': 10, 'b': 30}, {'a': 80, 'b': 30}, {'a': (80, 0.)}, 60.))
+
     def test_brightness_key_at_full_asks_the_daemon(self):
         self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
         request = sunshift.STATE / 'undim'
@@ -3027,6 +3066,35 @@ exit 0''',
         self.until(lambda: self.status().get('target') == 4000)
         self.stop(second)
 
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_switched_off_during_a_fade_the_screens_go_neutral(self):
+        # bildschirme-1 = leiste-1, the whole way: the evening fade runs, the bar's service goes (SIGUSR1) and no next
+        # process comes. What the service leaves behind (its command, word for word) finds the colour on the screen
+        # in the status and sets the screens neutral. Before, in about every second moment of a fade, it did not.
+        import test_service
+        now = dt.datetime.now(ZoneInfo('Europe/Zurich'))
+        process = self.start(remembers=True, transition=60,
+                             evening=(now - dt.timedelta(minutes=15)).strftime('%H:%M'),
+                             morning=(now + dt.timedelta(hours=8)).strftime('%H:%M'))
+        kelvin = self.tmp / 'kelvin'
+
+        def between():
+            said = self.status()
+            return said.get('sent') and said['sent'] != said.get('temperature') and kelvin.read_text().strip() == str(said['sent'])
+        self.until(between)
+        process.send_signal(signal.SIGUSR1)
+        self.assertEqual(process.wait(15), 0)
+        # Whatever the last round did (it may have sent the next colour), the status ends with the one on the screen.
+        self.assertEqual(kelvin.read_text().strip(), str(self.status()['sent']))
+        (self.tmp / 'bin/sleep').write_text('#!/bin/bash\nexit 0\n')  # the 15 seconds of looks at the lock pass at once
+        (self.tmp / 'bin/sleep').chmod(0o755)
+        before = len(self.calls())
+        subprocess.run(['sh', '-c', test_service.teardown_command(), 'sunshift-teardown', '', str(self.tmp / 'run/sunshift/status.json'),
+                        str(self.tmp / 'st/sunshift/daemon.lock'), sunshift.NOT_NEUTRAL], env=dict(os.environ, **self.daemon_env),
+                       check=True, timeout=30)
+        self.assertEqual(self.calls()[before:], ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual((self.status()['stopped'], self.status()['error']), (True, None))
+
     def test_a_stop_that_could_not_reset_the_screens_says_so(self):
         # Review of 1.9.2: stopped by systemd while hyprsunset did not answer, the daemon still said "all screens
         # neutral"; `sunshift quit` already said the truth (F-009).
@@ -3206,6 +3274,24 @@ exit 0''',
         self.screen(90)   # brighter again: back to 100 %
         self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100
                    and self.status().get('brightness') == 100)
+
+    def test_a_screen_dimmed_while_idle_and_brought_back_keeps_the_slider(self):
+        # bildschirme-2, with the real process: the screen at 80 %, an idle dimmer takes it to 10 % and back. The
+        # slider stays where the user put it and no full brightness is sent. Brought back further than it stood, it is
+        # the user's hand: the dimming ends as ever.
+        self.screen(80)
+        self.start(**self.night(), brightness=60, gamma_reply='60')
+        self.until(lambda: self.status().get('brightness') == 60 and 'hyprsunset gamma 60' in self.calls())
+        mark = len(self.calls())
+        for level in (10, 80, 55, 60, 10):
+            self.screen(level)
+            self.settled()
+            self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 60)
+        self.assertEqual(self.status()['brightness'], 60)
+        self.assertNotIn('hyprsunset gamma 100', self.calls()[mark:])
+        self.screen(90)
+        self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100
+                   and 'hyprsunset gamma 100' in self.calls()[mark:])
 
     def test_brightness_key_at_full_ends_the_dimming_at_once(self):
         self.screen(100)
@@ -3733,6 +3819,224 @@ class DaemonRound(TempCase):
         self.assertEqual(seen[1], seen[0])
         self.assertEqual(seen[2], seen[1])  # and with the file there, an unchanged status is not written again
 
+    def live(self, wait, hyprctl=lambda *args: '', **stand_ins):
+        """The daemon in this process, by day, until wait(round number) raises or it ends by itself. Returns how it
+        ended: an exception, an exit code, or None for a plain end."""
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')
+        self.patch(sunshift, 'hyprland_events', lambda: None)
+        self.patch(sunshift, 'ensure_hyprsunset', lambda: True)
+        self.patch(sunshift, 'ipc', hyprctl)
+        for name, stand_in in dict(dict(restart_colors=lambda: True), **stand_ins).items():
+            self.patch(sunshift, name, stand_in)
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        rounds = itertools.count(1)
+
+        def waits(sock, seconds, watch, check=None):
+            wait(next(rounds))
+            return sock, False
+        self.patch(sunshift, 'Sleeper', sleeping(waits))
+        locks, flock = [], sunshift.fcntl.flock
+        self.patch(sunshift.fcntl, 'flock', lambda file, how: (locks.append(file), flock(file, how))[1])
+        now = dt.datetime(2026, 6, 1, 12).timestamp()
+        try:
+            with mock.patch.object(sunshift.time, 'time', lambda: now):
+                sunshift.daemon()
+        except SystemExit as ended:
+            return ended.code
+        except Exception as error:  # noqa: BLE001 - how it ended is what the test asks
+            return error
+        finally:
+            for lock in locks:
+                lock.close()
+        return None
+
+    def said(self):
+        return json.loads((sunshift.RUNTIME / 'status.json').read_text())
+
+    def test_a_crash_is_not_shown_as_switched_off(self):
+        # robustheit-1: an error the round does not expect (here a KeyError) left the same mark as Quit, and the panel
+        # said "Off · all screens neutral" as if the user had ended it, while the bar started it again and again. Now
+        # the last status names what happened and carries no "stopped"; the screens are still set neutral.
+        sent = []
+
+        def broken(now):
+            raise KeyError('profile')
+        ended = self.live(lambda n: None, hyprctl=lambda *args: sent.append(args) or '', read_round=broken)
+        self.assertIsInstance(ended, KeyError)
+        said = self.said()
+        self.assertNotIn('stopped', said)
+        self.assertEqual(said['error'], "Sunshift ended unexpectedly (KeyError: 'profile'). The bar starts it again. "
+                                        'If this keeps happening, remove the plugin and install it again.')
+        with mock.patch.object(sunshift.time, 'time', lambda: said['updated'] + 5):
+            self.assertEqual(sunshift.snapshot()['error'], said['error'])  # read back within its 12 seconds
+        self.assertIn(('identity',), sent)
+        self.assertEqual(sunshift.localize(said['error'], lang='de'),
+                         "Sunshift wurde unerwartet beendet (KeyError: 'profile'). Die Leiste startet es neu. "
+                         'Passiert das immer wieder, entferne das Plugin und installiere es neu.')
+        # An error without words of its own is named by its kind alone.
+        self.assertIn('(ZeroDivisionError). ', sunshift.crash_message(ZeroDivisionError()))
+
+    def test_a_crash_while_waiting_is_told_the_same_way(self):
+        def wait(n):
+            raise LookupError('no such thing')
+        self.assertIsInstance(self.live(wait), LookupError)
+        self.assertNotIn('stopped', self.said())
+        self.assertIn('(LookupError: no such thing)', self.said()['error'])
+
+    def test_a_start_that_fails_before_the_first_round_says_why(self):
+        # A request file that is a folder (made by hand) cannot be removed: the process ended before its first status,
+        # and the panel said "not running" with no reason.
+        (sunshift.RUNTIME / sunshift.PREVIEW).mkdir(parents=True)
+        ended = self.live(lambda n: None)
+        self.assertIsInstance(ended, OSError)
+        self.assertNotIn('stopped', self.said())
+        self.assertIn('Sunshift ended unexpectedly (IsADirectoryError: ', self.said()['error'])
+
+    def test_an_end_that_was_asked_for_still_says_stopped(self):
+        # The other side of robustheit-1: SIGTERM (the bar's service stops it) and Quit leave "stopped" as before, and
+        # another Sunshift holding the lock leaves the status of that one alone.
+        def wait(n):
+            signal.raise_signal(signal.SIGTERM)
+        self.assertIsNone(self.live(wait))
+        self.assertEqual((self.said()['stopped'], self.said()['error']), (True, None))
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(temperature=4000))
+        with sunshift.open_lock(sunshift.STATE / 'daemon.lock') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(self.live(lambda n: None), sunshift.LOCKED)
+        self.assertEqual(self.said(), dict(temperature=4000))
+
+    def test_a_last_status_that_cannot_be_written_changes_no_end(self):
+        # A full disk at the end: the process still ends as asked, and an accident still shows as the error it was,
+        # not as the failed write.
+        real = sunshift.atomic_json
+
+        def full(path, data):
+            if 'stopped' in data or 'unexpectedly' in str(data.get('error')):
+                raise OSError(28, 'No space left on device')
+            return real(path, data)
+
+        def wait(n):
+            signal.raise_signal(signal.SIGTERM)
+        self.assertIsNone(self.live(wait, atomic_json=full))
+        self.assertNotIn('stopped', self.said())
+
+        def broken(n):
+            raise LookupError('no such thing')
+        self.assertIsInstance(self.live(broken, atomic_json=full), LookupError)
+
+    def test_a_quit_given_up_on_meanwhile_starts_again(self):
+        # leiste-2: `quit` waits for the process to end and, when that takes too long, takes its mark away and says
+        # "it stays on". The process had seen the mark and ended all the same, with 0, so the bar left it off: the
+        # message was wrong. A process that finds the mark gone at its end says so with its exit code, the bar starts
+        # it again, and no status says "stopped".
+        def quit_now(n):
+            sunshift.atomic_json(sunshift.RUNTIME / sunshift.QUIT, dict(time=1))
+
+        def slow_reset():
+            (sunshift.RUNTIME / sunshift.QUIT).unlink()  # the command's patience ended while the screens were reset
+            return True
+        self.assertEqual(self.live(quit_now, restart_colors=slow_reset), sunshift.QUIT_WITHDRAWN)
+        self.assertNotIn('stopped', self.said())
+        self.assertNotIn(sunshift.QUIT_WITHDRAWN, (0, sunshift.LOCKED, sunshift.UPDATED))
+        # With the mark still there it is a Quit as ever.
+        (sunshift.RUNTIME / 'status.json').unlink()
+        self.assertIsNone(self.live(quit_now))
+        self.assertEqual((self.said()['stopped'], self.said()['error']), (True, None))
+
+    def test_quit_waits_as_long_as_a_slow_end_can_take(self):
+        # leiste-2: a round caught with a hyprsunset that hangs (two calls of 3 seconds), then the end: hyprsunset
+        # started afresh (up to 3 seconds for the old one to go, 6 for the new one to answer) and two more calls.
+        # Measured on 15.12.: 14.6 seconds, with a patience of 12. Under the 30 seconds the bar gives a command.
+        self.assertGreaterEqual(sunshift.QUIT_PATIENCE, 2 * 3 + 3 + 6 + 2 * 3)
+        self.assertLess(sunshift.QUIT_PATIENCE, 30)
+        self.assertIn('Timer { id: jobLimit; interval: 30000;', (ROOT / 'Service.qml').read_text())
+        clock, asked = [0.], time.time()
+
+        def runs():
+            if clock[0] < 14.6:
+                return True
+            sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=asked + 15, stopped=True, error=sunshift.NOT_NEUTRAL))
+            return False
+
+        def sleep(seconds):
+            clock[0] += seconds
+        self.patch(sunshift, 'time', types.SimpleNamespace(time=lambda: asked, monotonic=lambda: clock[0], sleep=sleep))
+        with mock.patch.object(sunshift, 'daemon_runs', runs), \
+                self.assertRaisesRegex(ValueError, r'^Sunshift stopped, but the screen colours could not be reset\.'):
+            sunshift.quit_sunshift()
+        self.assertTrue(sunshift.quit_marked())  # off, as the message says
+
+    def without_hyprsunset(self, installed, rounds, runs=False):
+        """The daemon while hyprctl finds no hyprsunset to talk to, one round every 10 seconds. Returns the error of
+        each round's status and the programs it started."""
+        mono, errors, started = [1000.], [], []
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+        self.patch(sunshift.shutil, 'which', lambda name: None if name == 'hyprsunset' and not installed else f'/usr/bin/{name}')
+
+        class Program:
+            def __init__(self, args, **_):
+                started.append(args)
+
+            def poll(self):
+                return 1
+
+        self.patch(subprocess, 'Popen', Program)
+
+        def hyprctl(*args):
+            raise RuntimeError("Couldn't connect to hyprsunset socket")
+
+        def wait(n):
+            errors.append(self.said().get('error'))
+            mono[0] += 10
+            if n == rounds:
+                signal.raise_signal(signal.SIGTERM)
+        self.assertIsNone(self.live(wait, hyprctl=hyprctl, hyprsunset_runs=lambda: runs))
+        return errors, started
+
+    def test_a_missing_hyprsunset_is_named_and_not_started_over_and_over(self):
+        # robustheit-4: the panel showed hyprctl's own "Couldn't connect to hyprsunset socket" with no word on what to
+        # do, and `uwsm-app -- hyprsunset` was started every 10 seconds for as long as Sunshift ran.
+        errors, started = self.without_hyprsunset(installed=False, rounds=12)
+        self.assertEqual(set(errors), {sunshift.NO_HYPRSUNSET})
+        self.assertEqual(started, [])
+        self.assertIn('omarchy pkg add hyprsunset', sunshift.NO_HYPRSUNSET)
+        self.assertFalse(sunshift.start_hyprsunset())  # nor by any other way in
+
+    def test_a_hyprsunset_that_does_not_start_is_tried_again_less_often(self):
+        # Installed, but it is not running and does not come up: said in a sentence, and tried again, as that is what lets Sunshift go
+        # on by itself once hyprsunset works. Every 10 seconds for the first minute, then once a minute.
+        errors, started = self.without_hyprsunset(installed=True, rounds=12)
+        self.assertEqual(set(errors), {sunshift.HYPRSUNSET_SILENT})
+        self.assertEqual(started, [['/usr/bin/uwsm-app', '--', 'hyprsunset']] * 7)  # at 0 to 50 seconds, and at 110
+        self.assertEqual(len(self.without_hyprsunset(installed=True, rounds=24)[1]), 9)  # then at 170 and 230
+
+    def test_an_error_of_a_running_hyprsunset_is_said_in_its_own_words(self):
+        # One that runs and answers with an error is not "missing": its own text stays, as before.
+        errors, started = self.without_hyprsunset(installed=True, rounds=3, runs=True)
+        self.assertEqual(set(errors), {"Couldn't connect to hyprsunset socket"})
+        self.assertEqual(started, [])
+
+    def test_once_hyprsunset_answers_the_sentence_goes(self):
+        mono, errors, down = [1000.], [], [True]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+        self.patch(sunshift.shutil, 'which', lambda name: None)
+
+        def hyprctl(*args):
+            if down[0]:
+                raise RuntimeError("Couldn't connect to hyprsunset socket")
+            return ''
+
+        def wait(n):
+            errors.append(self.said().get('error'))
+            mono[0] += 10
+            down[0] = False
+            if n == 2:
+                signal.raise_signal(signal.SIGTERM)
+        self.live(wait, hyprctl=hyprctl, hyprsunset_runs=lambda: False)
+        self.assertEqual(errors, [sunshift.NO_HYPRSUNSET, None])
+
     def test_a_click_or_key_wakes_the_daemon(self):
         # A click in the panel is followed within a fifth of a second, not at the next round a second later.
         for name, change in (('pause', lambda: sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))),
@@ -4203,8 +4507,8 @@ class Robustness(TempCase):
 
     def test_the_last_status_cannot_fail_the_shutdown(self):
         # Neon on 1.9.2 (F-009): the status written when the daemon ends was the one write without a guard.
-        end = inspect.getsource(sunshift.daemon).split('    finally:')[-1]
-        self.assertIn("with contextlib.suppress(OSError):\n                atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
+        end = inspect.getsource(sunshift.keep_schedule).split('    finally:')[-1]
+        self.assertIn("with contextlib.suppress(OSError):\n                    atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
 
     def cli(self, *args):
         env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))
@@ -5215,6 +5519,28 @@ class DaemonPreview(TempCase):
         self.assertTrue(all(0 <= s <= 60 for s in steps), steps)  # 3000 K over 60 s: 50 K a second
         self.assertEqual(after[-1], 6500)
         self.assertGreater(len([v for v in after if v < 6500]), 50)  # about a minute on the way
+
+    def test_the_status_names_the_colour_sent_through_a_slow_fade(self):
+        # bildschirme-1 = leiste-1: the evening fade moves under a Kelvin a second and is sent only every 4 K. The
+        # status named the step between, which the screen never showed; what tidies up after the plugin was switched
+        # off then took the screen's colour for someone else's. "sent" is the colour hyprsunset was told last.
+        mono = [1000.]
+        self.patch(sunshift.time, 'monotonic', lambda: mono[0])
+        told = []
+
+        def second(clock):
+            told.append([args[1] for args in self.sent if len(args) == 2 and args[0] == 'temperature'][-1])
+            clock[0] += 1
+            mono[0] += 1
+
+        def evening(clock):
+            clock[0] = dt.datetime(2026, 6, 1, 20, 15).timestamp()
+        rounds = self.run_daemon([second] * 40, prepare=evening, transition=60)
+        said = [status for status, _ in rounds][:len(told)]
+        self.assertEqual([status['sent'] for status in said], told)
+        between = [status for status in said if status['temperature'] != status['sent']]
+        self.assertTrue(between)  # the fade stood between two colours sent, and the status told the two apart
+        self.assertTrue(all(abs(status['temperature'] - status['sent']) < 4 for status in between))
 
     def test_the_toggle_during_a_pause_for_an_app_leaves_none_behind(self):
         # zustand-1, through the running daemon: by the right-click (the command) and by Omarchy's night-light key,

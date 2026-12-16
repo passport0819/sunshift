@@ -64,6 +64,9 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
                preview_tried=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
+NO_HYPRSUNSET = 'hyprsunset is not installed, so Sunshift cannot colour the screen. Install it with: omarchy pkg add hyprsunset'
+HYPRSUNSET_SILENT = 'hyprsunset is not running, so Sunshift cannot colour the screen. Sunshift keeps trying to start it.'
+REVIVE_QUICKLY = 6  # starts of hyprsunset tried 10 seconds apart; after that one a minute
 NOT_NEUTRAL = 'colours not reset; run: omarchy-restart-hyprsunset'  # kept while off (review of 1.9.2, F-009)
 # Marks and requests in the runtime folder, which is emptied at logout. QUIT: the user quit Sunshift, and it stays off
 # until started again or the next login, also when the bar restarts. TOGGLE_REQUEST: Omarchy's night-light key or menu
@@ -546,9 +549,35 @@ def backlight():
     return levels
 
 
-def turned_up(before, after):
-    """Whether the user turned a screen up to more than half its brightness."""
-    return any(level > 50 and name in before and level > before[name] for name, level in after.items())
+RESTORE_WITHIN = 30 * 60  # seconds after a screen got darker in which coming back to where it stood is no turning up
+
+
+def turned_up(before, after, dips=None, now=0.):
+    """Whether the user turned a screen up to more than half its brightness.
+    dips: for each screen that got darker, the level it stood at before and when it fell last (on the clock of now),
+    kept by the caller from round to round. A screen that comes back to at most that level within RESTORE_WITHIN was
+    not turned up: an idle dimmer (hypridle: `brightnessctl -s set 10`, then `-r`) or a light sensor brought it back,
+    and that set the slider to 100 % for good each time the computer was left alone (bildschirme-2). Past that level,
+    or later, it counts as before. Without dips every rise counts."""
+    dips = {} if dips is None else dips
+    for name in [name for name in dips if name not in after]:
+        del dips[name]  # the screen is gone
+    up = False
+    for name, level in after.items():
+        if name not in before:
+            continue
+        stood, fell = dips.get(name, (None, 0.))
+        if stood is not None and now - fell > RESTORE_WITHIN:
+            del dips[name]
+            stood = None
+        if level < before[name]:
+            dips[name] = (before[name] if stood is None else max(stood, before[name]), now)
+        elif level > before[name]:
+            if stood is not None and level <= stood + .5:
+                continue  # on its way back; the dip stays for the steps that follow
+            dips.pop(name, None)
+            up = up or level > 50
+    return up
 
 
 def undim():
@@ -1434,6 +1463,8 @@ def start_hyprsunset():
     own, so it outlives this process and the bar. False if it could not be started."""
     import subprocess
     _started[:] = [process for process in _started if process.poll() is None]
+    if not shutil.which('hyprsunset'):
+        return False  # not installed: nothing to start, and no launcher that fails every few seconds (robustheit-4)
     launcher = shutil.which('uwsm-app')
     try:
         _started.append(subprocess.Popen([launcher, '--', 'hyprsunset'] if launcher else ['hyprsunset'],
@@ -2070,11 +2101,11 @@ class EachScreen:
 def daemon(resume=False, child=False):
     """The schedule, kept by one process. Ends with 0 when it was asked to (SIGTERM, Quit; SIGUSR1 leaves the colours
     on the screens for the next process), with LOCKED when another
-    Sunshift already runs, and with anything else only by accident: the bar's service starts it again then.
+    Sunshift already runs, with QUIT_WITHDRAWN when the Quit it ended for was given up on meanwhile, and with anything
+    else only by accident: the bar's service starts it again then, and the last status names the accident.
     resume: started by the user (Start, the key, a right-click), so a Quit from before no longer counts.
     child: started by the bar, and to end with it: when the bar is gone without having stopped it (a crash), this
     process has another parent, ends and sets the screens neutral, instead of running on beside the next bar's own."""
-    import subprocess
     STATE.mkdir(parents=True, exist_ok=True)
     lock = open_lock(STATE / 'daemon.lock')
     try:
@@ -2087,7 +2118,31 @@ def daemon(resume=False, child=False):
         (RUNTIME / QUIT).unlink(missing_ok=True)
     elif quit_marked():
         return  # quit by the user, and the bar restarted since: off until started again or the next login
-    running, quitting, handing = True, False, False
+    try:
+        keep_schedule(child)
+    except Exception as error:
+        # An accident, not an end that was asked for: the last status says so and carries no "stopped", which is the
+        # mark of a Quit and made the panel say "Off · all screens neutral" (robustheit-1). Only with the lock held:
+        # a second process that fails earlier must not write over the status of the one that runs.
+        with contextlib.suppress(OSError):
+            atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), error=crash_message(error)))
+        raise
+
+
+def crash_message(error):
+    """What the status says after the daemon ended by an accident: the kind of error and its own words."""
+    what = f'{type(error).__name__}: {error}' if str(error) else type(error).__name__
+    message = f'Sunshift ended unexpectedly ({what}). The bar starts it again. If this keeps happening, remove the plugin and install it again.'
+    return message
+
+
+QUIT_WITHDRAWN = 4  # the daemon's exit code when it ended for a Quit that was given up on meanwhile: started again
+
+
+def keep_schedule(child):
+    """The daemon's work once it holds the lock: its rounds until it is asked to end, then the screens' reset."""
+    import subprocess
+    running, quitting, handing, crashed, withdrawn = True, False, False, False, False
 
     def stop(*_):
         nonlocal running
@@ -2117,6 +2172,7 @@ def daemon(resume=False, child=False):
     speed = fade_speed()
     slept = asleep_so_far()
     screens, chosen, stamp = backlight(), None, None
+    dips = {}  # screens that got darker: where they stood before (turned_up)
     (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     (RUNTIME / PREVIEW).unlink(missing_ok=True)  # left by the bar before it restarted: back to the schedule
     preview, previewed, returning = None, None, False
@@ -2126,6 +2182,7 @@ def daemon(resume=False, child=False):
     locator, locate_due = None, 0.
     events, events_due, restart_due, tidy_due = None, 0., 0., 0.
     foreign_at, revive_due, profiles, profiles_due = None, 0., [], 0.
+    missing, revives = None, 0  # hyprsunset is not there: the sentence that says so, and the starts tried in a row
     days, days_for = None, None
     watch = Watch()
     each = EachScreen()
@@ -2193,7 +2250,8 @@ def daemon(resume=False, child=False):
                     follow_zone(now)  # before this round reads the profile: its end is that of the new clock
                 levels = backlight()
                 requested = undim_on_request()
-                undimmed = requested or turned_up(screens, levels)
+                rose = turned_up(screens, levels, dips, time.monotonic())  # every round: it also notes what fell
+                undimmed = requested or rose
                 screens = levels
                 if undimmed and not requested:
                     undim()
@@ -2357,7 +2415,10 @@ def daemon(resume=False, child=False):
                     returning = glide = False
                 if current == goal and gamma == gamma_goal:
                     quick_transition = False
-                status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
+                # sent: the colour hyprsunset was told last. A slow fade sends only every 4 K (send_temperature), so
+                # "temperature" may stand a few Kelvin beside what the screen shows; what tidies up after the bar's
+                # service compares the screen with this one (bildschirme-1).
+                status = dict(temperature=value, sent=sent_value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
                               until=pause.get('until', 0), brightness=percent if gamma_seen is None else gamma_seen,
                               phase=phase(c, now, days),
@@ -2366,7 +2427,7 @@ def daemon(resume=False, child=False):
                               wheel=wheel_mode(c, now, timed, app, profile, days),
                               late=not is_paused and not profile and late_share(c, now, days) >= .0005,
                               held=profile['temperature'] if profile and profile['key'] == 'hold' else None)
-                failing = False
+                failing, missing, revives = False, None, 0
                 each.answered()
                 # Asleep until the next thing is due (next_wait); a step of a fade is due soon.
                 if quick_transition:
@@ -2387,7 +2448,7 @@ def daemon(resume=False, child=False):
                         helper=each.due(time.monotonic()))  # a screen helper that ended is started again
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 status = dict(error=str(error))
-                failing, seconds = True, 1.
+                failing, seconds, was_missing, missing = True, 1., missing, None
                 if isinstance(error, BrokenSettings):
                     # The schedule cannot be worked out, but a pause needs none of it: neutral colour and full
                     # brightness, set at once, while the error stays in the status. Only a pause that was really set
@@ -2406,7 +2467,7 @@ def daemon(resume=False, child=False):
                                 last_sent, neutral, sent_value, gamma_sent = time.monotonic(), True, 6500, 100
                                 gamma_seen = None
                             current, gamma, warm_sent = 6500., 100., False
-                            status = dict(status, temperature=6500, target=6500, brightness=100, paused=True,
+                            status = dict(status, temperature=6500, sent=6500, target=6500, brightness=100, paused=True,
                                           until=pause.get('until', 0), app=None, profile=None, preview=None)
                         except (RuntimeError, OSError, subprocess.TimeoutExpired) as failed:
                             status = dict(error=f'{error} {failed}')
@@ -2414,11 +2475,22 @@ def daemon(resume=False, child=False):
                 if isinstance(error, RuntimeError) and each.unanswered(time.monotonic()):
                     ensure_hyprsunset()
                     last_sent, sent_value, gamma_sent = float('-inf'), None, None
-                # hyprsunset gone (ended by hand, crashed): started again, at most every 10 seconds.
-                elif isinstance(error, RuntimeError) and not each.active and time.monotonic() >= revive_due:
-                    revive_due = time.monotonic() + 10
-                    if hyprsunset_runs() is False and start_hyprsunset():
-                        last_sent, sent_value = float('-inf'), None
+                # hyprsunset gone (ended by hand, crashed): started again, every 10 seconds for a minute, then once
+                # a minute. One that is not there says so in a sentence instead of hyprctl's own words, and one that
+                # is not installed is not started at all (robustheit-4).
+                elif isinstance(error, RuntimeError) and not each.active:
+                    missing = was_missing
+                    if time.monotonic() >= revive_due:
+                        missing, again = None, 10
+                        if hyprsunset_runs() is False:
+                            revives += 1
+                            again = 10 if revives < REVIVE_QUICKLY else 60
+                            missing = HYPRSUNSET_SILENT if shutil.which('hyprsunset') else NO_HYPRSUNSET
+                            if start_hyprsunset():
+                                last_sent, sent_value = float('-inf'), None
+                        revive_due = time.monotonic() + again
+                    if missing:
+                        status = dict(error=missing)
                 # Wake again for the next change only: with the old stamps a broken settings file woke every round
                 # at once and kept a core busy (all four reviews of 28.11.).
                 with contextlib.suppress(OSError):
@@ -2453,6 +2525,9 @@ def daemon(resume=False, child=False):
             if added:
                 # A screen came (back): wait until it has settled, then bind all screens again.
                 restart_due = time.monotonic() + 2
+    except Exception:
+        crashed = True  # the screens are still set neutral below; daemon() writes the status
+        raise
     finally:
         sleeper.close()
         close_fd(child_fd)
@@ -2474,8 +2549,14 @@ def daemon(resume=False, child=False):
                     ipc(*command)
                 except (RuntimeError, OSError, subprocess.TimeoutExpired):
                     reset = False
-            with contextlib.suppress(OSError):
-                atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))
+            # `quit` gave up waiting while the screens were reset (a hyprsunset that hangs), took its mark away and
+            # said "it stays on": no "stopped" then, and an exit code the bar starts Sunshift again for (leiste-2).
+            withdrawn = quitting and not quit_marked()
+            if not crashed and not withdrawn:
+                with contextlib.suppress(OSError):
+                    atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))
+    if withdrawn:
+        raise SystemExit(QUIT_WITHDRAWN)
     if updating:
         # The colours stay as they are: the new version goes on from them (screens of their own are neutral until it
         # has started the helper again).
@@ -3089,10 +3170,18 @@ def daemon_runs():
         return None
 
 
-def quit_sunshift(patience=12):
+# How long `quit` waits for the daemon to end. With a hyprsunset that hangs, the round it is caught in takes two calls
+# of 3 seconds, and its end up to 15 more: the old hyprsunset ended (3), the new one answering (6), and two calls.
+# Measured 14.6 seconds; 12 were too few, and `quit` said "it stays on" about a Sunshift that then went off
+# (leiste-2). Under the 30 seconds the bar's service gives one command (jobLimit).
+QUIT_PATIENCE = 24
+
+
+def quit_sunshift(patience=QUIT_PATIENCE):
     """Off until started again or the next login, with every screen neutral. The mark is what the daemon ends for
     (within a fifth of a second) and what keeps the bar from starting it again; the daemon sets the screens neutral and
-    says in its last status whether that worked."""
+    says in its last status whether that worked. A daemon that outlasts the patience finds the mark gone at its end
+    and has the bar start it again (QUIT_WITHDRAWN), so "it stays on" holds."""
     import subprocess
     asked = time.time()
     atomic_json(RUNTIME / QUIT, dict(time=asked))
