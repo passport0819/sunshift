@@ -367,7 +367,12 @@ say "Removing the program of Sunshift 1.9"
 # A folder of that name that does not hold 1.9's program is the user's own and stays.
 for folder in "$DATA" "$DATA.new"; do
   if program_of_1_9 "$folder"; then
+    # Marked before the first file goes, never through a link. A mark that cannot be written leaves a folder whose files
+    # cannot go either: removing them then stops the update with its own error.
+    [[ -L $folder/$PROGRAM_MARK ]] || : > "$folder/$PROGRAM_MARK" 2>/dev/null || true
     remove_known "$folder" "${PROGRAM_FILES[@]}"
+  elif program_being_removed "$folder"; then
+    remove_known "$folder" "${PROGRAM_FILES[@]}"  # a run cut off as it removed them
   elif [[ -e $folder || -L $folder ]]; then
     echo "Note: $folder is not the program Sunshift 1.9 installed, so it stays."
   fi

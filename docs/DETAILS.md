@@ -419,7 +419,8 @@ Sunshift 2 does not start beside it.
 
 The button runs `migration/finish-update.sh` from the plugin's folder; you can run it from a terminal of your
 desktop session too, or say `omarchy-shell passport0819.sunshift finishUpdate`. It can be run again: what is already
-undone is left alone, and a run that failed is finished by the next one once the cause is gone. From the old
+undone is left alone, and a run that failed is finished by the next one once the cause is gone, also one cut off (a
+power cut, say) while it removed the old program: a mark it leaves in that folder first says that it is 1.9's. From the old
 program folder `~/.local/share/sunshift` and the install backup only the files Sunshift 1.9 put there go, one by
 one, never a whole folder and never through a link: a file of your own there, or one behind a link, stays, and
 the output names the folder that stays with it. After a run from the button the panel shows these notes (where an

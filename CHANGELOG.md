@@ -226,6 +226,10 @@ a preview of the day on today's curve.
 - The service of Sunshift 1.9 is found also when the folder it was installed in has a double quote in its name.
   Before, it was taken for a service of your own: it kept running beside the bar's Sunshift, **Finish the update**
   left it enabled while removing its program, and it failed at every login (external review of 2.1, F-008).
+- A run of **Finish the update** cut off (a power cut, say) while it removed the old program of 1.9 is finished by
+  the next run, and the panel still offers it. Before, the files left in `~/.local/share/sunshift` were no longer
+  known as 1.9's: they stayed for good, the output called the folder yours, and the panel stopped offering the
+  update (external review of 2.1, F-006).
 
 ### Changed
 

@@ -853,6 +853,42 @@ class Ownership(MigrationCase):
         self.assertFalse(self.data.exists())
         self.assertEqual(self.check(), '')
 
+    def cut_off_after_version(self):
+        """Finish the update, cut off (a power cut, kill -9) right after the program's VERSION went: the folder is no
+        longer known by its three files (external review of 2.1, F-006)."""
+        wrapper = self.tmp / 'cut-off.py'
+        wrapper.write_text('import os, runpy, sys\nreal = os.unlink\n'
+                           'def unlink(name, *args, **kwargs):\n    real(name, *args, **kwargs)\n'
+                           "    if name == 'VERSION':\n        os.kill(os.getppid(), 9)\n        os._exit(137)\n"
+                           'os.unlink = unlink\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name="__main__")\n')
+        flag, stub = self.tmp / 'cut-off-done', self.tmp / 'tools/python3'
+        stub.write_text(f'#!/bin/bash\nif [[ ${{2:-}} == */cleanup.py && ${{3:-}} == "{self.data}" && ! -e "{flag}" ]]; then\n'
+                        f'  : > "{flag}"\n  exec /usr/bin/python3 -I "{wrapper}" "${{@:2}}"\nfi\nexec /usr/bin/python3 "$@"\n')
+        stub.chmod(0o755)
+        self.install_1_9()
+        self.update()
+        done = self.finish()
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(flag.exists())
+        self.assertFalse((self.data / 'VERSION').exists())
+        self.assertTrue((self.data / 'sunshift.py').exists())
+
+    def test_a_cleanup_cut_off_after_version_is_finished_by_the_next_run(self):
+        self.cut_off_after_version()
+        text = self.finished()
+        self.assertNotIn('is not the program Sunshift 1.9 installed', text)
+        self.assertFalse(self.data.exists(), sorted(str(p) for p in self.data.rglob('*')) if self.data.exists() else '')
+        self.assertEqual(self.check(), '')
+
+    def test_a_cleanup_cut_off_after_version_is_still_offered_by_the_panel(self):
+        # Without every other leftover the panel goes by: the folder itself still asks for "Finish the update".
+        self.cut_off_after_version()
+        state = self.home / '.local/state/sunshift'
+        shutil.rmtree(state / 'install-backup')
+        (state / 'installed').unlink(missing_ok=True)
+        (self.home / '.local/bin/sunshift').unlink()
+        self.assertEqual(self.check(), 'leftovers')
+
     @unittest.skipIf(os.geteuid() == 0, 'root may read any folder')
     def test_a_closed_folder_of_the_users_own_stays(self):
         self.install_1_9()

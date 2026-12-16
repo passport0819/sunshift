@@ -69,6 +69,13 @@ program_of_1_9() {
     grep -q -m1 hyprsunset -- "$1/sunshift.py" 2>/dev/null
 }
 
+# The mark finish-update.sh leaves in such a folder before its first file goes, removed with the last one: a run cut off
+# (a power cut, kill -9) while the three files above went one by one is finished by the next run, and the panel still
+# offers it (external review of 2.1, F-006).
+PROGRAM_MARK=.sunshift-1.9-removing
+# program_being_removed <folder>: a folder, not a link, that holds that mark as a plain file
+program_being_removed() { [[ -d $1 && ! -L $1 && -f $1/$PROGRAM_MARK && ! -L $1/$PROGRAM_MARK ]]; }
+
 # Every check below decides by what a file holds, never by its name alone: a file or folder of the user's own at one
 # of these places is not 1.9's, and check.sh and finish-update.sh use the same rules (release audit 14.12., A01).
 
@@ -125,8 +132,9 @@ PROGRAM_FILES=(places.py places/areas.tsv.gz places/countries.tsv places/places.
   vendor/astral/sidereal.py vendor/astral/table4.py
   vendor/astral-3.2.dist-info/LICENSE omarchy-bin/omarchy-toggle-nightlight uninstall.sh
   installer/common.sh installer/menu.py
-  # Last, what program_of_1_9 knows the folder by: a run that failed before them is finished by the next one.
-  VERSION solar.py sunshift.py)
+  # Last, what program_of_1_9 knows the folder by: a run that failed before them is finished by the next one, and after
+  # them the mark that knows it while they go.
+  VERSION solar.py sunshift.py "$PROGRAM_MARK")
 
 # remove_known <folder> <name or pattern>...: removes these files from the folder, their compiled copies, and each
 # folder once it is empty (migration/cleanup.py). Only single files, never a whole folder, and never through a link:
