@@ -4,7 +4,8 @@
 
 Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a
 last review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a
-name like migration-1), and from a final check before the release (the points marked "final review"). None of them
+name like migration-1), from a final check before the release (the points marked "final review"), and from an
+external review of 2.1 (10 findings, the points marked "external review of 2.1"). None of them
 changes how Sunshift is used, except that Wi-Fi location rests while fixed times are chosen. One new thing to try:
 a preview of the day on today's curve.
 
