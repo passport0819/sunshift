@@ -1300,6 +1300,71 @@ class MenuPutBack(MigrationCase):
         self.assertEqual(self.check(), '')
 
 
+    def linked_menu(self):
+        """The menu file as a link into dotfiles, reachable when 1.9 was installed: its rows went into the target."""
+        dotfiles = self.tmp / 'dotfiles'
+        dotfiles.mkdir()
+        (dotfiles / 'omarchy-menu.jsonc').write_text(self.MINE)
+        self.menu.parent.mkdir(parents=True, exist_ok=True)
+        self.menu.symlink_to(dotfiles / 'omarchy-menu.jsonc')
+        self.install_1_9()
+        self.assertIn('// sunshift:begin', (dotfiles / 'omarchy-menu.jsonc').read_text())
+        self.update()
+        return dotfiles
+
+    MINE = '{\n  "mine": {"label":"Mine"},\n}\n'
+
+    def stops_and_changes_nothing(self, says, skip=()):
+        before = snapshot(self.home, NOISE + skip)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(says, done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE + skip), before)
+        self.assertFalse([line for line in self.log('systemctl.log') if 'stop' in line or 'disable' in line])
+
+    def test_a_linked_menu_whose_target_is_away_changes_nothing(self):
+        # External review of 2.1, F-007: a link whose target was away (a drive not mounted) counted as no menu file:
+        # the update removed the backup and the command and said it was done, and once the drive was back the menu
+        # had 1.9's rows again, pointing at a command that was gone.
+        dotfiles = self.linked_menu()
+        dotfiles.rename(self.tmp / 'away')
+        self.stops_and_changes_nothing('links to a file that cannot be reached right now')
+        (self.tmp / 'away').rename(dotfiles)
+        self.finished()
+        self.assertEqual((dotfiles / 'omarchy-menu.jsonc').read_text(), self.MINE)
+        self.assertTrue(self.menu.is_symlink())
+        self.assertEqual(self.check(), '')
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads a file without read permission')
+    def test_an_unreadable_menu_changes_nothing(self):
+        # External review of 2.1, F-007: grep's "cannot read" counted as "no rows", and the backup went.
+        self.menu.parent.mkdir(parents=True, exist_ok=True)
+        self.menu.write_text(self.MINE)
+        self.install_1_9()
+        self.assertIn('// sunshift:begin', self.menu.read_text())
+        self.update()
+        rows = self.menu.read_text()
+        self.menu.chmod(0)
+        self.addCleanup(lambda: self.menu.chmod(0o644))
+        self.stops_and_changes_nothing(f'Error: {self.menu} cannot be read, so nothing was changed.',
+                                       ('.config/omarchy/extensions/omarchy-menu.jsonc',))
+        self.menu.chmod(0o644)
+        self.assertEqual(self.menu.read_text(), rows)
+        self.finished()
+        self.assertEqual(self.menu.read_text(), self.MINE)
+        self.assertEqual(self.check(), '')
+
+    def test_a_menu_link_that_led_nowhere_already_at_the_install_does_not_stop_it(self):
+        # The counter case: 1.9 wrote nothing through a link to nowhere and saved nothing for it.
+        self.menu.parent.mkdir(parents=True, exist_ok=True)
+        self.menu.symlink_to(self.tmp / 'nowhere.jsonc')
+        self.install_1_9()
+        self.update()
+        self.finished()
+        self.assertTrue(self.menu.is_symlink())
+        self.assertFalse((self.tmp / 'nowhere.jsonc').exists())
+        self.assertEqual(self.check(), '')
+
     def killed_while_put_back(self, first):
         """Final review of 2.1, update-3: as with hyprsunset.conf, a run cut off as it put the menu file back left its
         copy beside it for good, empty or whole."""

@@ -230,6 +230,10 @@ a preview of the day on today's curve.
   the next run, and the panel still offers it. Before, the files left in `~/.local/share/sunshift` were no longer
   known as 1.9's: they stayed for good, the output called the folder yours, and the panel stopped offering the
   update (external review of 2.1, F-006).
+- **Finish the update** stops before anything changes when the menu file cannot be read, or is a link to a file that
+  cannot be reached right now (a drive that is not mounted), and says so. Before, it took that for no menu file,
+  removed the install backup and the old command and said it was done; once the file was back, the menu showed the
+  rows of 1.9 again instead of Omarchy's own night-light entries (external review of 2.1, F-007).
 
 ### Changed
 

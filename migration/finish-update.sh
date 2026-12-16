@@ -40,7 +40,30 @@ if [[ -e $UNITS/sunshift.service || -L $UNITS/sunshift.service ]] && ! unit_of_1
 # Before anything changes: the steps below that change the user's own files must be able to succeed.
 keep_line=false
 if own_shortcuts; then keep_line=true; fi
-if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU" 2>/dev/null && ! python3 "$SRC/menu.py" removable "$MENU"; then
+# menu_rows: 0 when the menu file holds Sunshift's rows, 1 when it does not or there is none, 2 when that cannot be
+# told: a file that cannot be read, or a link whose target cannot be reached right now (a drive not mounted) where 1.9
+# reached it and wrote its rows (it saved that file), or where no backup says. Such a link is no "no file": once the
+# target is back, it would bring the rows back, pointing at a command that is gone (external review of 2.1, F-007).
+menu_rows() {
+  if [[ -L $MENU && ! -e $MENU ]]; then
+    [[ -e $BACKUP/omarchy-menu.jsonc || -L $BACKUP/omarchy-menu.jsonc || ! -e $BACKUP/done ]] && return 2
+    return 1
+  fi
+  [[ -e $MENU ]] || return 1
+  local found=0
+  grep -q '// sunshift:begin' -- "$MENU" 2>/dev/null || found=$?
+  return $(( found > 1 ? 2 : found ))
+}
+rows=0
+menu_rows || rows=$?
+if [[ $rows -eq 2 && -L $MENU && ! -e $MENU ]]; then
+  echo "Error: $MENU links to a file that cannot be reached right now, so nothing was changed. Make it reachable (mount it, say), then try again." >&2
+  exit 1
+elif [[ $rows -eq 2 ]]; then
+  echo "Error: $MENU cannot be read, so nothing was changed. Make it readable, then try again." >&2
+  exit 1
+fi
+if [[ $rows -eq 0 ]] && ! python3 "$SRC/menu.py" removable "$MENU"; then
   echo "Error: Sunshift's rows in $MENU have no end mark, or are there more than once, so nothing was changed. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again." >&2
   exit 1
 fi
@@ -329,7 +352,13 @@ if shortcuts_of_1_9 && ! $keep_line; then
   rm -f -- "$HYPR/sunshift.lua"
 fi
 
-if [[ -e $MENU ]] && grep -q '// sunshift:begin' "$MENU"; then
+rows=0
+menu_rows || rows=$?
+if [[ $rows -eq 2 ]]; then
+  echo "Error: $MENU cannot be read or reached any more, so Sunshift's rows stay in it. The install backup stays in $BACKUP. Make it readable, then try again." >&2
+  exit 1
+fi
+if [[ $rows -eq 0 ]]; then
   if ! python3 "$SRC/menu.py" remove "$MENU" || grep -q '// sunshift:begin' "$MENU"; then
     echo "Error: Sunshift's rows could not be taken out of $MENU. The install backup stays in $BACKUP. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again." >&2
     exit 1

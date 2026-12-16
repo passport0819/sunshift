@@ -423,7 +423,9 @@ undone is left alone, and a run that failed is finished by the next one once the
 power cut, say) while it removed the old program: a mark it leaves in that folder first says that it is 1.9's. From the old
 program folder `~/.local/share/sunshift` and the install backup only the files Sunshift 1.9 put there go, one by
 one, never a whole folder and never through a link: a file of your own there, or one behind a link, stays, and
-the output names the folder that stays with it. After a run from the button the panel shows these notes (where an
+the output names the folder that stays with it. A menu file that cannot be read, or one that is a link to a file
+that cannot be reached right now (on a drive that is not mounted, say), stops the update before anything changes:
+Sunshift's rows may be in it, and they would come back with it. After a run from the button the panel shows these notes (where an
 earlier `hyprsunset.conf` was put, what stays and why, a step left to do by hand) until you hide them or the bar
 restarts. The `Super` + brightness keys of 1.9 go with the old shortcut file: add them again with the
 button in the panel's settings. The `sunshift` command is gone; see [Commands](#commands).
