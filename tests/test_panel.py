@@ -336,9 +336,9 @@ function proc(label) { let on = false; return { parts: { done: true }, command: 
   set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
 const actionProc = proc("queue")
 const revokeLimit = { restart() {}, stop() {} }
-const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.command = o.command; beside.push(p); return p } }
-const root = { queue: [], revoking: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked }
-function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked() }
+const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.command = o.command; p.round = o.round; beside.push(p); return p } }
+const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked }
+function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
 root.run(["pause"], "")                       // under way, holding up the queue
 root.change({ osm_search: true }, "")         // waits; the "off" below takes it out
 root.change({ auto_locate: false }, "")
@@ -357,10 +357,79 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
         self.assertEqual(while_revoking, at_click, 'the queue waits for all of them')
         self.assertEqual(started, at_click + [f'queue {wifi}', f'queue {off}', f'queue {on}'])
         self.assertEqual((queued, revoking), (0, 0))
-        self.assertIn('Component { id: revoker; Process { property var panel: null; onRunningChanged: if (!running && panel) { panel.revoked(); destroy() } } }', QML)
-        self.assertIn('revoker.createObject(root, { panel: root, command: ', QML)
-        self.assertIn('Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revoking = 0; root.next() } }', QML)
+        self.assertIn('Component { id: revoker; Process { property var panel: null; property int round: 0; onRunningChanged: if (!running && panel) { panel.revoked(round); destroy() } } }', QML)
+        self.assertIn('revoker.createObject(root, { panel: root, round: root.revokeRound, command: ', QML)
+        self.assertIn('Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revokeRound++; root.revoking = 0; root.next() } }', QML)
         self.assertIn("CONSENTS = ('auto_locate', 'osm_search')", (ROOT / 'share/sunshift.py').read_text())
+
+    def test_a_revoke_given_up_on_does_not_release_a_newer_one(self):
+        # Final review of 2.1, leiste-1: the queue gave up waiting for a revoke after 30 s; when that process ended
+        # late after all, it counted a newer revoke down, and "on" clicked after the newer "off" ran while that "off"
+        # was still being saved, so the switch could end off. The bar had this fixed (withdrawRound), the panel not.
+        functions = []
+        for name in ('run', 'next', 'change'):
+            found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
+            functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
+        limit = re.search(r'Timer \{ id: revokeLimit; interval: 30000; onTriggered: \{ (.*?) \} \}', QML)[1]
+        script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked')) + '''
+const started = [], beside = []
+function proc(label) { let on = false; return { parts: { done: true }, command: [], get running() { return on },
+  set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
+const actionProc = proc("queue")
+const revokeLimit = { restart() {}, stop() {} }
+const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.command = o.command; p.round = o.round; beside.push(p); return p } }
+const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked }
+function limitPassed() { LIMIT }
+function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
+root.change({ osm_search: false }, "")   // revoke A hangs
+limitPassed()                             // 30 s: the queue stops waiting for it and saves the "off"
+ended(actionProc)
+root.change({ osm_search: false }, "")   // revoke B
+root.change({ osm_search: true }, "")    // must wait for B
+const before = started.slice()
+ended(beside[0])                          // A ends late after all
+const late = { started: started.slice(), revoking: root.revoking, queue: root.queue.length }
+ended(beside[1])                          // B ends: now the queue goes on
+ended(actionProc); ended(actionProc)
+console.log(JSON.stringify([before, late, started, root.revoking, root.queue.length]))
+'''.replace('LIMIT', limit)
+        before, late, started, revoking, queued = self.node(script)
+        off, on = 'set {"osm_search":false}', 'set {"osm_search":true}'
+        self.assertEqual(before, [f'beside {off}', f'queue {off}', f'beside {off}'])
+        self.assertEqual(late, {'started': before, 'revoking': 1, 'queue': 2}, 'the late end of A counts for nothing')
+        self.assertEqual(started, before + [f'queue {off}', f'queue {on}'])
+        self.assertEqual((revoking, queued), (0, 0))
+
+    def test_the_update_button_names_the_script_it_runs(self):
+        # Final review of 2.1, doku-1: one tooltip named finish-update.sh for all three labels of the button, also for
+        # "Let Sunshift take over", which runs take-over.sh. "Try again" runs what updateScript says at the click.
+        button = re.search(r'PanelButton \{\n(.*?)onClicked: if \(root\.svc\) root\.svc\.finishUpdate\(\)', QML, re.S)[1]
+        tip = re.search(r'tooltipText: (.*)\n', button)[1]
+        script = 'const Logic = (() => { ' + (ROOT / 'ServiceLogic.js').read_text().replace('.pragma library', '') + \
+            '\nreturn { updateScript } })()\n' \
+            'const root = { here: "/plugin/", svc: null }\n' \
+            f'const tip = () => {tip}\n' \
+            'console.log(JSON.stringify(["service", "leftovers", "", "ok"].map(c => { root.svc = { check: c }; return tip() })))'
+        self.assertEqual(self.node(script), ['Runs migration/finish-update.sh from /plugin/'] * 2 +
+                         ['Runs migration/take-over.sh from /plugin/'] * 2)
+
+    def test_fixed_times_say_that_wifi_location_rests(self):
+        # Final review of 2.1, datenschutz-1: with fixed times the background lookup sends nothing; the toast of the
+        # change and the note under the switch say so, while the switch stays on as saved.
+        choose = re.search(r'^  function chooseMode\(mode, from\) \{\n.*?\n  \}$', QML, re.M | re.S)[0]
+        script = 'const said = []\nconst root = { loaded: true, cfg: {}, change: (c, text) => said.push(text) }\n' + choose + \
+            '\nroot.cfg = { mode: "solar", auto_locate: true, location: {} }; chooseMode("manual")\n' \
+            'root.cfg = { mode: "solar", auto_locate: false, location: {} }; chooseMode("manual")\n' \
+            'console.log(JSON.stringify(said))'
+        self.assertEqual(self.node(script), ['Fixed times on · location kept · Wi-Fi location rests until sun times are back',
+                                             'Fixed times on · location and offsets kept'])
+        brief = re.search(r'^  function locatedBrief\(\) \{\n.*?\n  \}$', QML, re.M | re.S)[0]
+        script = 'const root = { locating: false, located: {}, info: {}, cfg: {} }\n' + brief + \
+            '\nconst seen = []\nfor (const mode of ["manual", "solar"]) { root.cfg = { auto_locate: true, mode: mode }; seen.push(locatedBrief()) }\n' \
+            'console.log(JSON.stringify(seen))'
+        self.assertEqual(self.node(script), [
+            'On, but with fixed times nothing is sent: the place is looked up again once you choose sun times.',
+            'On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB.'])
 
     def test_the_hold_slider_starts_at_the_screens_colour(self):
         script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \

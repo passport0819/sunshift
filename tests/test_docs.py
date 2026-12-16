@@ -222,6 +222,56 @@ class Details(unittest.TestCase):
                     self.assertIn(len(words) - 1, takes.get(words[0], set()))
         self.assertGreater(seen, 40)
 
+    def test_privacy_says_wifi_location_rests_with_fixed_times(self):
+        # Final review of 2.1, datenschutz-1.
+        details = ' '.join(read(DETAILS_PATH).split())
+        part = details[details.index('- **Wi-Fi location** (off by default)'):details.index('- **A settings file that is broken.**')]
+        self.assertIn('With fixed times Wi-Fi location sends nothing, though its switch stays on; it looks the place up '
+                      'again once you choose sun times.', part)
+
+    def test_the_take_over_names_the_script_it_runs(self):
+        # Final review of 2.1, doku-1: DETAILS said "Let Sunshift take over" runs finish-update.sh. It runs
+        # take-over.sh (ServiceLogic.updateScript), which only enables the plugin again; finish-update.sh by hand
+        # does nothing on a first install without 1.9.
+        details = ' '.join(read(DETAILS_PATH).split())
+        part = details[details.index('**Let Sunshift take over**'):details.index('## In detail')]
+        self.assertIn('`migration/take-over.sh`', part)
+        self.assertNotIn('finish-update.sh', part)
+        logic = (ROOT / 'ServiceLogic.js').read_text()
+        for name in re.findall(r'migration/[\w.-]+\.sh', read(DETAILS_PATH)):
+            self.assertTrue((ROOT / name).exists(), name)
+        self.assertIn('"migration/take-over.sh"', logic)
+
+    def test_what_ends_a_preview_and_drops_wheel_notches_is_said_as_the_bar_does_it(self):
+        # Final review of 2.1, doku-2 and leiste-2: DETAILS said the brightness keys do not end a preview, although
+        # brightness down during a timed pause ends the pause and the preview, and it left a longer pause out. The
+        # bar drops wheel notches still waiting for every command of ServiceLogic.endsPreview, the brightness keys
+        # and +5 min included, and the sentence named only four of them.
+        part = read(DETAILS_PATH).split('**See a colour before the evening.**')[1].split('\n- **')[0]
+        part = ' '.join(part.split())
+        listed = re.search(r'function endsPreview\(name\) \{ return (\[.*?\])', (ROOT / 'ServiceLogic.js').read_text())[1]
+        said = {'pause': 'Pausing', 'resume': 'resuming', 'extend': 'making a pause longer', 'evening': 'Pausing',
+                'tomorrow': 'Pausing', 'profile': 'choosing a profile', 'hold': 'holding or letting go of a colour',
+                'quit': 'Quit', 'toggle': 'the night-light key', 'brightness': 'brightness down during a timed pause'}
+        for name in json.loads(listed):
+            self.assertIn(said[name], part, name)
+        self.assertNotIn('or the brightness keys do not', part)
+        notches = part[part.index('Notches of the wheel'):]
+        notches = notches[:notches.index('are dropped')]
+        self.assertIn('any of these', notches)
+        self.assertIn('brightness key', notches)
+        self.assertIn('wheel notches still waiting in the bar', ' '.join(CHANGELOG.split()))
+
+    def test_a_way_by_hand_the_panel_points_to_is_in_that_document(self):
+        # Final review of 2.1, doku-3: the note under the Super + brightness keys said to take them out "by hand as
+        # the README says"; the README holds no such steps, docs/DETAILS.md does.
+        panel = (ROOT / 'Panel.qml').read_text()
+        files = {'the README': ROOT / 'README.md', 'docs/DETAILS.md': DETAILS_PATH}
+        pointers = re.findall(r'by hand as (the README|docs/DETAILS\.md) says', panel)
+        self.assertEqual(pointers, ['docs/DETAILS.md'])
+        for pointer in pointers:
+            self.assertIn('sunshift_keys', read(files[pointer]))
+
 class Pictures(unittest.TestCase):
     def test_lists_each_wanted_picture_with_name_and_size(self):
         pictures = read(PICTURES_PATH)

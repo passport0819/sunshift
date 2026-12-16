@@ -2,10 +2,11 @@
 
 ## 2.1.0 (2026-12-15)
 
-Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings) and from
-a last review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with
-a name like migration-1), none of which changes how Sunshift is used, and one new thing to try: a preview of the
-day on today's curve.
+Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a
+last review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a
+name like migration-1), and from a final check before the release (the points marked "final review"). None of them
+changes how Sunshift is used, except that Wi-Fi location rests while fixed times are chosen. One new thing to try:
+a preview of the day on today's curve.
 
 ### New
 
@@ -119,8 +120,8 @@ day on today's curve.
 - A pause, a profile or a hold right after turning the wheel over the icon: the evening colour no longer shows again
   over it for 10 seconds, and notches that had not run yet are dropped instead of changing the evening colour by day.
   The number beside the icon then shows the colour that was saved (F-303).
-- A longer pause ("+5 min", "+1 hour", `extend`) and the `Super` + brightness keys also drop a colour preview still
-  waiting in the bar, as the other commands that can end a preview do (wartbarkeit-2).
+- A longer pause ("+5 min", "+1 hour", `extend`) and the `Super` + brightness keys also drop a colour preview and
+  wheel notches still waiting in the bar, as the other commands that can end a preview do (wartbarkeit-2).
 - With one broken value in the settings file (an evening colour of 7000 K, say) the panel shows Wi-Fi location and
   OpenStreetMap as they are saved, so they can be switched off. Before, it showed both as off, "Off" did nothing, and
   mending the value brought them back unasked (F-304).
@@ -179,6 +180,12 @@ day on today's curve.
   and "Choose again to retry" (bedienung-3).
 - The message about a pause file with an unusable end names the command that is there,
   `omarchy-shell passport0819.sunshift resume`. It named "sunshift resume", the command of 1.9 that 2.0 took away.
+- In the panel, too, a switching-off of Wi-Fi location or OpenStreetMap that hung for more than 30 seconds and ends
+  after all no longer lets the commands waiting behind a newer switching-off start early, so a switch turned on
+  again right after it stays on (final review, leiste-1).
+- With fixed times Wi-Fi location sends nothing, since the place plays no part then. Before, the routers nearby
+  still went to BeaconDB every 12 hours. The switch stays on, the lookup runs again once sun times are chosen, and
+  the message on the change and the note under the switch say so (final review, datenschutz-1).
 
 ### Changed
 
@@ -217,6 +224,17 @@ day on today's curve.
   (doku-5).
 - `docs/PICTURES.md` is about 2.1 and lists the card for the plugin marketplace (`preview.png`), whose panel is
   still that of 1.9.2; a new picture is wanted.
+- The details and the tooltip of **Let Sunshift take over** name the script it runs, `migration/take-over.sh`,
+  which only enables the plugin once more. They named `migration/finish-update.sh`, which does nothing on a first
+  install without 1.9 (final review, doku-1).
+- The details say all that ends a colour preview, also a longer pause and `Super` + brightness down during a timed
+  pause, and that the `Super` + brightness keys drop wheel notches still waiting in the bar. They said the
+  brightness keys end no preview (final review, doku-2, leiste-2).
+- The note under the `Super` + brightness keys in the panel sends you to `docs/DETAILS.md` for the way by hand; it
+  named the README, which does not hold it (final review, doku-3).
+- For those who work on Sunshift's code: two tests hold that OpenStreetMap switched off while its request connects
+  sends nothing, and that a switching-on overtaken at the settings lock by a later switching-off is refused (final
+  review, datenschutz-2).
 
 ## 2.0.0 (2026-12-14)
 

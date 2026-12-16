@@ -1075,6 +1075,22 @@ class SearchFlow(TempCase):
         self.assertEqual(([place['name'] for place in found], online), ([self.BERN[0]['name']], True))
         self.assertFalse(solar.has_searches(folder))
 
+    def test_openstreetmap_switched_off_while_nominatim_connects_sends_nothing(self):
+        # Final review of 2.1, datenschutz-2: the consent reaches the request itself, so a switch turned off while the
+        # name lookup or the connect hangs stops the typed text from leaving; no test held that before. Open-Meteo,
+        # which has no switch, is still asked.
+        for on in (False, True):
+            with self.subTest(on=on):
+                folder, consent = self.tmp / f'state-{on}', [True]
+                held = self.HeldConnection(before=None if on else lambda: consent.__setitem__(0, False))
+                held.go.set()
+                with held.used(), mock.patch.object(solar, 'system_country', return_value=None), \
+                     mock.patch.object(places, 'search', return_value=[]), \
+                     mock.patch.object(solar, '_open_meteo', return_value=self.BERN) as open_meteo:
+                    solar.find_locations('Bern', folder, online=True, osm=True, osm_allowed=lambda: consent[0])
+                self.assertEqual('sent' in held.seen, on)
+                open_meteo.assert_called_once()
+
     def test_openstreetmap_switched_off_while_waiting_its_turn_is_not_asked(self):
         folder = self.tmp / 'state'
         folder.mkdir()

@@ -378,15 +378,17 @@ Panel {
       root.queue = root.queue.filter(function (job) { return !root.grants(job.changes, back) })
       root.revoking++
       revokeLimit.restart()
-      revoker.createObject(root, { panel: root, command: root.cmd.concat(["set", JSON.stringify(back)]) }).running = true
+      revoker.createObject(root, { panel: root, round: root.revokeRound, command: root.cmd.concat(["set", JSON.stringify(back)]) }).running = true
     }
     root.run(["set", JSON.stringify(changes)], okText, locates, changes)
   }
   property int revoking: 0  // the revokes under way
-  function revoked() { if (root.revoking > 0) root.revoking--; if (root.revoking === 0) { revokeLimit.stop(); root.next() } }
-  // One that never reports back (its process could not start) must not hold the queue up for good.
-  Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revoking = 0; root.next() } }
-  Component { id: revoker; Process { property var panel: null; onRunningChanged: if (!running && panel) { panel.revoked(); destroy() } } }
+  property int revokeRound: 0  // goes up when the queue gives up waiting: a revoke of an earlier round that ends late counts for nothing
+  function revoked(round) { if (round !== root.revokeRound) return; if (root.revoking > 0) root.revoking--; if (root.revoking === 0) { revokeLimit.stop(); root.next() } }
+  // One that never reports back (its process could not start) must not hold the queue up for good, nor, should it end
+  // after all, count down a newer revoke the queue waits for (as withdrawRound in Service.qml).
+  Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revokeRound++; root.revoking = 0; root.next() } }
+  Component { id: revoker; Process { property var panel: null; property int round: 0; onRunningChanged: if (!running && panel) { panel.revoked(round); destroy() } } }
   function takenBack(changes) { var back = {}; ["auto_locate", "osm_search"].forEach(function (key) { if (changes[key] === false) back[key] = false }); return Object.keys(back).length ? back : null }
   function grants(changes, back) { return !!changes && Object.keys(back).some(function (key) { return changes[key] === true }) }
   // Changes still waiting in the queue, or being saved, stay on top of what a read in between brings (review of
@@ -422,7 +424,8 @@ Panel {
       root.say(root.tr("Choose your location first, then sun times switch on."), false)
       return
     }
-    root.change({ mode: mode }, mode === "solar" ? root.tr("Sun times on") : root.tr("Fixed times on · location and offsets kept"))
+    // With fixed times the background Wi-Fi lookup rests, its switch stays on (final review of 2.1, datenschutz-1).
+    root.change({ mode: mode }, mode === "solar" ? root.tr("Sun times on") : root.cfg.auto_locate ? root.tr("Fixed times on · location kept · Wi-Fi location rests until sun times are back") : root.tr("Fixed times on · location and offsets kept"))
   }
 
   // No place yet (UX C1): what rules meanwhile, the fixed times, warm from the evening to the morning.
@@ -601,6 +604,7 @@ Panel {
     if (root.locating) return root.tr("Finding this place via Wi-Fi …")
     if (root.info.consent_unknown) return root.consentUnknown()
     if (!root.cfg.auto_locate) return root.tr("Off: nothing about your surroundings leaves this computer.")
+    if (root.cfg.mode !== "solar") return root.tr("On, but with fixed times nothing is sent: the place is looked up again once you choose sun times.")
     var sent = root.tr("On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB.")
     if (!root.located.time) return sent
     var when = Qt.formatTime(new Date(root.located.time * 1000), "hh:mm")
@@ -1076,7 +1080,8 @@ Panel {
               // "takeover" also comes on a first install without 1.9, when nothing was updated: the button says what it does.
               text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? root.tr("Let Sunshift take over") : root.tr("Finish the update")
               active: true
-              tooltipText: root.tr("Runs migration/finish-update.sh from %1", root.here)
+              // The script that runs at the click: finish-update.sh after 1.9, else take-over.sh, also for "Try again".
+              tooltipText: root.tr("Runs %1 from %2", Logic.updateScript(root.svc ? root.svc.check : ""), root.here)
               onClicked: if (root.svc) root.svc.finishUpdate()
             }
 
@@ -2011,7 +2016,7 @@ Panel {
 
             Note {
               brief: root.info.shortcuts ? root.tr("Super + brightness keys change Brightness in 5 % steps; brightness up at full ends the dimming.") : root.tr("Super + brightness keys can change Brightness in 5 % steps.")
-              more: root.info.shortcuts ? root.tr("Removing Sunshift takes them out too, as long as Sunshift is switched on then. Switched off before, they stay in Hyprland's settings and do nothing: remove them here first, or by hand as the README says.") : root.tr("The button adds them to Hyprland's settings (one file and one line), and takes them out again.")
+              more: root.info.shortcuts ? root.tr("Removing Sunshift takes them out too, as long as Sunshift is switched on then. Switched off before, they stay in Hyprland's settings and do nothing: remove them here first, or by hand as docs/DETAILS.md says.") : root.tr("The button adds them to Hyprland's settings (one file and one line), and takes them out again.")
             }
 
             // Omarchy's own night-light icon says what Sunshift's icon says. Sunshift changes the bar only on this

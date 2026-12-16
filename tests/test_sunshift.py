@@ -261,6 +261,38 @@ class Locking(TempCase):
         sunshift.relocate()
         self.assertEqual((sunshift.load_config()['auto_locate'], sunshift.load_config()['location']), (False, ZURICH))
 
+    def test_wifi_location_sends_nothing_with_fixed_times(self):
+        # Final review of 2.1, datenschutz-1: after a change to fixed times, where the place plays no part, the
+        # background lookup still sent the routers nearby every 12 hours. It rests now; the switch stays as saved, and
+        # with sun times back the lookup runs again.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        sunshift.set_config(dict(mode='manual'))
+        asked = []
+        bern = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: asked.append(allowed) or bern)
+        sunshift.relocate()
+        saved = sunshift.load_config()
+        self.assertEqual((asked, saved['auto_locate'], saved['mode'], saved['location']), ([], True, 'manual', ZURICH))
+        sunshift.set_config(dict(mode='solar'))
+        sunshift.relocate()
+        self.assertEqual((len(asked), sunshift.load_config()['location']), (1, bern))
+
+    def test_fixed_times_chosen_while_a_lookup_runs_stop_its_request(self):
+        # The same for a lookup under way: the check right before the request leaves says no once fixed times are
+        # saved, and the place it found is not taken over.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        seen = []
+
+        def lookup(build=False, allowed=None):
+            seen.append(allowed())
+            sunshift.set_config(dict(mode='manual'))
+            seen.append(allowed())
+            return ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
+        self.patch(solar, 'locate_wifi', lookup)
+        sunshift.relocate()
+        saved = sunshift.load_config()
+        self.assertEqual((seen, saved['auto_locate'], saved['mode'], saved['location']), ([True, False], True, 'manual', ZURICH))
+
     def test_a_place_found_but_not_saved_is_looked_up_again_soon_also_after_a_restart(self):
         # Codex release review 15.12., F-007: the lookup was noted as a success before the place was taken over. When
         # that failed, a restarted service read the success and waited 12 hours instead of 15 minutes.
@@ -766,6 +798,25 @@ class ClickTimes(TempCase):
             self.assertIs(sunshift.read_config()['osm_search'], False)
         self.assertIs(self.grant(clicked + .02), True)
         self.assertIs(sunshift.read_config()['osm_search'], True)
+
+    def test_a_grant_overtaken_at_the_lock_by_a_later_off_is_refused(self):
+        # Final review of 2.1, datenschutz-2: an "on" that passed the first check and then waits for the settings lock
+        # behind a later "off" is stopped only by the second check under the lock; no test held that one.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(osm_search=False))
+        clicked, real, overtook = time.time() - 5, sunshift.config_lock, []
+
+        @contextlib.contextmanager
+        def overtaken():
+            if not overtook:
+                overtook.append(True)
+                sunshift.set_config(dict(osm_search=False), asked=clicked + 1)  # gets the lock first
+            with real():
+                yield
+        self.patch(sunshift, 'config_lock', overtaken)
+        with self.assertRaisesRegex(ValueError, 'withdrawn'):
+            self.grant(clicked)
+        self.assertEqual(overtook, [True])
+        self.assertIs(sunshift.read_config()['osm_search'], False)
 
     def test_two_revokes_that_arrive_in_the_wrong_order_keep_the_later_click(self):
         base = time.time() - 100
@@ -3491,6 +3542,22 @@ exit 0''',
         sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(auto_locate=False))
         # Well before nmcli's own 15-second limit would end the lookup anyway.
         self.until(lambda: not lookup.exists(), seconds=8)
+
+    def test_fixed_times_end_a_running_lookup_and_sun_times_start_one_again(self):
+        # Final review of 2.1, datenschutz-1: with fixed times the place plays no part, so nothing is sent; Wi-Fi
+        # location stays switched on and looks the place up again once sun times are back.
+        self.start(auto_locate=True, mode='solar', location=ZURICH)
+        self.until((self.tmp / 'lookup').exists)
+        first = (self.tmp / 'lookup').read_text().strip()
+        lookup = Path('/proc') / first
+        cfg = self.tmp / 'cfg/sunshift/config.json'
+        sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(mode='manual'))
+        self.until(lambda: not lookup.exists(), seconds=8)
+        (self.tmp / 'lookup').unlink()
+        sunshift.atomic_json(cfg, sunshift.read_json(cfg, {}) | dict(mode='solar'))
+        self.until((self.tmp / 'lookup').exists)
+        self.assertNotEqual((self.tmp / 'lookup').read_text().strip(), first)
+        self.assertIs(sunshift.read_json(cfg, {})['auto_locate'], True)
 
     def test_slider_and_colour_changes_are_followed_at_once(self):
         before = config()

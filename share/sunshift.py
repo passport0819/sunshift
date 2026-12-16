@@ -2280,19 +2280,21 @@ def keep_schedule(child):
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator, child_fd = None, close_fd(child_fd)
-                if locator and not c['auto_locate']:
-                    # Switched off while a lookup runs: it stops now instead of sending its request (F-011).
+                wants_wifi = wifi_wanted(c)
+                if locator and not wants_wifi:
+                    # Switched off, or fixed times chosen, while a lookup runs: it stops now instead of sending its
+                    # request (F-011, datenschutz-1 of the final review of 2.1).
                     locator, child_fd = stop_process(locator), close_fd(child_fd)
-                if c['auto_locate'] and not locator and now >= locate_due:
+                if wants_wifi and not locator and now >= locate_due:
                     locate_due = wifi_due(locate_due, now, read_json(STATE / 'locate.json', {}))
-                if c['auto_locate'] and not locator and now >= locate_due:
+                if wants_wifi and not locator and now >= locate_due:
                     # Network lookups run in their own process so the colour ramp never waits.
                     # Through run.py like every other start: it keeps compiled files out of the plugin's folder (F-008).
                     locator = subprocess.Popen([sys.executable, '-P', str(Path(__file__).resolve().with_name('run.py')),
                                                 'relocate'],
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     child_fd = pidfd(locator.pid)  # its end wakes the daemon
-                elif not c['auto_locate']:
+                elif not wants_wifi:
                     locate_due = 0.
                 end_expired(now)
                 pause = read_pause(c)
@@ -3080,6 +3082,22 @@ def wifi_allowed():
         return False
 
 
+def wifi_wanted(c):
+    """Whether the background Wi-Fi lookup runs: switched on, and with sun times, the only schedule the place is used
+    for. With fixed times it rests and the switch stays as saved, so sun times chosen again bring it back (final
+    review of 2.1, datenschutz-1)."""
+    return c.get('auto_locate') is True and c.get('mode') == 'solar'
+
+
+def relocate_allowed():
+    """The background lookup's check right before its request leaves: Wi-Fi location still on, sun times still
+    chosen."""
+    try:
+        return wifi_allowed() and wifi_wanted(read_config())
+    except (ValueError, TypeError, OSError, AttributeError):
+        return False
+
+
 def wifi_location(build=False, allowed=None, found=True):
     """Look the place up via Wi-Fi and note when, so the panel can say so. found=False: the caller notes a place
     that was found itself, once it has taken it over (relocate). The lookup takes up to 20 seconds: when
@@ -3100,19 +3118,20 @@ def wifi_location(build=False, allowed=None, found=True):
 
 
 def relocate():
-    """Background refresh while Wi-Fi location is on; exits non-zero so the daemon retries sooner."""
+    """Background refresh while Wi-Fi location is on and sun times are chosen; exits non-zero so the daemon retries
+    sooner."""
     try:
-        if not load_config()['auto_locate']:
+        if not wifi_wanted(load_config()):
             return
         # In the background: this one may build the index of the place list. The consent is asked again right before
         # the request leaves, so a switch turned off while the networks are listed stops it (release audit 14.12., A04).
         # Noted as found only once the place is taken over: ended while it waits for the settings (the bar restarts),
         # the lookup has not counted, and the next start asks again instead of waiting 12 hours (Codex re-audit 15.12.).
-        location = wifi_location(build=True, allowed=wifi_allowed, found=False)
+        location = wifi_location(build=True, allowed=relocate_allowed, found=False)
         try:
             with config_lock():
                 before = c = load_config()
-                if c['auto_locate'] and c['location'] != location:
+                if wifi_wanted(c) and c['location'] != location:
                     with checked_settings(c | dict(location=location)) as c:
                         atomic_json(CONFIG / 'config.json', c)
                     profile_follows_morning(time.time(), c, before)
