@@ -84,13 +84,21 @@ class Offsets(TempCase):
         location = place('Europe/Zurich')
         good = solar.calendar(self.tmp, location, 2026)
         path = solar.cache_path(self.tmp, location, 2026)
-        for key, value in (('sunset', 0), ('sunrise', 'noon'), ('sunrise', 1e300)):
+        # A whole number too large for a float (external review of 2.1, F-005b) broke the check with an OverflowError
+        # instead of leading to a new calendar; also as the sunrise a dawn read before it is checked against.
+        for key, value in (('sunset', 0), ('sunrise', 'noon'), ('sunrise', 1e300), ('sunrise', 10**400),
+                           ('sunset', -10**400), ('dawn', 10**400), ('dawn first, sunrise', 10**400)):
             with self.subTest(key=key, value=value):
                 damaged = json.loads(json.dumps(good))
-                damaged['days']['2026-06-21'][key] = value
+                today = damaged['days']['2026-06-21']
+                if key.startswith('dawn first'):
+                    damaged['days']['2026-06-21'] = today = dict(dawn=today['dawn'], sunrise=today['sunrise'],
+                                                                 sunset=today['sunset'], dusk=today['dusk'])
+                today[key.split(', ')[-1]] = value
                 path.write_text(json.dumps(damaged))
                 solar._calendar.cache_clear()
                 self.assertEqual(solar.calendar(self.tmp, location, 2026), good)
+                self.assertEqual(json.loads(path.read_text()), good)  # saved anew
 
     def test_sunrise_across_midnight_utc_is_found(self):
         # Astral 3.2 finds no sunrise on the day it moves back across 00:00 UTC; Delhi lost 17 May 2026 (Fable R-005).
@@ -521,6 +529,14 @@ class Strictness(TempCase):
                 with self.subTest(text=text), self.assertRaisesRegex(
                         ValueError, r'^Enter a city, district or postal code \(at least 2 characters\)\.$'):
                     solar.find_locations(text, self.tmp)
+
+    def test_coordinates_too_large_for_a_float_are_refused_as_invalid(self):
+        # External review of 2.1, F-005b: a whole number of 400 digits raised an OverflowError in the check, which no
+        # reader of the settings caught, instead of the message about invalid coordinates.
+        for key, value in (('latitude', 10**400), ('latitude', -10**400), ('longitude', 10**400),
+                           ('longitude', -10**400), ('latitude', float('nan')), ('longitude', float('inf'))):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, r'^Invalid location coordinates\.$'):
+                solar.validate_location(dict(place('Europe/Berlin', 52.5, 13.4), **{key: value}))
 
     def test_messages_the_panel_shows(self):
         with self.assertRaisesRegex(ValueError, r'^Choose a location first\.$'):

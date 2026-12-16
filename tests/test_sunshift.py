@@ -587,6 +587,16 @@ class Consent(TempCase):
         path.write_text('{')
         self.assertTrue(sunshift.panel_data()['consent_unknown'])
 
+    def test_a_coordinate_too_large_for_a_float_is_a_broken_setting(self):
+        # External review of 2.1, F-005b: a latitude of 401 digits raised an OverflowError, which the panel showed as
+        # "Unexpected answer" and the daemon as a crash in every round, instead of broken settings.
+        path = sunshift.CONFIG / 'config.json'
+        path.write_text(json.dumps(dict(mode='solar', location=ZURICH | dict(latitude=10**400))))
+        data = sunshift.panel_data()
+        self.assertTrue(data['config_unreadable'])
+        with self.assertRaisesRegex(sunshift.BrokenSettings, 'coordinates'):
+            sunshift.read_round(time.time())
+
     def test_the_panel_shows_a_switch_as_on_only_when_it_counts_as_on(self):
         # What the panel shows is what the checks before a request go by: only a saved true.
         path = sunshift.CONFIG / 'config.json'

@@ -34,7 +34,9 @@ def validate_location(value):
     if not isinstance(value, dict):
         raise ValueError('Choose a location first.')
     for key, lo, hi in [('latitude', -90, 90), ('longitude', -180, 180)]:
-        if type(value.get(key)) not in (int, float) or not math.isfinite(value[key]) or not lo <= value[key] <= hi:
+        # The range first: it compares a whole number of any size exactly, where a float of it overflows, and it
+        # leaves out not-a-number and infinity too (external review of 2.1, F-005b).
+        if type(value.get(key)) not in (int, float) or not lo <= value[key] <= hi:
             raise ValueError('Invalid location coordinates.')
     try:
         ZoneInfo(value['timezone'])
@@ -1044,6 +1046,10 @@ def build_calendar(location, year):
     return dict(version=VERSION, year=year, location=location, days=days)
 
 
+def plausible_stamp(stamp):
+    return type(stamp) in (int, float) and -1e11 < stamp < 1e11
+
+
 def valid_calendar(value, location, year):
     if not isinstance(value, dict) or value.get('version') != VERSION or value.get('location') != location or value.get('year') != year:
         return False
@@ -1059,11 +1065,13 @@ def valid_calendar(value, location, year):
         for name, stamp in events.items():
             if stamp is None:
                 continue
-            if type(stamp) not in (int, float) or not math.isfinite(stamp):
+            # Within some 3000 years of 1970 before any sum with a float, which a whole number too large for one would
+            # break with an OverflowError; not-a-number and infinity fail here too (external review of 2.1, F-005b).
+            if not plausible_stamp(stamp):
                 return False
             if name in ('dawn', 'dusk'):
                 sun = events['sunrise' if name == 'dawn' else 'sunset']
-                if type(sun) not in (int, float) or not 0 < (sun - stamp) * (1 if name == 'dawn' else -1) < TWILIGHT_LIMIT:
+                if not plausible_stamp(sun) or not 0 < (sun - stamp) * (1 if name == 'dawn' else -1) < TWILIGHT_LIMIT:
                     return False
                 continue
             # Sunrise within the half day before the sun's noon, sunset within the half day after.
@@ -1081,7 +1089,7 @@ def _calendar(root, key, year):
         value = json.loads(path.read_text())
         if valid_calendar(value, location, year):
             return value
-    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply
+    except (OSError, ValueError, ArithmeticError, RecursionError):  # RecursionError: nested too deeply
         pass
     value = build_calendar(location, year)
     # The file only saves building it again: a full disk, or a folder another process just tidied away, must not

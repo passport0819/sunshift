@@ -591,7 +591,7 @@ def slider_full():
     review of 2.1, F-005)."""
     try:
         c = load_config()
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, ArithmeticError):
         return
     if c['brightness'] != 100:
         atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
@@ -737,7 +737,9 @@ def read_round(now):
     stamp, profile = watched_files(), active_profile(now)
     try:
         return stamp, profile, load_config()
-    except (ValueError, TypeError) as error:
+    # ArithmeticError: a number in the file that a check could not work with, as any other broken setting (external
+    # review of 2.1, F-005b).
+    except (ValueError, TypeError, ArithmeticError) as error:
         raise BrokenSettings(str(error)) from None
 
 
@@ -2681,7 +2683,7 @@ def panel_data():
     else:
         try:
             c, config_error = validate(saved), None
-        except (ValueError, TypeError) as error:
+        except (ValueError, TypeError, ArithmeticError) as error:  # ArithmeticError: as in read_round
             # One value that does not pass puts the defaults on show, but never for the two consents: shown as off
             # while saved as on, "off" did nothing, and mending the value brought them back unasked (F-304). As on
             # counts what the checks before a request go by: a saved true (wifi_allowed, osm_search).

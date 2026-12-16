@@ -205,6 +205,10 @@ a preview of the day on today's curve.
 - Turning the laptop screen up during a pause while the settings file cannot be read keeps the pause in the status
   and ends a profile's own dimming (Candlelight, Late night). Before, the status lost "paused" for a second, and the
   turn-up was lost: once the file was repaired, the profile dimmed the screen again (external review of 2.1, F-005).
+- A coordinate in the settings file that is a number of hundreds of digits counts as a broken setting, which the
+  panel names and with which a pause still sets the screens neutral, and such a number in a saved sun calendar makes
+  it built anew. Before, the panel showed only "Unexpected answer", Sunshift's program ended in every round, and the
+  calendar was not built again (external review of 2.1, F-005b).
 
 ### Changed
 
