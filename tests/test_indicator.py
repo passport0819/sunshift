@@ -182,6 +182,28 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
                 act()
         self.assertEqual(self.calls(), [])
 
+    def test_a_bar_file_nested_too_deeply_counts_as_one_that_cannot_be_read(self):
+        # robustheit-3: such a file raised RecursionError, from the JSON reader or, with valid JSON some 1100 levels
+        # deep, from the search for the indicators in it. The whole panel then answered "Unexpected answer".
+        nested = '{"a": ' * 1100 + '1' + '}' * 1100
+        json.loads(nested)  # valid JSON: it is the search in it that goes too deep
+        for content in (nested, '[' * 200000):
+            with self.subTest(length=len(content)):
+                self.shell.write_text(content)
+                self.assertEqual(indicator.status(), 'absent')
+                with self.assertRaisesRegex(ValueError, 'could not be read, so Sunshift changed nothing'):
+                    indicator.current()
+                for act in (indicator.hide, indicator.show):
+                    with self.assertRaisesRegex(ValueError, 'could not be read, so Sunshift changed nothing'):
+                        act()
+                self.assertEqual(self.shell.read_text(), content)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_memory_nested_too_deeply_is_no_memory(self):
+        self.memory.parent.mkdir(parents=True, exist_ok=True)
+        self.memory.write_text('[' * 200000)
+        self.assertIsNone(indicator.remembered())
+
     def test_a_busy_bar_is_asked_again(self):
         self.bar()
         (self.tmp / 'busy').write_text('2')

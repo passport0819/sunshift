@@ -240,6 +240,14 @@ class SearchCache(TempCase):
                 self.assertEqual(solar._cache(self.tmp, 'key'), [1])
                 self.assertEqual(set(json.loads(path.read_text())), {'key'})
 
+    def test_a_cache_nested_too_deeply_does_not_break_searches(self):
+        # robustheit-3: RecursionError is no ValueError.
+        path = self.tmp / 'search-cache.json'
+        path.write_text('[' * 200000)
+        self.assertIsNone(solar._cache(self.tmp, 'key'))
+        solar._cache(self.tmp, 'key', [1])
+        self.assertEqual(solar._cache(self.tmp, 'key'), [1])
+
     def test_a_damaged_answer_does_not_break_the_search(self):
         # Review of 1.9.2: an answer of strings instead of places broke every online search for that text for 30 days.
         self.patch(solar, 'system_country', lambda: None)
@@ -335,6 +343,15 @@ class Calendars(TempCase):
         self.assertEqual(folders, [solar.cache_path(self.tmp, home, 2027).parent])
         self.assertEqual(sorted(p.name for p in folders[0].iterdir()), ['2025.json', '2026.json', '2027.json', 'notes.txt'])
 
+    def test_a_calendar_nested_too_deeply_is_built_again(self):
+        # robustheit-3: RecursionError is no ValueError.
+        home = place('Europe/Zurich')
+        path = solar.cache_path(self.tmp, home, 2026)
+        path.parent.mkdir(parents=True)
+        path.write_text('[' * 200000)
+        self.assertEqual(len(solar.calendar(self.tmp, home, 2026)['days']), 365)
+        self.assertEqual(len(json.loads(path.read_text())['days']), 365)
+
     def test_a_calendar_that_cannot_be_saved_is_still_used(self):
         # The saved file is only a cache: a full disk, or a folder another process just removed, must not stop Sunshift.
         with mock.patch.object(solar, '_write', side_effect=OSError('No space left on device')):
@@ -385,6 +402,11 @@ class Suggestion(TempCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value if isinstance(value, str) else json.dumps(value))
         self.env(XDG_STATE_HOME=str(self.tmp / 'xdg'))
+
+    def test_a_weather_file_nested_too_deeply_suggests_nothing(self):
+        # robustheit-3: RecursionError is no ValueError.
+        self.weather('[' * 200000)
+        self.assertIsNone(solar.weather_suggestion())
 
     def test_weather_place_comes_first(self):
         self.weather(dict(name='Springfield', latitude=39.78123, longitude=-89.65))

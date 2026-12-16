@@ -47,7 +47,7 @@ def _read(name):
     if name not in _cache or _cache[name][0] != stamp:
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply
             data = {}
         _cache[name] = (stamp, data if isinstance(data, dict) else {})
     return _cache[name][1]

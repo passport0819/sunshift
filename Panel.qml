@@ -583,9 +583,15 @@ Panel {
     root.change({ auto_locate: false }, root.tr("Wi-Fi location off · saved location kept"), false)
   }
 
+  // A settings file that cannot be read at all (consent_unknown): what it says about the two switches that send
+  // something is not known. Nothing is sent then, "on" would be refused and "off" cannot be saved without writing
+  // over the file, so both switches are locked and both notes say why (F-304).
+  function consentUnknown() { return root.tr("The settings file cannot be read, so nothing is sent. Once it is fixed, what it says counts again: check these switches then.") }
+
   // The Wi-Fi note. What is sent stands in the short sentence while it is on, and one click away while it is off.
   function locatedBrief() {
     if (root.locating) return root.tr("Finding this place via Wi-Fi …")
+    if (root.info.consent_unknown) return root.consentUnknown()
     if (!root.cfg.auto_locate) return root.tr("Off: nothing about your surroundings leaves this computer.")
     var sent = root.tr("On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB.")
     if (!root.located.time) return sent
@@ -594,7 +600,7 @@ Panel {
   }
 
   function locatedMore() {
-    if (root.locating) return ""
+    if (root.locating || root.info.consent_unknown) return ""
     return root.cfg.auto_locate ? root.tr("They are sent when you log in and every 12 hours, after a failed try every 15 minutes. Network names are not sent.")
       : root.tr("On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB when you log in and every 12 hours, after a failed try every 15 minutes. Network names are not sent.")
   }
@@ -2397,23 +2403,24 @@ Panel {
                     width: osmButtons.cellWidth
                     text: root.tr("Off")
                     choice: true
-                    active: !root.cfg.osm_search
-                    enabled: root.loaded
+                    active: !root.info.consent_unknown && !root.cfg.osm_search
+                    enabled: root.loaded && !root.info.consent_unknown
                     onClicked: if (root.cfg.osm_search) root.change({ osm_search: false }, root.tr("OpenStreetMap off · online search asks Open-Meteo only"))
                   }
                   PanelButton {
                     width: osmButtons.cellWidth
                     text: root.tr("On")
                     choice: true
-                    active: !!root.cfg.osm_search
-                    enabled: root.loaded
+                    active: !root.info.consent_unknown && !!root.cfg.osm_search
+                    enabled: root.loaded && !root.info.consent_unknown
                     onClicked: if (!root.cfg.osm_search) root.change({ osm_search: true }, root.tr("OpenStreetMap on · it finds streets and districts"))
                   }
                 }
 
                 Note {
-                  brief: root.tr("OpenStreetMap knows districts and every postal code. On: online searches also go to its Nominatim service.")
-                  more: root.tr("At most one request a second, answers kept for 30 days, as Nominatim asks; older ones go the next time Sunshift runs. Forget searches removes them, also before you remove Sunshift.")
+                  visible: root.hints || !!root.info.consent_unknown
+                  brief: root.info.consent_unknown ? root.consentUnknown() : root.tr("OpenStreetMap knows districts and every postal code. On: online searches also go to its Nominatim service.")
+                  more: root.info.consent_unknown ? "" : root.tr("At most one request a second, answers kept for 30 days, as Nominatim asks; older ones go the next time Sunshift runs. Forget searches removes them, also before you remove Sunshift.")
                 }
               }
             }
@@ -2443,22 +2450,22 @@ Panel {
                   width: wifiButtons.cellWidth
                   text: root.tr("Off")
                   choice: true
-                  active: !root.cfg.auto_locate && !root.locating
-                  enabled: root.loaded
+                  active: !root.info.consent_unknown && !root.cfg.auto_locate && !root.locating
+                  enabled: root.loaded && (!root.info.consent_unknown || root.locating)
                   onClicked: root.setAutoLocate(false)
                 }
                 PanelButton {
                   width: wifiButtons.cellWidth
                   text: root.locating ? root.tr("Finding …") : root.tr("On")
                   choice: true
-                  active: !!root.cfg.auto_locate || root.locating
-                  enabled: root.loaded && !root.locating
+                  active: !root.info.consent_unknown && (!!root.cfg.auto_locate || root.locating)
+                  enabled: root.loaded && !root.locating && !root.info.consent_unknown
                   onClicked: root.setAutoLocate(true)
                 }
               }
 
               Note {
-                visible: root.hints || !!root.cfg.auto_locate || root.locating
+                visible: root.hints || !!root.cfg.auto_locate || root.locating || !!root.info.consent_unknown
                 brief: root.locatedBrief()
                 more: root.locatedMore()
               }

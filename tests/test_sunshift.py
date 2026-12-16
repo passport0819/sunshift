@@ -229,7 +229,7 @@ class Locking(TempCase):
     def test_wifi_refresh_keeps_a_change_made_meanwhile(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
         slow, go = threading.Event(), threading.Event()
-        real = sunshift.solar_settings
+        real = sunshift.checked_settings
 
         def settings(c):
             if threading.current_thread().name == 'relocate':
@@ -237,7 +237,7 @@ class Locking(TempCase):
                 go.wait(10)
             return real(c)
         elsewhere = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
-        self.patch(sunshift, 'solar_settings', settings)
+        self.patch(sunshift, 'checked_settings', settings)
         self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: elsewhere)
         background = threading.Thread(target=sunshift.relocate, name='relocate')
         background.start()
@@ -269,7 +269,7 @@ class Locking(TempCase):
 
         def refused(c):
             raise ValueError('The evening would start after the morning there.')
-        self.patch(sunshift, 'solar_settings', refused)
+        self.patch(sunshift, 'checked_settings', refused)
         with self.assertRaises(SystemExit):
             sunshift.relocate()
         located = sunshift.read_json(sunshift.STATE / 'locate.json', {})
@@ -493,6 +493,78 @@ class Consent(TempCase):
         self.assertEqual(sent, [])
         self.assertIs(sunshift.load_config()['auto_locate'], False)
         self.assertEqual(sunshift.read_json(sunshift.STATE / 'locate.json', {})['error'], solar.WIFI_OFF)
+
+    def test_broken_schedule_keeps_real_switches(self):
+        # F-304: one value that does not pass (here an evening colour of 7000 K) put the defaults in the panel for
+        # everything, also for the two switches: saved as on, shown as off, and "off" then did nothing.
+        path = sunshift.CONFIG / 'config.json'
+        sunshift.atomic_json(path, dict(night=7000, auto_locate=True, osm_search=True))
+        for key in sunshift.CONSENTS:
+            data = sunshift.panel_data()
+            self.assertTrue(data['config_unreadable'])
+            self.assertFalse(data['consent_unknown'])
+            self.assertTrue(data['config'][key])
+            sunshift.set_config({key: False})
+            self.assertFalse(sunshift.panel_data()['config'][key])
+        self.assertEqual(sunshift.read_config(), dict(night=7000, auto_locate=False, osm_search=False))
+        path.write_text('{')
+        self.assertTrue(sunshift.panel_data()['consent_unknown'])
+
+    def test_the_panel_shows_a_switch_as_on_only_when_it_counts_as_on(self):
+        # What the panel shows is what the checks before a request go by: only a saved true.
+        path = sunshift.CONFIG / 'config.json'
+        for saved in ('yes', 1, None, [1], False):
+            with self.subTest(saved=saved):
+                sunshift.atomic_json(path, dict(night=7000, auto_locate=saved, osm_search=saved))
+                data = sunshift.panel_data()
+                self.assertEqual((data['config']['auto_locate'], data['config']['osm_search']), (False, False))
+                self.assertEqual((sunshift.wifi_allowed(), sunshift.osm_search()), (False, False))
+                self.assertFalse(data['consent_unknown'])
+
+    def test_no_file_and_a_file_that_passes_are_not_unknown(self):
+        (sunshift.CONFIG / 'config.json').unlink()
+        data = sunshift.panel_data()
+        self.assertEqual((data['consent_unknown'], data['config_unreadable']), (False, False))
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(osm_search=True))
+        data = sunshift.panel_data()
+        self.assertEqual((data['consent_unknown'], data['config']['osm_search'], data['config']['auto_locate']), (False, True, False))
+
+    def test_a_file_that_cannot_be_read_leaves_the_switches_unknown(self):
+        path = sunshift.CONFIG / 'config.json'
+        for content in (b'{', b'[1, 2]', b'\xff\xfe{}'):
+            with self.subTest(content=content):
+                path.write_bytes(content)
+                data = sunshift.panel_data()
+                self.assertTrue(data['consent_unknown'])
+                self.assertTrue(data['config_unreadable'])
+
+    def test_switching_wifi_on_sends_nothing_while_the_settings_are_broken(self):
+        # F-304: "on" looked the place up (the routers' addresses left) and only then refused the save for the
+        # broken value.
+        path = sunshift.CONFIG / 'config.json'
+        sunshift.atomic_json(path, dict(night=7000, auto_locate=False))
+        before = path.read_bytes()
+        self.patch(solar, 'locate_wifi', lambda *a, **k: self.fail('a lookup for a save that is refused'))
+        with self.assertRaisesRegex(ValueError, 'night'):
+            sunshift.set_config(dict(auto_locate=True))
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_switching_wifi_on_still_mends_a_broken_place(self):
+        # The lookup brings the place and the mode, so a broken saved place does not stand in its own way.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(mode='solar', location=dict(name='x'), auto_locate=False))
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: ZURICH)
+        sunshift.set_config(dict(auto_locate=True))
+        saved = sunshift.load_config()
+        self.assertEqual((saved['auto_locate'], saved['location'], saved['mode']), (True, ZURICH, 'solar'))
+
+    def test_an_unreadable_file_is_not_written_over_by_an_off_and_nothing_is_sent(self):
+        path = sunshift.CONFIG / 'config.json'
+        path.write_text('{')
+        for changes in (dict(auto_locate=False), dict(osm_search=False)):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                sunshift.set_config(changes)
+        self.assertEqual(path.read_bytes(), b'{')
+        self.assertEqual((sunshift.wifi_allowed(), sunshift.osm_search()), (False, False))
 
     def test_the_first_lookup_the_user_starts_is_not_stopped_by_the_old_off(self):
         # Switching Wi-Fi location on asks before it is saved as on: that lookup has its own consent, the click.
@@ -750,6 +822,66 @@ class RejectedPlace(TempCase):
     def calendars(self):
         folder = sunshift.STATE / 'calendars'
         return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob('*.json')} if folder.exists() else {}
+
+    def test_a_save_that_fails_leaves_the_calendars_of_the_saved_place(self):
+        # F-307: the calendars of the new place moved in before the settings were written. When that write failed,
+        # they stayed, with the name and the coordinates of a place that was never saved, and those of the saved
+        # place were gone.
+        sunshift.set_config(dict(mode='solar', location=ZURICH))
+        before = self.calendars()
+        with mock.patch.object(sunshift, 'atomic_json', side_effect=OSError('full')), self.assertRaises(OSError):
+            sunshift.set_config(dict(location=self.REJECTED))
+        self.assertEqual(self.calendars(), before)
+        self.assertFalse(list(sunshift.STATE.glob('.candidate-*')))
+        self.assertEqual(sunshift.load_config()['location'], ZURICH)
+        self.assertEqual(solar._calendar.cache_info().currsize, 0, 'nothing of the trial stays cached')
+
+    def test_wifi_refresh_that_cannot_save_leaves_no_calendar_of_the_place_found(self):
+        sunshift.set_config(dict(mode='solar', location=ZURICH))
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', sunshift.read_config() | dict(auto_locate=True))
+        before = self.calendars()
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None, **more: self.REJECTED)
+        real = sunshift.atomic_json
+
+        def full(path, data):
+            if path.name == 'config.json':
+                raise OSError('full')
+            real(path, data)
+        with mock.patch.object(sunshift, 'atomic_json', full), self.assertRaises(SystemExit):
+            sunshift.relocate()
+        self.assertEqual(self.calendars(), before)
+        self.assertEqual(sunshift.load_config()['location'], ZURICH)
+
+    def test_a_calendar_that_cannot_be_tidied_does_not_fail_the_save(self):
+        # Once the settings are written, nothing may report the save as failed and skip what follows it.
+        sunshift.set_config(dict(mode='solar', location=ZURICH))
+        followed = []
+        self.patch(sunshift, 'pause_follows_schedule', lambda *a: followed.append(a))
+        with mock.patch.object(solar, '_tidy', side_effect=OSError('busy')):
+            sunshift.set_config(dict(location=self.REJECTED))
+        self.assertEqual(sunshift.load_config()['location'], self.REJECTED)
+        self.assertEqual(len(followed), 1)
+        self.assertEqual(solar._calendar.cache_info().currsize, 0)
+
+    def test_a_candidate_of_a_killed_run_is_removed_with_the_next_save(self):
+        # A run killed while it tried a place left its trial folder, with the place's name, for good.
+        sunshift.set_config(dict(mode='solar', location=ZURICH))
+        left = sunshift.STATE / '.candidate-killed' / 'calendars' / 'x'
+        left.mkdir(parents=True)
+        (left / '2026.json').write_text('{"location": {"name": "Rejected place"}}')
+        sunshift.set_config(dict(night=3000))
+        self.assertFalse(list(sunshift.STATE.glob('.candidate-*')))
+
+    def test_an_app_added_while_the_calendars_are_gone_brings_back_only_the_saved_place(self):
+        # Edits that never change the place let its calendars move in before they write: nothing new is in them.
+        sunshift.set_config(dict(mode='solar', location=ZURICH))
+        before = self.calendars()
+        shutil.rmtree(sunshift.STATE / 'calendars')
+        solar._calendar.cache_clear()
+        self.patch(sunshift, 'front_info', lambda: ('some.app', 0))
+        with mock.patch.object(sunshift, 'atomic_json', side_effect=OSError('full')), self.assertRaises(OSError):
+            sunshift.add_front_app()
+        self.assertEqual(self.calendars(), before)
 
     def test_without_a_saved_place(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(mode='manual', **self.STRICT))
@@ -1314,6 +1446,73 @@ class Pause(TempCase):
         sunshift.hold_action(3300, minutes=15, now=start)
         sunshift.end_expired(later)
         self.assertIsNone(sunshift.active_profile(back))
+
+    # F-306: an end no clock can show (milliseconds, infinity, a huge number) counted as a pause for good, and the
+    # panel failed on its clock time. Such a pause is treated like a damaged profile: ignored and named, the schedule
+    # goes on, the file stays until a pause command replaces it.
+    DAMAGED_ENDS = (1800000000000, 10 ** 80, 10 ** 400, float('inf'), float('-inf'), float('nan'), 'bad', None, True, [1], -5, -0.5)
+
+    def damaged(self, until, **more):
+        path = sunshift.STATE / 'pause.json'
+        sunshift.atomic_json(path, dict(until=until) | more)
+        self.running()
+        return path, path.read_bytes()
+
+    def running(self):
+        """A status of this moment, as of a service that runs and found nothing wrong itself."""
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=time.time()))
+
+    def test_a_damaged_pause_end_is_ignored_and_named(self):
+        for until in self.DAMAGED_ENDS:
+            for more in ({}, dict(mode='evening', started=1_800_000_000.0), dict(mode='tomorrow', day='2026-06-01')):
+                with self.subTest(until=until, more=more):
+                    path, before = self.damaged(until, **more)
+                    data = sunshift.panel_data()
+                    self.assertEqual((data['paused'], data['until'], data['remaining'], data['until_text']), (False, 0, 0, ''))
+                    self.assertEqual(data['error'], sunshift.PAUSE_DAMAGED)
+                    self.assertEqual(data['status'], sunshift.PAUSE_DAMAGED)
+                    self.assertFalse(sunshift.paused(sunshift.read_pause(), time.time()))
+                    sunshift.end_expired(time.time())
+                    sunshift.pause_follows_schedule(time.time(), sunshift.load_config())
+                    self.assertEqual(path.read_bytes(), before, 'the file is kept as it is')
+
+    def test_resume_and_a_new_pause_replace_a_damaged_pause(self):
+        for action, saved, active in (('resume', 0, False), ('toggle', -1, True), ('pause', -1, True), ('evening', None, True)):
+            with self.subTest(action=action):
+                self.damaged(1800000000000)
+                sunshift.pause_action(action, 0)
+                data = sunshift.panel_data()
+                self.assertIsNone(data['error'])
+                self.assertIs(data['paused'], active)
+                if saved is not None:
+                    self.assertEqual(sunshift.read_json(sunshift.STATE / 'pause.json', {}), dict(until=saved))
+
+    def test_a_damaged_pause_cannot_be_extended(self):
+        path, before = self.damaged(1800000000000)
+        with self.assertRaisesRegex(ValueError, 'Start a timed pause'):
+            sunshift.pause_action('extend', 15)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_a_damaged_pause_that_is_marked_ended_says_nothing(self):
+        self.damaged(1800000000000, ended=True)
+        data = sunshift.panel_data()
+        self.assertEqual((data['paused'], data['error']), (False, None))
+
+    def test_ends_a_clock_can_show_are_pauses_as_before(self):
+        now = time.time()
+        self.running()
+        for until, active in ((-1, True), (-1.0, True), (0, False), (now + 600, True), (now - 600, False)):
+            with self.subTest(until=until):
+                sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=until))
+                data = sunshift.panel_data()
+                self.assertEqual((data['paused'], data['error']), (active, None))
+        (sunshift.STATE / 'pause.json').unlink()
+        self.assertEqual((sunshift.panel_data()['paused'], sunshift.panel_data()['error']), (False, None))
+
+    def test_a_damaged_pause_does_not_hide_what_else_is_wrong(self):
+        self.damaged(1800000000000)
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(night=7000))
+        self.assertIn('night', sunshift.panel_data()['error'])
 
     def test_what_has_not_ended_stays(self):
         start = 1_800_000_000.0
@@ -3748,6 +3947,74 @@ class Robustness(TempCase):
         env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))
         return subprocess.run([*self.CLI, *args], env=env, capture_output=True, text=True, cwd=self.tmp)
 
+    def test_a_pause_command_that_cannot_write_says_so_in_one_line(self):
+        # robustheit-2: the pause commands caught ValueError only, so a full disk or a folder that cannot be written
+        # ended them with a traceback; profile and hold said one line.
+        real = sunshift.atomic_json
+
+        def full(path, data):
+            if path.name == 'pause.json':
+                raise OSError(28, 'No space left on device')
+            real(path, data)
+        self.patch(sunshift, 'atomic_json', full)
+        for words in (('pause', '10'), ('resume',), ('toggle',), ('evening',), ('tomorrow',)):
+            with self.subTest(words=words):
+                code, _ = self.main(*words)
+                self.assertEqual(code, 'sunshift: [Errno 28] No space left on device')
+        self.assertFalse((sunshift.STATE / 'pause.json').exists())
+
+    def test_a_pause_that_is_saved_is_not_reported_as_failed(self):
+        # robustheit-2: the pause was written, then ending the preview failed (a runtime folder that cannot be
+        # written), and the command reported an error for a pause that counted.
+        def locked():
+            raise PermissionError(13, 'Permission denied')
+        self.patch(sunshift, 'end_preview', locked)
+        now = time.time()
+        self.assertEqual(self.main('pause', '10'), (0, ''))
+        self.assertGreater(sunshift.read_pause()['until'], now + 500)
+        self.assertTrue(sunshift.paused(sunshift.read_pause(), now))
+        self.assertEqual(self.main('resume'), (0, ''))
+        self.assertFalse(sunshift.paused(sunshift.read_pause(), now))
+        sunshift.pause_action('evening')
+        self.assertEqual(sunshift.read_pause().get('mode'), 'evening')
+
+    def test_a_preview_file_that_is_a_folder_does_not_fail_a_pause(self):
+        # The same with the real function: preview-ended.json as a folder cannot be replaced.
+        (sunshift.RUNTIME / sunshift.PREVIEW_ENDED).mkdir(parents=True)
+        now = time.time()
+        self.assertEqual(self.main('pause', '10'), (0, ''))
+        self.assertTrue(sunshift.paused(sunshift.read_pause(), now))
+
+    # robustheit-3: JSON nested too deeply raises RecursionError, which is no ValueError: it passed every reader, the
+    # panel answered "Unexpected answer (RecursionError)" without naming a file, and the service took it for a
+    # colour control that does not answer. Such a file counts as damaged, like any other that is no JSON.
+    DEEP = '[' * 200000
+
+    def test_settings_nested_too_deeply_are_named_like_any_broken_file(self):
+        sunshift.CONFIG.mkdir(parents=True)
+        (sunshift.CONFIG / 'config.json').write_text(self.DEEP)
+        with self.assertRaisesRegex(ValueError, r'^config\.json is not valid JSON \(nested too deeply\)\. Fix or remove .*config\.json first\.$'):
+            sunshift.read_config()
+        with self.assertRaises(sunshift.BrokenSettings):
+            sunshift.read_round(time.time())
+        data = sunshift.panel_data()
+        self.assertEqual((data['config_unreadable'], data['consent_unknown']), (True, True))
+        code, said = self.main('app', 'list')
+        self.assertTrue(str(code).startswith('sunshift: config.json is not valid JSON (nested too deeply)'), (code, said))
+
+    def test_state_files_nested_too_deeply_count_as_damaged(self):
+        sunshift.STATE.mkdir(parents=True)
+        for name in ('pause.json', 'profile.json', 'status.json', 'locate.json', sunshift.LATE_BRIGHTNESS):
+            (sunshift.STATE / name).write_text(self.DEEP)
+            self.assertEqual(sunshift.read_json(sunshift.STATE / name, dict(default=True)), dict(default=True), name)
+        self.assertEqual(sunshift.read_pause(), {})
+        self.assertEqual(sunshift.profile_problem(), sunshift.PROFILE_DAMAGED)
+        self.assertIsNone(sunshift.active_profile(time.time()))
+        self.assertEqual(sunshift.panel_data()['paused'], False)
+        self.assertEqual(self.main('pause', '10'), (0, ''))  # the pause replaces the file
+        self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
+        self.assertEqual(self.main('resume'), (0, ''))
+
     def test_empty_xdg_variables_mean_the_default(self):
         # DeepSeek R-003
         code = 'import sys; sys.path.insert(0, sys.argv[1]); import sunshift; print(sunshift.CONFIG); print(sunshift.STATE)'
@@ -5660,6 +5927,26 @@ class ReleaseAuditPause(TempCase):
     def test_the_daemon_says_the_profile_is_damaged_and_follows_the_schedule(self):
         status = {}
         sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key=[]))
+        self.live(self.local(2026, 6, 1, 23, 30), seconds=60, happen=[self.status_at(50, status)])
+        self.assertEqual(status['error'], sunshift.PROFILE_DAMAGED)
+        self.assertEqual(self.screen['temperature'], 4000)
+
+    def test_the_daemon_says_the_pause_is_damaged_and_follows_the_schedule(self):
+        # F-306: an end in milliseconds kept the screen neutral for good, and one too large for a float ended the
+        # service. Like the damaged profile: named in the status, and the schedule goes on.
+        for until in (1800000000000, 10 ** 400, float('inf'), None):
+            with self.subTest(until=until):
+                status = {}
+                sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=until))
+                self.live(self.local(2026, 6, 1, 23, 30), seconds=60, happen=[self.status_at(50, status)])
+                self.assertEqual(status['error'], sunshift.PAUSE_DAMAGED)
+                self.assertEqual((status['paused'], status['until']), (False, 0))
+                self.assertEqual(self.screen['temperature'], 4000)
+
+    def test_a_damaged_profile_is_named_before_a_damaged_pause(self):
+        status = {}
+        sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key=[]))
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=1800000000000))
         self.live(self.local(2026, 6, 1, 23, 30), seconds=60, happen=[self.status_at(50, status)])
         self.assertEqual(status['error'], sunshift.PROFILE_DAMAGED)
         self.assertEqual(self.screen['temperature'], 4000)

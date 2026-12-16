@@ -99,6 +99,27 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   The number beside the icon then shows the colour that was saved (F-303).
 - "Pause longer" and the `Super` + brightness keys also drop a colour preview still waiting in the bar, as the other
   commands that can end a preview do.
+- With one broken value in the settings file (an evening colour of 7000 K, say) the panel shows Wi-Fi location and
+  OpenStreetMap as they are saved, so they can be switched off. Before, it showed both as off, "Off" did nothing, and
+  mending the value brought them back unasked (F-304).
+- Switching Wi-Fi location on while another saved value is broken sends nothing: the settings are checked before
+  the lookup, not after it. A broken saved place does not stand in the way, since the lookup replaces it (F-304).
+- While the settings file cannot be read at all, both switches are locked and marked neither on nor off, and their
+  notes say that nothing is sent and that the file counts again once it is fixed (F-304).
+- A pause file with an end no clock can show (milliseconds, infinity, a text, a negative number) is ignored and
+  named in the panel, and the schedule goes on; Resume or a new pause replaces the file. Before, such a pause kept
+  the screens neutral for good, the panel did not load, and a very large number ended the service (F-306).
+- A new place whose settings could not be written (a full disk, a folder that is not writable) leaves no calendars
+  with its name and coordinates behind, and the calendars of the saved place stay. That also holds for a place found
+  via Wi-Fi (F-307).
+- Calendars that cannot be tidied after a place was saved no longer make the save look failed, and a trial folder
+  left by a run that was killed goes with the next save (F-307).
+- The pause commands (pause, resume, toggle, extend, evening, tomorrow) answer a full disk or a folder that is not
+  writable with one line instead of a traceback, and a pause that was saved is not reported as failed when only the
+  colour preview could not be ended.
+- A file nested too deeply to be read as JSON counts as damaged, like any other broken file: the settings are named
+  with their path, a state file is ignored, a bar file is left alone. Before, the panel answered "Unexpected answer
+  (RecursionError)" without naming the file.
 
 ### Changed
 

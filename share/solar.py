@@ -360,7 +360,7 @@ def _fresh_cache_locked(root):
     try:
         cache = json.loads(path.read_text())
         cache = cache if isinstance(cache, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply
         return path, {}
     now = dt.datetime.now().timestamp()
     kept = {k: v for k, v in cache.items() if isinstance(v, list) and len(v) == 2
@@ -797,7 +797,7 @@ def weather_suggestion():
         location = validate_location(place | dict(timezone='UTC'))
         location.update(latitude=round(location['latitude'], 2), longitude=round(location['longitude'], 2))
         return validate_location(location | dict(timezone=place_zone(location['latitude'], location['longitude'])))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):  # RecursionError: nested too deeply
         return None
 
 
@@ -1072,7 +1072,7 @@ def _calendar(root, key, year):
         value = json.loads(path.read_text())
         if valid_calendar(value, location, year):
             return value
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply
         pass
     value = build_calendar(location, year)
     # The file only saves building it again: a full disk, or a folder another process just tidied away, must not
@@ -1112,32 +1112,44 @@ def prepare(root, location, year):
         calendar(root, location, selected_year)
 
 
+@contextlib.contextmanager
 def prepare_checked(root, location, year, rise_offset, set_offset, twilight=False):
-    """prepare() and check_offsets() for a place about to be saved. A place whose calendars are not there yet is
-    tried in a folder of its own first: only when it passes do its calendars move in (and replace those of the
-    earlier place). A place that is refused leaves nothing behind, neither its name nor its coordinates, and the
-    calendars of the saved place stay (release audit 14.12., A13)."""
-    if cache_path(root, location, year).is_file():
+    """prepare() and check_offsets() for a place about to be saved, around the save itself: the caller writes the
+    settings inside the `with`. A place whose calendars are not there yet is tried in a folder of its own first: only
+    when it passes and the settings are written do its calendars move in (and replace those of the earlier place).
+    A place that is refused, or whose settings could not be written, leaves nothing behind, neither its name nor its
+    coordinates, and the calendars of the saved place stay (release audit 14.12., A13; F-307)."""
+    for stale in Path(root).glob('.candidate-*'):  # of a run that was killed; every caller holds the settings lock
+        shutil.rmtree(stale, ignore_errors=True)
+    if all(cache_path(root, location, y).is_file() for y in (year, year + 1)):
+        # Both years are there, so nothing new is written to the folder before the settings are.
         prepare(root, location, year)
         check_offsets(root, location, year, rise_offset, set_offset, twilight)
+        yield
         return
     import tempfile
     Path(root).mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root, prefix='.candidate-') as trial:
-        prepare(trial, location, year)
-        check_offsets(trial, location, year, rise_offset, set_offset, twilight)
-        moved = None
-        for selected_year in (year, year + 1):
-            made, kept = cache_path(trial, location, selected_year), cache_path(root, location, selected_year)
-            try:
-                kept.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(made, kept)
-                moved = kept
-            except OSError:
-                pass  # the calendar only saves building it again (see _calendar)
-        if moved is not None:
-            _tidy(moved, year)
-    _calendar.cache_clear()  # nothing stays cached for the trial folder
+    try:
+        with tempfile.TemporaryDirectory(dir=root, prefix='.candidate-', ignore_cleanup_errors=True) as trial:
+            prepare(trial, location, year)
+            check_offsets(trial, location, year, rise_offset, set_offset, twilight)
+            yield  # the caller saves the settings here; an error there ends this function, and nothing moves in
+            # The settings are saved: from here on nothing may fail the save. A calendar that does not move in is
+            # built again on demand (see _calendar), which also tidies the earlier place away.
+            with contextlib.suppress(OSError):
+                moved = None
+                for selected_year in (year, year + 1):
+                    made, kept = cache_path(trial, location, selected_year), cache_path(root, location, selected_year)
+                    try:
+                        kept.parent.mkdir(parents=True, exist_ok=True)
+                        os.replace(made, kept)
+                        moved = kept
+                    except OSError:
+                        pass
+                if moved is not None:
+                    _tidy(moved, year)
+    finally:
+        _calendar.cache_clear()  # nothing stays cached for the trial folder, also after an error
 
 
 def check_offsets(root, location, year, rise_offset, set_offset, twilight=False):

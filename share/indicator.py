@@ -97,11 +97,12 @@ def current():
     path = bar_file()
     try:
         layout = json.loads(path.read_text())
+        widget = widget_in(layout)
     except FileNotFoundError:
         return None
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        # RecursionError: nested too deeply, for the JSON reader or for the search in it (robustheit-3).
         raise ValueError(f'{path} could not be read, so Sunshift changed nothing.') from None
-    widget = widget_in(layout)
     if widget is None:
         return None
     return list(own_list(widget) or defaults())
@@ -137,7 +138,7 @@ def remembered():
     """The entry hidden last and its place, or None."""
     try:
         data = json.loads(memory_file().read_text())
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, UnicodeError, ValueError, RecursionError):
         return None
     if (isinstance(data, dict) and name(data.get('entry')) == NAME and isinstance(data.get('index'), int)
             and not isinstance(data.get('index'), bool)):

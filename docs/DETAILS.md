@@ -114,6 +114,8 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   evening, or until tomorrow evening (the evening starts as your schedule says, at fixed times as
   well). A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
+  A pause file (`~/.local/state/sunshift/pause.json`) changed by hand to an end no clock can show is ignored and
+  named in the panel, like a damaged profile file: the schedule goes on, and Resume or a new pause replaces the file.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. In the panel, "Add the app in front" adds the app you used last
   before opening it, and each app has its own Remove. Sunshift compares the class of the window in front with your
@@ -447,6 +449,13 @@ Network access happens only when you ask for it:
   Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address
   is not used to guess the location. The result is stored rounded to about 1 km and named after the nearest town of
   the place list on your computer. Choosing a city in the search turns Wi-Fi location off.
+- **A settings file that is broken.** With a value in `config.json` that does not pass (edited by hand, say) the
+  panel shows defaults for the schedule, but Wi-Fi location and OpenStreetMap as they are saved, so both can be
+  switched off; Wi-Fi location looks nothing up until the value is fixed, and switching it on sends nothing while
+  the save would be refused for such a value. A file that cannot be read at all (no JSON) sends nothing either:
+  both switches are locked then, and once the file is fixed what it says counts again.
+- **A place that was not saved leaves nothing.** A place Sunshift refuses, or whose settings could not be written,
+  leaves no calendar with its name and coordinates in `~/.local/state/sunshift/`.
 
 Like any web request, these services see your IP address. Their own privacy policies apply.
 

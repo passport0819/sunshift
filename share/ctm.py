@@ -258,7 +258,7 @@ def neutral_screens(config, last=frozenset()):
         settings = json.loads(Path(config).read_text())
     except FileNotFoundError:
         return frozenset()
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError, RecursionError):  # RecursionError: nested too deeply
         return last
     if not isinstance(settings, dict):
         return last

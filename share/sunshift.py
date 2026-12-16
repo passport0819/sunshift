@@ -132,10 +132,12 @@ def atomic_json(path, data):
 
 
 def read_json(path, default):
+    """A state file, or the default when it is not there or damaged. RecursionError: JSON nested too deeply, which
+    is no ValueError and passed every reader as an "unexpected answer" (robustheit-3)."""
     try:
         value = json.loads(path.read_text())
         return value if isinstance(value, dict) else default.copy()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return default.copy()
 
 
@@ -151,8 +153,9 @@ def read_config():
         raise ValueError(f'Cannot read {path} ({getattr(error, "strerror", None) or error}). Fix or remove it first.') from None
     try:
         value = json.loads(text)
-    except ValueError as error:
-        raise ValueError(f'{path.name} is not valid JSON ({error}). Fix or remove {path} first.') from None
+    except (ValueError, RecursionError) as error:
+        why = 'nested too deeply' if isinstance(error, RecursionError) else error  # no ValueError (robustheit-3)
+        raise ValueError(f'{path.name} is not valid JSON ({why}). Fix or remove {path} first.') from None
     if not isinstance(value, dict):
         raise ValueError(f'{path.name} must hold a JSON object. Fix or remove {path} first.')
     return value
@@ -229,7 +232,7 @@ def paused(state, now):
     until = state.get('until', 0)
     if state.get('ended') is True:
         return False  # written down as over by end_expired: a clock set back does not bring it back
-    return isinstance(until, (int, float)) and (until == -1 or until > now)
+    return end_stamp(until) and (until == -1 or until > now)  # an end no clock can show is no pause (F-306)
 
 
 def schedule_zone(c):
@@ -650,13 +653,25 @@ def watched_files():
             file_stamp(RUNTIME / PREVIEW), file_stamp(STATE / LATE_BRIGHTNESS))
 
 
-def solar_settings(c):
-    """Validate a user change across two complete years before committing it."""
+@contextmanager
+def checked_settings(c):
+    """Validate a user change across two complete years, around the save: the caller writes config.json inside the
+    `with`. The calendars of a new place move in only after that write, so a write that fails leaves nothing of a
+    place that was never saved (F-307)."""
     c = validate(c)
     if c['mode'] == 'solar':
         year = dt.datetime.now(schedule_zone(c)).year
-        solar.prepare_checked(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight'])
-    return c
+        with solar.prepare_checked(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight']):
+            yield c
+    else:
+        yield c
+
+
+def solar_settings(c):
+    """checked_settings() for edits that never change the place (a screen, an app). The place is the saved one, so
+    its calendars may move in before the caller writes."""
+    with checked_settings(c) as checked:
+        return checked
 
 
 # Full screen by design: pausing for them would light the screen up at night.
@@ -1124,7 +1139,7 @@ def profile_problem():
         state = json.loads(path.read_text())
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return PROFILE_DAMAGED
     if not isinstance(state, dict):
         return PROFILE_DAMAGED
@@ -1177,8 +1192,8 @@ def pause_follows_schedule(now, config, before=None):
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read_json(STATE / 'pause.json', {})
         saved = state.get('until')
-        if state.get('mode') not in ('evening', 'tomorrow') or type(saved) not in (int, float) or saved <= now:
-            return
+        if state.get('mode') not in ('evening', 'tomorrow') or not end_stamp(saved) or saved <= now:
+            return  # also a damaged end: it is not given a new one, the file stays as it is (F-306)
         try:
             changed = _with_day(state, saved, before, config)
             until = planned_evening(config, changed.get('day'), saved)
@@ -1236,8 +1251,18 @@ def profile_action(key, now=None):
     return state
 
 
+PAUSE_DAMAGED = 'pause.json has an invalid end and is ignored. Starting a pause or choosing Resume replaces it.'
+
+
 def read_pause(config=None):
+    """The saved pause. One whose end no clock can show (milliseconds, infinity, a text, a negative number) is
+    treated like a damaged profile (F-018): ignored and named (damaged), so the schedule goes on, and the file is kept
+    until a pause command replaces it. Counted as a pause, it kept the screen neutral for good and the panel failed
+    on its clock time (F-306)."""
     state = read_json(STATE / 'pause.json', {})
+    until = state.get('until')
+    if 'until' in state and not (end_stamp(until) and (until == -1 or until >= 0)):
+        return {} if state.get('ended') is True else dict(damaged=True)
     if state.get('mode') not in ('evening', 'tomorrow'):
         return state
     if type(state.get('until')) not in (int, float) or state['until'] <= time.time():
@@ -1316,7 +1341,10 @@ def pause_action(action, duration=60):
             if day:
                 state['day'] = day
         atomic_json(STATE / 'pause.json', state)
-        end_preview()
+        # The pause is saved and counts: a preview that cannot be ended (a runtime folder that cannot be written)
+        # does not make the command a failed one. That preview then runs out by itself within its ten seconds.
+        with contextlib.suppress(OSError):
+            end_preview()
 
 
 def stop_process(process):
@@ -2276,7 +2304,8 @@ def daemon(resume=False, child=False):
                 status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
                               until=pause.get('until', 0), brightness=percent if gamma_seen is None else gamma_seen,
-                              phase=phase(c, now, days), error=profile_problem(),
+                              phase=phase(c, now, days),
+                              error=profile_problem() or (PAUSE_DAMAGED if pause.get('damaged') else None),
                               preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error,
                               wheel=wheel_mode(c, now, timed, app, profile, days),
                               late=not is_paused and not profile and late_share(c, now, days) >= .0005,
@@ -2496,9 +2525,20 @@ def panel_data():
     now = time.time()
     s = snapshot()
     try:
-        c, config_error = load_config(), None
+        saved = read_config()
     except (ValueError, TypeError) as error:
-        c, config_error = DEFAULT.copy(), str(error)
+        # Not readable at all: what the two consents say is not known (the panel locks their switches).
+        saved, c, config_error = None, DEFAULT.copy(), str(error)
+    else:
+        try:
+            c, config_error = validate(saved), None
+        except (ValueError, TypeError) as error:
+            # One value that does not pass puts the defaults on show, but never for the two consents: shown as off
+            # while saved as on, "off" did nothing, and mending the value brought them back unasked (F-304). As on
+            # counts what the checks before a request go by: a saved true (wifi_allowed, osm_search).
+            c, config_error = DEFAULT.copy(), str(error)
+            for key in CONSENTS:
+                c[key] = saved.get(key) is True
     pause = read_pause(c)
     active = paused(pause, now)
     until = pause.get('until', 0) if active else 0
@@ -2543,7 +2583,8 @@ def panel_data():
         located = located | dict(error=localize(located['error']))
     # What the panel shows is in the desktop's language; the values it computes with stay as they are.
     return dict(
-        error=localize(s.get('error') or config_error),
+        # The damaged pause is named here too: the service says so only from its next round on.
+        error=localize(s.get('error') or config_error or (PAUSE_DAMAGED if pause.get('damaged') else None)),
         stopped=bool(s.get('stopped')),
         temperature=s.get('temperature'),
         target=s.get('target'),
@@ -2553,7 +2594,8 @@ def panel_data():
         until_text=('' if not active else tr('until you resume') if until == -1 else tr('until %1', until_clock(until, tz, now))),
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
         status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'],
-                                    profile_until=profile_until), tz),
+                                    profile_until=profile_until,
+                                    error=s.get('error') or (PAUSE_DAMAGED if pause.get('damaged') else None)), tz),
         profile=profile and dict(key=profile['key'], name=profile['name'], temperature=profile['temperature'],
                                  until=profile['until'], until_text=profile_until_text,
                                  remaining=-1 if profile['until'] == -1 else max(0, math.ceil(profile['until'] - now))),
@@ -2569,6 +2611,7 @@ def panel_data():
         sun=sun,
         # A broken settings file is not a first start: no place is suggested over the user's own (UX K1).
         config_unreadable=config_error is not None,
+        consent_unknown=saved is None,  # no file is the first start, not this
         suggestion=None if c['location'] or config_error else solar.suggestion(),
         located=located,
         search_history=solar.has_searches(STATE),  # shows "Forget searches" (F-023)
@@ -2803,6 +2846,9 @@ def set_config(changes, now=None, asked=None):
     # (a hand edit, a newer version's file) gets through instead of failing on that same value.
     looked_up, stamp = False, config_stamp()  # before reading: a save in between counts as a change (Codex on 1.9.2)
     if changes.get('auto_locate') is True and read_config().get('auto_locate') is not True:
+        # Nothing is sent for a save that is sure to be refused: the rest of the settings is checked first, without
+        # the place and the mode, which the lookup brings (F-304).
+        validate(read_config() | changes | dict(location=None, mode='manual'))
         looked_up, noted = True, revoke_stamp('auto_locate')
 
         def still_granted():
@@ -2827,13 +2873,13 @@ def set_config(changes, now=None, asked=None):
             # Settings saved during the Wi-Fi lookup (another window or terminal): a place chosen or Wi-Fi location
             # switched off then is newer and stays; Wi-Fi location is never switched on against it (Codex on 1.9.2, F-003).
             raise ValueError(CHANGED_MEANWHILE)
-        c = solar_settings(saved | changes)
         try:
             before = load_config()  # the schedule an older pause or hold was saved under
         except (ValueError, TypeError, OSError):
             before = None
         seen = active_profile(time.time())  # the profile the slider moved in: only that one lets go
-        atomic_json(CONFIG / 'config.json', c)
+        with checked_settings(saved | changes) as c:
+            atomic_json(CONFIG / 'config.json', c)
         profile_follows_morning(time.time() if now is None else now, c, before)
         pause_follows_schedule(time.time() if now is None else now, c, before)
         if 'brightness' in changes:
@@ -2928,8 +2974,8 @@ def relocate():
             with config_lock():
                 before = c = load_config()
                 if c['auto_locate'] and c['location'] != location:
-                    c = solar_settings(c | dict(location=location))
-                    atomic_json(CONFIG / 'config.json', c)
+                    with checked_settings(c | dict(location=location)) as c:
+                        atomic_json(CONFIG / 'config.json', c)
                     profile_follows_morning(time.time(), c, before)
                     pause_follows_schedule(time.time(), c, before)
             if STATE.is_dir():
@@ -3159,7 +3205,7 @@ def main():
     elif args.command in PAUSE_COMMANDS:
         try:
             pause_action(args.command, 60 if args.minutes is None else args.minutes)
-        except ValueError as error:
+        except (ValueError, OSError) as error:  # a full disk is a message too, as for a profile
             raise SystemExit(said(error)) from None
     elif args.command == 'app':
         if args.value == 'add' and args.name is None:

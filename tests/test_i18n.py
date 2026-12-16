@@ -349,6 +349,12 @@ class Choice(TempCase):
         with mock.patch.dict(os.environ, OMARCHY_LANGUAGE_FILE=str(path)):
             return i18n.language()
 
+    def test_a_catalogue_nested_too_deeply_reads_as_english(self):
+        # robustheit-3: RecursionError is no ValueError.
+        (self.tmp / 'de.json').write_text('[' * 200000)
+        with mock.patch.object(i18n, 'FOLDER', self.tmp), mock.patch.object(i18n, '_cache', {}):
+            self.assertEqual(i18n._read('de'), {})
+
     def test_the_language_follows_omarchys_choice(self):
         self.assertEqual(self.language('de\n'), 'de')
         self.assertEqual(self.language('en\n'), 'en')

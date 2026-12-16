@@ -864,7 +864,7 @@ console.log(JSON.stringify([actionProc.running, actionProc.parts, actionProc.cha
         self.assertIn('if (!on && root.locating) { root.cancelLocate(); return }', auto)
         buttons = QML.split('onClicked: root.setAutoLocate(false)')[0].rsplit('PanelButton {', 1)[1]
         self.assertNotIn('!root.locating', buttons.split('active:')[1].split('\n', 1)[1])
-        self.assertIn('enabled: root.loaded\n', buttons)
+        self.assertIn('enabled: root.loaded && (!root.info.consent_unknown || root.locating)\n', buttons)
 
     def test_a_rejected_first_place_lets_the_settings_jump_again(self):
         # A first place Sunshift rejects ends the wait for it: the next unfolding of the settings scrolls as before.
@@ -1214,7 +1214,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertNotIn('Hints hidden', QML)
         # What leaves the computer stays in sight where it happens: while searching, and while Wi-Fi location is on.
         self.assertRegex(QML, r'Note \{\s*visible: root\.editingLocation\s*brief: ')
-        self.assertRegex(QML, r'Note \{\s*visible: root\.hints \|\| !!root\.cfg\.auto_locate \|\| root\.locating\s*brief: ')
+        self.assertRegex(QML, r'Note \{\s*visible: root\.hints \|\| !!root\.cfg\.auto_locate \|\| root\.locating \|\| !!root\.info\.consent_unknown\s*brief: ')
         self.assertIn('hints: root.hints,', QML)
         # The button sits left of Quit and stays when Sunshift is off; Quit's own note goes with the hints.
         self.assertRegex(QML, r'(?s)layoutDirection: Qt\.RightToLeft.*?text: root\.tr\("Quit Sunshift"\).*?text: root\.hints \? root\.tr\("Hide hints"\)')
@@ -2443,6 +2443,74 @@ console.log(JSON.stringify(new Set(keys).size))"""
         body = QML.split('function setAutoLocate(on) {')[1].split('\n  }')[0]
         self.assertIn('if (on && !prepareProc.running) prepareProc.running = true', body)
 
+    AUTO = 'const prepareProc = { running: true }\nconst calls = []\n' \
+        'const root = { loaded: true, locating: false, info: {}, say() {}, cancelLocate() { calls.push("cancel") },\n' \
+        '  get cfg() { return this.info.config || {} }, change(changes, text, locates) { calls.push(changes) } }\n'
+
+    def set_auto_locate(self):
+        return re.search(r'^  function setAutoLocate\(on\) \{\n.*?\n  \}$', QML, re.M | re.S)[0]
+
+    def test_a_broken_value_leaves_off_working_for_a_switch_saved_as_on(self):
+        # F-304: with one broken value the panel showed the defaults, so "off" for a switch saved as on returned at
+        # once. The program now says what is saved; the panel's own function then takes the consent back.
+        script = self.AUTO + self.set_auto_locate() + \
+            '\nroot.info = { config: { auto_locate: true }, config_unreadable: true, consent_unknown: false }\n' \
+            'setAutoLocate(false)\n' \
+            'root.info = { config: { auto_locate: false }, config_unreadable: true, consent_unknown: false }\n' \
+            'setAutoLocate(false)\nconsole.log(JSON.stringify(calls))'
+        self.assertEqual(self.node(script), [{'auto_locate': False}])
+
+    def consent_buttons(self):
+        """The four buttons of the two switches that send something: OpenStreetMap off and on, Wi-Fi off and on."""
+        osm = QML.split('id: osmButtons')[1].split('Note {')[0]
+        wifi = QML.split('id: wifiButtons')[1].split('Note {')[0]
+        return [b.split('\n                }')[0] for part in (osm, wifi) for b in part.split('PanelButton {')[1:]]
+
+    def test_a_settings_file_that_cannot_be_read_locks_both_switches_and_says_why(self):
+        # F-304: what the file says about the two switches is not known then. "On" would be refused and "off" cannot
+        # be saved without writing over the file, so no button stays that does nothing, and none is marked.
+        buttons = self.consent_buttons()
+        self.assertEqual(len(buttons), 4)
+        for button in buttons:
+            enabled = re.search(r'enabled: (.*)', button)[1]
+            active = re.search(r'active: (.*)', button)[1]
+            self.assertIn('!root.info.consent_unknown', enabled, button)
+            self.assertIn('!root.info.consent_unknown', active, button)
+            for locating in ('false', 'true'):
+                marked = self.node(f'const root = {{ loaded: true, locating: {locating}, cfg: {{}}, info: {{ consent_unknown: true }} }}\n'
+                                   f'console.log(JSON.stringify(!!({active})))')
+                self.assertIs(marked, False, button)
+        usable = [self.node('const root = { loaded: true, locating: false, cfg: {}, info: { consent_unknown: true } }\n'
+                            f'console.log(JSON.stringify(!!({re.search(r"enabled: (.*)", b)[1]})))') for b in buttons]
+        self.assertEqual(usable, [False] * 4)
+        # A lookup that still runs can be ended all the same.
+        self.assertIs(self.node('const root = { loaded: true, locating: true, cfg: {}, info: { consent_unknown: true } }\n'
+                                f'console.log(JSON.stringify(!!({re.search(r"enabled: (.*)", buttons[2])[1]})))'), True)
+        # With a file that reads, they are as before.
+        usable = [self.node('const root = { loaded: true, locating: false, cfg: {}, info: { consent_unknown: false } }\n'
+                            f'console.log(JSON.stringify(!!({re.search(r"enabled: (.*)", b)[1]})))') for b in buttons]
+        self.assertEqual(usable, [True] * 4)
+
+    def test_both_switches_say_that_nothing_is_sent_while_the_file_cannot_be_read(self):
+        text = 'The settings file cannot be read, so nothing is sent. Once it is fixed, what it says counts again: check these switches then.'
+        script = 'const root = { locating: false, cfg: {}, located: {}, info: { consent_unknown: true } }\n' + \
+            function('consentUnknown') + '\nroot.consentUnknown = consentUnknown\n' + \
+            re.search(r'^  function locatedBrief\(\) \{\n.*?\n  \}$', QML, re.M | re.S)[0] + '\n' + \
+            re.search(r'^  function locatedMore\(\) \{\n.*?\n  \}$', QML, re.M | re.S)[0] + '\n' + \
+            'const seen = [locatedBrief(), locatedMore()]\n' \
+            'root.info = {}; seen.push(locatedBrief())\nconsole.log(JSON.stringify(seen))'
+        self.assertEqual(self.node(script), [text, '', 'Off: nothing about your surroundings leaves this computer.'])
+        osm = QML.split('id: osmButtons')[1].split('Note {')[1].split('\n                }')[0]
+        self.assertIn('brief: root.info.consent_unknown ? root.consentUnknown() : root.tr("OpenStreetMap knows', osm)
+        self.assertIn('more: root.info.consent_unknown ? "" : root.tr(', osm)
+        # Shown also with the grey notes switched off: it is the reason the buttons are locked.
+        self.assertIn('visible: root.hints || !!root.info.consent_unknown\n', osm)
+        wifi = QML.split('id: wifiButtons')[1].split('Note {')[1].split('\n              }')[0]
+        self.assertIn('visible: root.hints || !!root.cfg.auto_locate || root.locating || !!root.info.consent_unknown\n', wifi)
+        de = json.loads((ROOT / 'i18n/de.json').read_text())
+        self.assertEqual(de.get(text), 'Die Einstellungsdatei lässt sich nicht lesen, deshalb wird nichts gesendet. Ist sie repariert, '
+                         'gilt wieder, was darin steht: Schau dann noch mal auf diese Schalter.')
+
     def test_off_says_neutral_only_without_an_error(self):
         # Review of 1.9.2 (F-009): after a failed reset the title said "all screens neutral" once the note was gone.
         self.assertIn('root.stoppedError = s.stopped && s.error ? String(s.error) : ""', QML)
@@ -2534,8 +2602,9 @@ console.log(JSON.stringify(new Set(keys).size))"""
         self.assertRegex(QML, r'id: wifiRow\s*visible: root\.loaded && \(root\.editingLocation \|\| !!root\.cfg\.auto_locate\)')
         block = re.search(r'id: wifiButtons(.*?)\n {12}\}', QML, re.S)[1]
         # On waits for the lookup it started; Off stays clickable, it ends the lookup (Codex F-004).
-        self.assertEqual(block.count('enabled: root.loaded && !root.locating'), 1)
-        self.assertEqual(block.count('enabled: root.loaded\n'), 1)
+        # Both are locked while the settings file cannot be read (F-304); a lookup that runs can still be ended.
+        self.assertEqual(block.count('enabled: root.loaded && !root.locating && !root.info.consent_unknown\n'), 1)
+        self.assertEqual(block.count('enabled: root.loaded && (!root.info.consent_unknown || root.locating)\n'), 1)
 
     def test_readme_names_the_shortcut(self):
         self.assertNotIn('Ctrl + N', README)

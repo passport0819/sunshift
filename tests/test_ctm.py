@@ -155,6 +155,12 @@ class Settings(TempCase):
         self.assertEqual(ctm.neutral_screens(path), frozenset())  # nothing read before: none
         self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), {'DP-1'})  # the last choice stays (A06)
 
+    def test_settings_nested_too_deeply_keep_the_last_neutral_screen(self):
+        # robustheit-3: RecursionError is no ValueError; it ended the helper that holds the screens' colours.
+        path = self.tmp / 'config.json'
+        path.write_text('[' * 200000)
+        self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), {'DP-1'})
+
     def test_a_broken_settings_file_keeps_the_last_neutral_screen(self):
         # Astra's probe D3 (release audit 14.12., A06): the real choice of screens and the real colour matrix.
         path = self.tmp / 'config.json'
