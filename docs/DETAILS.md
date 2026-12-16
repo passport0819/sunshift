@@ -485,8 +485,9 @@ Network access happens only when you ask for it:
   of your computer's time zone for a postal code, so codes in your own country come first, and Sunshift keeps to one
   request a second. Switched off while a search runs, OpenStreetMap is asked nothing more by that search. Answers from the network are kept for 30 days (as Nominatim's usage policy asks) in
   `~/.local/state/sunshift/search-cache.json`; **Forget searches** in the panel removes them. Older answers are
-  deleted the next time Sunshift runs, so while it is off or removed they stay on disk: press **Forget searches**
-  before you remove Sunshift, or delete the file. The time zone of an
+  deleted the next time Sunshift runs, also while its settings are broken, so while it is off or removed they stay on
+  disk: press **Forget searches** before you remove Sunshift, or delete the file. A file of saved answers that is
+  damaged (cut off, say) is deleted as soon as it is read, since nothing in it can be used. The time zone of an
   OpenStreetMap result is taken from the nearest town in the place list (or the time-zone table on your computer);
   no coordinates are sent for it.
 - **What an online search leaves on your computer.** A place found online is kept to two decimals of a degree, about

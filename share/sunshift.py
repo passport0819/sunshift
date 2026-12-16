@@ -2254,6 +2254,11 @@ def keep_schedule(child):
                 known, zone = zone, notice_zone_change(zone)
                 if known is not None and zone != known:
                     follow_zone(now)  # before this round reads the profile: its end is that of the new clock
+                if now >= tidy_due:
+                    # Before the settings are read: it needs none, and settings that cannot be used must not keep
+                    # old searches (external review of 2.1, F-011).
+                    forget_old_searches()
+                    tidy_due = now + 3600
                 levels = backlight()
                 requested = undim_on_request()
                 rose = turned_up(screens, levels, dips, time.monotonic())  # every round: it also notes what fell
@@ -2281,9 +2286,6 @@ def keep_schedule(child):
                     if c['brightness'] != chosen[0] and c['bedtime'] == chosen[3]:
                         note_late_brightness(c, now)  # set in the late stage: counts until the morning
                 chosen = chosen_values(c)
-                if now >= tidy_due:
-                    forget_old_searches()
-                    tidy_due = now + 3600
                 if locator and locator.poll() is not None:
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator, child_fd = None, close_fd(child_fd)

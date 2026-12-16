@@ -6814,6 +6814,18 @@ class ReleaseAuditPause(TempCase):
                 self.assertIs(sunshift.read_json(sunshift.STATE / 'profile.json', {}).get('slider'), True)
                 sunshift.pause_action('resume')
 
+    def test_old_searches_leave_also_while_the_settings_are_broken(self):
+        # External review of 2.1, F-011: the hourly clean-up came after reading the settings, so with settings that
+        # cannot be used a search older than 30 days stayed for as long as they stayed broken.
+        path = sunshift.STATE / 'search-cache.json'
+
+        def old_search():
+            sunshift.atomic_json(path, {'5:0::old': [time.time() - (solar.SEARCH_CACHE_DAYS + 1) * 86400, [1]]})
+        self.live(self.local(2026, 6, 1, 12, 30), seconds=3700, happen=[
+            (30, lambda: sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(transition='invalid')), 'files'),
+            (31, old_search, None)])
+        self.assertFalse(path.exists())
+
     def test_a_pause_that_cannot_reach_the_screen_is_not_reported_as_one(self):
         status = {}
 

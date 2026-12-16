@@ -372,8 +372,17 @@ def _fresh_cache_locked(root):
     path = Path(root) / 'search-cache.json'
     try:
         cache = json.loads(path.read_text())
-        cache = cache if isinstance(cache, dict) else {}
-    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply
+    except OSError:  # not there, or not readable: nothing to serve, and nothing this could remove
+        return path, {}
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply
+        cache = None
+    if not isinstance(cache, dict):
+        # Damaged: nothing in it is served, but a typed text may still stand in it. It leaves now, not only with the
+        # next online search, and with it the panel's reason to hide "Forget searches" (external review of 2.1, F-011).
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # a read-only folder: still never served
         return path, {}
     now = dt.datetime.now().timestamp()
     kept = {k: v for k, v in cache.items() if isinstance(v, list) and len(v) == 2

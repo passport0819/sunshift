@@ -212,6 +212,9 @@ a preview of the day on today's curve.
 - A note of the last Wi-Fi lookup with a time no clock can show (a damaged restore, say) is left out, and the panel
   loads. Before, such a time went out in a form the panel cannot read, and the whole panel stayed empty on every
   open (external review of 2.1, F-012).
+- A file of saved online searches that is damaged (cut off, say) is deleted as soon as Sunshift reads it. Before, it
+  stayed with the typed text in it, and the panel hid **Forget searches** because it found no searches. Searches
+  older than 30 days now also leave while the settings file is broken (external review of 2.1, F-011).
 
 ### Changed
 

@@ -256,6 +256,18 @@ class SearchCache(TempCase):
         solar._cache(self.tmp, 'key', [1])
         self.assertEqual(solar._cache(self.tmp, 'key'), [1])
 
+    def test_a_damaged_search_file_leaves_when_read(self):
+        # External review of 2.1, F-011: a file that could not be read as a whole kept a typed address in its first
+        # part for good, and the panel hid "Forget searches" because it found no searches in it.
+        path = self.tmp / 'search-cache.json'
+        address = json.dumps({'5:0::Some Street 12, Some Town': [dt.datetime.now().timestamp(), [dict(name='x')]]})
+        for name, text in (('cut off', address[:-7]), ('a list', '[1, 2]'), ('nested too deeply', '[' * 200000),
+                           ('not UTF-8', b'\xff\xfe{}')):
+            with self.subTest(name):
+                path.write_bytes(text) if isinstance(text, bytes) else path.write_text(text)
+                self.assertFalse(solar.has_searches(self.tmp))
+                self.assertFalse(path.exists())
+
     def test_a_damaged_answer_does_not_break_the_search(self):
         # Review of 1.9.2: an answer of strings instead of places broke every online search for that text for 30 days.
         self.patch(solar, 'system_country', lambda: None)
