@@ -455,6 +455,7 @@
   "the %1 you had before Sunshift is in %2; your newer one is put back.": "Deine %1 aus der Zeit vor Sunshift liegt in %2; deine neuere ist wieder an ihrem Platz.",
   "the bar did not answer, so Omarchy's own night light is still in charge of the night-light key. Try again, or run: omarchy plugin enable %1": "die Leiste hat nicht geantwortet, also bedient Omarchys eigenes Nachtlicht noch die Nachtlicht-Taste. Versuch es noch mal oder führe aus: omarchy plugin enable %1",
   "the files of Sunshift 1.9 in %1 could not all be removed. Make that folder and the folders in it writable, then try again.": "die Dateien von Sunshift 1.9 in %1 ließen sich nicht alle entfernen. Mach diesen Ordner und die Ordner darin beschreibbar und versuch es dann noch mal.",
+  "the files of Sunshift 1.9 in %1 could not be marked for removal, so they stay. Make that folder writable and take away anything named %2 in it, then try again.": "die Dateien von Sunshift 1.9 in %1 ließen sich nicht zum Entfernen markieren und bleiben deshalb. Mach diesen Ordner beschreibbar und entferne darin alles mit dem Namen %2 und versuch es dann noch mal.",
   "then %1 min to the late colour": "dann %1 min bis zur Spätfarbe",
   "tomorrow %1": "morgen %1",
   "twilight · %1 min today": "Dämmerung · heute %1 min",

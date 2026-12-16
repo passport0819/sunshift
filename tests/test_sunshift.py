@@ -4834,8 +4834,9 @@ class Robustness(TempCase):
         def strict(word):
             raise ValueError(f'{word} is not JSON')
         sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        # CodeRabbit on the fix: a whole number too big for a float (positive or negative) made isfinite raise.
         for text in ('{"time": 1e400, "error": null}', '{"time": NaN, "error": 5}', '{"time": -Infinity}',
-                     '{"time": "noon", "error": "No Wi-Fi"}'):
+                     '{"time": "noon", "error": "No Wi-Fi"}', '{"time": 1' + '0' * 400 + '}', '{"time": -1' + '0' * 400 + '}'):
             with self.subTest(text=text):
                 (sunshift.STATE / 'locate.json').write_text(text)
                 out = io.StringIO()

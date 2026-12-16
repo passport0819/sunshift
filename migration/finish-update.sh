@@ -396,9 +396,13 @@ say "Removing the program of Sunshift 1.9"
 # A folder of that name that does not hold 1.9's program is the user's own and stays.
 for folder in "$DATA" "$DATA.new"; do
   if program_of_1_9 "$folder"; then
-    # Marked before the first file goes, never through a link. A mark that cannot be written leaves a folder whose files
-    # cannot go either: removing them then stops the update with its own error.
-    [[ -L $folder/$PROGRAM_MARK ]] || : > "$folder/$PROGRAM_MARK" 2>/dev/null || true
+    # Marked before the first file goes, never through a link: without the mark a run cut off after VERSION left a
+    # folder no later run knew as 1.9's. A mark that cannot be written (a link in its place, or no free inode while
+    # removing still works) keeps every file (CodeRabbit on the F-006 fix).
+    if [[ -L $folder/$PROGRAM_MARK ]] || ! : > "$folder/$PROGRAM_MARK" 2>/dev/null; then
+      echo "Error: the files of Sunshift 1.9 in $folder could not be marked for removal, so they stay. Make that folder writable and take away anything named $PROGRAM_MARK in it, then try again." >&2
+      exit 1
+    fi
     remove_known "$folder" "${PROGRAM_FILES[@]}"
   elif program_being_removed "$folder"; then
     remove_known "$folder" "${PROGRAM_FILES[@]}"  # a run cut off as it removed them

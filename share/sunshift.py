@@ -2738,10 +2738,14 @@ def panel_data():
         sunset_next, sunset_tomorrow, next_is_today = None, None, False
     # Only a time that is a real number and a message are passed on: one of 1e400 (infinity) or NaN went out as
     # Infinity or NaN, which the panel cannot read, and the whole panel stayed empty (external review of 2.1, F-012).
+    # A whole number too big for a float makes isfinite raise (CodeRabbit on the fix); it is no time either.
     raw = read_json(STATE / 'locate.json', {})
     found, said = raw.get('time'), raw.get('error')
-    located = (dict(time=found, error=localize(said) if isinstance(said, str) else None)
-               if type(found) in (int, float) and math.isfinite(found) else {})
+    try:
+        usable = type(found) in (int, float) and math.isfinite(found)
+    except OverflowError:
+        usable = False
+    located = dict(time=found, error=localize(said) if isinstance(said, str) else None) if usable else {}
     # What the panel shows is in the desktop's language; the values it computes with stay as they are.
     return dict(
         # The damaged pause is named here too: the service says so only from its next round on.

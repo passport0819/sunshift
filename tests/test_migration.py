@@ -853,6 +853,20 @@ class Ownership(MigrationCase):
         self.assertFalse(self.data.exists())
         self.assertEqual(self.check(), '')
 
+    def test_no_file_goes_without_the_mark_that_lets_a_next_run_resume(self):
+        # CodeRabbit on the F-006 fix: a mark that could not be written (a link in its place, or no free inode while
+        # removing still works) let the files go all the same, and a run cut off after VERSION left a folder that no
+        # later run knew as 1.9's. Without the mark nothing goes, and the error says why.
+        self.install_1_9()
+        (self.data / '.sunshift-1.9-removing').symlink_to(self.tmp / 'elsewhere')
+        self.update()
+        done = self.finish()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f'Error: the files of Sunshift 1.9 in {self.data} could not be marked for removal, so they stay.', done.stderr)
+        for name in ('VERSION', 'solar.py', 'sunshift.py'):
+            self.assertTrue((self.data / name).exists(), name)
+        self.assertFalse((self.tmp / 'elsewhere').exists())
+
     def cut_off_after_version(self):
         """Finish the update, cut off (a power cut, kill -9) right after the program's VERSION went: the folder is no
         longer known by its three files (external review of 2.1, F-006)."""
