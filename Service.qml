@@ -60,6 +60,7 @@ Item {
   property bool ownsNightlight: true  // false while Omarchy's own night light still answers its commands
   property bool finishing: false      // "Finish the update" is running
   property string updateError: ""
+  property var updateNotes: []        // the notes of the last run of the update's script, for the panel
   property var last: ({ command: "", ok: true, code: 0, output: "", error: "" })  // for `result`
   // What the panel shows at its top (ServiceLogic.updateState).
   readonly property string update: Logic.updateState({ service: true, finishing: root.finishing, error: root.updateError, check: root.check, checked: root.checked, ownsNightlight: root.ownsNightlight })
@@ -403,6 +404,7 @@ Item {
   function finishUpdate() {
     if (finishProc.running || root.update === "") return false
     root.updateError = ""
+    root.updateNotes = []
     finishProc.said = ""
     finishProc.code = -1
     finishProc.heard = false
@@ -419,7 +421,7 @@ Item {
     property bool heard: false
     property string script: Logic.updateScript("service")
     command: ["bash", root.here + finishProc.script]
-    stdout: StdioCollector { waitForEnd: true }
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text) }
     stderr: StdioCollector { waitForEnd: true; onStreamFinished: { finishProc.said = text; finishProc.heard = true; finishProc.settle() } }
     // The error text may come before or after the exit code: the outcome waits for both (release audit 14.12., A02),
     // and for the text at most two seconds, should something the script started still hold its error output.

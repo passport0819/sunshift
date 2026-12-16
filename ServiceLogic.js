@@ -216,6 +216,13 @@ function updateOutcome(code, said, heard) {
   return code === 0 ? "" : lastError(said)
 }
 
+// What the update's script noted on its way, from its output: its "Note:" lines without that word (final review of
+// 2.1, update-1). They say where an earlier hyprsunset.conf went, what stays and why, and a step left to do by hand;
+// before, only a run from a terminal showed them.
+function updateNotes(out) {
+  return String(out || "").split("\n").filter(function(line) { return line.indexOf("Note: ") === 0 }).map(function(line) { return line.slice(6).trim() }).filter(function(note) { return note !== "" })
+}
+
 function lastError(text) {
   var lines = String(text || "").trim().split("\n").filter(function(line) { return line.trim() })
   return lines.length ? lines[lines.length - 1].replace(/^Error: /, "") : "The update did not finish."
@@ -356,6 +363,6 @@ function readDue(statusText, tick) { return String(statusText || "") === "" || t
 if (typeof module !== "undefined") {
   module.exports = { apart: apart, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
-    mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, command: command, result: result, lastError: lastError,
+    mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
 }

@@ -216,6 +216,11 @@ class Logic(unittest.TestCase):
                          [None, None, None, 'The bar did not answer.', ''])
         self.assertEqual(self.node('[L.lastError("Stopping\\nError: The bar did not answer.\\n\\n"), L.lastError("")]'),
                          ['The bar did not answer.', 'The update did not finish.'])
+        # Final review of 2.1, update-1: the notes of a run (where the earlier hyprsunset.conf went, what stays, a step
+        # to do by hand) went to its output, which the bar threw away. They are kept for the panel, without "Note: ".
+        self.assertEqual(self.node('[L.updateNotes("\\u001b[1mRemoving x\\u001b[0m\\nNote: a is in b.\\nNote: c stays.\\n"), L.updateNotes(""), '
+                                   'L.updateNotes(null), L.updateNotes("A Note: d\\nNote:  \\n")]'),
+                         [['a is in b.', 'c stays.'], [], [], []])
 
     def test_the_bars_commands_map_onto_the_programs(self):
         answers = self.node(f'{json.dumps([[name, given] for name, given, _ in COMMANDS])}.map(c => L.command(c[0], c[1]))')
@@ -1056,6 +1061,11 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         # Which script, finish-update.sh or take-over.sh, is ServiceLogic.updateScript's (tested above).
         self.assertIn('command: ["bash", root.here + finishProc.script]', SERVICE)
         self.assertIn('finishProc.script = Logic.updateScript(root.check)', SERVICE)
+        # Its notes are read from its output and kept until the next run starts (final review of 2.1, update-1).
+        self.assertIn('stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text) }', SERVICE)
+        self.assertIn('property var updateNotes: []', SERVICE)
+        start = SERVICE[SERVICE.index('  function finishUpdate() {'):SERVICE.index('finishProc.running = true')]
+        self.assertIn('root.updateNotes = []', start)
         for name in ('finish-update.sh', 'take-over.sh'):
             self.assertTrue((ROOT / 'migration' / name).is_file(), name)
         self.assertIn('root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc', SERVICE)

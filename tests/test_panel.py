@@ -413,6 +413,25 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         self.assertEqual(self.node(script), ['Runs migration/finish-update.sh from /plugin/'] * 2 +
                          ['Runs migration/take-over.sh from /plugin/'] * 2)
 
+    def test_the_notes_of_the_update_are_shown_after_it(self):
+        # Final review of 2.1, update-1: where the earlier hyprsunset.conf went, what stays and a step to do by hand
+        # were told only in a terminal; the panel threw them away. They are shown under the update's place, in the
+        # panel's language, until hidden or the next run.
+        box = QML.split('// ---------- What the update noted')[1].split('// ----------')[0]
+        visible = re.search(r'visible: (.*)', box)[1]
+        text = re.search(r'id: updateNotesText\n\s+textFormat: Text.PlainText\n\s+text: (.*)', box)[1]
+        script = f'const root = {{ svc: null, setup: "" }}\nObject.defineProperty(root, "updateNotes", {{ get: () => {binding("updateNotes")} }})\n' \
+            'const seen = []\nfor (const [svc, setup] of [[null, ""], [{}, ""], [{ updateNotes: [] }, ""], ' \
+            '[{ updateNotes: ["a is in b.", "c stays."] }, ""], [{ updateNotes: ["a is in b."] }, "failed"], [{ updateNotes: ["a"] }, "finishing"]]) ' \
+            f'{{ root.svc = svc; root.setup = setup; seen.push([!!({visible}), {text}]) }}\n' \
+            'console.log(JSON.stringify(seen))'
+        seen = self.node(script)
+        self.assertEqual([shown for shown, _ in seen], [False, False, False, True, True, False])
+        self.assertEqual(seen[3][1], 'The update is finished. On the way it noted:\n· a is in b.\n· c stays.')
+        self.assertEqual(seen[4][1], 'Before it stopped, the update noted:\n· a is in b.')
+        self.assertIn('text: root.tr("Hide these notes")', box)
+        self.assertIn('onClicked: if (root.svc) root.svc.updateNotes = []', box)
+
     def test_fixed_times_say_that_wifi_location_rests(self):
         # Final review of 2.1, datenschutz-1: with fixed times the background lookup sends nothing; the toast of the
         # change and the note under the switch say so, while the switch stays on as saved.
@@ -2239,7 +2258,7 @@ class Text(unittest.TestCase):
     def test_the_setup_block_shows_one_button_per_state(self):
         # Review of U13: the check above that the restart button stands apart was always true. The buttons' own
         # visible: and text: expressions, run for each state: which buttons show and what they say.
-        setup = QML[QML.index('// ---------- Finish the update'):QML.index('// ---------- The first read failed')]
+        setup = QML[QML.index('// ---------- Finish the update'):QML.index('// ---------- What the update noted')]
         buttons = [b for b in re.findall(r'PanelButton \{(.*?)\n {12}\}', setup, re.S)]
         self.assertEqual(len(buttons), 2)
         exprs = [(re.search(r'\n\s*visible: (.*)', b)[1], re.search(r'\n\s*text: (.*)', b)[1]) for b in buttons]

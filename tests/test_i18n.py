@@ -25,7 +25,7 @@ KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
 # Literals in the QML that are no words for people: commands and their options, settings and state names, paths,
 # environment variables, keys of the panel's own test commands, symbols, glyphs and the brand.
 NOT_WORDS = {
-    '', ' ', ' K', ' · ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '–', '—', '…', '−', 'K', 'Sunshift',
+    '', ' ', ' K', ' · ', '· ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '–', '—', '…', '−', 'K', 'Sunshift',
     'Sunshift · ', 'Sunshift ', 'hh:mm', 'px \\"', 'rgba(', '00', '06', '12', '18', '24', '0', '5', '15', '60', '180', '2d',
     '00:00', '07:00', '20:00', '23:00',
     # The name the program gives a held colour in its status file, read back by profileLabel().
@@ -140,18 +140,25 @@ def python_messages():
 # with the paths for %1 …; stop_here() puts its two parts together.
 def migration_messages():
     out = set()
+
+    def numbered(text):
+        """The text with %1 … for its variables (a path after one belongs to it)."""
+        count = iter(range(1, 100))
+        return re.sub(r'\$\{?[A-Za-z_][A-Za-z_0-9]*\}?(?:/[\w$/-]+(?:\.[\w$-]+)*)?|\$\d', lambda _: f'%{next(count)}', text)
     for name in ('finish-update.sh', 'common.sh', 'take-over.sh'):
         for m in re.finditer(r'echo "Error: (.*?)" >&2', (ROOT / 'migration' / name).read_text()):
-            text = m[1]
-            if text.startswith('$1, so nothing was changed'):
-                continue  # stop_here(), below
-            n = 0
-
-            def number(_):
-                nonlocal n
-                n += 1
-                return f'%{n}'
-            out.add(re.sub(r'\$\{?[A-Za-z_][A-Za-z_0-9]*\}?(?:/[\w$/-]+(?:\.[\w$-]+)*)?|\$\d', number, text))
+            if not m[1].startswith('$1, so nothing was changed'):  # stop_here(), below
+                out.add(numbered(m[1]))
+        # The notes, which the panel shows after a run (final review of 2.1, update-1), without their "Note: ".
+        for m in re.finditer(r'echo "Note: (.*?)"(?=;|\s*$)', (ROOT / 'migration' / name).read_text(), re.M):
+            out.add(numbered(m[1]))
+    # The notes put together by put_beside() and those of cleanup.py (test_every_note_of_the_update_is_one_of_these).
+    out |= {'the %1 you had before Sunshift is in %2; your newer one is put back.', 'the %1 you had before Sunshift is in %2.',
+            'a %1 saved by an earlier update is in %2.',
+            '%1 was changed after Sunshift was installed, so it stays as it is. The file you had before is in %2.',
+            '%1 could not be opened, so it stays as it is. Files of Sunshift 1.9 that may be in it are not removed; to '
+            'remove them yourself, make the folder readable and writable first.',
+            '%1 holds files Sunshift 1.9 did not put there, so they stay, and so does the folder.'}
     out.add("a copy of %1 could not be put beside %2, so nothing was changed, but the service of Sunshift 1.9 did not "
             "start again. Start it with 'systemctl --user start sunshift.service'.")
     out.add('a copy of %1 could not be put beside %2, so nothing was changed. Every saved file stays in %3. '
@@ -175,6 +182,23 @@ class Catalogue(unittest.TestCase):
     def test_every_error_of_the_update_has_a_german_entry(self):
         self.assertEqual(sorted(t for t in migration_messages() if t not in DE), [])
         self.assertIn('The update did not finish.', DE)
+
+    def test_every_note_of_the_update_is_one_of_these(self):
+        # Final review of 2.1, update-1: the panel shows the notes of "Finish the update". Those written with echo are
+        # read from the script; the ones put_beside() puts together and cleanup.py prints are listed by hand above,
+        # so here each of them is found in its script, and no note is left out.
+        script = (ROOT / 'migration/finish-update.sh').read_text()
+        cleanup = ' '.join((ROOT / 'migration/cleanup.py').read_text().replace("'\n", ' ').replace("              '", '').split())
+        self.assertEqual(len(re.findall(r'Note: ', script)), len(re.findall(r'echo "Note: ', script)) + 3)
+        endings = [quoted or bare for quoted, bare in re.findall(r"\bending=(?:'([^']*)'|([^\s;']+))", script)]
+        self.assertEqual(sorted(endings), ['.', '; your newer one is put back.'])
+        for head, tail in re.findall(r'put_beside "[^"]+" "Note: (.*?)" "(.*?)"', script):
+            for ending in endings if tail == '$ending' else [tail]:
+                self.assertIn(re.sub(r'\$conf', '%1', head) + '%2' + ending, migration_messages())
+        self.assertEqual(len(re.findall(r"Note: ", cleanup)), 2)
+        for text in re.findall(r"Note: \{\w+\}(.*?)'\)", cleanup):
+            self.assertIn('%1' + text.replace("' '", ''), migration_messages())
+        self.assertIn('"Note: "', (ROOT / 'ServiceLogic.js').read_text())
 
     def test_no_word_for_people_is_left_outside_the_catalogue(self):
         for path in QML_FILES:

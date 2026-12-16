@@ -186,6 +186,14 @@ a preview of the day on today's curve.
 - With fixed times Wi-Fi location sends nothing, since the place plays no part then. Before, the routers nearby
   still went to BeaconDB every 12 hours. The switch stays on, the lookup runs again once sun times are chosen, and
   the message on the change and the note under the switch say so (final review, datenschutz-1).
+- After **Finish the update** from the panel, the panel shows what the run noted: where an earlier
+  `hyprsunset.conf` was put, what stays and why, and a step left to do by hand. Before, only a run from a terminal
+  showed it. When systemd did not answer, a next run asks it again (final review, update-1).
+- **Finish the update** no longer says that your newer `hyprsunset.conf` is put back when that file was changed
+  since and stays as it is (final review, update-2).
+- A run of **Finish the update** cut off (a power cut, say) as it put `hyprsunset.conf` back or began a copy beside
+  it no longer leaves an empty or temporary file next to it for good: the next run takes it away (final review,
+  update-3).
 
 ### Changed
 

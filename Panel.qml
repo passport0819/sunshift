@@ -108,6 +108,8 @@ Panel {
   // is still installed), "takeover" (Omarchy's own night light still answers the night-light key), "finishing",
   // "failed", or "" when all is done. "restart": this panel is newer than the running bar, which has no Sunshift
   // service yet.
+  // The notes of the update's last run (an older service, until the bar restarts after an update, has none).
+  readonly property var updateNotes: root.svc && Array.isArray(root.svc.updateNotes) ? root.svc.updateNotes : []
   readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")
   property bool svcWaited: false  // the service is loaded beside the panel: "restart" is said only once it had its time
   // The service of Sunshift 1.9 is still in charge of the screen, until "Finish the update".
@@ -1095,6 +1097,32 @@ Panel {
               active: true
               tooltipText: root.tr("Runs omarchy restart shell")
               onClicked: Quickshell.execDetached(["omarchy", "restart", "shell"])
+            }
+          }
+
+          // ---------- What the update noted (final review of 2.1, update-1) ----------
+          // Where an earlier hyprsunset.conf was put, what stays and why, a step left to do by hand: before, only a run
+          // from a terminal showed it. Kept by the service until the next run, the bar's restart or Hide.
+          Column {
+            visible: root.updateNotes.length > 0 && root.setup !== "finishing"
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              id: updateNotesText
+              textFormat: Text.PlainText
+              text: (root.setup === "failed" ? root.tr("Before it stopped, the update noted:") : root.tr("The update is finished. On the way it noted:")) + root.updateNotes.map(function (note) { return "\n" + "· " + root.loc(note) }).join("")
+              color: root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+
+            PanelButton {
+              width: parent.width
+              text: root.tr("Hide these notes")
+              onClicked: if (root.svc) root.svc.updateNotes = []
             }
           }
 

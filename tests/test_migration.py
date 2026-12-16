@@ -102,6 +102,16 @@ def launcher_1_9(data, older=False):
 SHIPPED = shutil.ignore_patterns('.git', '.github', '.claude', '.mcp.json', '.ruff_cache', '__pycache__', 'tests', 'docs')
 
 
+def killing(tmp, tool, pattern, first=''):
+    """A stand-in for tool in tmp/tools that ends the script calling it at once, as a power cut or kill -9 would, the
+    first time its last argument matches pattern; first: what it does before that."""
+    stub, flag = tmp / 'tools' / tool, tmp / f'killed-by-{tool}'
+    stub.write_text(f'#!/bin/bash\nfor last; do :; done\nif [[ $last == {pattern} && ! -e "{flag}" ]]; then\n'
+                    f'  : > "{flag}"\n  {first}\n  kill -9 $PPID; exit 1\nfi\nexec /usr/bin/{tool} "$@"\n')
+    stub.chmod(0o755)
+    return stub
+
+
 class MigrationCase(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory(prefix='sunshift-migration-')
@@ -419,6 +429,27 @@ class Finish(MigrationCase):
         self.finished()
         self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
         self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')), ['hyprsunset.conf'])
+
+    def killed_while_put_back(self, before):
+        """Final review of 2.1, update-3: a run ended (power cut, kill -9) as hyprsunset.conf is put back left its
+        temporary copy beside it for good, empty or whole."""
+        self.install_1_9()
+        self.update()
+        cp = killing(self.tmp, 'cp', '*/hyprsunset.conf.sunshift-*', '' if before else '/usr/bin/cp "$@"')
+        done = self.finish()
+        self.assertEqual(done.returncode, 137, done.stdout + done.stderr)
+        self.assertEqual(len(list(self.sunset.parent.glob('hyprsunset.conf.sunshift-*'))), 1, 'the copy is left behind')
+        cp.unlink()
+        self.finished()
+        self.assertEqual(sorted(p.name for p in self.sunset.parent.glob('hyprsunset.conf*')), ['hyprsunset.conf'])
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(self.check(), '')
+
+    def test_a_run_killed_before_hyprsunset_conf_is_copied_back_leaves_no_temporary_file(self):
+        self.killed_while_put_back(before=True)
+
+    def test_a_run_killed_after_hyprsunset_conf_is_copied_back_leaves_no_temporary_file(self):
+        self.killed_while_put_back(before=False)
 
     def test_a_file_with_the_name_of_a_temporary_copy_is_left_alone(self):
         """Codex re-audit 13.12., F-011: the copy put back took a fixed name and removed a file of that name first."""
@@ -1078,6 +1109,64 @@ class Interrupted(MigrationCase):
         stub.unlink()
         self.finished()
         self.assertEqual(beside(), versions)
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 9:00 }\n')
+        self.assertEqual(self.check(), '')
+
+    def test_a_daemon_reload_that_failed_is_asked_for_again_by_the_next_run(self):
+        """Final review of 2.1, update-1: the mark for the next run went also when systemd did not answer, so a run
+        that failed after that never asked again, and the note was the only trace of it."""
+        (self.home / 'systemctl-fails').write_text('')
+        stub = self.stub_python('unrequire')  # a later step fails
+        (self.home / 'systemctl.log').write_text('')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session.\n", done.stdout)
+        self.assertIn('--user daemon-reload', self.systemd_told())
+        self.assertTrue((self.backup / 'units-removed').exists())
+        (self.home / 'systemctl-fails').unlink()
+        stub.unlink()
+        (self.home / 'systemctl.log').write_text('')
+        self.finished()
+        self.assertEqual(self.systemd_told(), ['--user daemon-reload', '--user restart hyprsunset.service'])
+        self.assertEqual(self.check(), '')
+        self.assertFalse(self.backup.exists())
+
+    def test_a_newer_file_that_stays_beside_a_changed_one_is_not_said_to_be_put_back(self):
+        """Final review of 2.1, update-2: changed after the last install, hyprsunset.conf stays and the newer saved
+        file goes beside it; the first note still said "your newer one is put back"."""
+        self.sunset.write_text('profile { time = 8:00 }\n')
+        done = subprocess.run([str(self.tmp / 'checkout/install.sh')], env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.update()
+        self.sunset.write_text('profile { time = 9:00 }\n')
+        out = self.finished()
+        first = self.sunset.with_name('hyprsunset.conf.before-sunshift')
+        self.assertIn(f'Note: the {self.sunset} you had before Sunshift is in {first}.\n', out)
+        self.assertNotIn('your newer one is put back', out)
+        self.assertIn('was changed after Sunshift was installed, so it stays as it is', out)
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 9:00 }\n')
+        self.assertEqual(first.read_text(), 'profile { time = 7:00 }\n')
+        (other,) = self.sunset.parent.glob('hyprsunset.conf.before-sunshift.*')
+        self.assertEqual(other.read_text(), 'profile { time = 8:00 }\n')
+
+    def test_a_run_killed_while_a_copy_is_put_beside_leaves_no_empty_copy(self):
+        """Final review of 2.1, update-3: killed as a copy beside hyprsunset.conf is begun (its name taken, nothing in
+        it yet), a run left an empty hyprsunset.conf.before-sunshift.XXXXXX for good, which looks like an earlier
+        configuration that was empty."""
+        install = self.tmp / 'checkout/install.sh'
+        for hour in (8, 9):
+            self.sunset.write_text(f'profile {{ time = {hour}:00 }}\n')
+            done = subprocess.run([str(install)], env=self.environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.update()
+        cp = killing(self.tmp, 'cp', '*/hyprsunset.conf.before-sunshift.*', ': > "$last"')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 137, done.stdout + done.stderr)
+        self.assertIn('', [p.read_text() for p in self.sunset.parent.glob('hyprsunset.conf.before-sunshift.*')], 'left empty')
+        cp.unlink()
+        self.finished()
+        copies = sorted(self.sunset.parent.glob('hyprsunset.conf.before-sunshift*'))
+        self.assertEqual(sorted(p.read_text() for p in copies), ['profile { time = 7:00 }\n', 'profile { time = 8:00 }\n'])
         self.assertEqual(self.sunset.read_text(), 'profile { time = 9:00 }\n')
         self.assertEqual(self.check(), '')
 

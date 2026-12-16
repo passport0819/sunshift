@@ -145,6 +145,25 @@ has_latest=false
 if [[ -e $latest || -L $latest ]]; then has_latest=true; saved=$latest; fi
 # A link in its place is the user's: Sunshift never puts one there.
 holds_note() { [[ ! -e $conf && ! -L $conf ]] || { [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); }; }
+# A run cut off (a power cut, kill -9) as it put hyprsunset.conf back or began a copy beside it left that file behind,
+# and no later run took it away (final review of 2.1, update-3). Only the names this script makes, only plain files,
+# and only what is sure to be such a leftover: an empty file, or a temporary copy that holds a saved version. A file of
+# the user's own stays, and so does a whole copy beside it, which put_beside below takes as made.
+saved_versions=()
+for version in "$BACKUP/hyprsunset.conf" "$latest" "$BACKUP"/hyprsunset.conf.earlier.*; do
+  if [[ -f $version && ! -L $version ]]; then saved_versions+=("$version"); fi
+done
+holds_a_saved_version() {
+  local version
+  for version in "${saved_versions[@]}"; do cmp -s -- "$1" "$version" && return 0; done
+  return 1
+}
+for left in "$conf".sunshift-??????; do
+  if [[ -f $left && ! -L $left ]] && { [[ ! -s $left ]] || holds_a_saved_version "$left"; }; then rm -f -- "$left"; fi
+done
+for left in "$conf".before-sunshift.??????; do
+  if [[ -f $left && ! -L $left && ! -s $left ]] && ! holds_a_saved_version "$left"; then rm -f -- "$left"; fi
+done
 # The copies beside it are made first, while nothing is removed yet, and each one is checked: one that cannot be made
 # stops the update, the copies made so far go, and every saved file stays (marketplace review of 1.9.2, #16856).
 made=()
@@ -161,8 +180,9 @@ put_beside() {
       return 0
     fi
   done
+  # A free name, without making a file of it first: an empty one would be left behind if the run were cut off.
   if [[ -e $beside || -L $beside ]]; then
-    beside=$(mktemp -- "$conf.before-sunshift.XXXXXX") && rm -f -- "$beside" || beside=
+    beside=$(mktemp -u -- "$conf.before-sunshift.XXXXXX") || beside=
   fi
   if [[ -z $beside ]] || ! cp -pP -- "$1" "$beside" 2>/dev/null; then
     [[ -z $beside ]] || rm -f -- "$beside"
@@ -173,7 +193,11 @@ put_beside() {
   notes+=("$2$beside$3")
 }
 if $has_latest && [[ -e $BACKUP/hyprsunset.conf || -L $BACKUP/hyprsunset.conf ]] && ! same_as_saved "$latest"; then
-  put_beside "$BACKUP/hyprsunset.conf" "Note: the $conf you had before Sunshift is in " "; your newer one is put back."
+  # The newer one is put back only while hyprsunset.conf holds Sunshift's note (or is that newer one already); else
+  # the file stays, and the note below says where the newer one went (final review of 2.1, update-2).
+  ending=.
+  if holds_note || same_as_saved "$conf" "$latest"; then ending='; your newer one is put back.'; fi
+  put_beside "$BACKUP/hyprsunset.conf" "Note: the $conf you had before Sunshift is in " "$ending"
 fi
 # Versions saved by earlier updates and replaced by a newer one lie beside it too, after the one from before Sunshift (Fable on 1.9.2).
 for earlier in "$BACKUP"/hyprsunset.conf.earlier.*; do
@@ -211,7 +235,9 @@ if holds_note; then
 fi
 if $had_units; then
   # Once the service is confirmed stopped, a systemd that stops answering does not stop the update (Fable R-010).
-  systemctl --user daemon-reload || echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."
+  # Not told, the mark stays, so a next run asks again (final review of 2.1, update-1).
+  reloaded=true
+  systemctl --user daemon-reload || { reloaded=false; echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."; }
   # hyprsunset as it ran before Sunshift 1.9: as a service of its own, or not at all. Sunshift starts one itself when
   # none runs.
   if [[ -e $BACKUP/hyprsunset-was-active || ! -e $BACKUP/done ]]; then
@@ -220,7 +246,7 @@ if $had_units; then
     systemctl --user stop hyprsunset.service || true
   fi
   # Told: a next run need not tell it again.
-  if [[ ! -L $BACKUP && -f $units_removed && ! -L $units_removed ]]; then
+  if $reloaded && [[ ! -L $BACKUP && -f $units_removed && ! -L $units_removed ]]; then
     mark=$(cat -- "$units_removed" 2>/dev/null) || mark=
     rm -f -- "$units_removed"
     if [[ $mark == made ]]; then rmdir -- "$BACKUP" 2>/dev/null || true; fi
