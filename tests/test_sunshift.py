@@ -4916,10 +4916,14 @@ class Robustness(TempCase):
         with mock.patch.object(sunshift, 'front_info', lambda: ('mpv', 0)):
             for call in (sunshift.load_config, lambda: sunshift.set_config(dict(brightness=80)),
                          lambda: sunshift.set_config(dict(auto_locate=True)), lambda: sunshift.step_brightness('down'),
-                         sunshift.add_front_app, lambda: sunshift.remove_app('gimp'), sunshift.undim,
-                         sunshift.undim_on_request):
+                         sunshift.add_front_app, lambda: sunshift.remove_app('gimp')):
                 with self.subTest(call=call), self.assertRaisesRegex(ValueError, re.escape(str(path))):
                     call()
+        # Turning the screen up leaves such a file alone without an error of its own: the daemon's round reports it
+        # as broken settings right after, with a pause kept (external review of 2.1, F-005).
+        for call in (sunshift.undim, sunshift.undim_on_request):
+            with self.subTest(call=call):
+                call()
         with self.assertRaises(SystemExit):
             sunshift.relocate()
         path.chmod(0o600)
