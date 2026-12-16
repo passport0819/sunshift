@@ -2447,7 +2447,8 @@ def keep_schedule(child):
                         pause_end=pause['until'] - now if timed and pause.get('until', 0) != -1 else None,
                         profile_end=profile['until'] - now if profile and profile['until'] != -1 else None,
                         hyprsunset_profile=profile_wait(profiles, now),
-                        wifi=(locate_due - now if c['auto_locate'] and not locator else
+                        # A lookup that rests (fixed times) is not due at all (external review of 2.1, F-001).
+                        wifi=(locate_due - now if wants_wifi and not locator else
                               LOOK_AGAIN if locator and child_fd is None else None),
                         backlight=LOOK_AGAIN if matters else None,
                         preview=preview['until'] - now if preview else None,  # back to the schedule on time

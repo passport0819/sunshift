@@ -199,6 +199,9 @@ a preview of the day on today's curve.
 - A run of **Finish the update** cut off (a power cut, say) as it put `hyprsunset.conf` or the menu file back, or
   began a copy beside `hyprsunset.conf`, no longer leaves an empty or temporary file next to it for good: the next
   run takes it away (final review, update-3).
+- With Wi-Fi location on and fixed times chosen, Sunshift sleeps between its rounds as it does without Wi-Fi
+  location. Before, the resting lookup woke it 20 times a second, about 72,000 times an hour, which cost a laptop
+  battery for as long as that setting stayed (external review of 2.1, F-001).
 
 ### Changed
 

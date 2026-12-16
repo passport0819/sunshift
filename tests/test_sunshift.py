@@ -4472,6 +4472,14 @@ class Asleep(TempCase):
                 self.assertEqual([name for _, name in record.writes], ['status.json'])  # the first status only
                 self.assertEqual(self.screen['temperature'], 6500 if name == 'day' else 4000)
 
+    def test_a_resting_wifi_lookup_does_not_keep_it_awake(self):
+        # Wi-Fi location on and fixed times chosen: the lookup rests, and the daemon sleeps as without it. Before this,
+        # a due time of 0 woke it every 0.05 s, about 72,000 times an hour (external review of 2.1, F-001).
+        record = self.live(self.local(2026, 6, 1, 12, 30), auto_locate=True, mode='manual')
+        self.assertEqual(len(record.wakeups), 3600 // sunshift.REASSERT_EVERY + 1)
+        self.assertTrue(all(seconds > 1 for _, seconds in record.wakeups), record.wakeups[:5])
+        self.assertEqual(record.programs, [])  # no lookup was started
+
     def test_it_sleeps_until_the_evening_and_follows_its_fade(self):
         record = self.live(self.local(2026, 6, 1, 19, 30), seconds=7200)
         c = sunshift.load_config()
