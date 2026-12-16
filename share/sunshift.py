@@ -2178,7 +2178,7 @@ def keep_schedule(child):
     ruled, seen_hold = None, None  # the hold that ruled the screen last round (its start and colour); the last one seen
     if RUNTIME != STATE:
         (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
-    locator, locate_due = None, 0.
+    locator, locate_due, resting = None, 0., False  # resting: Wi-Fi location on, fixed times chosen, last round
     events, events_due, restart_due, tidy_due = None, 0., 0., 0.
     foreign_at, revive_due, profiles, profiles_due = None, 0., [], 0.
     missing, revives = None, 0  # hyprsunset is not there: the sentence that says so, and the starts tried in a row
@@ -2281,6 +2281,11 @@ def keep_schedule(child):
                     locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
                     locator, child_fd = None, close_fd(child_fd)
                 wants_wifi = wifi_wanted(c)
+                if wants_wifi and resting:
+                    # Sun times chosen again: the place is looked up now, as the panel says, not 12 hours after the
+                    # last lookup. A start of the daemon keeps the usual wait (final review of 2.1).
+                    locate_due = now
+                resting = c.get('auto_locate') is True and c.get('mode') == 'manual'
                 if locator and not wants_wifi:
                     # Switched off, or fixed times chosen, while a lookup runs: it stops now instead of sending its
                     # request (F-011, datenschutz-1 of the final review of 2.1).
@@ -3098,15 +3103,22 @@ def relocate_allowed():
         return False
 
 
-def wifi_location(build=False, allowed=None, found=True):
+class Resting(Exception):
+    """The background lookup was held back only because fixed times were chosen: nothing failed, nothing is noted."""
+
+
+def wifi_location(build=False, allowed=None, found=True, resting=None):
     """Look the place up via Wi-Fi and note when, so the panel can say so. found=False: the caller notes a place
     that was found itself, once it has taken it over (relocate). The lookup takes up to 20 seconds: when
     uninstall.sh took the state folder away meanwhile, nothing is written and the caller saves nothing either, or the
-    place just found would bring the removed folders back (Neon on 1.9.2, F-002)."""
+    place just found would bring the removed folders back (Neon on 1.9.2, F-002). resting: says whether a lookup held
+    back by allowed only rests (Wi-Fi location still on); then Resting is raised and no failure noted."""
     STATE.mkdir(parents=True, exist_ok=True)
     try:
         location = solar.locate_wifi(build=build, allowed=allowed)
     except ValueError as error:
+        if resting is not None and str(error) == solar.WIFI_OFF and resting():
+            raise Resting from None
         if STATE.is_dir():
             atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
         raise
@@ -3127,11 +3139,15 @@ def relocate():
         # the request leaves, so a switch turned off while the networks are listed stops it (release audit 14.12., A04).
         # Noted as found only once the place is taken over: ended while it waits for the settings (the bar restarts),
         # the lookup has not counted, and the next start asks again instead of waiting 12 hours (Codex re-audit 15.12.).
-        location = wifi_location(build=True, allowed=relocate_allowed, found=False)
+        # Held back only because fixed times were chosen meanwhile (the switch is still on): it ends quietly, noted
+        # neither as a failure nor as found, so sun times chosen again bring a lookup at once (final review of 2.1).
+        location = wifi_location(build=True, allowed=relocate_allowed, found=False, resting=wifi_allowed)
         try:
             with config_lock():
                 before = c = load_config()
-                if wifi_wanted(c) and c['location'] != location:
+                if not wifi_wanted(c):
+                    return  # fixed times chosen or the switch turned off meanwhile: not taken over, so not found
+                if c['location'] != location:
                     with checked_settings(c | dict(location=location)) as c:
                         atomic_json(CONFIG / 'config.json', c)
                     profile_follows_morning(time.time(), c, before)
@@ -3146,6 +3162,8 @@ def relocate():
                 with contextlib.suppress(OSError):
                     atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
             raise
+    except Resting:
+        return
     except (ValueError, TypeError, OSError):
         raise SystemExit(1)  # noqa: B904
 

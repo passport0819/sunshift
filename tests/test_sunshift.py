@@ -293,6 +293,42 @@ class Locking(TempCase):
         saved = sunshift.load_config()
         self.assertEqual((seen, saved['auto_locate'], saved['mode'], saved['location']), ([True, False], True, 'manual', ZURICH))
 
+    def test_a_place_found_after_fixed_times_were_chosen_does_not_count_as_found(self):
+        # Final review of 2.1: a result that came back after fixed times were chosen was thrown away, yet noted as
+        # found, so sun times chosen again waited 12 hours for the next lookup. Nothing is noted now.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        old = dict(time=time.time() - 3600, error=None)
+        sunshift.atomic_json(sunshift.STATE / 'locate.json', old)
+
+        def lookup(build=False, allowed=None):
+            sunshift.set_config(dict(mode='manual'))  # after the request left: the answer still comes
+            return ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
+        self.patch(solar, 'locate_wifi', lookup)
+        sunshift.relocate()
+        self.assertEqual(sunshift.read_json(sunshift.STATE / 'locate.json', {}), old)
+        self.assertEqual(sunshift.load_config()['location'], ZURICH)
+
+    def test_fixed_times_chosen_while_the_networks_are_listed_are_no_failure(self):
+        # Final review of 2.1: the lookup held back because fixed times were chosen noted "Wi-Fi location was switched
+        # off" while the switch was on, and held the next try for 15 minutes. It ends quietly now.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        old = dict(time=time.time() - sunshift.RELOCATE_EVERY - 60, error=None)
+        sunshift.atomic_json(sunshift.STATE / 'locate.json', old)
+        sent = []
+
+        def nearby():
+            sunshift.set_config(dict(mode='manual'))
+            return [dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-50), dict(macAddress='aa:bb:cc:dd:ee:02', signalStrength=-60)]
+        self.patch(solar, 'nearby_wifi', nearby)
+        self.patch(solar.OPENER, 'open', lambda *a, **k: sent.append(a) or self.fail('sent'))
+        sunshift.relocate()  # no SystemExit: nothing failed
+        located = sunshift.read_json(sunshift.STATE / 'locate.json', {})
+        self.assertEqual((sent, located), ([], old))
+        sunshift.set_config(dict(mode='solar'))
+        self.assertLessEqual(sunshift.next_wifi_lookup(time.time(), located), time.time())  # no 15-minute hold
+
     def test_a_place_found_but_not_saved_is_looked_up_again_soon_also_after_a_restart(self):
         # Codex release review 15.12., F-007: the lookup was noted as a success before the place was taken over. When
         # that failed, a restarted service read the success and waited 12 hours instead of 15 minutes.
@@ -4559,6 +4595,21 @@ class Asleep(TempCase):
         lookups = [when for when, args in record.programs if 'relocate' in args]
         self.assertEqual(lookups, [0, 905, 1810, 2715])  # its end wakes the daemon; again RELOCATE_RETRY later
         self.assertLessEqual(len(record.wakeups), 3600 // sunshift.REASSERT_EVERY + 2 * len(lookups) + 2)
+
+    def test_sun_times_chosen_again_look_the_place_up_at_once(self):
+        # Final review of 2.1: the panel says the place is looked up again once sun times are chosen, but the daemon
+        # waited 12 hours after the last lookup that found it. Back from fixed times, it looks the place up in that
+        # round; a start of the daemon itself keeps the usual 12 hours.
+        start = at('Europe/Zurich', 2026, 6, 1, 23, 30)
+        for mode, switch in (('manual', [(100, lambda: sunshift.set_config(dict(mode='solar')), 'files')]), ('solar', [])):
+            with self.subTest(mode=mode):
+                sunshift.STATE.mkdir(parents=True, exist_ok=True)
+                sunshift.atomic_json(sunshift.STATE / 'locate.json', dict(time=start - 3600, error=None))
+                record = self.live(start, seconds=600, happen=switch, mode=mode, location=ZURICH, auto_locate=True)
+                lookups = [when for when, args in record.programs if 'relocate' in args]
+                self.assertEqual(lookups, [100] if switch else [])
+                self.doCleanups()
+                self.setUp()
 
     def test_the_wifi_lookup_starts_through_run_py_so_no_bytecode_lands_in_the_plugin_folder(self):
         # Codex on 2.0, F-008: the child ran sunshift.py directly, with no pycache prefix, so __pycache__ could appear in
