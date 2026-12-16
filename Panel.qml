@@ -736,7 +736,9 @@ Panel {
         if (root.live || searchProc.query !== root.clean(locationField.text)) { if (root.searchSaid()) root.note = ""; liveTimer.restart(); return }  // typed on meanwhile: the answer is stale, suggest for the new text
         var d = root.parse(text)
         if (!d) { root.searchFailed(root.tr("Location search failed.")); return }
-        if (d.ok === false) { root.searchFailed(d.error); return }
+        // A place list that cannot be read advises Search online: offered here as after a miss (external review of
+        // 2.1, F-010). An online search that failed gets back what it had instead.
+        if (d.ok === false) { root.searchFailed(d.error); if (!searchProc.before && d.unreadable === true) root.missedOffline = true; return }
         root.results = d.results || []
         if (d.online) root.searchedOnline = true  // the answer holds the network's: no second "Search online" (review F-002)
         // Enter searches only this computer (marketplace review of 1.8.7): a miss there offers the network instead.

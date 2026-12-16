@@ -522,7 +522,7 @@ def _find_locations(query, cache_root, online, osm, pin, osm_allowed=None):
     offline, readable = _offline_search(query, country, postal)
     if not online:
         if not readable:
-            raise ValueError(PLACE_LIST_FAILED)
+            raise PlaceListError(PLACE_LIST_FAILED)
         return _best(offline), False
     def removed():  # before every request: removed meanwhile, nothing more is asked (Codex on 1.9.2, F-002)
         if folder is not None and _folder(cache_root) != folder:
@@ -574,7 +574,7 @@ def _find_locations(query, cache_root, online, osm, pin, osm_allowed=None):
                 raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
             raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
         if not readable and not locations:
-            raise ValueError(PLACE_LIST_FAILED)  # the network found nothing, and the list could not be asked
+            raise PlaceListError(PLACE_LIST_FAILED)  # the network found nothing, and the list could not be asked
         # Only answers from the network are kept, and only complete ones: a result missing one source would be
         # served for 30 days without that source being asked again.
         if found and not failures and not switched_off:
@@ -588,6 +588,11 @@ def _make_room(offline, online):
 
 
 PLACE_LIST_FAILED = 'The place list on this computer could not be read. Search online, or reinstall Sunshift.'
+
+
+class PlaceListError(ValueError):
+    """PLACE_LIST_FAILED: the panel's answer says so in a word of its own (unreadable), in every language, so the
+    panel offers the Search online its message advises (external review of 2.1, F-010)."""
 
 
 def _offline_search(query, country, postal, wait=True):
@@ -635,7 +640,7 @@ def suggest_locations(query):
         return []
     found, readable = _offline_search(query, system_country(), postal, wait=False)
     if not readable:
-        raise ValueError(PLACE_LIST_FAILED)
+        raise PlaceListError(PLACE_LIST_FAILED)
     return _best(found)
 
 

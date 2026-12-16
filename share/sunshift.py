@@ -3203,7 +3203,9 @@ def answer(work):
         # (Fable R-011). The JSON is what the panel reads; the exit code is for scripts (Carbon F-018).
         message = str(error) if isinstance(error, (ValueError, TypeError, OSError)) and str(error) else \
             f'Unexpected answer ({type(error).__name__}). Try again.'
-        print(json.dumps(dict(ok=False, error=localize(message)), ensure_ascii=False))
+        # unreadable: the place list, whose message advises Search online, which the panel then offers (F-010).
+        said = dict(ok=False, error=localize(message)) | (dict(unreadable=True) if isinstance(error, solar.PlaceListError) else {})
+        print(json.dumps(said, ensure_ascii=False))
         raise SystemExit(1) from None
 
 

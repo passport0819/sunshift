@@ -717,6 +717,23 @@ class SearchFlow(TempCase):
                     solar.suggest_locations('Bern')
                 self.assertEqual(solar._offline_zone('CH', 46.9, 7.4), 'Europe/Zurich')
 
+    def test_a_place_list_that_cannot_be_read_says_so_in_a_word_the_panel_reads(self):
+        # External review of 2.1, F-010: the panel advised "Search online" for such a list but hid the button. The
+        # answer says unreadable, in every language, so the panel can offer it; other errors do not.
+        import sunshift
+        with mock.patch.object(places, 'available', return_value=False):
+            for search in (lambda: dict(results=solar.find_locations('Bern', self.tmp)[0]),
+                           lambda: dict(results=solar.suggest_locations('Bern'), live=True)):
+                out = io.StringIO()
+                with self.subTest(search=search), contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                    sunshift.answer(search)
+                shown = json.loads(out.getvalue())
+                self.assertEqual((shown['ok'], shown.get('unreadable')), (False, True))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            sunshift.answer(lambda: solar.find_locations('B', self.tmp))
+        self.assertNotIn('unreadable', json.loads(out.getvalue()))
+
     def test_a_damaged_place_list_and_no_place_online_is_said(self):
         import sqlite3
         with mock.patch.object(solar, 'system_country', return_value='CH'), \

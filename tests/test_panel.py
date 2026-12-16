@@ -2608,9 +2608,40 @@ console.log(JSON.stringify(new Set(keys).size))"""
         # Every way a search fails goes through it: no answer, an error answer, and the time limit.
         handler = QML.split('id: searchProc')[1].split('onRunningChanged')[0]
         self.assertIn('if (!d) { root.searchFailed(root.tr("Location search failed.")); return }', handler)
-        self.assertIn('if (d.ok === false) { root.searchFailed(d.error); return }', handler)
+        self.assertIn('if (d.ok === false) { root.searchFailed(d.error);', handler)
         self.assertIn('root.searchFailed(root.tr("Location search took too long. Check your connection and try again. '
                       'Your saved location is unchanged."))', function('searchOverdue'))
+
+    def test_a_place_list_that_cannot_be_read_offers_search_online(self):
+        # External review of 2.1, F-010: its message advises "Search online", but an error answer left no results and
+        # no miss, so the button and its key stayed hidden. The answer says unreadable: after Enter the button is
+        # offered, and the network is still asked only when it is pressed. While typing no suggestion offers it (live),
+        # also not this message: Enter does, as for every suggestion.
+        handler = QML.split('id: searchProc')[1].split('onStreamFinished: {')[1].split('\n      }')[0]
+        script = '''
+const said = []
+const searchProc = { seq: 1, query: "berlin", before: null }
+const locationField = { text: "Berlin" }
+const root = { searchSeq: 1, live: false, results: [], missedOffline: false, searchedOnline: false, searching: true,
+  clean: t => t.toLowerCase(), parse: t => JSON.parse(t), say: (t, e) => said.push(t), loc: t => t,
+  get canSearchOnline() { return CAN } }
+const searchLimit = { stop() {} }, liveTimer = { restart() {} }
+SEARCHFAILED
+LIVESAID
+root.searchFailed = searchFailed; root.liveSaid = liveSaid
+function answer(text) { HANDLER }
+const seen = []
+const unreadable = '{"ok": false, "error": "The place list on this computer could not be read.", "unreadable": true}'
+answer(unreadable); seen.push(root.canSearchOnline)
+root.missedOffline = false; answer('{"ok": false, "error": "Location search failed."}'); seen.push(root.canSearchOnline)
+root.missedOffline = false; root.live = true; root.liveSaid(JSON.parse(unreadable)); seen.push(root.canSearchOnline)
+root.live = false
+// After "Search online" with such a list the earlier state comes back, as for any failed online search.
+searchProc.before = { results: [], missed: false }; root.missedOffline = false; answer(unreadable); seen.push(root.canSearchOnline)
+console.log(JSON.stringify(seen))
+'''.replace('SEARCHFAILED', function('searchFailed')).replace('LIVESAID', function('liveSaid')) \
+            .replace('HANDLER', handler).replace('CAN', binding('canSearchOnline'))
+        self.assertEqual(Functions.node(self, script), [True, False, False, False])
 
     def test_a_rejected_place_keeps_the_results(self):
         # Codex on 2.0 (F-004): choosing a result closed the search before the place was saved; when Sunshift

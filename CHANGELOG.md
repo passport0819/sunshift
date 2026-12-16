@@ -220,6 +220,9 @@ a preview of the day on today's curve.
   them. With a value in the settings file that does not pass, the note says that nothing goes to BeaconDB until the
   file is fixed. Before, it said that fixed times were chosen, which the file may not say, and advised choosing sun
   times, which such a file refuses (external review of 2.1, F-004).
+- When the place list on this computer cannot be read (a file of it missing after an update that was cut off, say),
+  a search with Enter offers **Search online**, as its message advises. Before, the button was hidden, and only a
+  reinstall was left to set a place (external review of 2.1, F-010).
 
 ### Changed
 
