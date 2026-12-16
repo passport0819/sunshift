@@ -514,7 +514,8 @@ Network access happens only when you ask for it:
   the place list on your computer. Choosing a city in the search turns Wi-Fi location off.
 - **A settings file that is broken.** With a value in `config.json` that does not pass (edited by hand, say) the
   panel shows defaults for the schedule, but Wi-Fi location and OpenStreetMap as they are saved, so both can be
-  switched off; Wi-Fi location looks nothing up until the value is fixed, and switching it on sends nothing while
+  switched off; Wi-Fi location looks nothing up until the value is fixed (the note under its switch says so, not
+  that fixed times are chosen), and switching it on sends nothing while
   the save would be refused for such a value. A file that cannot be read at all (no JSON) lets nothing go to
   BeaconDB or OpenStreetMap either: both switches are locked then, and once the file is fixed what it says counts
   again. An online search you start yourself still asks Open-Meteo, which has no switch.

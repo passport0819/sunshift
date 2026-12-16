@@ -443,12 +443,36 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         self.assertEqual(self.node(script), ['Fixed times on · location kept · Wi-Fi location rests until sun times are back',
                                              'Fixed times on · location and offsets kept'])
         brief = re.search(r'^  function locatedBrief\(\) \{\n.*?\n  \}$', QML, re.M | re.S)[0]
-        script = 'const root = { locating: false, located: {}, info: {}, cfg: {} }\n' + brief + \
+        script = 'const root = { locating: false, located: {}, info: {}, configUnreadable: false, cfg: {} }\n' + brief + \
             '\nconst seen = []\nfor (const mode of ["manual", "solar"]) { root.cfg = { auto_locate: true, mode: mode }; seen.push(locatedBrief()) }\n' \
             'console.log(JSON.stringify(seen))'
         self.assertEqual(self.node(script), [
             'On, but with fixed times nothing is sent: the place is looked up again once you choose sun times.',
             'On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB.'])
+
+    def test_the_wifi_note_names_what_is_sent_and_why_nothing_is(self):
+        # External review of 2.1, F-004: with fixed times the longer note began "They are sent ...", after a short
+        # one that skipped what "they" are, and named no BeaconDB; with a value in the settings file that does not
+        # pass, the short note blamed fixed times (the defaults on show) and advised sun times, which would be refused.
+        notes = '\n'.join(re.search(rf'^  function {name}\(\) \{{\n.*?\n  \}}$', QML, re.M | re.S)[0]
+                          for name in ('locatedBrief', 'locatedMore'))
+        script = 'const root = { locating: false, located: {}, info: {}, configUnreadable: false, cfg: {} }\n' + notes + \
+            '\nconst seen = []\nfor (const [unreadable, mode] of [[true, "manual"], [false, "manual"], [false, "solar"]]) {' \
+            ' root.configUnreadable = unreadable; root.cfg = { auto_locate: true, mode: mode }; seen.push([locatedBrief(), locatedMore()]) }\n' \
+            'console.log(JSON.stringify(seen))'
+        (broken, broken_more), (fixed, fixed_more), (sun, sun_more) = self.node(script)
+        self.assertNotIn('fixed times', broken)
+        self.assertNotIn('sun times', broken)
+        self.assertIn('BeaconDB', broken)
+        self.assertIn('settings file', broken)
+        self.assertIn('fixed', broken)  # nothing goes out until the file is fixed
+        for more in (broken_more, fixed_more):
+            self.assertFalse(more.startswith('They'), more)
+            self.assertIn('Wi-Fi router addresses', more)
+            self.assertIn('BeaconDB', more)
+        self.assertIn('fixed times', fixed)
+        self.assertTrue(sun.startswith('On: nearby Wi-Fi router addresses'))
+        self.assertTrue(sun_more.startswith('They are sent'))  # after the short note that names them
 
     def test_the_hold_slider_starts_at_the_screens_colour(self):
         script = function('holdStart') + '\nconst r = {minimum: 1800, maximum: 6500, step: 100}\n' \

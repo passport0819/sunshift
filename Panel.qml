@@ -606,6 +606,9 @@ Panel {
     if (root.locating) return root.tr("Finding this place via Wi-Fi …")
     if (root.info.consent_unknown) return root.consentUnknown()
     if (!root.cfg.auto_locate) return root.tr("Off: nothing about your surroundings leaves this computer.")
+    // A value in the file that does not pass puts the defaults on show, fixed times among them, but not the saved
+    // choice: the file is the reason nothing is sent (external review of 2.1, F-004).
+    if (root.configUnreadable) return root.tr("On, but a value in the settings file does not pass, so nothing goes to BeaconDB until it is fixed.")
     if (root.cfg.mode !== "solar") return root.tr("On, but with fixed times nothing is sent: the place is looked up again once you choose sun times.")
     var sent = root.tr("On: nearby Wi-Fi router addresses and signal strengths go to BeaconDB.")
     if (!root.located.time) return sent
@@ -628,8 +631,11 @@ Panel {
       : root.tr("Next tomorrow at the earliest %1.", at))
   }
 
+  // "They" stands only after the short note that names them, which a lookup that rests leaves out (F-004).
   function locatedMore() {
     if (root.locating || root.info.consent_unknown) return ""
+    if (root.cfg.auto_locate && (root.configUnreadable || root.cfg.mode !== "solar"))
+      return root.tr("When the place is looked up, nearby Wi-Fi router addresses and signal strengths go to BeaconDB, at most once every 12 hours while Sunshift runs. While a lookup fails, it is repeated every 15 minutes. Network names are not sent.")
     return root.cfg.auto_locate ? root.tr("They are sent right when you switch this on, and after that at most once every 12 hours while Sunshift runs. While a lookup fails, it is repeated every 15 minutes. Network names are not sent.")
       : root.tr("On sends nearby Wi-Fi router addresses and signal strengths to BeaconDB right when you switch it on, and after that at most once every 12 hours while Sunshift runs. While a lookup fails, it is repeated every 15 minutes. Network names are not sent.")
   }

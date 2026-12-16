@@ -250,21 +250,23 @@ class Catalogue(unittest.TestCase):
         panel = (ROOT / 'Panel.qml').read_text()
         note = panel[panel.index('function locatedMore()'):]
         english = re.findall(r'root\.tr\("([^"]+)"\)', note[:note.index('\n  }')])
-        self.assertEqual(len(english), 2)
+        # The third is for a lookup that rests or cannot run, while the switch is already on (external review of
+        # 2.1, F-004): it names the waits but not the switching on.
+        self.assertEqual(len(english), 3)
         details = (ROOT / 'docs' / 'DETAILS.md').read_text()
         details = details[details.index('- **Wi-Fi location** (off by default)'):]
         details = ' '.join(details[:details.index('\n- **', 1)].split())
         every, retry = sunshift.RELOCATE_EVERY // 3600, sunshift.RELOCATE_RETRY // 60
         self.assertEqual((every * 3600, retry * 60), (sunshift.RELOCATE_EVERY, sunshift.RELOCATE_RETRY))
-        for text, hours, minutes, login in ((english[0], 'hours', 'minutes', 'log in'), (english[1], 'hours', 'minutes', 'log in'),
-                                            (DE[english[0]], 'Stunden', 'Minuten', 'anmeldest'),
-                                            (DE[english[1]], 'Stunden', 'Minuten', 'anmeldest'),
-                                            (details, 'hours', 'minutes', 'at login')):
+        notes = [(text, 'hours', 'minutes', 'log in') for text in english] + \
+            [(DE[text], 'Stunden', 'Minuten', 'anmeldest') for text in english]
+        for text, hours, minutes, login in notes + [(details, 'hours', 'minutes', 'at login')]:
             with self.subTest(text=text[:40]):
                 self.assertIn(f'at most once every {every} {hours}' if hours == 'hours' else f'höchstens einmal alle {every} {hours}', text)
                 self.assertIn(f'every {retry} {minutes}' if minutes == 'minutes' else f'alle {retry} {minutes}', text)
                 self.assertNotIn(login, text)
-                self.assertRegex(text, 'right when you switch|sofort beim Einschalten')
+                if not text.startswith(('When the place is looked up', 'Wird der Ort gesucht')):
+                    self.assertRegex(text, 'right when you switch|sofort beim Einschalten')
 
     def test_the_catalogue_is_sorted_by_its_keys(self):
         # Review of U3: "NONE" and "NOT PAUSED" stood after "OFF". The keys are in character-code order (capitals

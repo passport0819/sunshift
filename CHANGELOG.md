@@ -215,6 +215,11 @@ a preview of the day on today's curve.
 - A file of saved online searches that is damaged (cut off, say) is deleted as soon as Sunshift reads it. Before, it
   stayed with the typed text in it, and the panel hid **Forget searches** because it found no searches. Searches
   older than 30 days now also leave while the settings file is broken (external review of 2.1, F-011).
+- The note under the Wi-Fi location switch, while it is on with fixed times, says in its longer part what goes to
+  BeaconDB when the place is looked up, instead of beginning "They are sent" after a short part that did not name
+  them. With a value in the settings file that does not pass, the note says that nothing goes to BeaconDB until the
+  file is fixed. Before, it said that fixed times were chosen, which the file may not say, and advised choosing sun
+  times, which such a file refuses (external review of 2.1, F-004).
 
 ### Changed
 
