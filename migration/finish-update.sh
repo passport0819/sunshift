@@ -235,9 +235,9 @@ if holds_note; then
 fi
 if $had_units; then
   # Once the service is confirmed stopped, a systemd that stops answering does not stop the update (Fable R-010).
-  # Not told, the mark stays, so after a run that stops later the next run asks systemd again. A run that finishes
-  # removes the mark with the backup; then the note below asks the user to run daemon-reload (final review of 2.1,
-  # update-1).
+  # Not told, the mark stays: a run that stops before the install backup goes leaves it, so the next run asks systemd
+  # again. Once the backup is gone (a run that finished, or one the bar stopped at its very last step), the note below
+  # asks the user to run daemon-reload (final review of 2.1, update-1).
   reloaded=true
   systemctl --user daemon-reload || { reloaded=false; echo "Note: systemd did not answer; run 'systemctl --user daemon-reload' in your desktop session."; }
   # hyprsunset as it ran before Sunshift 1.9: as a service of its own, or not at all. Sunshift starts one itself when

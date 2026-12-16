@@ -188,8 +188,8 @@ a preview of the day on today's curve.
   the message on the change and the note under the switch say so (final review, datenschutz-1).
 - After **Finish the update** from the panel, the panel shows what the run noted: where an earlier
   `hyprsunset.conf` was put, what stays and why, and a step left to do by hand. Before, only a run from a terminal
-  showed it. When systemd did not answer, a run that stops later asks it again the next time; after a run that
-  finished, the panel's note asks you to run `systemctl --user daemon-reload` (final review, update-1).
+  showed it. When systemd did not answer, a run that stops before its last step asks it again the next time;
+  otherwise the panel's note asks you to run `systemctl --user daemon-reload` (final review, update-1).
 - **Finish the update** no longer says that your newer `hyprsunset.conf` is put back when that file was changed
   since and stays as it is (final review, update-2).
 - A run of **Finish the update** cut off (a power cut, say) as it put `hyprsunset.conf` or the menu file back, or
@@ -198,6 +198,9 @@ a preview of the day on today's curve.
 
 ### Changed
 
+- The chosen half of a pair (Off or On, Fixed or Sun times, the two fades) and a chosen profile no longer show a
+  check mark: they are shaded with a bold label, the way Omarchy's own panels mark a choice, and they follow the
+  theme (a theme that gives choices a border gives them one in Sunshift too).
 - Building the place index needs about 33 MB of memory instead of 240 MB (and is a little faster), with the same
   content.
 - The bar reads Sunshift's status file only when it changes: about 2 reads a minute instead of 60 while nothing

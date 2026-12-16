@@ -2583,12 +2583,13 @@ Panel {
   component PanelButton: Button {
     id: panelButton
     // A choice is a button whose fill says how something is set (Off / On, a profile), not "press here". A light fill
-    // alone did not say which half of a pair is set, and the stock Button paints the hover-cursor fill over it, so
-    // the chosen one shows a small check mark (UX A1, A4). The mark is its own element, not part of the text: the
-    // keyboard name and the translations stay keyed by the label.
+    // alone did not say which half of a pair is set, and the stock Button paints the hover-cursor fill over it (UX A1,
+    // A4). The chosen one is the stock Button's selected state, as in Omarchy's own panels (the network panel's band
+    // pills): its fill, a bold label in the theme's selected colour that the cursor does not cover, and the selected
+    // border where the theme sets one. It replaced a check mark beside the label (the user's choice, 16.12.).
     property bool choice: false
     readonly property bool showsChosen: panelButton.choice && panelButton.active
-    readonly property real markLeft: Math.round(Style.spacing.controlPaddingX / 3)
+    selected: panelButton.showsChosen
     readonly property bool navStop: true
     readonly property string navName: panelButton.text
     function navActivate() { panelButton.clicked() }
@@ -2598,35 +2599,19 @@ Panel {
     Accessible.name: panelButton.text
     Accessible.description: panelButton.tooltipText
     Accessible.onPressAction: if (panelButton.enabled) panelButton.clicked()
-    // A choice says whether it is the chosen half of its pair, as the check mark does (review F-010).
+    // A choice says whether it is the chosen half of its pair, as its bold label does (review F-010).
     Accessible.checkable: panelButton.choice
     Accessible.checked: panelButton.showsChosen
     hasCursor: root.navShows(panelButton)
     fontSize: Style.font.bodySmall
     foreground: root.fg
     fontFamily: root.fontFamily
-    // The label stays centred, so a choice keeps the mark's room free on both sides; the stock Button gives the
-    // label its width less half this padding, and shrinks or elides only what still does not fit.
-    horizontalPadding: panelButton.choice
-      ? 2 * (panelButton.markLeft + chosenMark.implicitWidth + Math.round(Style.spacing.controlGap / 4))
-      : Style.spacing.controlPaddingX
+    // The stock Button gives the label its width less half this padding, and shrinks or elides only what still does
+    // not fit, the bold label of a chosen one included.
+    horizontalPadding: Style.spacing.controlPaddingX
     verticalPadding: Style.spacing.controlPaddingY
     bordered: true
     opacity: enabled ? 1 : 0.4
-
-    // In the left padding, outside the label row: the label does not move when the choice changes.
-    Text {
-      id: chosenMark
-      visible: panelButton.showsChosen
-      text: "\u2713"
-      textFormat: Text.PlainText
-      color: panelButton.foreground
-      font.family: panelButton.fontFamily
-      font.pixelSize: Math.round(panelButton.fontSize * 0.9)
-      anchors.left: parent.left
-      anchors.leftMargin: panelButton.markLeft
-      anchors.verticalCenter: parent.verticalCenter
-    }
   }
 
   // A start time with − / + buttons: 15-minute steps for fixed times, 30-minute

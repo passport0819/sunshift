@@ -236,8 +236,8 @@ small movements add up to whole notches. What the wheel changes depends on the t
 - **After Quit** it only saves the evening colour.
 
 The panel works with the keyboard alone, with the keys of Omarchy's own panels. The first key shows a cursor (the
-same highlight as in the stock panels; a chosen button, such as **On** or a profile, always shows a small check
-mark, so it stays recognisable under the cursor); then:
+same highlight as in the stock panels; a chosen button, such as **On** or a profile, is shaded with a bold label,
+as in Omarchy's own panels, so it stays recognisable under the cursor); then:
 
 | Key | What it does |
 |---|---|
