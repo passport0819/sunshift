@@ -930,6 +930,25 @@ class Ownership(MigrationCase):
         unit.write_text(unit.read_text().replace('Restart=on-failure', 'Restart=always'))
         self.assertEqual(self.check(), 'service')
 
+    def test_a_service_of_1_9_in_a_folder_with_a_quote_is_found_and_removed(self):
+        # External review of 2.1, F-008: the installer of 1.9 writes a " in the folder as \" into the start command,
+        # which the check did not take for 1.9's. The service was then left running beside the bar's Sunshift, and
+        # enabled with its program gone. The other characters systemd reads specially are escaped too.
+        for folder in ('da"ta', 'da\\ta %h $x'):
+            with self.subTest(folder=folder):
+                self.setUp()
+                self.environment['XDG_DATA_HOME'] = str(self.home / folder)
+                self.data = self.home / folder / 'sunshift'
+                self.install_1_9()
+                self.update()
+                self.assertEqual(self.check(), 'service')
+                self.finished()
+                self.assertFalse((self.units / 'sunshift.service').exists())
+                self.assertFalse((self.home / 'service-active').exists(), 'the stop was sent')
+                self.assertIn('--user disable sunshift.service', self.log('systemctl.log'))
+                self.assertFalse(self.data.exists())
+                self.assertEqual(self.check(), '')
+
 
 class Interrupted(MigrationCase):
     """Release audit 14.12., A02: a step that fails ends with an error the panel shows, the install backup stays, the

@@ -223,6 +223,9 @@ a preview of the day on today's curve.
 - When the place list on this computer cannot be read (a file of it missing after an update that was cut off, say),
   a search with Enter offers **Search online**, as its message advises. Before, the button was hidden, and only a
   reinstall was left to set a place (external review of 2.1, F-010).
+- The service of Sunshift 1.9 is found also when the folder it was installed in has a double quote in its name.
+  Before, it was taken for a service of your own: it kept running beside the bar's Sunshift, **Finish the update**
+  left it enabled while removing its program, and it failed at every login (external review of 2.1, F-008).
 
 ### Changed
 

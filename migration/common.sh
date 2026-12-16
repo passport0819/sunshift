@@ -73,12 +73,13 @@ program_of_1_9() {
 # of these places is not 1.9's, and check.sh and finish-update.sh use the same rules (release audit 14.12., A01).
 
 # unit_of_1_9: sunshift.service is the one every install.sh from 1.3 to 1.9.4 wrote: its description and its start
-# command (the folder written into it may be another than today's, and may be quoted).
+# command (the folder written into it may be another than today's, and may be quoted, with systemd's backslash
+# escapes: 1.9 wrote a " in the folder as \", external review of 2.1, F-008).
 unit_of_1_9() {
   local f=$UNITS/sunshift.service
   [[ -f $f && ! -L $f ]] || return 1
   grep -qx 'Description=Sunshift automatic screen color temperature' -- "$f" 2>/dev/null &&
-    grep -qE '^ExecStart=/usr/bin/python3 ("[^"]*/sunshift\.py"|[^ "]*/sunshift\.py) daemon$' -- "$f" 2>/dev/null
+    grep -qE '^ExecStart=/usr/bin/python3 ("([^"\\]|\\.)*/sunshift\.py"|[^ "]*/sunshift\.py) daemon$' -- "$f" 2>/dev/null
 }
 
 # The drop-in for hyprsunset's service, the same from 1.3 to 1.9.4.
