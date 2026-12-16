@@ -57,7 +57,7 @@ menu_rows() {
 rows=0
 menu_rows || rows=$?
 if [[ $rows -eq 2 && -L $MENU && ! -e $MENU ]]; then
-  echo "Error: $MENU links to a file that cannot be reached right now, so nothing was changed. Make it reachable (mount it, say), then try again." >&2
+  echo "Error: $MENU links to a file that cannot be reached right now, so nothing was changed. Make it reachable (mount it, say), or remove the link if that file is gone for good, then try again." >&2
   exit 1
 elif [[ $rows -eq 2 ]]; then
   echo "Error: $MENU cannot be read, so nothing was changed. Make it readable, then try again." >&2

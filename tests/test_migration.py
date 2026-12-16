@@ -1333,6 +1333,20 @@ class MenuPutBack(MigrationCase):
         self.finished()
         self.assertEqual((dotfiles / 'omarchy-menu.jsonc').read_text(), self.MINE)
         self.assertTrue(self.menu.is_symlink())
+
+    def test_a_menu_link_gone_for_good_has_a_way_out_without_a_backup(self):
+        # Review of the F-007 fix: without an install backup a link that leads nowhere stopped every run, and the
+        # message named only "make it reachable". It names the other way out, and taking the link away lets the
+        # update finish.
+        dotfiles = self.linked_menu()
+        dotfiles.rename(self.tmp / 'away')
+        shutil.rmtree(self.home / '.local/state/sunshift/install-backup')
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('or remove the link if that file is gone for good', done.stderr)
+        self.menu.unlink()
+        self.finished()
+        self.assertEqual(self.check(), '')
         self.assertEqual(self.check(), '')
 
     @unittest.skipIf(os.geteuid() == 0, 'root reads a file without read permission')
