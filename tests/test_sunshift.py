@@ -1704,12 +1704,20 @@ class Pause(TempCase):
     def test_the_damaged_pause_message_names_only_what_is_within_reach(self):
         # Review of P3: the message offered "choosing Resume", but an ignored pause counts as none, so the panel
         # shows no Resume. A new pause is what the panel offers; resume is a command.
+        # P7: it named the command as "sunshift resume", the command of 1.9, which 2.0 took away. It names the one
+        # that is there, as DETAILS lists it, and the bar knows a command of that name.
+        command = 'omarchy-shell passport0819.sunshift resume'
         self.assertEqual(sunshift.PAUSE_DAMAGED, 'pause.json has an invalid end and is ignored. '
-                         'A new pause replaces it, and so does the command "sunshift resume".')
+                         f'A new pause replaces it, and so does the command "{command}".')
+        self.assertIn(f'\n{command}\n', (ROOT / 'docs/DETAILS.md').read_text())
+        self.assertRegex((ROOT / 'Service.qml').read_text(), r'function resume\(\): string')
+        for name in ('docs/DETAILS.md', 'CHANGELOG.md'):
+            text = (ROOT / name).read_text()
+            self.assertNotIn('`sunshift resume`', text[:text.index('\n## 2.0.0')] if name == 'CHANGELOG.md' else text, name)
         self.damaged(1800000000000)
         self.assertIs(sunshift.panel_data()['paused'], False, 'which is why the panel has no Resume to choose')
         self.assertEqual(sunshift.localize(sunshift.PAUSE_DAMAGED, lang='de'), 'pause.json hat ein ungültiges Ende und wird '
-                         'nicht beachtet. Eine neue Pause ersetzt die Datei, der Befehl „sunshift resume“ auch.')
+                         f'nicht beachtet. Eine neue Pause ersetzt die Datei, der Befehl „{command}“ auch.')
 
     def test_a_damaged_pause_cannot_be_extended(self):
         path, before = self.damaged(1800000000000)

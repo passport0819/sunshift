@@ -1326,7 +1326,7 @@ def profile_action(key, now=None):
 
 
 # Names what is within reach: an ignored pause counts as none, so the panel shows no Resume, only the ways to pause.
-PAUSE_DAMAGED = 'pause.json has an invalid end and is ignored. A new pause replaces it, and so does the command "sunshift resume".'
+PAUSE_DAMAGED = 'pause.json has an invalid end and is ignored. A new pause replaces it, and so does the command "omarchy-shell passport0819.sunshift resume".'
 
 
 def read_pause(config=None):

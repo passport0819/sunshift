@@ -1,7 +1,7 @@
 # Pictures wanted
 
-The README and `docs/DETAILS.md` show only pictures that exist. These are the ones still wanted for 2.0. Take them on a
-desktop running Sunshift 2.0 in English, with Omarchy's default theme, at a scale of 1, and save them as PNG under
+The README and `docs/DETAILS.md` show only pictures that exist. These are the ones still wanted for 2.1. Take them on a
+desktop running Sunshift 2.1 in English, with Omarchy's default theme, at a scale of 1, and save them as PNG under
 the names below. Then link each one where the last column says. Crop to the panel or the part named; leave out other
 windows, notifications and anything personal (place names other than a big city, window titles, file names).
 
@@ -9,6 +9,7 @@ windows, notifications and anything personal (place names other than a big city,
 |---|---|---|---|
 | `docs/before-after.png` | The same window by day (neutral) on the left and in the evening (about 3000 K) on the right, side by side in one picture, each half labelled "Day" and "Evening". A photo of the screen, as screenshots do not show the night light's colour | 1600 × 600 | README, under the first paragraph, instead of or beside `docs/panel.png` |
 | `docs/panel.png` | The whole panel open under the bar icon, in 2.1 (done 15.12.2026; replaces the 1.9 picture of the same name): curve, Pause, Profile, Hold, apps, full screen, the buttons at the bottom | 380 × 800 | README, as now |
+| `preview.png` | The card for the plugin marketplace: the name, a bar from neutral to warm, 6500 K and 2700 K, a line on what Sunshift does, and the panel on the right. The file is there, but its panel is that of 1.9.2: it shows "FILTER ON", "OFF" as the profile's state and "Until next sunset" and "Until tomorrow's sunset", which the panel has said otherwise since 2.0 ("NOT PAUSED", "NONE", "Until this evening", "Until tomorrow evening"). Wanted anew with the panel of 2.1, as in `docs/panel.png` | 1920 × 1080 | The top folder, under the same name |
 | `docs/panel-top.png` | The top part of the panel: icon, state, colour in Kelvin and today's curve with the ring of a running pause | 380 × 180 | DETAILS, "Today at a glance" |
 | `docs/panel-pause.png` | The Pause, Profile and Hold parts, with a timed pause running (countdown, +5 min, +1 hour) | 380 × 420 | DETAILS, "Pause when you need true colors" |
 | `docs/panel-settings.png` | The opened settings: schedule, Evening and Fade sliders, colours, location | 380 × 700 | DETAILS, "Fixed times or sun times" |

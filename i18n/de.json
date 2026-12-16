@@ -415,7 +415,7 @@
   "now": "jetzt",
   "now %1 % · %2": "jetzt %1 % · %2",
   "off": "aus",
-  "pause.json has an invalid end and is ignored. A new pause replaces it, and so does the command \"sunshift resume\".": "pause.json hat ein ungültiges Ende und wird nicht beachtet. Eine neue Pause ersetzt die Datei, der Befehl „sunshift resume“ auch.",
+  "pause.json has an invalid end and is ignored. A new pause replaces it, and so does the command \"omarchy-shell passport0819.sunshift resume\".": "pause.json hat ein ungültiges Ende und wird nicht beachtet. Eine neue Pause ersetzt die Datei, der Befehl „omarchy-shell passport0819.sunshift resume“ auch.",
   "pause_apps: List up to 50 window classes, e.g. [\"gimp\", \"mpv\"].": "pause_apps: Höchstens 50 Fensterklassen, z. B. [\"gimp\", \"mpv\"].",
   "paused": "pausiert",
   "paused (%1 in front)": "pausiert (%1 im Vordergrund)",

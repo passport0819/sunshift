@@ -62,6 +62,10 @@ night-light icon back if Sunshift took it out of the bar (by its button, or the 
 Sunshift switched on while you remove it; [DETAILS](docs/DETAILS.md#removing) says what to do otherwise, and how to
 remove your settings and the place index (about 51 MB in `~/.cache/sunshift`), which stay for a later install.
 
+Two things come first after an update. After an update from 1.9, click **Finish the update** first: removing the
+plugin does not end Sunshift 1.9, whose service, keys and command stay until then. After an update from 2.0, restart
+the bar once (`omarchy restart shell`) before you remove Sunshift, so that the bar runs the version that tidies up.
+
 ## Commands
 
 Click the icon for the panel, right-click it to pause for an hour or resume, turn the wheel over it for a warmer or

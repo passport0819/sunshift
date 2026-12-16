@@ -32,6 +32,12 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 Single screens were tested only in their logic, with a stand-in for the screens: the Wayland part that needs
 `python-pywayland` was not run, and no second screen was used.
 
+Sunshift 2.1 ran on a desktop on 15 December 2026 as it was before its last review; what that review changed
+afterwards was checked with the tests only, see [Tests](#tests). The tidying when the plugin is removed was never
+tried on a desktop: a real `omarchy plugin remove` was not run. `tests/test_removal.py` runs it with a stand-in for
+the bar and starts the helper itself, so no test shows that the real bar starts it when the plugin goes, or that it
+is given the time it needs.
+
 ## How it runs
 
 Sunshift is a plugin of the bar and nothing else: no installer, no background service of the system, no command in
@@ -117,7 +123,7 @@ Sunshift. This can also come on a first install, without Sunshift 1.9; it runs t
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
   A pause file (`~/.local/state/sunshift/pause.json`) changed by hand to an end no clock can show is ignored and
   named in the panel, like a damaged profile file: the schedule goes on, and a new pause or
-  `sunshift resume` replaces the file.
+  `omarchy-shell passport0819.sunshift resume` replaces the file.
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. In the panel, "Add the app in front" adds the app you used last
   before opening it, and each app has its own Remove. Sunshift compares the class of the window in front with your
@@ -339,8 +345,11 @@ error. To take them out by hand, first the line that loads the file (only that l
 comment or a similarly named module):
 
 ```bash
-sed -i '/^[[:space:]]*pcall(require, "hypr\.sunshift_keys")/d' ~/.config/hypr/hyprland.lua
+sed -i --follow-symlinks '/^[[:space:]]*pcall(require, "hypr\.sunshift_keys")/d' ~/.config/hypr/hyprland.lua
 ```
+
+`--follow-symlinks` keeps a `hyprland.lua` that is a link (into a folder of dotfiles, say) a link and changes the file
+it points to; without it, `sed` would put a new file in the link's place.
 
 Then open `~/.config/hypr/sunshift_keys.lua`: if it holds nothing of yours below Sunshift's lines, delete it; if it
 does, keep it and load it again from `hyprland.lua` with a line of your own.
@@ -422,14 +431,29 @@ itself: it takes its `Super` + brightness keys out of Hyprland's settings (a key
 place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-light icon** or in the update from 1.9.
 An icon you hid in Omarchy's own settings stays hidden. As the plugin's folder is gone at once, this runs from a copy
 of the few files it needs, kept in Sunshift's state folder (`~/.local/state/sunshift/removal`) whenever the bar
-starts Sunshift; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes none of it.
+starts Sunshift, from 2.1 on; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes
+none of it.
+
+After an update, two things come first:
+
+- After an update from 1.9, click **Finish the update** first: removing the plugin does not end Sunshift 1.9. Until
+  that click the old service keeps the schedule and colours the screens, and its keys, its menu entries and the
+  `sunshift` command stay, also after the plugin is gone. If you removed the plugin without the click, run the
+  uninstaller of 1.9, `~/.local/share/sunshift/uninstall.sh`: it ends 1.9 and puts your earlier files back. Your
+  settings stay; what Sunshift remembers (`~/.local/state/sunshift`) goes with it.
+- After an update from 2.0, restart the bar once (`omarchy restart shell`, or log in anew) before you remove
+  Sunshift. The tidying is the work of the 2.1 that the bar has loaded; a bar that still runs the 2.0 it loaded
+  before the update keeps no copy and tidies nothing. Removed without the restart: see "Already removed" below.
 
 Switched off before, nothing of this runs. So switch it on first (`omarchy plugin enable passport0819.sunshift`),
 then remove it. Already removed: take the keys out by hand (see [Super + brightness keys](#super--brightness-keys)),
 and add `"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json`
 (`omarchy bar set omarchy.indicators items '<the list>' --json`).
 
-Your settings and what Sunshift remembers stay for a later install; to remove them too:
+Your settings and what Sunshift remembers stay for a later install. Not after an update from 1.9 that is not
+finished yet: `~/.local/state/sunshift/install-backup` then holds your files from before Sunshift 1.9 (your earlier
+`hyprsunset.conf` and menu file), in their only copy, until **Finish the update** or the uninstaller of 1.9 has put
+them back. To remove the settings and what Sunshift remembers too:
 
 ```bash
 rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift
@@ -498,6 +522,12 @@ Like any web request, these services see your IP address. Their own privacy poli
 - `Super` + the brightness keys are not there until you add them in the panel: Hyprland's key bindings live in its
   own settings, which Sunshift changes only on that click.
 - After `omarchy plugin update`, the panel is new only after a restart of the bar.
+- Sunshift takes its plugin folder gone for more than 2 seconds as removed, while it was switched on: a folder moved
+  or deleted by hand counts like `omarchy plugin remove`, and the `Super` + brightness keys go and Omarchy's
+  night-light icon comes back (see [Removing](#removing)). An update does not: it changes files inside the folder.
+- At the very first start of 2.1 the copy that tidies up after a removal takes a moment to be written (about 50
+  milliseconds when measured). A removal in that moment leaves the keys and the icon as they are; take them out by
+  hand then, as [Removing](#removing) says.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
 - Sunshift cannot tell who made a laptop's screen brighter. A screen that comes back from a dip to at most where it
   stood, within half an hour, counts as an idle dimmer's or a light sensor's doing, also when you did it by hand;
@@ -513,7 +543,7 @@ Like any web request, these services see your IP address. Their own privacy poli
 ## Tests
 
 ```bash
-tests/run.sh               # needs python3; some tests also use jq, lua and node
+tests/run.sh               # needs python3; some tests also use jq and node
 tests/run.sh --parallel    # every test class in a process of its own
 ```
 

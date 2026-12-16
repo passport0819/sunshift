@@ -1313,3 +1313,44 @@ class OwnShortcutsOf19(MigrationCase):
         self.update()
         self.finished()
         self.assertFalse(self.lua.with_name('sunshift.lua').exists())
+
+
+class RemovedBeforeFinish(MigrationCase):
+    """migration-1: `omarchy plugin remove` before "Finish the update" leaves Sunshift 1.9 as it was. DETAILS names
+    the way out, the uninstall.sh of 1.9 in the old program folder, and warns of deleting the state folder before it:
+    both are run here, so that neither sentence is a guess."""
+    def removed_unfinished(self):
+        self.install_1_9(plugin=True)
+        self.update()
+        self.assertEqual(self.check(), 'service')
+        shutil.rmtree(self.plugin)  # what `omarchy plugin remove` does to the folder
+
+    def uninstall(self):
+        return subprocess.run([str(self.data / 'uninstall.sh')], env=self.environment, capture_output=True, text=True, timeout=60)
+
+    def test_1_9_stays_whole(self):
+        self.removed_unfinished()
+        for left in (self.units / 'sunshift.service', self.config / 'hypr/sunshift.lua', self.home / '.local/bin/sunshift',
+                     self.data / 'uninstall.sh', self.home / '.local/state/sunshift/install-backup/hyprsunset.conf',
+                     self.home / 'service-active'):
+            self.assertTrue(left.exists(), left)
+        self.assertNotEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')  # still Sunshift's note
+
+    def test_the_uninstaller_of_1_9_puts_the_earlier_files_back(self):
+        self.removed_unfinished()
+        done = self.uninstall()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 7:00 }\n')
+        for gone in (self.units / 'sunshift.service', self.config / 'hypr/sunshift.lua', self.home / '.local/bin/sunshift',
+                     self.home / 'service-active', self.data):
+            self.assertFalse(gone.exists(), gone)
+        # As its own first lines say: the settings stay, the state folder goes.
+        self.assertFalse((self.home / '.local/state/sunshift').exists())
+
+    def test_the_state_folder_deleted_first_loses_the_earlier_file(self):
+        # Why DETAILS puts its warning before the `rm -rf`: the backup in the state folder is the only copy.
+        self.removed_unfinished()
+        shutil.rmtree(self.home / '.local/state/sunshift')
+        done = self.uninstall()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(self.sunset.exists())

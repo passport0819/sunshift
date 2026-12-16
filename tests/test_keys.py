@@ -68,13 +68,14 @@ exit 0
         readme = (ROOT / 'docs/DETAILS.md').read_text()
         # The way by hand takes out only the real line, not a comment or a similarly named module, and deletes no
         # file of its own accord (release audit 14.12., A15): the command as the page prints it, run on a sample.
-        command = re.search(r"^sed -i '(.*)' ~/.config/hypr/hyprland.lua$", readme, re.M)
+        # With --follow-symlinks since 2.1 (migration-4): tests/test_docs.py runs it on a linked file.
+        command = re.search(r"^sed -i --follow-symlinks '(.*)' ~/.config/hypr/hyprland.lua$", readme, re.M)
         self.assertIsNotNone(command)
         self.assertNotIn('rm ~/.config/hypr/sunshift_keys.lua', readme)
         sample = self.tmp / 'sample.lua'
         kept = '-- pcall(require, "hypr.sunshift_keys") was here\nrequire("hypr.sunshift_keys_mine")\n'
         sample.write_text(kept + '  ' + keys.LINE + '\n')
-        subprocess.run(['sed', '-i', command[1], str(sample)], check=True)
+        subprocess.run(['sed', '-i', '--follow-symlinks', command[1], str(sample)], check=True)
         self.assertEqual(sample.read_text(), kept)
 
     def test_remove_leaves_the_settings_as_they_were(self):

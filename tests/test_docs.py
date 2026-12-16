@@ -1,8 +1,12 @@
 """The documents: a short README with the details in docs/DETAILS.md, the pictures still wanted in docs/PICTURES.md,
 and a 2.0.0 changelog that starts with what breaks and how to update."""
 import json
+import os
 import re
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from common import ROOT
 
@@ -59,6 +63,25 @@ class Readme(unittest.TestCase):
         self.assertIn('omarchy plugin enable passport0819.sunshift', details)
         self.assertIn('`"NightLight"`', details)
 
+    def test_remove_names_what_an_update_needs_first(self):
+        # migration-1: removed before "Finish the update", the service, keys and command of 1.9 stay and go on, and
+        # the command that deletes the state folder takes the only copy of the files from before 1.9 with it.
+        # doku-2: the tidying is the work of a 2.1 the bar has loaded, which a 2.0 still running is not.
+        part = ' '.join(README[README.index('## Remove'):README.index('## Commands')].split())
+        self.assertIn('**Finish the update** first', part)
+        self.assertIn('does not end Sunshift 1.9', part)
+        self.assertRegex(part, r'After an update from 2\.0[^.]*`omarchy restart shell`')
+        details = ' '.join(read(DETAILS_PATH).split('## Removing')[1].split('## Privacy')[0].split())
+        self.assertIn('**Finish the update** first', details)
+        self.assertIn('does not end Sunshift 1.9', details)
+        self.assertIn('~/.local/share/sunshift/uninstall.sh', details)
+        self.assertRegex(details, r'update from 2\.0[^.]*`omarchy restart shell`')
+        # The copy is kept by 2.1 and later: "an update changes none of it" held only from there on.
+        self.assertIn('from 2.1 on', details)
+        # The warning stands before the command, not after it.
+        self.assertLess(details.index('~/.local/state/sunshift/install-backup'), details.index('rm -rf ~/.config/sunshift'))
+        self.assertIn('your files from before Sunshift 1.9', details)
+
     def test_every_link_and_picture_is_there(self):
         for path, text in ((ROOT / 'README.md', README), (DETAILS_PATH, read(DETAILS_PATH)), (PICTURES_PATH, read(PICTURES_PATH))):
             for target in links(text):
@@ -100,6 +123,77 @@ class Details(unittest.TestCase):
         self.assertNotIn('(with `python-pywayland`) were tested', part)
         self.assertIn('the Wayland part that needs `python-pywayland` was not run', ' '.join(part.split()))
 
+    def test_tested_with_says_what_was_run_of_this_version(self):
+        # doku-4: the section named only 2.0, three days before the tidying on removal was written. It names this
+        # version and says that a real removal was never run, only the tests with a stand-in for the bar.
+        details = read(DETAILS_PATH)
+        part = details[details.index('## Tested with'):]
+        part = ' '.join(part[:part.index('\n## ', 1)].split())
+        version = json.loads((ROOT / 'manifest.json').read_text())['version']
+        self.assertIn('Sunshift ' + '.'.join(version.split('.')[:2]), part)
+        self.assertIn('`omarchy plugin remove` was not run', part)
+        self.assertIn('stand-in for the bar', part)
+        # What the tests cannot show is named: they start the helper themselves.
+        self.assertIn('tests/test_removal.py', part)
+
+    def test_the_key_line_by_hand_keeps_a_linked_file(self):
+        # doku-3 = migration-4: `sed -i` puts a new file in the place of a link, so a hyprland.lua linked from a
+        # folder of dotfiles lost its link and the linked file kept the line. The command is run as DETAILS gives it.
+        details = read(DETAILS_PATH)
+        commands = re.findall(r'^sed -i .*sunshift_keys.*$', details, re.M)
+        self.assertEqual(len(commands), 1)
+        text = ('require("default.hypr.omarchy")\n'
+                'pcall(require, "hypr.sunshift_keys")\n'
+                '  pcall(require, "hypr.sunshift_keys")\n'
+                '-- pcall(require, "hypr.sunshift_keys")\n'
+                'pcall(require, "hypr.sunshift_keys_of_mine")\n'
+                'pcall(require, "hyprxsunshift_keys")\n')
+        kept = text.replace('pcall(require, "hypr.sunshift_keys")\n  pcall(require, "hypr.sunshift_keys")\n', '')
+        for linked in (True, False):
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory(prefix='sunshift-docs-') as tmp:
+                home = Path(tmp) / 'a home'
+                file = home / '.config/hypr/hyprland.lua'
+                file.parent.mkdir(parents=True)
+                target = home / 'dotfiles/hyprland.lua' if linked else file
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text)
+                if linked:
+                    file.symlink_to('../../dotfiles/hyprland.lua')
+                done = subprocess.run(['bash', '-c', commands[0]], env=dict(PATH='/usr/bin:/bin', HOME=str(home), LC_ALL='C.UTF-8'),
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, '', ''))
+                self.assertEqual(file.is_symlink(), linked)
+                if linked:
+                    self.assertEqual(os.readlink(file), '../../dotfiles/hyprland.lua')
+                self.assertEqual(target.read_text(), kept)
+                self.assertEqual(sorted(p.name for p in target.parent.iterdir()), ['hyprland.lua'])
+
+    def test_known_limits_name_the_two_rests_of_removing(self):
+        # Two accepted rests of the reviews of 2.1 (F-016, F-017), not built on purpose: both are said where the
+        # limits are, with the numbers of share/removal.py.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('removal_for_docs', ROOT / 'share/removal.py')
+        removal = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(removal)
+        details = read(DETAILS_PATH)
+        part = ' '.join(details[details.index('## Known limits'):details.index('## Tests')].split())
+        self.assertIn(f'gone for more than {removal.SURE:g} seconds', part)
+        self.assertIn('moved or deleted by hand', part)
+        self.assertIn('very first start', part)
+        self.assertIn('[Removing](#removing)', part)
+
+    def test_the_tools_the_tests_are_said_to_use_are_called_by_one(self):
+        # P7: the line named lua, which no test calls. A tool counts as used when a test file names it as a command
+        # (not as the ending of a file or a name in the code).
+        line = next(line for line in read(DETAILS_PATH).splitlines() if line.startswith('tests/run.sh  '))
+        tools = re.findall(r'\b[a-z0-9]+\b', line.split('also use', 1)[1])
+        tools = [tool for tool in tools if tool != 'and']
+        self.assertEqual(tools, ['jq', 'node'])
+        tests = ''.join(path.read_text() for path in sorted((ROOT / 'tests').glob('test_*.py')) if path.name != 'test_docs.py')
+        for tool in [*tools, 'lua']:
+            used = re.search(rf"""(?<![\w./])(?:\['{tool}'|which\('{tool}'\)|{tool} -)""", tests) is not None
+            self.assertEqual(used, tool in tools, tool)
+
     def test_requirements_name_a_known_good_version_not_a_minimum(self):
         details = read(DETAILS_PATH)
         part = details[details.index('## Requirements'):details.index('## Tested with')]
@@ -136,6 +230,18 @@ class Pictures(unittest.TestCase):
         names = re.findall(r'`(docs/[a-z0-9-]+\.png)`', pictures)
         self.assertGreaterEqual(len(set(names)), 5)
         self.assertGreaterEqual(len(re.findall(r'\b\d{3,4} × \d{3,4}\b', pictures)), 5)
+        # doku-1 (the half that needs no new picture): the list is about this version, and it names the card of the
+        # marketplace, whose panel is an older one.
+        version = json.loads((ROOT / 'manifest.json').read_text())['version']
+        short = '.'.join(version.split('.')[:2])
+        head = pictures[:pictures.index('| File')]
+        self.assertIn(f'still wanted for {short}', head)
+        self.assertIn(f'Sunshift {short}', head)
+        self.assertNotIn('2.0', head)
+        card = [line for line in pictures.splitlines() if line.startswith('| `preview.png`')]
+        self.assertEqual(len(card), 1)
+        self.assertIn('1920 × 1080', card[0])
+        self.assertTrue((ROOT / 'preview.png').exists())
         # Not shown in the README before they exist.
         for name in names:
             if not (ROOT / name).exists():
@@ -158,6 +264,43 @@ class Changelog(unittest.TestCase):
         for word in ('Finish the update', 'clonedFrom', 'sleeps', 'Preview', 'mouse wheel', 'Stays neutral',
                      'keyboard alone', 'German', 'docs/DETAILS.md', 'migration/finish-update.sh', '`result`'):
             self.assertIn(word, section)
+
+
+class Newest(unittest.TestCase):
+    """The newest entry, whatever its number."""
+    def section(self):
+        start = CHANGELOG.index('\n## ') + 1
+        return CHANGELOG[start:CHANGELOG.index('\n## ', start)]
+
+    def test_is_the_version_of_the_manifest(self):
+        self.assertTrue(self.section().startswith('## ' + json.loads((ROOT / 'manifest.json').read_text())['version'] + ' ('))
+
+    def test_each_list_is_one_list(self):
+        # doku-5: a blank line in the middle of "Fixed" made two groups of it in the text, and every point a
+        # paragraph of its own once rendered. A part is its heading, a blank line, and then points only.
+        parts = re.split(r'^### (.+)\n', self.section(), flags=re.M)
+        self.assertGreaterEqual(len(parts), 5)
+        for head, body in zip(parts[1::2], parts[2::2], strict=True):
+            with self.subTest(part=head):
+                self.assertTrue(body.startswith('\n- '), body[:40])
+                self.assertNotIn('\n\n', body.strip('\n'))
+                for line in body.strip('\n').splitlines():
+                    self.assertRegex(line, r'^(- |  +)\S')
+                    self.assertEqual(line, line.rstrip())
+
+    def test_the_introduction_counts_what_the_list_holds(self):
+        # doku-5: "13 findings" stayed while the last review before the release added its own. The introduction
+        # names that review with the numbers of its findings, and each of them is named at a point below.
+        intro = ' '.join(self.section().split('### ')[0].split())
+        self.assertIn('audit of 2.0', intro)
+        last = re.search(r'a last review after that \((\d+) findings, (F-\d+) to (F-\d+)\)', intro)
+        self.assertTrue(last, intro)
+        named = sorted(set(re.findall(r'\bF-3\d\d\b', self.section().split('### ', 1)[1])))
+        self.assertEqual((int(last[1]), last[2], last[3]), (len(named), named[0], named[-1]))
+        self.assertEqual(named, [f'F-{number}' for number in range(int(named[0][2:]), int(named[-1][2:]) + 1)])
+        # The search by area: the introduction says how its points are told, and there are such points.
+        self.assertIn('a name like migration-1', intro)
+        self.assertRegex(self.section().split('### ', 1)[1], r'\(migration-1\)')
 
 
 class Manifest(unittest.TestCase):
