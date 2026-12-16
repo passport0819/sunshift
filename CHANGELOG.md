@@ -131,12 +131,14 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   hours while Sunshift runs, and every 15 minutes while a lookup fails. They said "when you log in" (F-309).
 - With fixed times, a quick profile's morning and the evening a colour is held until follow a new time zone of the
   computer (a trip) while Sunshift runs, as a pause until the evening did. Before, a profile chosen at 21:00 in New
-  York lasted until 13:00 in Berlin.
+  York lasted until 13:00 in Berlin. The profile keeps the day its morning was chosen for: late in the evening in
+  Berlin, it lasts until the next morning in Los Angeles too.
 - A right-click on the icon, `toggle` or the night-light key while a listed app or a full-screen window pauses
   Sunshift no longer starts an hour's pause of its own. Before, the screen stayed neutral for up to an hour after
   the app had gone, though the icon had offered "resume".
 - In the late stage, a notch of the wheel over the icon no longer shows the evening colour for 10 seconds, which
-  made "warmer" a cooler screen: the screen shows what the schedule gives with the new evening colour.
+  made "warmer" a cooler screen: the screen shows what the schedule gives with the new evening colour. The
+  icon's tooltip then adds "preview on screen" only when the screen shows the evening colour it names.
 
 ### Changed
 

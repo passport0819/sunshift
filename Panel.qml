@@ -498,6 +498,9 @@ Panel {
   // The colour the program said the last step led to: what shows from then on, for another 3 seconds.
   Connections { target: root.svc; ignoreUnknownSignals: true; function onWheelAnswersChanged() { root.wheelNight = root.svc.wheelKelvin; wheelShown.restart() } }
   function wheelTip(mode: string, value: int, day: int, previewing: bool): string { return mode === "hold" ? "\n" + (value > 0 && (day <= 0 || value < day) ? root.tr("Wheel: holds %1 K", value) : root.tr("Wheel: warmer until the evening")) : value > 0 ? "\n" + (previewing ? root.tr("Wheel: evening colour %1 K · preview on screen", value) : root.tr("Wheel: evening colour %1 K", value)) : "" }
+  // Whether the colour on the screen for a moment is the evening colour the tooltip names. In the late stage a notch
+  // of the wheel shows the late colour, as the schedule does, so only a preview of that very colour is one of it.
+  function wheelPreviews(preview: int, value: int, late: bool): bool { return preview > 0 && (!late || preview === value) }
   // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
   function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) root.svc.showPreview(kelvin) }
   // The day preview on the curve (2.1): the time under the pointer or the keys is marked with its colour, and with
@@ -960,7 +963,7 @@ Panel {
     text: root.stopped ? "\uf011" : root.barError !== "" ? "\uf071" : (root.barPaused ? "\uf04c" : root.barProfile !== "" ? "\uf0eb" : root.phaseIcon(root.barPhase))
     active: root.barError !== "" || root.stoppedError !== ""
     tooltipText: root.opened ? "" : root.setup === "restart" ? "Sunshift · " + root.tr("updated, restart the bar") + "\n" + root.tr("Click: open") : root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + (root.canStart ? "\n" + root.tr("Right-click: start") : "") : root.canStart ? "Sunshift · " + root.tr("not running") + "\n" + root.tr("Right-click: start") : "Sunshift · " + (root.barError !== "" ? root.loc(root.barError) : (root.barPaused ? root.appTip(root.barApp) : (root.barProfile !== "" ? root.profileLabel(root.barProfile) + " · " : "") + root.barTemperature + " K" + (root.barPhase ? " · " + root.phaseName(root.barLate ? "late" : root.barPhase) : "") + root.brightnessTip(root.barBrightness)))
-      + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.barPreview > 0) + "\n" + (root.rightAction === "toggle" ? root.tr("Right-click: pause 1 hour / resume") : root.tr("Click: open"))
+      + root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), root.barDay, root.wheelPreviews(root.barPreview, root.wheelNight || root.barNight, root.barLate)) + "\n" + (root.rightAction === "toggle" ? root.tr("Right-click: pause 1 hour / resume") : root.tr("Click: open"))
     onPressed: function(b) {
       // The right-click also starts Sunshift again after it was quit or died (rightClick says when).
       if (b === Qt.RightButton && root.rightAction === "start") root.start()

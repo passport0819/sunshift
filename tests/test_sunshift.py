@@ -1443,6 +1443,46 @@ class ZoneChange(TempCase):
         sunshift.follow_zone(chosen)
         self.assertEqual(self.saved(), {})
 
+    def test_a_profile_far_west_keeps_the_morning_of_the_day_it_was_chosen_for(self):
+        # Review of zeitplan-1: the old end, 07:00 on the 16th, falls on the evening of the 15th on a clock more than
+        # seven hours west. Taken as "the morning of the 15th has passed", the profile ended in the afternoon there.
+        for first, second, hour in (('Europe/Berlin', 'America/Los_Angeles', 23), ('Asia/Tokyo', 'Europe/Berlin', 22),
+                                    ('Europe/Berlin', 'America/Denver', 21)):
+            with self.subTest(first=first, second=second):
+                self.zone(first)
+                chosen = at(first, 2026, 12, 15, hour, 0)
+                sunshift.profile_action('late-night', chosen)
+                self.zone(second)
+                sunshift.follow_zone(chosen + 600)
+                self.assertEqual(self.saved().get('until'), at(second, 2026, 12, 16, 7, 0))
+                self.assertEqual(sunshift.active_profile(chosen + 600)['key'], 'late-night')
+                sunshift.follow_zone(chosen + 1200)  # nothing more to follow
+                self.assertEqual(self.saved().get('until'), at(second, 2026, 12, 16, 7, 0))
+
+    def test_the_day_of_the_morning_stays_with_the_profile(self):
+        # Through a moved morning and a brightness the user turned up, so a zone change after them finds it too.
+        self.zone('Europe/Berlin')
+        chosen = at('Europe/Berlin', 2026, 12, 15, 23, 0)
+        sunshift.profile_action('late-night', chosen)
+        self.assertEqual(self.saved()['day'], '2026-12-16')
+        sunshift.set_config(dict(morning='06:30'), now=chosen + 60)
+        self.assertEqual(self.saved()['until'], at('Europe/Berlin', 2026, 12, 16, 6, 30))
+        self.assertEqual(sunshift.end_profile_brightness(chosen + 120), sunshift.PROFILES['late-night']['brightness'])
+        self.zone('America/Los_Angeles')
+        sunshift.follow_zone(chosen + 600)
+        self.assertEqual(self.saved(), dict(key='late-night', until=at('America/Los_Angeles', 2026, 12, 16, 6, 30),
+                                            started=chosen, slider=True, day='2026-12-16'))
+
+    def test_a_profile_saved_without_its_day_follows_as_before(self):
+        # A file from before the day was saved: the day the old end falls on, on the new clock.
+        self.zone('America/New_York')
+        chosen = at('America/New_York', 2026, 12, 15, 21, 0)
+        sunshift.atomic_json(sunshift.STATE / 'profile.json',
+                             dict(key='late-night', until=at('America/New_York', 2026, 12, 16, 7, 0), started=chosen))
+        self.zone('Europe/Berlin')
+        sunshift.follow_zone(chosen + 600)
+        self.assertEqual(self.saved()['until'], at('Europe/Berlin', 2026, 12, 16, 7, 0))
+
     def test_a_colour_held_until_the_evening_ends_at_the_evening_of_the_new_clock(self):
         for first, second in (('America/New_York', 'Europe/Berlin'), ('Europe/Berlin', 'America/New_York')):
             with self.subTest(first=first, second=second):

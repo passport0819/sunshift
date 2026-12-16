@@ -1191,8 +1191,9 @@ def end_profile_brightness(now, seen=None):
         same = ('key', 'started') if seen and seen['started'] is not None else ('key', 'until', 'started')
         if seen and [seen[k] for k in same] != [profile[k] for k in same]:
             return None
+        state = read_json(STATE / 'profile.json', {})
         atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], started=profile['started'],
-                                                  slider=True))
+                                                  slider=True) | {k: state[k] for k in ('day',) if k in state})
         return profile['brightness']
 
 
@@ -1215,11 +1216,14 @@ def pause_follows_schedule(now, config, before=None):
             atomic_json(STATE / 'pause.json', changed | dict(until=until))
 
 
-def profile_follows_morning(now, config, before=None):
+def profile_follows_morning(now, config, before=None, moved=False):
     """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
     schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
     the old end's day: a morning moved before the profile's start ends it, not a day later. Where the old schedule
-    names the day the old end is the morning of, it is that day's morning."""
+    names the day the old end is the morning of, it is that day's morning. moved: this computer's clock is another
+    one now (follow_zone), so the old end tells its day no longer and the day saved with the profile is taken, as a
+    hold's is: 07:00 on the 16th is the evening of the 15th on a clock far west, and read as the morning of the 15th
+    the profile ended there in the afternoon (review of zeitplan-1)."""
     state = read_json(STATE / 'profile.json', {})
     if state.get('key') == 'hold':
         hold_follows_schedule(state, now, config, before)
@@ -1232,6 +1236,8 @@ def profile_follows_morning(now, config, before=None):
         # The old end's day as the old schedule counted it: a place far west would put it on the evening before
         # (review of 1.9.2, F-010).
         day = morning_day(before, profile['until']) if before else None
+        if moved and isinstance(state.get('day'), str):
+            day = dt.date.fromisoformat(state['day'])
         if day is not None:
             # The morning of the same day of the schedule, also where it falls before midnight (F-003).
             until = dated_schedule(config, day)['sunrise']
@@ -1245,10 +1251,19 @@ def profile_follows_morning(now, config, before=None):
     if until <= now:
         atomic_json(STATE / 'profile.json', {})
         return
-    state = dict(key=profile['key'], until=until, started=profile['started'])
+    atomic_json(STATE / 'profile.json', profile_state(profile, config, until))
+
+
+def profile_state(profile, config, until=None):
+    """What profile.json holds for a running profile: its key, end and start, the day of the schedule its morning
+    belongs to (what a new time zone is read against), and whether the user turned its brightness up."""
+    state = dict(key=profile['key'], until=profile['until'] if until is None else until, started=profile['started'])
+    day = None if config is None else morning_day(config, state['until'])
+    if day is not None:
+        state['day'] = day.isoformat()
     if profile['brightness'] is None and PROFILES[profile['key']]['brightness'] is not None:
         state['slider'] = True
-    atomic_json(STATE / 'profile.json', state)
+    return state
 
 
 def follow_zone(now):
@@ -1261,7 +1276,7 @@ def follow_zone(now):
     try:
         with config_lock():
             c = load_config()
-            profile_follows_morning(now, c, c)
+            profile_follows_morning(now, c, c, moved=True)
     except (ValueError, OSError):
         pass
 
@@ -1272,7 +1287,11 @@ def profile_action(key, now=None):
         raise ValueError(f"Use: sunshift profile {'|'.join([*PROFILES, 'off'])}")
     now = time.time() if now is None else now
     with config_lock():  # the morning is read under the lock, so one saved meanwhile is not missed
-        state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
+        state = {}
+        if key != 'off':
+            c = load_config()
+            # Its brightness is its own again, whatever the slider did in the profile before.
+            state = profile_state(PROFILES[key] | dict(key=key, until=next_morning(now, c), started=now), c)
         save_profile(state)
         end_preview()
     return state

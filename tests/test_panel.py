@@ -534,13 +534,36 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
                                              '\nWheel: holds 5800 K', '\nWheel: warmer until the evening',
                                              '\nWheel: warmer until the evening'])
         self.assertIn('+ root.wheelTip(root.barWheel, root.wheelNight || (root.barWheel === "hold" ? root.barHeld : root.barNight), '
-                      'root.barDay, root.barPreview > 0) + "\\n" + (root.rightAction === "toggle" ? root.tr("Right-click', QML)
+                      'root.barDay, root.wheelPreviews(root.barPreview, root.wheelNight || root.barNight, root.barLate)) + "\\n" + '
+                      '(root.rightAction === "toggle" ? root.tr("Right-click', QML)
         self.assertIn('root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0', QML)
         self.assertIn('root.barWheel = fresh && s.wheel === "hold" ? "hold" : "evening"', QML)
         self.assertIn('root.barHeld = fresh && Number(s.held) > 0 ? Number(s.held) : 0', QML)
         # While the wheel turns, the value stands beside the icon, in a slot wide enough for it.
         self.assertIn('labelText: root.wheelNight > 0 && !vertical ? root.wheelNight + " K" : ""', QML)
         self.assertIn('slotSize: Style.bar.iconSlot * (labelText !== "" ? 3 : 1)', QML)
+
+    def test_the_tooltip_calls_only_the_evening_colour_on_screen_a_preview_of_it(self):
+        tip = re.search(r'tooltipText: (.*?)\n    onPressed', QML, re.S)[1]
+        script = 'const root = { phaseName: p => p, brightnessTip: b => "" }\n' \
+                 f'{function("wheelTip")}\nroot.wheelTip = wheelTip\n' \
+                 f'{function("wheelPreviews")}\nroot.wheelPreviews = wheelPreviews\n' \
+                 f'function tip(o) {{ Object.assign(root, o); return ({tip}).split("\\n")[1] }}\n' \
+                 'const base = { opened: false, stopped: false, canStart: false, rightAction: "toggle", barError: "", barPaused: false, ' \
+                 'barProfile: "", barTemperature: 2700, barPhase: "night", barNight: 4000, wheelNight: 3900, barPreview: 2700, ' \
+                 'barWheel: "evening", barHeld: 0, barDay: 6500, barLate: true }\n' \
+                 'console.log(JSON.stringify([{}, { barPreview: 3900 }, { barLate: false, barPreview: 3900, barTemperature: 4000 }, ' \
+                 '{ barPreview: 0 }].map(o => tip(Object.assign({}, base, o)))))'
+        self.assertEqual(self.node(script), ['Wheel: evening colour 3900 K',  # 2700 K is on the screen, not this colour
+                                             'Wheel: evening colour 3900 K · preview on screen',  # under a pause or a profile
+                                             'Wheel: evening colour 3900 K · preview on screen',
+                                             'Wheel: evening colour 3900 K'])
+        # Review of zustand-2: in the late stage a notch of the wheel previews the late colour, as the schedule shows
+        # it. The tooltip went on to say "evening colour 3900 K · preview on screen" with 2700 K on the screen.
+        script = function('wheelPreviews') + '\nconsole.log(JSON.stringify([[0, 3900, false], [3900, 3900, false], ' \
+                 '[4000, 3900, false], [2700, 3900, true], [3900, 3900, true], [0, 3900, true]].map(a => wheelPreviews(...a))))'
+        # Outside the late stage every preview counts: the status follows the wheel a moment later.
+        self.assertEqual(self.node(script), [False, True, True, False, True, False])
 
     def test_the_colour_sliders_preview_their_colour(self):
         # N5: the Evening and Hold sliders show their colour while they move; the other sliders do not.
@@ -1142,10 +1165,11 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         tip = re.search(r'tooltipText: (.*?)\n    onPressed', QML, re.S)[1]
         script = 'const root = { phaseName: p => p, brightnessTip: b => "" }\n' \
                  f'{function("wheelTip")}\nroot.wheelTip = wheelTip\n' \
+                 f'{function("wheelPreviews")}\nroot.wheelPreviews = wheelPreviews\n' \
                  f'function tip(o) {{ Object.assign(root, o); return {tip} }}\n' \
                  'const base = { opened: false, stopped: false, canStart: false, rightAction: "toggle", barError: "", barPaused: false, ' \
                  'barProfile: "", barTemperature: 4000, barPhase: "", barNight: 0, wheelNight: 0, barPreview: 0, barWheel: "evening", ' \
-                 'barHeld: 0, barDay: 6500 }\n' \
+                 'barHeld: 0, barDay: 6500, barLate: false }\n' \
                  'console.log(JSON.stringify([{}, { stopped: true, canStart: true, rightAction: "start" }, ' \
                  '{ stopped: true, canStart: true, rightAction: "start", wheelNight: 3900 }, ' \
                  '{ canStart: true, rightAction: "start", barError: "Sunshift is not running." }, { opened: true }, ' \
