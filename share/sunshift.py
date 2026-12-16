@@ -2947,9 +2947,7 @@ def revoke(changes, asked=None):
         for key in changes:
             (RUNTIME / f'{key}.off').touch()
     with config_lock():
-        saved = read_config()
-        if not isinstance(saved, dict):
-            saved = {}
+        saved = read_config()  # a dict, or it raises
         atomic_json(CONFIG / 'config.json', saved | changes)
         # Saved as off: the settings say it now. Only here: a switching-on that saves at this moment must not take
         # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010). What stays is when

@@ -546,6 +546,10 @@ class Consent(TempCase):
                 data = sunshift.panel_data()
                 self.assertTrue(data['consent_unknown'])
                 self.assertTrue(data['config_unreadable'])
+                # bedienung-1: while Sunshift runs, the state line shows this text as it is, so the path in it can
+                # be typed off.
+                with mock.patch.object(sunshift, 'daemon_runs', return_value=True):
+                    self.assertIn(str(path), sunshift.panel_data()['error'])
 
     def test_switching_wifi_on_sends_nothing_while_the_settings_are_broken(self):
         # F-304: "on" looked the place up (the routers' addresses left) and only then refused the save for the
@@ -4473,7 +4477,10 @@ class Asleep(TempCase):
                 self.setUp()
 
     def test_wifi_location_is_tried_again_after_a_failure(self):
-        record = self.live(self.local(2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
+        # Sun times go by the place's clock, so the night is Zurich's, whatever this computer's time zone: on a computer
+        # east or west of it, 23:30 by its own clock fell into Zurich's evening or morning fade, whose extra rounds
+        # moved the lookups (wartbarkeit-1, found by running the tests under other time zones).
+        record = self.live(at('Europe/Zurich', 2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
         lookups = [when for when, args in record.programs if 'relocate' in args]
         self.assertEqual(lookups, [0, 905, 1810, 2715])  # its end wakes the daemon; again RELOCATE_RETRY later
         self.assertLessEqual(len(record.wakeups), 3600 // sunshift.REASSERT_EVERY + 2 * len(lookups) + 2)
@@ -4481,7 +4488,7 @@ class Asleep(TempCase):
     def test_the_wifi_lookup_starts_through_run_py_so_no_bytecode_lands_in_the_plugin_folder(self):
         # Codex on 2.0, F-008: the child ran sunshift.py directly, with no pycache prefix, so __pycache__ could appear in
         # the plugin's folder. run.py sets the prefix, as for every other start.
-        record = self.live(self.local(2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
+        record = self.live(at('Europe/Zurich', 2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
         argv = [args for _, args in record.programs if 'relocate' in args][0]
         self.assertEqual(argv[1:], ['-P', str(Path(sunshift.__file__).resolve().with_name('run.py')), 'relocate'])
 
@@ -5964,11 +5971,30 @@ class EachScreen(TempCase):
             each.step(['DP-1'], now)
         self.assertEqual(len(self.helpers), self.ctm.Guard.TRIES)
         self.assertFalse(each.active)
-        self.assertIn('hyprsunset', each.error)
+        self.assertIn('click twice on the button of the screen that is to stay neutral (off and on again)', each.error)
         # A new choice in the panel tries again.
         self.assertTrue(each.step(['DP-1', 'HDMI-A-1'], now))
         self.assertTrue(each.active)
         self.assertIsNone(each.error)
+
+    def test_what_the_message_says_to_click_starts_the_helper_again(self):
+        # bedienung-3: the message asks for two clicks on the screen's button, off and on again. The same choice
+        # alone starts nothing, however long one waits.
+        each, now = sunshift.EachScreen(self.spawn), 0
+        each.step(['DP-1'], now)
+        for _ in range(self.ctm.Guard.TRIES):
+            self.helpers[-1].returncode = 1
+            now += 101
+            each.step(['DP-1'], now)
+            each.step(['DP-1'], now + 50)
+        tried = len(self.helpers)
+        for later in (1, 1000, 100_000):
+            each.step(['DP-1'], now + later)
+        self.assertEqual((len(self.helpers), each.active, bool(each.error)), (tried, False, True))
+        each.step([], now + 100_001)  # the first click: the screen follows the schedule
+        self.assertEqual((len(self.helpers), each.error), (tried, None))
+        each.step(['DP-1'], now + 100_002)  # the second: it is to stay neutral again
+        self.assertEqual((len(self.helpers), each.active, each.error), (tried + 1, True, None))
 
     def test_a_helper_that_no_longer_answers_counts_as_failed(self):
         each = sunshift.EachScreen(self.spawn)

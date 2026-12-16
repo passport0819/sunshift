@@ -248,8 +248,8 @@ class Offline(TempCase):
 
     def test_the_search_uses_the_list_first(self):
         with mock.patch.object(solar, 'system_country', return_value='DE'):
-            self.assertEqual(solar.search_locations('München')[0]['name'], 'München, Bavaria, Germany')
-            self.assertTrue(solar.search_locations('10115')[0]['name'].startswith('10115, Mitte'))
+            self.assertEqual(solar.find_locations('München')[0][0]['name'], 'München, Bavaria, Germany')
+            self.assertTrue(solar.find_locations('10115')[0][0]['name'].startswith('10115, Mitte'))
 
 
 class Index(TempCase):

@@ -157,6 +157,22 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
 - In the late stage, a notch of the wheel over the icon no longer shows the evening colour for 10 seconds, which
   made "warmer" a cooler screen: the screen shows what the schedule gives with the new evening colour. The
   icon's tooltip then adds "preview on screen" only when the screen shows the evening colour it names.
+- A place found with **Search online** is kept to two decimals of a degree, about 1 km, as one found via Wi-Fi
+  already was: in the results, the settings, the sun calendars and the saved answers. Before, a street address
+  that was searched for left its coordinates to the centimetre in all four. The name of the place stays as the
+  service gave it, and an answer saved by 2.0 is shown rounded (datenschutz-1).
+- An error in the state line at the top of the panel keeps its own spelling. Before, the whole line was set in
+  capitals, also the path of a settings file that cannot be read and the command `omarchy-restart-hyprsunset`,
+  neither of which exists in capitals. What is no error stays in capitals (bedienung-1).
+- Every button and slider of the panel tells screen readers what it is: a button or one half of a choice with its
+  label, its tooltip and a way to press it, the − and + beside a time with the name of their row, a slider with its
+  title, its value and a step up or down. Before, only the curve and the search results did; a choice said whether
+  it was chosen, but not that it was a button, and could not be pressed. Whether a screen reader reaches the panel
+  at all is Omarchy's to decide and was not tried (bedienung-2).
+- When a screen that is to stay neutral could not be set three times in ten minutes, the panel says "A screen could
+  not be set on its own, so all screens show the same colour for now", and how to try again: two clicks on that
+  screen's button, off and on again. Before, it said "Screens of their own stopped working" and "Choose again to
+  retry" (bedienung-3).
 
 ### Changed
 
@@ -164,6 +180,14 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   content.
 - The bar reads Sunshift's status file only when it changes: about 2 reads a minute instead of 60 while nothing
   happens. The panel uses the service's copy instead of reading the file again.
+- For those who work on Sunshift's code: one test failed in the evening and at night because it read the real
+  clock, and two failed on a computer whose time zone is far from Zurich's; all three now set their own time
+  (wartbarkeit-1).
+- The tests try every limit of the panel's sliders on the program itself, also the daytime colour's, which no test
+  held; the half hour of the late fade in the panel's words is tied to the program's, and the panel takes the 12
+  seconds after which a status is too old from the bar instead of a number of its own (wartbarkeit-3).
+- Code that nothing used is gone: `solar.search_locations`, which only the tests called, `i18n.tn`, and a check in
+  `revoke` that could never apply (wartbarkeit-4).
 - The details describe the late stage's brightness keys, the moment the place index is built, the screens during an
   update and the order of the steps to remove Sunshift correctly; the place data's description names its real
   selection (GeoNames' cities1000, which also holds smaller seats and places without a known population).

@@ -205,6 +205,10 @@ Panel {
   }
   // Dimming is easy to forget by day: the tooltip says why the screen is darker than usual.
   // What the folded settings hold, in a few words: the schedule's kind and place, the night colour.
+  // The line under the title. What Sunshift is doing reads in capitals, the style of that line. An error keeps its
+  // own spelling: it may name a file or a command, and neither exists in capitals (bedienung-1).
+  function stateError(): string { return String(root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : "") : (root.info.error || root.loc(root.barError) || "")) }
+  function stateLine(): string { return root.stateError() || String(root.stopped ? root.tr("Off · all screens neutral") : root.loaded ? root.info.status : root.loadError ? root.tr("Not loaded") : root.tr("Loading …")).toUpperCase() }
   function settingsSummary(): string { return ((root.solar ? (root.placeName() || root.tr("sun times")) : (root.cfg.morning || "07:00") + "–" + (root.cfg.evening || "20:00")) + " · " + (Number(root.cfg.night) || 4000) + " K").toUpperCase() }
   function appTip(app: string): string { return app ? root.tr("paused (%1 in front)", app) : root.tr("paused") }
   function screenLabel(s): string { return s.name + (s.description ? " · " + s.description : "") + (s.connected ? "" : " · " + root.tr("not connected")) }
@@ -233,11 +237,12 @@ Panel {
 
   // ------------------------------------------------------------ reading
   // Sunshift's program writes status.json only when it changes: while the service's process runs, the status is
-  // current however old it is. Otherwise older than 12 s means it is not running (the same rule as `sunshift
-  // status`; Sunshift 1.9 wrote it every 5 s), unless it was quit on purpose.
+  // current however old it is. Otherwise older than the bar's STALE_AFTER (12 s) means it is not running (the same
+  // rule as `sunshift status`; Sunshift 1.9 wrote it every 5 s), unless it was quit on purpose. The number is the
+  // bar's, not a copy (wartbarkeit-3).
   function readStatus(text) {
     var s = root.parse(text) || {}
-    var fresh = (!!root.svc && root.svc.daemonRunning === true) || s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= 12
+    var fresh = (!!root.svc && root.svc.daemonRunning === true) || s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= Logic.STALE_AFTER
     root.stopped = !!s.stopped
     root.stoppedError = s.stopped && s.error ? String(s.error) : ""
     // An old status is a dead daemon, whatever error it last wrote: then the Start button shows (CodeRabbit).
@@ -1163,15 +1168,15 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: String(root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral")) : (root.info.error || root.loc(root.barError) || (root.loaded ? root.info.status : root.loadError ? root.tr("Not loaded") : root.tr("Loading …")))).toUpperCase()
-                color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim
+                text: root.stateLine()
+                color: root.stateError() ? Commons.Color.urgent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 font.letterSpacing: 1.2
                 // Every error in full, with the part that says what to do (Neon on 1.9.2, F-008; UX K1).
-                wrapMode: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.WordWrap : Text.NoWrap
-                elide: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.ElideNone : Text.ElideRight
+                wrapMode: root.stateError() ? Text.WordWrap : Text.NoWrap
+                elide: root.stateError() ? Text.ElideNone : Text.ElideRight
                 width: parent.width
               }
             }
@@ -2554,7 +2559,13 @@ Panel {
     readonly property bool navStop: true
     readonly property string navName: panelButton.text
     function navActivate() { panelButton.clicked() }
-    // For screen readers: a choice says whether it is the chosen half of its pair, as the check mark does (review F-010).
+    // For screen readers: Omarchy's Button is a plain rectangle to them, without a role, a name or a way to press it.
+    // The press action is theirs alone, a pointer's click does not go through it (bedienung-2).
+    Accessible.role: panelButton.choice ? Accessible.RadioButton : Accessible.Button
+    Accessible.name: panelButton.text
+    Accessible.description: panelButton.tooltipText
+    Accessible.onPressAction: if (panelButton.enabled) panelButton.clicked()
+    // A choice says whether it is the chosen half of its pair, as the check mark does (review F-010).
     Accessible.checkable: panelButton.choice
     Accessible.checked: panelButton.showsChosen
     hasCursor: root.navShows(panelButton)
@@ -2651,6 +2662,8 @@ Panel {
       width: Style.space(48)
       text: "−" + timeRow.step
       tooltipText: root.tr("%1 minutes earlier", timeRow.step)
+      Accessible.name: timeRow.label + ", " + downButton.tooltipText
+      Accessible.description: ""
       enabled: timeRow.canDown
       anchors.right: upButton.left
       anchors.rightMargin: Style.space(6)
@@ -2663,6 +2676,8 @@ Panel {
       width: Style.space(48)
       text: "+" + timeRow.step
       tooltipText: root.tr("%1 minutes later", timeRow.step)
+      Accessible.name: timeRow.label + ", " + upButton.tooltipText
+      Accessible.description: ""
       enabled: timeRow.canUp
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
@@ -2730,6 +2745,12 @@ Panel {
       readonly property bool navStop: true
       readonly property string navName: block.title
       function navAdjust(delta: int, big: bool) { slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); sliderStop.keyValue = slider.liveValue; keyed.restart(); if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling)) }
+      // For screen readers: the title, the value as shown, and one step as with the arrow keys (bedienung-2).
+      Accessible.role: Accessible.Slider
+      Accessible.name: block.title
+      Accessible.description: blockValue.text
+      Accessible.onIncreaseAction: if (sliderStop.enabled) sliderStop.navAdjust(1, false)
+      Accessible.onDecreaseAction: if (sliderStop.enabled) sliderStop.navAdjust(-1, false)
       width: parent.width
       height: slider.implicitHeight + Style.spacing.controlGap
       hasCursor: root.navShows(sliderStop)

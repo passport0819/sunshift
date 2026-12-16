@@ -472,7 +472,15 @@ class Guard(unittest.TestCase):
         for when in (0, 10, 20):
             g.ended(1, when)
         self.assertFalse(g.may_start(10_000))
-        self.assertIn('hyprsunset', g.error)
+        # bedienung-3: "Screens of their own stopped working" read like a broken monitor, and "Choose again" named
+        # nothing to click. The sentence says what is seen and what to do, without a button's name (that changes).
+        self.assertEqual(g.error, 'A screen could not be set on its own, so all screens show the same colour for now. '
+                                  'To try again, click twice on the button of the screen that is to stay neutral '
+                                  '(off and on again).')
+        german = json.loads((ROOT / 'i18n/de.json').read_text())[g.error]
+        self.assertEqual(german, 'Ein Bildschirm ließ sich nicht einzeln einstellen, darum haben gerade alle dieselbe '
+                                 'Farbe. Für einen neuen Versuch klick zweimal auf den Knopf des Bildschirms, der '
+                                 'neutral bleiben soll (aus und wieder an).')
         g.forgive()  # the user changed the screens' choice: try again
         self.assertTrue(g.may_start(10_000))
         self.assertIsNone(g.error)

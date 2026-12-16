@@ -852,7 +852,37 @@ console.log(JSON.stringify(out))
         button = QML.split('component PanelButton: Button {')[1].split('Text {\n      id: chosenMark')[0]
         self.assertIn('Accessible.checkable: panelButton.choice', button)
         self.assertIn('Accessible.checked: panelButton.showsChosen', button)
-        self.assertNotIn('onPressAction', button)  # the stock Button already presses itself; a second handler would click twice
+
+    def test_buttons_and_sliders_say_what_they_are_to_screen_readers(self):
+        # bedienung-2: Omarchy's Button is a plain rectangle without any word for screen readers, so "checked" alone
+        # belonged to a nameless thing that could not be pressed. Every button of the panel has a role, its label as
+        # name, its tooltip as description, and a press action; a pointer's click does not go through that action,
+        # so nothing is clicked twice.
+        button = QML.split('component PanelButton: Button {')[1].split('Text {\n      id: chosenMark')[0]
+        for line in ('Accessible.role: panelButton.choice ? Accessible.RadioButton : Accessible.Button',
+                     'Accessible.name: panelButton.text',
+                     'Accessible.description: panelButton.tooltipText',
+                     'Accessible.onPressAction: if (panelButton.enabled) panelButton.clicked()'):
+            self.assertIn(f'    {line}\n', button)
+        # The − and + beside a time are named by their row: "−15" alone says nothing.
+        row = QML.split('component TimeRow: Item {')[1].split('component SliderBlock')[0]
+        for name in ('downButton', 'upButton'):
+            part = row.split(f'id: {name}')[1].split('onClicked')[0]
+            self.assertIn(f'Accessible.name: timeRow.label + ", " + {name}.tooltipText\n', part)
+            self.assertIn('Accessible.description: ""\n', part)  # the tooltip is in the name already
+        rows = re.findall(r'\n( +)TimeRow \{(.*?)\n\1\}', QML, re.S)
+        self.assertEqual(len(rows), 3)
+        for _, body in rows:  # every row has a label to be named by
+            self.assertRegex(body, r'\n +label: root\.tr\("[A-Z][a-z ]+"\)\n')
+        # A slider: its title, its value as shown, and one step up or down, saved like the arrow keys' steps.
+        stop = QML.split('id: sliderStop')[1].split('PanelSlider {')[0]
+        for line in ('Accessible.role: Accessible.Slider', 'Accessible.name: block.title',
+                     'Accessible.description: blockValue.text',
+                     'Accessible.onIncreaseAction: if (sliderStop.enabled) sliderStop.navAdjust(1, false)',
+                     'Accessible.onDecreaseAction: if (sliderStop.enabled) sliderStop.navAdjust(-1, false)'):
+            self.assertIn(f'      {line}\n', stop)
+        changelog = ' '.join((ROOT / 'CHANGELOG.md').read_text().split())
+        self.assertIn('Every button and slider of the panel tells screen readers what it is', changelog)
 
     def test_a_command_that_ends_the_preview_drops_the_one_waiting(self):
         # Release audit 13.12., Codex F-005: the panel drops the preview waiting in the service as it queues the command.
@@ -1942,6 +1972,62 @@ class Text(unittest.TestCase):
         self.assertIn('(5 to 180 minutes)', README)
         self.assertEqual((self.number('transition', 'minimum'), self.number('transition', 'maximum'), self.number('transition', 'step')), (5, 180, 5))
 
+    def test_every_slider_ends_where_the_program_does(self):
+        # wartbarkeit-3: the sliders' limits are written into the panel by hand. A limit that drifts offers a value
+        # the program refuses, or locks one it takes; the daytime slider had no test at all. Each limit is tried on
+        # the program itself: it takes the slider's lowest and highest value and refuses the next number beyond.
+        import sunshift
+        # What else must hold for a limit to be reached: the evening colour is never above the day's.
+        room = dict(day=dict(night=1000), night=dict(day=6500))
+
+        def taken(key, value):
+            try:
+                return sunshift.validate(room.get(key, {}) | {key: value})[key] == value
+            except ValueError:
+                return False
+        for key in ('day', 'night', 'transition', 'brightness', 'bedtime_brightness'):
+            with self.subTest(key=key):
+                low, high = self.number(key, 'minimum'), self.number(key, 'maximum')
+                self.assertEqual([taken(key, value) for value in (low - 1, low, high, high + 1)], [False, True, True, False])
+        # The late colour's highest value is the evening colour, so only its lowest is a number in the panel.
+        low = self.number('bedtime_night', 'minimum')
+        self.assertEqual([taken('bedtime_night', low - 1), taken('bedtime_night', low)], [False, True])
+
+    def test_the_late_fade_is_named_as_long_as_it_is(self):
+        # wartbarkeit-3: the half hour of the late fade is a constant of the program; the panel names it in two
+        # places, and so do the German words and the details.
+        import sunshift
+        fade = sunshift.BEDTIME_FADE // 60
+        self.assertEqual(sunshift.BEDTIME_FADE, fade * 60)
+        self.assertEqual(re.findall(r'root\.tr\("then %1 min to the late colour", (\d+)\)', QML), [str(fade)])
+        note = re.findall(r'"From the bedtime the screen fades over (\d+) minutes to the late colour and brightness, until the morning fade\."', QML)
+        self.assertEqual(note, [str(fade)])
+        german = json.loads((ROOT / 'i18n/de.json').read_text())
+        key = f'From the bedtime the screen fades over {fade} minutes to the late colour and brightness, until the morning fade.'
+        self.assertIn(f'in {fade} Minuten', german[key])
+        self.assertIn(f'from that time the screen fades over {fade} minutes', ' '.join((ROOT / 'docs/DETAILS.md').read_text().split()))
+
+    def test_the_panel_calls_a_status_old_when_the_bar_does(self):
+        # wartbarkeit-3: the 12 seconds after which a status is too old stood in the panel a second time, where no
+        # test saw a change. The panel takes the bar's number (ServiceLogic.js, bound by test_service); what else
+        # it asks stays its own, since it reads "stopped" apart from "fresh".
+        read = QML[QML.index('  function readStatus(text) {'):QML.index('root.stopped = !!s.stopped')]
+        self.assertIn('Date.now() / 1000 - Number(s.updated) <= Logic.STALE_AFTER\n', read)
+        self.assertIsNone(re.search(r'<= \d', read))
+        logic = (ROOT / 'ServiceLogic.js').read_text()
+        self.assertIn('<= STALE_AFTER)', logic)
+        # And the program's `status` goes by the same number of seconds.
+        import sunshift
+        from unittest import mock
+        stale = int(re.search(r'^var STALE_AFTER = (\d+)\b', logic, re.M)[1])
+        said = []
+        for age in (stale, stale + 1):
+            with mock.patch.object(sunshift, 'read_json', return_value=dict(updated=1000.)), \
+                 mock.patch.object(sunshift, 'daemon_runs', return_value=False), \
+                 mock.patch.object(sunshift.time, 'time', return_value=1000. + age):
+                said.append(sunshift.snapshot().get('error'))
+        self.assertEqual(said, [None, sunshift.NOT_RUNNING])
+
     def test_the_colour_sliders_reach_hyprsunsets_lowest(self):
         # hyprsunset 0.4.0 takes 1000 to 20000 K; the evening and hold sliders and the curve go down to 1000 K.
         import sunshift
@@ -2363,7 +2449,7 @@ console.log(JSON.stringify(new Set(keys).size))"""
                       'onTriggered: root.loadOverdue() }', QML)
         self.assertIn('root.loadFailed(root.tr("No answer after %1 seconds.", 15)); root.readAgain()', function('loadOverdue'))
         self.assertIn('function retryLoad() { root.loadError = ""; root.readAgain() }', QML)
-        self.assertIn('(root.loaded ? root.info.status : root.loadError ? root.tr("Not loaded") : root.tr("Loading …"))', QML)
+        self.assertIn('root.loaded ? root.info.status : root.loadError ? root.tr("Not loaded") : root.tr("Loading …")', function('stateLine'))
         block = QML[QML.index('id: loadFailedRow'):QML.index('// ---------- Hero')]
         self.assertIn('visible: !root.loaded && root.loadError !== ""', block)
         self.assertIn('root.tr("Sunshift\'s settings and times could not be loaded. The panel tries again every 30 seconds.")', block)
@@ -2444,15 +2530,15 @@ console.log(JSON.stringify(new Set(keys).size))"""
 
     def test_colours_that_were_not_reset_are_said_in_red_and_in_full(self):
         # Neon on 1.9.2 (F-008): grey, cut off before the command that mends it, and the bar said plain "off".
-        self.assertIn('color: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Commons.Color.urgent : root.dim', QML)
-        self.assertIn('wrapMode: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.WordWrap : Text.NoWrap', QML)
+        self.assertIn('color: root.stateError() ? Commons.Color.urgent : root.dim', QML)
+        self.assertIn('wrapMode: root.stateError() ? Text.WordWrap : Text.NoWrap', QML)
         self.assertIn('active: root.barError !== "" || root.stoppedError !== ""', QML)
         self.assertIn('root.stopped ? "Sunshift · " + root.tr("off") + (root.stoppedError ? " · " + root.loc(root.stoppedError) : "") + (root.wheelNight > 0 ? root.wheelTip("evening", root.wheelNight, 0, false) : "") + (root.canStart ? "\\n" + root.tr("Right-click: start") : "")', QML)
 
     def test_every_error_in_the_state_line_is_shown_in_full(self):
         # UX K1: only colours that were not reset wrapped; any other error lost the part that says what to do.
-        self.assertIn('wrapMode: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.WordWrap : Text.NoWrap', QML)
-        self.assertIn('elide: (root.stopped ? root.stoppedError : root.info.error || root.barError) ? Text.ElideNone : Text.ElideRight', QML)
+        self.assertIn('wrapMode: root.stateError() ? Text.WordWrap : Text.NoWrap', QML)
+        self.assertIn('elide: root.stateError() ? Text.ElideNone : Text.ElideRight', QML)
         self.assertNotIn('wrapMode: root.stopped && root.stoppedError ?', QML)
 
     def test_an_unreadable_settings_file_is_not_a_first_start(self):
@@ -2549,7 +2635,33 @@ console.log(JSON.stringify(new Set(keys).size))"""
     def test_off_says_neutral_only_without_an_error(self):
         # Review of 1.9.2 (F-009): after a failed reset the title said "all screens neutral" once the note was gone.
         self.assertIn('root.stoppedError = s.stopped && s.error ? String(s.error) : ""', QML)
-        self.assertIn('root.stopped ? (root.stoppedError ? root.tr("Off · %1", root.loc(root.stoppedError)) : root.tr("Off · all screens neutral"))', QML)
+        said = self.state_line(dict(stopped=True, stoppedError='colours not reset; run: omarchy-restart-hyprsunset'))
+        self.assertEqual(said, 'Off · colours not reset; run: omarchy-restart-hyprsunset')
+        self.assertEqual(self.state_line(dict(stopped=True)), 'OFF · ALL SCREENS NEUTRAL')
+
+    def state_line(self, state):
+        script = 'const root = { stopped: false, stoppedError: "", barError: "", loaded: true, loadError: false, info: {} }\n' \
+                 f'Object.assign(root, {json.dumps(state)})\n' + function('stateError') + '\n' + function('stateLine') + \
+                 '\nroot.stateError = stateError\nconsole.log(JSON.stringify(stateLine()))'
+        return self.node(script)
+
+    def test_an_error_in_the_state_line_keeps_its_own_spelling(self):
+        # bedienung-1: the whole line was set in capitals, also an error that names a file or a command. Neither
+        # exists in capitals on Linux, and the open panel shows the path nowhere else.
+        path = '/home/someone/.config/sunshift/config.json'
+        error = f'config.json is not valid JSON (line 1). Fix or remove {path} first.'
+        self.assertEqual(self.state_line(dict(info=dict(error=error, status='Day'))), error)
+        self.assertEqual(self.state_line(dict(barError='Sunshift is not running.')), 'Sunshift is not running.')
+        # What is no error stays in capitals, the style of this line.
+        self.assertEqual(self.state_line(dict(info=dict(status='Evening · 4000 K'))), 'EVENING · 4000 K')
+        self.assertEqual(self.state_line(dict(loaded=False)), 'LOADING …')
+        self.assertEqual(self.state_line(dict(loaded=False, loadError=True)), 'NOT LOADED')
+        self.assertIn('text: root.stateLine()', QML)
+        # Colour, wrapping and text agree on what an error is.
+        for line in ('color: root.stateError() ? Commons.Color.urgent : root.dim',
+                     'wrapMode: root.stateError() ? Text.WordWrap : Text.NoWrap',
+                     'elide: root.stateError() ? Text.ElideNone : Text.ElideRight'):
+            self.assertIn(line, QML)
 
     def test_the_first_load_says_loading_not_reading(self):
         # Review of 2.0 (UX B3): "Reading …" in the state line looked like the profile Reading (German "Lese …" beside

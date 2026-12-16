@@ -295,7 +295,7 @@ class SearchCache(TempCase):
         self.assertIsNone(solar._cache(self.tmp, 'key'))
 
     def test_without_a_cache_folder_the_result_comes_back(self):
-        # search_locations() without a cache folder must return what it found, not None (F-006).
+        # A search without a cache folder must return what it found, not None (F-006).
         self.assertEqual(solar._cache(None, 'key', [1]), [1])
         self.assertIsNone(solar._cache(None, 'key'))
 
@@ -325,7 +325,7 @@ class SearchCache(TempCase):
                  mock.patch.object(places, 'search', return_value=[]), \
                  mock.patch.object(solar, '_nominatim', side_effect=lambda q, c=None, *_: nominatim(q, c)) as asked, \
                  mock.patch.object(solar, '_open_meteo', return_value=[]):
-                found.append(solar.search_locations('8001', self.tmp, online=True, osm=True)[0]['name'])
+                found.append(solar.find_locations('8001', self.tmp, online=True, osm=True)[0][0]['name'])
                 found.append(asked.call_count)
         self.assertEqual(found, ['8001 CH', 1, '8001 DE', 1, '8001 CH', 0])
 
@@ -516,11 +516,11 @@ class Strictness(TempCase):
             # Spaces collapse before counting: 'a' + 200 spaces + 'b' is 202 characters typed, 3 counted.
             for text in ('ab', '  a  b  ', 'a ' * 80, 'x' * 160, 'a' + ' ' * 200 + 'b'):
                 with self.subTest(text=text), self.assertRaises(RuntimeError):
-                    solar.search_locations(text, self.tmp)
+                    solar.find_locations(text, self.tmp)
             for text in ('a', ' a ', 'x' * 161):
                 with self.subTest(text=text), self.assertRaisesRegex(
                         ValueError, r'^Enter a city, district or postal code \(at least 2 characters\)\.$'):
-                    solar.search_locations(text, self.tmp)
+                    solar.find_locations(text, self.tmp)
 
     def test_messages_the_panel_shows(self):
         with self.assertRaisesRegex(ValueError, r'^Choose a location first\.$'):
@@ -642,7 +642,7 @@ class SearchFlow(TempCase):
                                return_value=None if isinstance(nominatim, BaseException) else nominatim) as osm_asked, \
              mock.patch.object(solar, '_open_meteo', side_effect=meteo if isinstance(meteo, BaseException) else None,
                                return_value=None if isinstance(meteo, BaseException) else meteo) as weather:
-            found = solar.search_locations(query, self.tmp, online=online, osm=osm)
+            found = solar.find_locations(query, self.tmp, online=online, osm=osm)[0]
         return found, osm_asked, weather
 
     def test_found_on_this_computer_asks_nobody(self):
@@ -683,8 +683,8 @@ class SearchFlow(TempCase):
                  mock.patch.object(solar, '_open_meteo', return_value=self.BERN):
                 # Said, not "no results" (Astra on 2.0, A17); the network only when asked, and it still helps.
                 with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
-                    solar.search_locations('Bern', self.tmp)
-                self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp, online=True)], ['Bern'])
+                    solar.find_locations('Bern', self.tmp)
+                self.assertEqual([p['name'] for p in solar.find_locations('Bern', self.tmp, online=True)[0]], ['Bern'])
                 with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
                     solar.suggest_locations('Bern')
                 self.assertEqual(solar._offline_zone('CH', 46.9, 7.4), 'Europe/Zurich')
@@ -695,12 +695,12 @@ class SearchFlow(TempCase):
              mock.patch.object(places, 'search', side_effect=sqlite3.DatabaseError('no such column: n.key')), \
              mock.patch.object(solar, '_open_meteo', return_value=[]):
             with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
-                solar.search_locations('Nowhereville', self.tmp, online=True)
+                solar.find_locations('Nowhereville', self.tmp, online=True)
 
     def test_no_places_in_a_whole_list_stays_no_places(self):
         with mock.patch.object(solar, 'system_country', return_value='CH'), \
              mock.patch.object(places, 'search', return_value=[]):
-            self.assertEqual(solar.search_locations('Nowhereville', self.tmp), [])
+            self.assertEqual(solar.find_locations('Nowhereville', self.tmp)[0], [])
             self.assertEqual(solar.suggest_locations('Nowhereville'), [])
 
     def test_a_missing_file_of_the_place_list_is_said_not_no_places(self):
@@ -711,10 +711,10 @@ class SearchFlow(TempCase):
              mock.patch.object(solar, '_open_meteo', return_value=self.BERN), contextlib.redirect_stderr(io.StringIO()):
             self.assertFalse(places.available())
             with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
-                solar.search_locations('Bern', self.tmp)
+                solar.find_locations('Bern', self.tmp)
             with self.assertRaisesRegex(ValueError, '^The place list on this computer could not be read'):
                 solar.suggest_locations('Bern')
-            self.assertEqual([p['name'] for p in solar.search_locations('Bern', self.tmp, online=True)], ['Bern'])
+            self.assertEqual([p['name'] for p in solar.find_locations('Bern', self.tmp, online=True)[0]], ['Bern'])
 
     def test_openstreetmap_only_when_switched_on(self):
         _, osm, weather = self.search(osm=False)
@@ -1176,7 +1176,7 @@ class SearchFlow(TempCase):
              mock.patch.object(solar, '_polite_wait', return_value=open(self.tmp / 'lock', 'a+')), \
              mock.patch.object(solar.OPENER, 'open', side_effect=slow) as opened:
             with self.assertRaisesRegex(ValueError, r'^Location search took too long\.'):
-                solar.search_locations('8001', self.tmp, online=True, osm=True)
+                solar.find_locations('8001', self.tmp, online=True, osm=True)
         self.assertLessEqual(clock[0] - 1000, solar.SEARCH_SECONDS)
         self.assertEqual(opened.call_count, 2)  # OpenStreetMap twice; nothing left for Open-Meteo
 
@@ -1191,7 +1191,7 @@ class SearchFlow(TempCase):
         with mock.patch.object(solar, 'system_country', return_value='CH'), \
              mock.patch.object(places, 'search', return_value=[]), \
              mock.patch.object(solar.OPENER, 'open', side_effect=answer):
-            found = solar.search_locations('Bern', self.tmp, online=True, osm=True)
+            found = solar.find_locations('Bern', self.tmp, online=True, osm=True)[0]
             self.assertEqual([p['name'] for p in found], ['Bern'])
         with mock.patch.object(solar.OPENER, 'open', side_effect=http.client.BadStatusLine('x')):
             with self.assertRaises(OSError):
@@ -1271,6 +1271,83 @@ class SearchFlow(TempCase):
         with mock.patch.object(solar.time, 'sleep') as pause:
             solar._polite_wait(self.tmp).close()
         self.assertEqual(pause.call_count, 0)
+
+
+class Rounding(TempCase):
+    """datenschutz-1: a place from the online search is kept as roughly as one from Wi-Fi, to about 1 km. A street
+    address typed into the search left its coordinates to the centimetre in the settings, the calendars and the
+    saved searches, which sun times never need."""
+    STREET = [dict(lat='48.1371234', lon='11.5754321', address=dict(country_code='de'),
+                   display_name='12, Example Street, Example Quarter, Exampletown, Exampleland, 80000, Germany')]
+    TOWN = dict(results=[dict(name='Exampletown', admin1='Exampleland', country='Germany', country_code='DE',
+                              latitude=48.13743, longitude=11.57549, timezone='Europe/Berlin')])
+
+    def found(self, osm):
+        import sunshift
+        state = sunshift.STATE
+
+        def answer(request, timeout):
+            if 'nominatim' in request.full_url:
+                return reply(self.STREET)
+            return reply(self.TOWN if not osm else dict(results=[]))
+        with mock.patch.object(solar, 'system_country', return_value='DE'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar.OPENER, 'open', side_effect=answer), \
+             mock.patch.object(sunshift, 'sunshift_runs', return_value=False):
+            found = solar.find_locations('Example Street 12, Exampletown', state, online=True, osm=osm)[0]
+            sunshift.set_config(dict(location=found[0], mode='solar'))
+        return found, state
+
+    def coordinates(self, value):
+        """Every latitude and longitude anywhere in a saved file."""
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if key in ('latitude', 'longitude'):
+                    yield inner
+                else:
+                    yield from self.coordinates(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                yield from self.coordinates(inner)
+
+    def check(self, osm, expected):
+        import sunshift
+        found, state = self.found(osm)
+        self.assertEqual((found[0]['latitude'], found[0]['longitude']), expected)
+        files = [sunshift.CONFIG / 'config.json', state / 'search-cache.json', *sorted(state.glob('calendars/*/*.json'))]
+        self.assertGreaterEqual(len(files), 3)  # the settings, the saved searches and at least one calendar
+        for path in files:
+            kept = list(self.coordinates(json.loads(path.read_text())))
+            self.assertTrue(kept, path.name)
+            for number in kept:
+                self.assertEqual(number, round(number, 2), f'{path.name}: {number}')
+
+    def test_an_address_from_openstreetmap_is_kept_to_two_decimals(self):
+        self.check(True, (48.14, 11.58))
+
+    def test_a_place_from_open_meteo_is_kept_to_two_decimals(self):
+        self.check(False, (48.14, 11.58))
+
+    def test_an_answer_saved_by_an_earlier_version_is_shown_rounded(self):
+        # Answers stay for 30 days: one saved to the centimetre by 2.0 must not reach the settings through 2.1.
+        old = dict(name='12, Example Street', latitude=48.1371234, longitude=11.5754321, timezone='Europe/Berlin', country='DE')
+        self.tmp.joinpath('search-cache.json').write_text(json.dumps({'5:1:DE:example street 12': [time.time(), [old]]}))
+        with mock.patch.object(solar, 'system_country', return_value='DE'), \
+             mock.patch.object(places, 'search', return_value=[]), \
+             mock.patch.object(solar.OPENER, 'open', side_effect=AssertionError('asked the network')):
+            found, saved = solar.find_locations('Example Street 12', self.tmp, online=True, osm=True)
+        self.assertTrue(saved)
+        self.assertEqual((found[0]['latitude'], found[0]['longitude']), (48.14, 11.58))
+
+    def test_an_answer_without_numbers_is_still_left_out(self):
+        # Rounding does not turn a damaged answer into an error: a place without usable coordinates comes through
+        # as it is and is dropped where every place is checked.
+        damaged = [dict(name='A', latitude=None, longitude='x'), dict(name='B', latitude=True, longitude=2.004),
+                   dict(name='C', latitude=float('nan'), longitude=1.0), dict(name='D', latitude=1.006, longitude=2.004)]
+        with mock.patch.object(solar, '_fetch_json', return_value=dict(results=[d | dict(timezone='UTC') for d in damaged])):
+            found = solar._open_meteo('x')
+        self.assertEqual(len(found), 4)
+        self.assertEqual([(p['name'], p['latitude'], p['longitude']) for p in solar._best(found)], [('D', 1.01, 2.0)])
 
 
 class Suggestions(TempCase):

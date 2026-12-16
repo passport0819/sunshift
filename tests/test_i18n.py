@@ -120,7 +120,7 @@ def python_messages():
                 exprs += node.exc.args[:1]
             if isinstance(node, ast.Call):
                 name = getattr(node.func, 'id', None) or getattr(node.func, 'attr', None)
-                if name in ('tr', 'tn', 'refuse', 'said', 'error') and node.args:
+                if name in ('tr', 'refuse', 'said', 'error') and node.args:
                     exprs.append(node.args[0])
                 exprs += [k.value for k in node.keywords if k.arg in ('note', 'hint')]
             if isinstance(node, ast.Assign):
@@ -404,7 +404,7 @@ class Choice(TempCase):
     def test_a_missing_catalogue_says_english(self):
         with mock.patch.object(i18n, 'FOLDER', self.tmp):
             self.assertEqual(i18n.tr('Following your schedule', lang='de'), 'Following your schedule')
-            self.assertEqual(i18n.tn('%1 hours', 1, 1, lang='de'), '%1 hours'.replace('%1', '1'))
+            self.assertEqual(i18n.tr('%1 hours', 1, lang='de'), '1 hours')  # no catalogue, so no plural form either
 
     def test_a_broken_catalogue_says_english(self):
         (self.tmp / 'de.json').write_text('{ not json')

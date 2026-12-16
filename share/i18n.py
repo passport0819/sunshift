@@ -98,11 +98,6 @@ def tr(key, *args, lang=None):
     return translate(catalogue(lang), key, args)
 
 
-def tn(key, count, *args, lang=None):
-    """Like tr, the plural form chosen by count."""
-    return translate(catalogue(lang), key, args, count)
-
-
 def _forms(key, eng):
     out = [key]
     entry = eng.get(key)

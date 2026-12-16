@@ -200,6 +200,14 @@ def _fetch_json(url, what, deadline=None, allowed=None):
     return payload
 
 
+def _coarse(degrees):
+    """A coordinate from an online search as it is shown and kept: to two decimals, about 1 km, like a place from
+    Wi-Fi. Sun times need no more, and a street address that was searched for would otherwise stay to the centimetre
+    in the settings, the calendars and the saved searches (datenschutz-1). Anything that is no number is left as it
+    is and refused where every place is checked."""
+    return round(degrees, 2) if type(degrees) in (int, float) else degrees
+
+
 def _open_meteo(name, deadline=None):
     params = dict(name=name, count=6, language='en', format='json')
     from urllib.parse import urlencode  # here, like Astral: commands that stay offline load neither (Neon F-004)
@@ -210,7 +218,8 @@ def _open_meteo(name, deadline=None):
         if not isinstance(item, dict):
             continue
         parts = list(dict.fromkeys(str(item[k]) for k in ('name', 'admin1', 'country') if item.get(k)))
-        places.append(dict(name=', '.join(parts), latitude=item.get('latitude'), longitude=item.get('longitude'),
+        places.append(dict(name=', '.join(parts), latitude=_coarse(item.get('latitude')),
+                           longitude=_coarse(item.get('longitude')),
                            timezone=item.get('timezone'), country=str(item.get('country_code') or '').upper()))
     return places
 
@@ -289,7 +298,9 @@ def _nominatim(query, country=None, root=None, deadline=None, allowed=None):
             continue
         parts = [p.strip() for p in str(item.get('display_name', '')).split(',') if p.strip()]
         name = ', '.join(parts[:3] + parts[-1:]) if len(parts) > 4 else ', '.join(parts)
-        places.append(dict(name=name, latitude=lat, longitude=lon, country=cc, timezone=_offline_zone(cc, lat, lon)))
+        # The time zone is looked up at the exact spot, the place itself is kept to about 1 km.
+        places.append(dict(name=name, latitude=_coarse(lat), longitude=_coarse(lon), country=cc,
+                           timezone=_offline_zone(cc, lat, lon)))
     return places
 
 
@@ -458,10 +469,6 @@ def _held_search(root, folder):
         stream.close()
 
 
-def search_locations(query, cache_root=None, online=False, osm=False):
-    return find_locations(query, cache_root, online, osm)[0]
-
-
 def find_locations(query, cache_root=None, online=False, osm=False, osm_allowed=None):
     """See _find_locations. osm_allowed: whether OpenStreetMap is still switched on as saved, asked before each of
     its requests leaves: a search that is under way when the switch goes off asks it nothing more (Codex release
@@ -517,6 +524,8 @@ def _find_locations(query, cache_root, online, osm, pin, osm_allowed=None):
         cached = _cache(cache_root, key, folder=folder)
         # A damaged answer (a hand edit, a broken disk) is asked again instead of breaking this search (review of 1.9.2).
         if cached is not None and all(isinstance(place, dict) for place in cached):
+            # An answer an earlier version saved to the centimetre is shown as roughly as a new one (datenschutz-1).
+            cached = [place | {key: _coarse(place.get(key)) for key in ('latitude', 'longitude')} for place in cached]
             return _best(_make_room(offline, cached) + _home_first(cached, country)), True
         removed()  # it may have waited for the searches' lock while uninstall.sh removed the folder (Codex on 1.9.2)
         deadline = time.monotonic() + SEARCH_SECONDS

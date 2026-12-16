@@ -372,7 +372,8 @@ over hyprsunset's colour, ends your hyprsunset (only your own), sets each screen
 hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no screen stays neutral, the helper ends
 and hyprsunset is back. Should the helper end by accident, Sunshift starts it again; after three failures within ten
 minutes, or at once when another program holds the screens' colours, every screen follows the schedule through
-hyprsunset and the panel says why (choose again to retry). Across a reload of the bar's settings the helper stays and
+hyprsunset and the panel says why. After three failures it also says how to try again: click twice on the button of
+the screen that is to stay neutral, off and on again. Across a reload of the bar's settings the helper stays and
 keeps the colours: the process that goes asks it to wait, and the next one takes it over; when none comes within 20
 seconds, it ends and the screens go neutral. Without `python-pywayland` the panel says which package to
 install, and nothing changes.
@@ -457,6 +458,14 @@ Network access happens only when you ask for it:
   before you remove Sunshift, or delete the file. The time zone of an
   OpenStreetMap result is taken from the nearest town in the place list (or the time-zone table on your computer);
   no coordinates are sent for it.
+- **What an online search leaves on your computer.** A place found online is kept to two decimals of a degree, about
+  1 km, like one found via Wi-Fi: in the list of results, in your settings (`~/.config/sunshift/config.json`), in
+  the sun calendars (`~/.local/state/sunshift/calendars/`) and in the saved answers. Sun times need no more. Its
+  name stays as the service gave it: for a street address that OpenStreetMap found, the name holds the house number
+  and the street, so search for a town or a postal code if you do not want those kept. The saved answers also hold
+  the text you typed, in small letters, as the name each answer is filed under, for the same 30 days or until
+  **Forget searches**. A place chosen with Sunshift 2.0 or earlier stays as exact as it was saved until you choose
+  it again; an answer saved by 2.0 is shown rounded, and its exact numbers leave the file with the answer.
 - **Wi-Fi location** (off by default) sends the hardware addresses and signal strengths of nearby Wi-Fi
   access points to [BeaconDB](https://beacondb.net) right when you switch it on, and after that at most once every
   12 hours while Sunshift runs: a new login or a restart of the bar within that time sends nothing, and after a
