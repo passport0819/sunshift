@@ -2734,9 +2734,12 @@ def panel_data():
         next_is_today = evening_next < evening_tomorrow
     except ValueError:
         sunset_next, sunset_tomorrow, next_is_today = None, None, False
-    located = read_json(STATE / 'locate.json', {})
-    if isinstance(located, dict) and isinstance(located.get('error'), str):
-        located = located | dict(error=localize(located['error']))
+    # Only a time that is a real number and a message are passed on: one of 1e400 (infinity) or NaN went out as
+    # Infinity or NaN, which the panel cannot read, and the whole panel stayed empty (external review of 2.1, F-012).
+    raw = read_json(STATE / 'locate.json', {})
+    found, said = raw.get('time'), raw.get('error')
+    located = (dict(time=found, error=localize(said) if isinstance(said, str) else None)
+               if type(found) in (int, float) and math.isfinite(found) else {})
     # What the panel shows is in the desktop's language; the values it computes with stay as they are.
     return dict(
         # The damaged pause is named here too: the service says so only from its next round on.
@@ -3188,7 +3191,11 @@ def answer(work):
         done = dict(ok=True) | work()
         if isinstance(done.get('note'), str):
             done['note'] = localize(done['note'])
-        print(json.dumps(done, ensure_ascii=False))
+        try:
+            text = json.dumps(done, ensure_ascii=False, allow_nan=False)
+        except ValueError:  # infinity or NaN, which the panel's JSON.parse refuses (external review of 2.1, F-012)
+            raise ArithmeticError('a number JSON cannot hold') from None
+        print(text)
     except Exception as error:  # noqa: BLE001 - whatever a web service's odd answer raises
         # An odd answer from a web service (a KeyError, a garbled status line) is a message too, not a traceback
         # (Fable R-011). The JSON is what the panel reads; the exit code is for scripts (Carbon F-018).

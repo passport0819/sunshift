@@ -209,6 +209,9 @@ a preview of the day on today's curve.
   panel names and with which a pause still sets the screens neutral, and such a number in a saved sun calendar makes
   it built anew. Before, the panel showed only "Unexpected answer", Sunshift's program ended in every round, and the
   calendar was not built again (external review of 2.1, F-005b).
+- A note of the last Wi-Fi lookup with a time no clock can show (a damaged restore, say) is left out, and the panel
+  loads. Before, such a time went out in a form the panel cannot read, and the whole panel stayed empty on every
+  open (external review of 2.1, F-012).
 
 ### Changed
 

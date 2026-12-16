@@ -4828,6 +4828,30 @@ class Robustness(TempCase):
             self.assertIs(shown['ok'], False)
             self.assertTrue(shown['error'])
 
+    def test_a_last_wifi_lookup_with_a_number_json_cannot_hold_leaves_the_panel_readable(self):
+        # External review of 2.1, F-012: a time of 1e400 (read as infinity) or NaN in locate.json went out as
+        # Infinity or NaN, which the panel's JSON.parse refuses, and the whole panel stayed empty.
+        def strict(word):
+            raise ValueError(f'{word} is not JSON')
+        sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        for text in ('{"time": 1e400, "error": null}', '{"time": NaN, "error": 5}', '{"time": -Infinity}',
+                     '{"time": "noon", "error": "No Wi-Fi"}'):
+            with self.subTest(text=text):
+                (sunshift.STATE / 'locate.json').write_text(text)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    sunshift.answer(sunshift.panel_data)
+                shown = json.loads(out.getvalue(), parse_constant=strict)
+                self.assertIs(shown['ok'], True)
+                self.assertEqual(shown['located'], {})
+        (sunshift.STATE / 'locate.json').write_text('{"time": 1780000000, "error": 5, "other": [1]}')
+        self.assertEqual(sunshift.panel_data()['located'], dict(time=1780000000, error=None))
+        # Whatever else a command answers with, a number JSON cannot hold never reaches the panel.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            sunshift.answer(lambda: dict(value=float('inf')))
+        self.assertIs(json.loads(out.getvalue(), parse_constant=strict)['ok'], False)
+
     def test_commands_that_fail_exit_non_zero(self):
         # Carbon F-018: the answer is still the JSON the panel reads; the exit code is for scripts.
         done = self.cli('set', '{"night": 9999}')
