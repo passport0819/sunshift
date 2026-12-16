@@ -153,9 +153,10 @@ def read_config():
         raise ValueError(f'Cannot read {path} ({getattr(error, "strerror", None) or error}). Fix or remove it first.') from None
     try:
         value = json.loads(text)
-    except (ValueError, RecursionError) as error:
-        why = 'nested too deeply' if isinstance(error, RecursionError) else error  # no ValueError (robustheit-3)
-        raise ValueError(f'{path.name} is not valid JSON ({why}). Fix or remove {path} first.') from None
+    except RecursionError:  # no ValueError (robustheit-3). A message of its own, so its reason is translated too.
+        raise ValueError(f'{path.name} is not valid JSON (nested too deeply). Fix or remove {path} first.') from None
+    except ValueError as error:
+        raise ValueError(f'{path.name} is not valid JSON ({error}). Fix or remove {path} first.') from None
     if not isinstance(value, dict):
         raise ValueError(f'{path.name} must hold a JSON object. Fix or remove {path} first.')
     return value
@@ -657,8 +658,10 @@ def watched_files():
 def checked_settings(c):
     """Validate a user change across two complete years, around the save: the caller writes config.json inside the
     `with`. The calendars of a new place move in only after that write, so a write that fails leaves nothing of a
-    place that was never saved (F-307)."""
+    place that was never saved (F-307). What a killed run left of such a place goes with any save, with fixed times
+    too: the first place may have been tried while the schedule still had them."""
     c = validate(c)
+    solar.drop_candidates(STATE)
     if c['mode'] == 'solar':
         year = dt.datetime.now(schedule_zone(c)).year
         with solar.prepare_checked(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight']):
@@ -1251,7 +1254,8 @@ def profile_action(key, now=None):
     return state
 
 
-PAUSE_DAMAGED = 'pause.json has an invalid end and is ignored. Starting a pause or choosing Resume replaces it.'
+# Names what is within reach: an ignored pause counts as none, so the panel shows no Resume, only the ways to pause.
+PAUSE_DAMAGED = 'pause.json has an invalid end and is ignored. A new pause replaces it, and so does the command "sunshift resume".'
 
 
 def read_pause(config=None):

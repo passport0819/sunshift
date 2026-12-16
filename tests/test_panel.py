@@ -2451,8 +2451,9 @@ console.log(JSON.stringify(new Set(keys).size))"""
         return re.search(r'^  function setAutoLocate\(on\) \{\n.*?\n  \}$', QML, re.M | re.S)[0]
 
     def test_a_broken_value_leaves_off_working_for_a_switch_saved_as_on(self):
-        # F-304: with one broken value the panel showed the defaults, so "off" for a switch saved as on returned at
-        # once. The program now says what is saved; the panel's own function then takes the consent back.
+        # A guard for the click path, which F-304 did not change: once the program says what is saved (proved by
+        # test_sunshift's test_broken_schedule_keeps_real_switches), the panel's own function takes the consent back.
+        # With the defaults the panel showed before, "off" for a switch saved as on returned at once.
         script = self.AUTO + self.set_auto_locate() + \
             '\nroot.info = { config: { auto_locate: true }, config_unreadable: true, consent_unknown: false }\n' \
             'setAutoLocate(false)\n' \
@@ -2492,7 +2493,7 @@ console.log(JSON.stringify(new Set(keys).size))"""
         self.assertEqual(usable, [True] * 4)
 
     def test_both_switches_say_that_nothing_is_sent_while_the_file_cannot_be_read(self):
-        text = 'The settings file cannot be read, so nothing is sent. Once it is fixed, what it says counts again: check these switches then.'
+        text = 'The settings file cannot be read, so nothing goes to BeaconDB or OpenStreetMap. Once it is fixed, what it says counts again: check these switches then.'
         script = 'const root = { locating: false, cfg: {}, located: {}, info: { consent_unknown: true } }\n' + \
             function('consentUnknown') + '\nroot.consentUnknown = consentUnknown\n' + \
             re.search(r'^  function locatedBrief\(\) \{\n.*?\n  \}$', QML, re.M | re.S)[0] + '\n' + \
@@ -2508,8 +2509,18 @@ console.log(JSON.stringify(new Set(keys).size))"""
         wifi = QML.split('id: wifiButtons')[1].split('Note {')[1].split('\n              }')[0]
         self.assertIn('visible: root.hints || !!root.cfg.auto_locate || root.locating || !!root.info.consent_unknown\n', wifi)
         de = json.loads((ROOT / 'i18n/de.json').read_text())
-        self.assertEqual(de.get(text), 'Die Einstellungsdatei lässt sich nicht lesen, deshalb wird nichts gesendet. Ist sie repariert, '
+        self.assertEqual(de.get(text), 'Die Einstellungsdatei lässt sich nicht lesen, deshalb geht nichts an BeaconDB und OpenStreetMap. Ist sie repariert, '
                          'gilt wieder, was darin steht: Schau dann noch mal auf diese Schalter.')
+
+    def test_the_note_of_an_unreadable_file_promises_no_more_than_the_two_switches(self):
+        # Review of P3: "so nothing is sent" stood in the place editor, where "Search online" still asks Open-Meteo
+        # (which has no switch). The note speaks of the two services its switches stand for.
+        said = self.node(function('consentUnknown') + '\nconsole.log(JSON.stringify(consentUnknown()))')
+        self.assertNotIn('nothing is sent', said)
+        self.assertIn('nothing goes to BeaconDB or OpenStreetMap', said)
+        details = ' '.join((ROOT / 'docs/DETAILS.md').read_text().split())
+        self.assertIn('A file that cannot be read at all (no JSON) lets nothing go to BeaconDB or OpenStreetMap either', details)
+        self.assertIn('An online search you start yourself still asks Open-Meteo', details)
 
     def test_off_says_neutral_only_without_an_error(self):
         # Review of 1.9.2 (F-009): after a failed reset the title said "all screens neutral" once the note was gone.

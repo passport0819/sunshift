@@ -872,6 +872,17 @@ class RejectedPlace(TempCase):
         sunshift.set_config(dict(night=3000))
         self.assertFalse(list(sunshift.STATE.glob('.candidate-*')))
 
+    def test_a_candidate_of_a_killed_run_is_removed_by_a_save_with_fixed_times_too(self):
+        # Review of P3: only a save with sun times tidied up. A first place choice killed while the schedule still
+        # had fixed times, and a user who stays on fixed times, kept the unsaved place's name for good.
+        self.assertEqual(sunshift.load_config()['mode'], 'manual')
+        left = sunshift.STATE / '.candidate-killed' / 'calendars' / 'x'
+        left.mkdir(parents=True)
+        (left / '2026.json').write_text('{"location": {"name": "Rejected place"}}')
+        sunshift.set_config(dict(night=3000))
+        self.assertFalse(list(sunshift.STATE.glob('.candidate-*')))
+        self.assertEqual(sunshift.load_config()['night'], 3000)
+
     def test_an_app_added_while_the_calendars_are_gone_brings_back_only_the_saved_place(self):
         # Edits that never change the place let its calendars move in before they write: nothing new is in them.
         sunshift.set_config(dict(mode='solar', location=ZURICH))
@@ -1486,6 +1497,16 @@ class Pause(TempCase):
                 self.assertIs(data['paused'], active)
                 if saved is not None:
                     self.assertEqual(sunshift.read_json(sunshift.STATE / 'pause.json', {}), dict(until=saved))
+
+    def test_the_damaged_pause_message_names_only_what_is_within_reach(self):
+        # Review of P3: the message offered "choosing Resume", but an ignored pause counts as none, so the panel
+        # shows no Resume. A new pause is what the panel offers; resume is a command.
+        self.assertEqual(sunshift.PAUSE_DAMAGED, 'pause.json has an invalid end and is ignored. '
+                         'A new pause replaces it, and so does the command "sunshift resume".')
+        self.damaged(1800000000000)
+        self.assertIs(sunshift.panel_data()['paused'], False, 'which is why the panel has no Resume to choose')
+        self.assertEqual(sunshift.localize(sunshift.PAUSE_DAMAGED, lang='de'), 'pause.json hat ein ungültiges Ende und wird '
+                         'nicht beachtet. Eine neue Pause ersetzt die Datei, der Befehl „sunshift resume“ auch.')
 
     def test_a_damaged_pause_cannot_be_extended(self):
         path, before = self.damaged(1800000000000)
@@ -4001,6 +4022,22 @@ class Robustness(TempCase):
         self.assertEqual((data['config_unreadable'], data['consent_unknown']), (True, True))
         code, said = self.main('app', 'list')
         self.assertTrue(str(code).startswith('sunshift: config.json is not valid JSON (nested too deeply)'), (code, said))
+
+    def test_settings_nested_too_deeply_are_named_in_german_throughout(self):
+        # Review of P3: the reason is the program's own wording, and it stayed English inside the German sentence.
+        sunshift.CONFIG.mkdir(parents=True)
+        path = sunshift.CONFIG / 'config.json'
+        path.write_text(self.DEEP)
+        with self.assertRaises(ValueError) as raised:
+            sunshift.read_config()
+        self.assertEqual(sunshift.localize(str(raised.exception), lang='de'),
+                         f'config.json ist kein gültiges JSON (zu tief verschachtelt). Korrigiere oder entferne zuerst {path}.')
+        # A reason from the JSON reader itself stays as that reader words it.
+        path.write_text('{')
+        with self.assertRaises(ValueError) as raised:
+            sunshift.read_config()
+        self.assertRegex(sunshift.localize(str(raised.exception), lang='de'),
+                         r'^config\.json ist kein gültiges JSON \(Expecting .*\)\. Korrigiere oder entferne zuerst ')
 
     def test_state_files_nested_too_deeply_count_as_damaged(self):
         sunshift.STATE.mkdir(parents=True)

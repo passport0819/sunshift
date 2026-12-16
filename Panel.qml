@@ -584,9 +584,9 @@ Panel {
   }
 
   // A settings file that cannot be read at all (consent_unknown): what it says about the two switches that send
-  // something is not known. Nothing is sent then, "on" would be refused and "off" cannot be saved without writing
+  // something is not known. Neither service is asked then, "on" would be refused and "off" cannot be saved without writing
   // over the file, so both switches are locked and both notes say why (F-304).
-  function consentUnknown() { return root.tr("The settings file cannot be read, so nothing is sent. Once it is fixed, what it says counts again: check these switches then.") }
+  function consentUnknown() { return root.tr("The settings file cannot be read, so nothing goes to BeaconDB or OpenStreetMap. Once it is fixed, what it says counts again: check these switches then.") }
 
   // The Wi-Fi note. What is sent stands in the short sentence while it is on, and one click away while it is off.
   function locatedBrief() {

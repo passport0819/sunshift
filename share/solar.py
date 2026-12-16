@@ -1112,6 +1112,13 @@ def prepare(root, location, year):
         calendar(root, location, selected_year)
 
 
+def drop_candidates(root):
+    """Remove the trial folders of a run that was killed while it tried a place: they hold the name and the
+    coordinates of a place that was never saved. Every caller holds the settings lock, so none is in use."""
+    for stale in Path(root).glob('.candidate-*'):
+        shutil.rmtree(stale, ignore_errors=True)
+
+
 @contextlib.contextmanager
 def prepare_checked(root, location, year, rise_offset, set_offset, twilight=False):
     """prepare() and check_offsets() for a place about to be saved, around the save itself: the caller writes the
@@ -1119,8 +1126,7 @@ def prepare_checked(root, location, year, rise_offset, set_offset, twilight=Fals
     when it passes and the settings are written do its calendars move in (and replace those of the earlier place).
     A place that is refused, or whose settings could not be written, leaves nothing behind, neither its name nor its
     coordinates, and the calendars of the saved place stay (release audit 14.12., A13; F-307)."""
-    for stale in Path(root).glob('.candidate-*'):  # of a run that was killed; every caller holds the settings lock
-        shutil.rmtree(stale, ignore_errors=True)
+    drop_candidates(root)
     if all(cache_path(root, location, y).is_file() for y in (year, year + 1)):
         # Both years are there, so nothing new is written to the folder before the settings are.
         prepare(root, location, year)
