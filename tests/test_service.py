@@ -302,7 +302,7 @@ class Logic(unittest.TestCase):
                          'const jobLimit = timer("job"), withdrawLimit = timer("withdraw")\n'
                          'const words = { localize: text => text }\n'
                          'const root = { previewQueue: L.idle(), stepQueue: L.idle(), wheelKelvin: 0, wheelAnswers: 0, wheelAsked: 0,\n'
-                         '  jobs: [], jobRunning: 0, jobCount: 0, withdrawing: 0, freshView: () => ({ running: true }),\n'
+                         '  jobs: [], jobRunning: 0, jobCount: 0, withdrawing: 0, withdrawRound: 0, freshView: () => ({ running: true }),\n'
                          '  run(name, args, done) { sent.push(args); replies.push(done) } }\n'
                          + '\n'.join(functions) + '\n'
                          + f'Object.assign(root, {{ {", ".join(names)} }}); {root}\n{body} }})()')
@@ -743,6 +743,9 @@ class Text(unittest.TestCase):
         for name in ('run', 'withdraw', 'nextJob', 'launch'):
             found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', SERVICE, re.S)
             functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
+        # What the 30-second limit of a revoke does, as shipped (the Timer itself cannot run here).
+        passed = re.search(r'\n  Timer \{ id: withdrawLimit; interval: 30000; onTriggered: \{ (.*?) \} \}\n', SERVICE)
+        functions.append(f'function withdrawLimitPassed() {{ {passed[1]} }}')
         script = ('const Module = require("module"); const fs = require("fs");\n'
                   'Module._extensions[".js"] = (m, name) => m._compile(fs.readFileSync(name, "utf8").replace(/^\\.pragma library/, ""), name);\n'
                   f'const Logic = require({json.dumps(str(ROOT / "ServiceLogic.js"))});\n' + '''
@@ -752,7 +755,7 @@ const limit = []
 const withdrawLimit = { restart() { limit.push("restart") }, stop() { limit.push("stop") } }
 const runner = { createObject: (parent, o) => { const job = { name: o.name, done: o.done, set running(v) {
   started.push(job.command.slice(3).join(" ")); waiting.push(job) } }; return job } }
-const root = { jobs: [], withdrawing: 0, jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
+const root = { jobs: [], withdrawing: 0, withdrawRound: 0, jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
 FUNCTIONS
 Object.assign(root, { run, withdraw, nextJob, launch })
 function answer(job) { waiting.splice(waiting.indexOf(job), 1); job.done && job.done({ ok: true }) }
@@ -787,11 +790,24 @@ const stuck = started.length
 root.run("set", off)
 root.run("toggle", ["toggle"]); root.run("pause", ["pause"])
 const hangs = { before: started.slice(stuck), withdrawing: root.withdrawing }
-root.withdrawing = 0; root.nextJob()  // withdrawLimit: 30 s passed
+withdrawLimitPassed()  // 30 s passed
 hangs.after = started.slice(stuck)
 answer(waiting.find(j => j.command[3] === "set"))  // its answer comes after all: the count stays at 0
 hangs.late = root.withdrawing
 answer(waiting.find(j => j.command[3] === "toggle")); answer(waiting[0])
+// The answer of a revoke given up on comes while a newer revoke runs: the queue goes on waiting for the newer one.
+const late = started.length, asked = n => j => j.command[6] === String(n)
+root.run("set", ["set", JSON.stringify({ osm_search: false }), "--asked", "1"])
+withdrawLimitPassed()  // 30 s passed
+root.run("set", ["set", JSON.stringify({ osm_search: false }), "--asked", "40"])
+root.run("set", ["set", JSON.stringify({ osm_search: true }), "--asked", "41"])
+const stops = limit.filter(word => word === "stop").length
+answer(waiting.find(asked(1)))
+const overtaken = { held: started.slice(late), withdrawing: root.withdrawing, stopped: limit.filter(word => word === "stop").length - stops }
+answer(waiting.find(asked(40)))
+overtaken.after = started.slice(late)
+overtaken.end = [root.withdrawing, limit.filter(word => word === "stop").length - stops]
+answer(waiting[0])
 // S3: switched off along with another setting, the "off" goes ahead and the whole command waits its turn.
 const mix = started.length
 root.run("toggle", ["toggle"])
@@ -803,10 +819,10 @@ answer(waiting.find(j => j.command[3] === "toggle"))
 mixed.then = started.slice(mix)
 answer(waiting[0])
 mixed.end = [order.slice(-1)[0], root.jobs.length, root.withdrawing]
-console.log(JSON.stringify([queue, revoke, hangs, mixed]))
+console.log(JSON.stringify([queue, revoke, hangs, mixed, overtaken]))
 '''.replace('FUNCTIONS', '\n'.join(functions)))
         out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
-        (first, second, order, hung, started, left), revoke, hangs, mixed = out
+        (first, second, order, hung, started, left), revoke, hangs, mixed, overtaken = out
         self.assertEqual(first, ['pause --minutes 60', 'locate Bern'])  # resume waits; the search does not
         self.assertEqual(second, ['pause --minutes 60', 'locate Bern', 'resume'])
         self.assertEqual(order, ['locate', 'pause', 'resume'])
@@ -829,8 +845,10 @@ console.log(JSON.stringify([queue, revoke, hangs, mixed]))
         self.assertNotEqual(mixed['told'], 'mixed')
         self.assertEqual(mixed['then'], ['toggle', 'set {"auto_locate":false} --asked 9', 'set {"night":3500,"auto_locate":false} --asked 9'])
         self.assertEqual(mixed['end'], ['mixed', 0, 0])
-        # The limit itself: Service.qml cannot run here.
-        self.assertIn('Timer { id: withdrawLimit; interval: 30000; onTriggered: { root.withdrawing = 0; root.nextJob() } }', SERVICE)
+        offs = ['set {"osm_search":false} --asked 1', 'set {"osm_search":false} --asked 40']
+        self.assertEqual((overtaken['held'], overtaken['withdrawing'], overtaken['stopped']), (offs, 1, 0))
+        self.assertEqual(overtaken['after'], offs + ['set {"osm_search":true} --asked 41'])
+        self.assertEqual(overtaken['end'], [0, 1])
 
     def test_the_status_is_watched_and_the_tick_reads_it_only_when_due(self):
         # A17 idle: watched (made, replaced, removed and made again are seen within milliseconds); the 2-second tick

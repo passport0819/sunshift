@@ -174,6 +174,7 @@ Item {
   property int jobRunning: 0          // the number of the command the queue waits for; 0: none
   property int jobCount: 0
   property int withdrawing: 0         // consents being taken back right now: the queue waits for them
+  property int withdrawRound: 0       // goes up when the queue gives up waiting: an answer after that counts for nothing
   function run(name, args, done) {
     // Every way in (the panel, the bar's commands, the keys, Omarchy's night light): a command that ends the preview
     // in the program also drops the one waiting here (release audit 14.12., A08).
@@ -190,11 +191,15 @@ Item {
     root.jobs = left.jobs
     // Whoever waits for the answer of a switching-on dropped here gets the program's own, as if it had run after.
     left.dropped.forEach(function(job) { if (job.done) job.done(Logic.result(job.name, "", Logic.WITHDRAWN, 1)) })
+    var round = root.withdrawRound
     root.withdrawing++
     withdrawLimit.restart()
     root.launch(name, Logic.revokeArgs(args, keys), function(result) {
-      if (root.withdrawing > 0) root.withdrawing--
-      if (root.withdrawing === 0) withdrawLimit.stop()
+      // Given up on after 30 seconds, it must not take the place of a newer one still running.
+      if (round === root.withdrawRound) {
+        root.withdrawing--
+        if (root.withdrawing === 0) withdrawLimit.stop()
+      }
       if (whole && done) done(result)
       root.nextJob()
     })
@@ -214,7 +219,7 @@ Item {
   }
   Timer { id: jobLimit; interval: 30000; onTriggered: { root.jobRunning = 0; root.nextJob() } }
   // The same patience for a revoke that hangs: the keys, the wheel and the pause go on after it.
-  Timer { id: withdrawLimit; interval: 30000; onTriggered: { root.withdrawing = 0; root.nextJob() } }
+  Timer { id: withdrawLimit; interval: 30000; onTriggered: { root.withdrawRound++; root.withdrawing = 0; root.nextJob() } }
   function launch(name, args, done) {
     var job = runner.createObject(root, { name: name, done: done })
     job.command = root.program.concat(args)

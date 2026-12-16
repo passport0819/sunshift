@@ -90,6 +90,8 @@ of which changes how Sunshift is used, and one new thing to try: a preview of th
   commands before it, also when it comes with other settings; a switching-on that was still waiting is dropped, and
   one sent after the "off" counts. A switching-off that hangs holds the next commands up for 30 seconds at most
   (F-302).
+- A switching-off that hung for more than those 30 seconds and answers after all no longer lets the commands
+  waiting behind a newer switching-off start early (review of F-302).
 - Another setting saved during that first lookup (the wheel over the icon, say) stops it with "Settings changed
   meanwhile", not with a note that Wi-Fi location was switched off.
 - A pause, a profile or a hold right after turning the wheel over the icon: the evening colour no longer shows again
