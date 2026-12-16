@@ -611,6 +611,21 @@ Panel {
     if (!root.located.time) return sent
     var when = Qt.formatTime(new Date(root.located.time * 1000), "hh:mm")
     return sent + " " + (root.located.error ? root.tr("Last try %1: %2", when, root.loc(root.located.error)) : root.tr("Last found %1.", when))
+      + root.nextLookup(root.located, Date.now())
+  }
+
+  // When the service asks BeaconDB again at the earliest, from the last lookup alone: 12 hours after one that found
+  // the place, 15 minutes after one that failed (share/sunshift.py, RELOCATE_EVERY and RELOCATE_RETRY; codex FEAT-003).
+  // Nothing more is looked up or kept for it. Once that time has passed the service asks in its next round, so
+  // nothing is said then.
+  readonly property int relocateEvery: 12 * 3600
+  readonly property int relocateRetry: 15 * 60
+  function nextLookup(located, now) {
+    var next = (located.time + (located.error ? root.relocateRetry : root.relocateEvery)) * 1000
+    if (!(next > now)) return ""
+    var at = Qt.formatTime(new Date(next), "hh:mm")
+    return " " + (new Date(next).toDateString() === new Date(now).toDateString() ? root.tr("Next at the earliest %1.", at)
+      : root.tr("Next tomorrow at the earliest %1.", at))
   }
 
   function locatedMore() {

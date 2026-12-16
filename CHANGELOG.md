@@ -23,6 +23,8 @@ a preview of the day on today's curve.
 - For newcomers: a word under the big Kelvin number says how warm the colour is (neutral, almost neutral, slightly
   warm, warm, very warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
   ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows the panel of 2.1.
+- The note under the Wi-Fi location switch says when the next lookup comes at the earliest ("Next at the earliest
+  21:40"), worked out from the last one; nothing more is looked up or kept for it.
 
 ### Fixed
 

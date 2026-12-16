@@ -501,7 +501,8 @@ Network access happens only when you ask for it:
   access points to [BeaconDB](https://beacondb.net) right when you switch it on, and after that at most once every
   12 hours while Sunshift runs: a new login or a restart of the bar within that time sends nothing, and after a
   longer break the lookup follows at the next start. While a lookup fails (for example without network), it is
-  repeated every 15 minutes. If the very first lookup fails, the switch stays off.
+  repeated every 15 minutes. If the very first lookup fails, the switch stays off. The note under the switch says
+  when the next lookup comes at the earliest, worked out from the last one.
   Switching it off ends a lookup that is still running, and a request that has not left by then is not sent;
   that also holds for the first lookup right after it was switched on, and for a switching-off sent with the `set`
   command of the bar, which does not wait behind the commands before it. Other settings saved during that first

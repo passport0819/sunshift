@@ -187,6 +187,8 @@
   "Name the screen as Hyprland does, e.g. DP-1 (see: sunshift screens).": "Nenne den Bildschirm so wie Hyprland, z. B. DP-1 (siehe: sunshift screens).",
   "Near %1 · Wi-Fi": "Bei %1 · WLAN",
   "Neutral · not yet": "Neutral · noch nicht",
+  "Next at the earliest %1.": "Nächste Abfrage frühestens %1.",
+  "Next tomorrow at the earliest %1.": "Nächste Abfrage frühestens morgen %1.",
   "Night temperature must be lower than or equal to day temperature.": "Die Abendfarbe darf nicht höher sein als die Tagesfarbe.",
   "No answer after %1 seconds.": "Keine Antwort nach %1 Sekunden.",
   "No app is in front.": "Keine App ist im Vordergrund.",

@@ -2710,6 +2710,34 @@ console.log(JSON.stringify(new Set(keys).size))"""
         self.assertEqual(de.get(text), 'Die Einstellungsdatei lässt sich nicht lesen, deshalb geht nichts an BeaconDB und OpenStreetMap. Ist sie repariert, '
                          'gilt wieder, was darin steht: Schau dann noch mal auf diese Schalter.')
 
+    def test_the_wifi_note_says_when_the_next_lookup_comes_at_the_earliest(self):
+        # Codex FEAT-003: on a journey it was not said when the place is looked up again. The time comes from the last
+        # lookup alone, with the service's own waits; nothing more is looked up or kept for it.
+        import sunshift
+        panel = (ROOT / 'Panel.qml').read_text()
+        self.assertIn('  readonly property int relocateEvery: 12 * 3600\n  readonly property int relocateRetry: 15 * 60\n', panel)
+        every, retry = 12 * 3600, 15 * 60
+        self.assertEqual((every, retry), (sunshift.RELOCATE_EVERY, sunshift.RELOCATE_RETRY))
+        script = 'const Qt = { formatTime: (d, f) => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") }\n' \
+            f'const root = {{ relocateEvery: {every}, relocateRetry: {retry} }}\n' + \
+            re.search(r'^  function nextLookup\(located, now\) \{\n.*?\n  \}$', panel, re.M | re.S)[0] + '\n' \
+            'const at = (d, h, m) => new Date(2030, 0, d, h, m).getTime()\n' \
+            'console.log(JSON.stringify([\n' \
+            '  nextLookup({ time: at(10, 7, 0) / 1000, error: null }, at(10, 8, 0)),\n' \
+            '  nextLookup({ time: at(10, 21, 0) / 1000, error: null }, at(10, 22, 0)),\n' \
+            '  nextLookup({ time: at(10, 21, 50) / 1000, error: "x" }, at(10, 22, 0)),\n' \
+            '  nextLookup({ time: at(9, 20, 0) / 1000, error: null }, at(10, 8, 0)),\n' \
+            '  nextLookup({ time: at(10, 7, 0) / 1000, error: "x" }, at(10, 8, 0)),\n' \
+            ']))'
+        self.assertEqual(self.node(script), [' Next at the earliest 19:00.', ' Next tomorrow at the earliest 09:00.',
+                                             ' Next at the earliest 22:05.', '', ''])
+        # Only after a lookup the note names, while the switch is on and sun times are chosen.
+        brief = re.search(r'^  function locatedBrief\(\) \{\n.*?\n  \}$', panel, re.M | re.S)[0]
+        self.assertIn('      + root.nextLookup(root.located, Date.now())\n', brief)
+        self.assertLess(brief.index('if (!root.located.time) return sent'), brief.index('root.nextLookup('))
+        for key in ('Next at the earliest %1.', 'Next tomorrow at the earliest %1.'):
+            self.assertIn('Nächste Abfrage frühestens', json.loads((ROOT / 'i18n/de.json').read_text())[key])
+
     def test_the_note_of_an_unreadable_file_promises_no_more_than_the_two_switches(self):
         # Review of P3: "so nothing is sent" stood in the place editor, where "Search online" still asks Open-Meteo
         # (which has no switch). The note speaks of the two services its switches stand for.
