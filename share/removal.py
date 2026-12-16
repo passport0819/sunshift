@@ -81,7 +81,24 @@ def keep(plugin, target):
                     shutil.rmtree(old, ignore_errors=True)
 
 
-def removed(plugin, wait, mine):
+def trace(event):
+    """For the tests only (SUNSHIFT_REMOVAL_TRACE names a file): a line for each step, so a test waits for the step
+    instead of guessing how long the start takes (final review of 2.1, update-4). Without it nothing is written."""
+    path = os.environ.get('SUNSHIFT_REMOVAL_TRACE')
+    if path:
+        with open(path, 'a', encoding='utf-8') as file:
+            file.write(event + '\n')
+
+
+def number(name, default):
+    """A number of seconds from the environment (the tests set them), else the default."""
+    try:
+        return float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+
+
+def removed(plugin, wait, mine, sure=SURE):
     """Whether the plugin's folder goes within wait seconds and is still gone SURE seconds later, while no new service
     has kept a copy of its own since this one started (mine: where the copy's name pointed then). The folder itself,
     not its manifest: `omarchy plugin remove` deletes or unlinks the whole folder, while an update (git) replaces a
@@ -93,9 +110,11 @@ def removed(plugin, wait, mine):
             if time.monotonic() >= deadline:
                 return False
             time.sleep(STEP)
-        time.sleep(SURE)
+        trace('gone')
+        time.sleep(sure)
         if not os.path.lexists(plugin):
             return still(plugin, mine)
+        trace('back')
 
 
 def still(plugin, mine):
@@ -141,15 +160,13 @@ def main(argv):
     import keys
     tools = keys.lua()  # loaded once: keys.py reads migration/menu.py at each use
     keys.lua = lambda: tools
-    try:
-        wait = float(os.environ.get('SUNSHIFT_REMOVAL_WAIT') or WAIT)
-    except ValueError:
-        wait = WAIT
+    wait = number('SUNSHIFT_REMOVAL_WAIT', WAIT)
     try:
         mine = os.readlink(state() / 'removal')
     except OSError:
         mine = None
-    if removed(plugin, wait, mine):
+    trace(f'read {mine}')
+    if removed(plugin, wait, mine, number('SUNSHIFT_REMOVAL_SURE', SURE)):
         print(json.dumps(tidy(plugin, mine)))
     return 0
 

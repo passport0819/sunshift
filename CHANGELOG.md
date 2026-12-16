@@ -243,6 +243,9 @@ a preview of the day on today's curve.
 - For those who work on Sunshift's code: two tests hold that OpenStreetMap switched off while its request connects
   sends nothing, and that a switching-on overtaken at the settings lock by a later switching-off is refused (final
   review, datenschutz-2).
+- For those who work on Sunshift's code: the two tests of the tidying on removal that slept half a second and hoped
+  the helper had started by then wait for what it notes it has done (`SUNSHIFT_REMOVAL_TRACE`, for tests only), so
+  a slow start under load no longer turns them red (final review, update-4).
 
 ## 2.0.0 (2026-12-14)
 

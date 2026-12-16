@@ -153,17 +153,39 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertTrue(young.exists())
         self.assertIn('Quickshell.execDetached(["/usr/bin/python3", "-P", root.stateDir + "/removal/share/removal.py", "--after"])', SERVICE)
 
+    def helper(self, copy, **env):
+        """The command at the end, started from the copy; it notes in a file of the test what it has done (final
+        review of 2.1, update-4: the tests slept half a second and hoped it had started by then)."""
+        trace = self.tmp / 'trace'
+        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
+                                   env=self.environment | dict(SUNSHIFT_REMOVAL_TRACE=str(trace), **env),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        return process, trace
+
+    @staticmethod
+    def noted(trace, event, seconds=30):
+        """The line the helper noted for event, once it is there."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            lines = trace.read_text().splitlines() if trace.exists() else []
+            found = [line for line in lines if line.split(' ')[0] == event]
+            if found:
+                return found[0]
+            threading.Event().wait(.02)
+        raise AssertionError(f'the helper did not note {event!r}')
+
     def test_nothing_is_tidied_once_a_new_service_started(self):
         # F-016 (rest): a folder gone for a while and back, as a reinstall by hand: the new service keeps a copy of
         # its own, and the waiting command of the old one then changes nothing, also after the folder went.
         self.with_keys()
         self.hidden_by_sunshift()
         copy = self.keep()
-        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
-                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: process.poll() is None and process.kill())
-        time.sleep(.5)
+        before = os.readlink(self.state / 'removal')
+        process, trace = self.helper(copy)
+        self.assertEqual(self.noted(trace, 'read'), f'read {before}')  # it knows the copy of its own service
         self.keep()  # the next service started
+        self.assertNotEqual(os.readlink(self.state / 'removal'), before)
         shutil.rmtree(self.plugin)
         out, err = process.communicate(timeout=60)
         self.assertEqual((process.returncode, out), (0, ''), err)
@@ -171,19 +193,20 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(self.items(), ITEMS)
 
     def test_a_folder_gone_for_more_than_a_second_and_back_is_no_removal(self):
+        # Back before the helper looks again: no removal. Its second look comes SUNSHIFT_REMOVAL_SURE seconds after it
+        # saw the folder gone, here 4 instead of 2, and the folder comes back as soon as it saw it gone.
         self.with_keys()
         copy = self.keep()
-        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
-                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: process.poll() is None and process.kill())
+        process, trace = self.helper(copy, SUNSHIFT_REMOVAL_SURE='4')
+        self.noted(trace, 'read')
         aside = self.tmp / 'aside'
-        time.sleep(.5)
         self.plugin.rename(aside)
-        time.sleep(1.5)
+        self.noted(trace, 'gone')
         aside.rename(self.plugin)
         out, err = process.communicate(timeout=60)
         self.assertEqual((process.returncode, out), (0, ''), err)
         self.assertIn(keys.LINE, self.main.read_text())
+        self.assertEqual(trace.read_text().splitlines()[1:], ['gone', 'back'])
 
     def test_remove_takes_the_keys_out_and_shows_the_icon_again(self):
         self.with_keys()
