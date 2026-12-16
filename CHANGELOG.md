@@ -188,7 +188,8 @@ a preview of the day on today's curve.
   the message on the change and the note under the switch say so (final review, datenschutz-1).
 - After **Finish the update** from the panel, the panel shows what the run noted: where an earlier
   `hyprsunset.conf` was put, what stays and why, and a step left to do by hand. Before, only a run from a terminal
-  showed it. When systemd did not answer, a next run asks it again (final review, update-1).
+  showed it. When systemd did not answer, a run that stops later asks it again the next time; after a run that
+  finished, the panel's note asks you to run `systemctl --user daemon-reload` (final review, update-1).
 - **Finish the update** no longer says that your newer `hyprsunset.conf` is put back when that file was changed
   since and stays as it is (final review, update-2).
 - A run of **Finish the update** cut off (a power cut, say) as it put `hyprsunset.conf` or the menu file back, or
