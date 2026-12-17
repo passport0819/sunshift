@@ -57,7 +57,9 @@ def blocks(text):
 
 
 def removable(path):
-    with open(path) as stream:
+    # Read as write() writes: a byte that is not UTF-8 (a comment saved as Latin-1) passes through unchanged instead
+    # of stopping here, where "Finish the update" would then blame the end mark (independent grading of 2.1).
+    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
         begun, whole = blocks(stream.read())
     return 0 if begun == whole <= 1 else 1
 
@@ -65,7 +67,7 @@ def removable(path):
 def remove(path):
     """Take out Sunshift's block. A block without its end mark, or more than one, is not guessed at: the file stays
     as it is and the exit code says so (release audit 14.12., A02/M3)."""
-    with open(path) as stream:
+    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
         text = stream.read()
     begun, whole = blocks(text)
     if begun != whole or whole > 1:

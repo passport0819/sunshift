@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -1416,6 +1417,35 @@ class MenuPutBack(MigrationCase):
 
     def test_a_run_killed_after_the_menu_file_is_copied_back_leaves_no_copy(self):
         self.killed_while_put_back('/usr/bin/cp "$@"')
+
+
+class MenuEncoding(MigrationCase):
+    """Independent grading of 2.1: a menu file with a byte that is not UTF-8 (a comment saved as Latin-1, say) made
+    menu.py stop with a traceback, and "Finish the update" then said Sunshift's rows had no end mark, which was not
+    true and could not be fixed by editing them. The file is read as it is written: other bytes pass through."""
+
+    def test_rows_in_a_file_with_a_latin_1_comment_go_and_the_comment_stays(self):
+        self.menu.parent.mkdir(parents=True, exist_ok=True)
+        self.menu.write_text('{\n}\n')
+        self.install_1_9()
+        self.assertIn('// sunshift:begin', self.menu.read_text())
+        self.menu.write_bytes(self.menu.read_bytes() + b'// caf\xe9 au lait\n')
+        self.update()
+        out = self.finished()
+        self.assertNotIn('no end mark', out)
+        self.assertNotIn(b'sunshift:begin', self.menu.read_bytes())
+        self.assertIn(b'// caf\xe9 au lait\n', self.menu.read_bytes())
+
+    def test_menu_py_reads_and_writes_the_bytes_as_they_are(self):
+        menu = self.tmp / 'menu.jsonc'
+        # As 1.9 put its block in: a line break before it, and its last line takes the next line break with it.
+        menu.write_bytes(b'{\n  // caf\xe9\n  // sunshift:begin\n  "x": 1,\n  // sunshift:end (and this line break)\n\n}\n')
+        tool = [sys.executable, '-P', str(ROOT / 'migration/menu.py')]
+        removable = subprocess.run([*tool, 'removable', str(menu)], env=self.environment, capture_output=True, text=True)
+        self.assertEqual((removable.returncode, removable.stderr), (0, ''))
+        removed = subprocess.run([*tool, 'remove', str(menu)], env=self.environment, capture_output=True, text=True)
+        self.assertEqual((removed.returncode, removed.stderr), (0, ''))
+        self.assertEqual(menu.read_bytes(), b'{\n  // caf\xe9\n}\n')
 
 
 class LuaText(MigrationCase):
