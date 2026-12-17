@@ -226,6 +226,10 @@ Panel {
   // helper holds the colours (active). Until then, and after the helper ended, all screens show the same colour
   // (release audit 14.12., A07).
   function screensValue(i): string { return !i.available ? root.tr("ALL ALIKE") : i.error ? root.tr("ALL ALIKE · SEE BELOW") : !i.list.some(function(s) { return s.neutral && s.connected }) ? root.tr("ALL ALIKE") : i.active ? root.tr("EACH ON ITS OWN") : root.tr("ALL ALIKE FOR NOW") }
+  // The colour a screen gets, as the service sent it (state and kelvin come with the screen, panel_data): the schedule's
+  // colour in Kelvin, "neutral" for a screen left out, and for one chosen to stay neutral that is not yet (waiting) or
+  // no longer (failed) held, the colour it gets all the same. Nothing for a screen that is not connected.
+  function screenColour(s): string { return s.state === "neutral" ? root.tr("Neutral · left out") : s.state === "failed" ? root.tr("Not neutral, gets %1 K", s.kelvin) : s.state === "waiting" ? root.tr("%1 K · not neutral yet", s.kelvin) : s.state === "follows" && s.kelvin ? root.tr("%1 K now", s.kelvin) : "" }
   function screenButton(s, active: bool): string { return !s.neutral ? root.tr("Follows schedule") : active || !s.connected ? root.tr("Stays neutral") : root.tr("Neutral · not yet") }
   // What rules the screen's brightness instead of the slider is named in the slider's header, with what the screen
   // shows: the late stage, a pause (also for an app), a profile or a held colour. The service says which one (`by`,
@@ -2234,18 +2238,35 @@ Panel {
                   width: screensBlock.width
                   implicitHeight: Math.max(screenName.implicitHeight, screenButton.implicitHeight)
 
-                  Text {
+                  Column {
                     id: screenName
                     anchors.left: parent.left
                     anchors.right: screenButton.left
                     anchors.rightMargin: Style.space(6)
                     anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
-                    text: root.screenLabel(screenRow.modelData)
-                    color: screenRow.modelData.connected ? root.fg : root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    elide: Text.ElideRight
+
+                    Text {
+                      width: parent.width
+                      textFormat: Text.PlainText
+                      text: root.screenLabel(screenRow.modelData)
+                      color: screenRow.modelData.connected ? root.fg : root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      elide: Text.ElideRight
+                    }
+
+                    // What the screen really gets; a screen that does not follow its choice is said in the main colour.
+                    Text {
+                      width: parent.width
+                      visible: text !== ""
+                      textFormat: Text.PlainText
+                      text: root.screenColour(screenRow.modelData)
+                      color: screenRow.modelData.state === "failed" ? root.fg : root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: screenRow.modelData.state === "failed"
+                      elide: Text.ElideRight
+                    }
                   }
 
                   PanelButton {

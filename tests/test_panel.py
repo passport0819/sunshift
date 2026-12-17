@@ -2432,6 +2432,22 @@ class Text(unittest.TestCase):
                                'EACH ON ITS OWN', 'ALL ALIKE · SEE BELOW'])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_each_screen_shows_the_colour_the_service_says_it_gets(self):
+        # FEAT-002: the panel words state and kelvin that panel_data delivers; it works nothing out itself.
+        script = WORDS + 'const root = { ...WORDS }\n' + function('screenColour') + """
+const states = [{state: "follows", kelvin: 3800}, {state: "neutral", kelvin: null}, {state: "waiting", kelvin: 3800},
+                {state: "failed", kelvin: 3800}, {state: "away", kelvin: null}, {state: "follows", kelvin: null}]
+console.log(JSON.stringify(states.map(screenColour)))"""
+        out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ['3800 K now', 'Neutral · left out', '3800 K · not neutral yet', 'Not neutral, gets 3800 K', '', ''])
+
+    def test_the_screens_list_shows_the_colour_of_each_screen(self):
+        settings = QML[QML.index('id: settingsBlock'):]
+        block = settings[settings.index('// ---------- Screens ----------'):settings.index('// ---------- Location ----------')]
+        self.assertIn('text: root.screenColour(screenRow.modelData)', block)
+        self.assertIn('font.bold: screenRow.modelData.state === "failed"', block)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_the_screens_part_tells_the_choice_from_what_is_in_effect(self):
         # Astra's probe I3 (release audit 14.12., A07): one screen chosen to stay neutral, through the helper's start,
         # its running, its failure, its next start and the fall back to shared colours.

@@ -6520,13 +6520,51 @@ class EachScreen(TempCase):
         self.assertEqual(screens['available'], True)
         self.assertEqual(screens['active'], True)
         self.assertEqual(screens['list'], [
-            dict(name='eDP-1', description='Laptop panel', connected=True, neutral=False),
-            dict(name='DP-1', description='Dell U2720Q', connected=True, neutral=True),
-            dict(name='HDMI-A-1', description='', connected=False, neutral=True)])
+            dict(name='eDP-1', description='Laptop panel', connected=True, neutral=False, state='follows', kelvin=None),
+            dict(name='DP-1', description='Dell U2720Q', connected=True, neutral=True, state='neutral', kelvin=None),
+            dict(name='HDMI-A-1', description='', connected=False, neutral=True, state='away', kelvin=None)])
         self.offered = False
         screens = sunshift.panel_data()['screens']
         self.assertEqual((screens['available'], screens['list']), (False, []))
         self.assertIn('python-pywayland', screens['hint'])
+
+    def listed(self, **status):
+        """The panel's screens for three connected ones (laptop panel, DP-1, HDMI-A-1) and the status the daemon wrote."""
+        (self.desktop / 'hyprctl').write_text('#!/bin/bash\n[[ $* == "monitors -j" ]] || exit 1\n'
+                                              'echo \'[{"name": "eDP-1"}, {"name": "DP-1"}, {"name": "HDMI-A-1"}]\'\n')
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=time.time()) | status)
+        return {m['name']: (m['state'], m['kelvin']) for m in sunshift.panel_data()['screens']['list']}
+
+    def test_each_screen_shows_the_colour_it_really_gets(self):
+        # FEAT-002: from what the service sent (status.json), not worked out again in the panel.
+        sunshift.set_screen('DP-1', 'neutral')
+        shown = self.listed(each_screen=True, screens_error=None, temperature=3801, sent=3800)
+        # A slow fade sends every 4 K: the colour sent counts, not the one the schedule is at.
+        self.assertEqual(shown, {'eDP-1': ('follows', 3800), 'DP-1': ('neutral', None), 'HDMI-A-1': ('follows', 3800)})
+
+    def test_a_screen_that_does_not_follow_its_choice_is_marked(self):
+        sunshift.set_screen('DP-1', 'neutral')
+        sunshift.set_screen('HDMI-A-1', 'neutral')
+        # The helper failed: hyprsunset gives every screen the schedule's colour, the two neutral ones included.
+        failed = self.listed(each_screen=False, screens_error='The helper ended three times.', temperature=3500, sent=3500)
+        self.assertEqual(failed, {'eDP-1': ('follows', 3500), 'DP-1': ('failed', 3500), 'HDMI-A-1': ('failed', 3500)})
+        # Not yet started and no error: the same colour, told apart from a failure.
+        waiting = self.listed(each_screen=False, screens_error=None, temperature=3500, sent=3500)
+        self.assertEqual(waiting['DP-1'], ('waiting', 3500))
+        # The helper holds the colours: both chosen screens are neutral.
+        held = self.listed(each_screen=True, screens_error=None, temperature=3500, sent=3500)
+        self.assertEqual((held['DP-1'], held['HDMI-A-1'], held['eDP-1']), (('neutral', None), ('neutral', None), ('follows', 3500)))
+
+    def test_a_screen_not_plugged_in_and_a_stopped_service(self):
+        sunshift.set_screen('DP-2', 'neutral')  # chosen, not connected: no colour to name
+        shown = self.listed(each_screen=True, screens_error=None, temperature=3500, sent=3500)
+        self.assertEqual(shown['DP-2'], ('away', None))
+        # Switched off: every screen is neutral, the daemon says nothing else.
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', dict(updated=time.time(), stopped=True))
+        stopped = {m['name']: (m['state'], m['kelvin']) for m in sunshift.panel_data()['screens']['list']}
+        self.assertEqual((stopped['eDP-1'], stopped['DP-2']), (('follows', 6500), ('away', None)))
+        # Nothing sent yet: no colour is claimed.
+        self.assertEqual(self.listed(each_screen=True, screens_error=None)['eDP-1'], ('follows', None))
 
     def test_the_command_line_sets_and_lists_screens(self):
         out = io.StringIO()
@@ -6537,7 +6575,7 @@ class EachScreen(TempCase):
         with mock.patch.object(sys, 'argv', ['sunshift', 'screens']), contextlib.redirect_stdout(out):
             sunshift.main()
         self.assertEqual(json.loads(out.getvalue())['screens']['list'],
-                         [dict(name='DP-1', description='', connected=False, neutral=True)])
+                         [dict(name='DP-1', description='', connected=False, neutral=True, state='away', kelvin=None)])
 
 
 if __name__ == '__main__':

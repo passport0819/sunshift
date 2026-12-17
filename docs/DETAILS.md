@@ -383,6 +383,13 @@ neutral screen gets neither colour nor dimming. The choice is kept by the screen
 monitor plugged in again keeps it, and a neutral screen that is not connected is listed too. From a terminal:
 `screens` and `screen <name> follow|neutral` (see [Commands](#commands)); the setting is `neutral_screens`.
 
+Each screen in the list also names the colour it gets right now, from what the service sent last: a screen that follows
+shows the colour in Kelvin (`3800 K now`; 6500 K while Sunshift is off), one that is held neutral shows **Neutral · left
+out**. A screen chosen to stay neutral that the helper does not hold yet shows **not neutral yet** with the colour it gets
+meanwhile; one the helper failed to hold shows **Not neutral, gets 3800 K** in bold, and the line below the list says
+why. In `screens` each entry carries the same as `state` (`follows`, `neutral`, `waiting`, `failed`, `away` for a neutral
+screen that is not connected) and `kelvin` (empty where no colour applies or nothing was sent yet).
+
 While at least one screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes hyprsunset's place: it takes
 over hyprsunset's colour, ends your hyprsunset (only your own), sets each screen through Hyprland's protocol
 `hyprland-ctm-control-v1` with hyprsunset's colour formula, and answers hyprsunset's socket, so `hyprctl

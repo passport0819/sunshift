@@ -47,6 +47,11 @@ a preview of the day on today's curve.
 - After `omarchy plugin update`, the panel says that a new version was installed and the bar must restart: it names both
   versions and offers **Restart the bar** (`omarchy restart shell`). Before, the old panel stayed until the bar was
   restarted, without a word (independent grading of 2.1).
+- Under **Screens** each screen now says which colour it gets right now ("3800 K now"), or "Neutral · left out" for a
+  screen held neutral. A screen chosen to stay neutral that is not held yet says "not neutral yet", and one the helper
+  failed to hold says in bold "Not neutral, gets 3800 K", so it can be told from one that works. The numbers come
+  from what the service sent last (the same ones `sunshift screens` prints as `state` and `kelvin`), not from a second
+  calculation in the panel (user's choice after the final review of 2.1).
 
 ### Fixed
 

@@ -2901,10 +2901,28 @@ def screens_info(c, s):
     neutral = c['neutral_screens']
     connected = monitors()
     names = {m['name'] for m in connected}
+    error = s.get('screens_error')
+    active = s.get('each_screen') is True
+    sent = s.get('sent')
+    # The colour the service sent last (status.json), which every screen that follows gets; a stopped service has set
+    # every screen neutral. Nothing sent yet: none is claimed.
+    kelvin = 6500 if s.get('stopped') else round(sent) if type(sent) in (int, float) and math.isfinite(sent) else None
+
+    def colour(name, is_connected):
+        """State and kelvin of one screen. A screen chosen to stay neutral is so only while the helper holds the colours
+        (active); until then (waiting) and after it failed (failed), hyprsunset gives it the schedule's colour."""
+        if name not in neutral:
+            return dict(state='follows', kelvin=kelvin)
+        if not is_connected:
+            return dict(state='away', kelvin=None)
+        if s.get('stopped') or active:
+            return dict(state='neutral', kelvin=None)
+        return dict(state='failed' if error else 'waiting', kelvin=kelvin)
+
     shown = [m | dict(connected=True, neutral=m['name'] in neutral) for m in connected]
     shown += [dict(name=name, description='', connected=False, neutral=True) for name in neutral if name not in names]
-    error = s.get('screens_error')
-    return dict(available=True, hint='', list=shown, active=s.get('each_screen') is True,
+    shown = [m | colour(m['name'], m['connected']) for m in shown]
+    return dict(available=True, hint='', list=shown, active=active,
                 error=localize(error) if isinstance(error, str) and error else None)
 
 
