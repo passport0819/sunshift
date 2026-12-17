@@ -11,12 +11,12 @@ import subprocess
 import unittest
 from unittest import mock
 
-from common import ROOT, TempCase, program_text
+from common import ROOT, TempCase, panel_text, program_text
 import i18n
 
 EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
 DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
-QML_FILES = ('Panel.qml', 'Service.qml')
+QML_FILES = tuple(sorted(p.name for p in ROOT.glob('*.qml') if p.name != 'Strings.qml'))  # the panel is in several files
 PY_FILES = ('share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/loop.py', 'share/panel_data.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
 # A key handed to tr() (the panel's, the service's words.t()), as the first argument.
@@ -262,7 +262,7 @@ class Catalogue(unittest.TestCase):
         # F-309: the note said "when you log in and every 12 hours"; the lookup runs right at the switch, and a
         # login within the wait sends nothing. The numbers are the program's, so a changed wait shows up here.
         import sunshift
-        panel = (ROOT / 'Panel.qml').read_text()
+        panel = panel_text()
         note = panel[panel.index('function locatedMore()'):]
         english = re.findall(r'root\.tr\("([^"]+)"\)', note[:note.index('\n  }')])
         # The third is for a lookup that rests or cannot run, while the switch is already on (external review of
@@ -304,7 +304,7 @@ class Catalogue(unittest.TestCase):
     def test_the_hardest_notes_are_in_plain_words(self):
         # UX A8: three notes leaned on words a newcomer does not know ("takes the hold's place", "window class",
         # a bare package name). They stay whole (no More, the user's choice of 03.12.) and say it plainly instead.
-        qml = (ROOT / 'Panel.qml').read_text()
+        qml = panel_text()
         program = program_text()
         for old in ("takes the hold's place", 'window class is read', 'to keep single screens neutral'):
             self.assertNotIn(old, qml + program, old)
@@ -616,7 +616,7 @@ class Fits(unittest.TestCase):
         # The chosen half of a pair is the stock Button's selected state: a bold label and no mark beside it (it
         # replaced a check mark, the user's choice of 16.12.). Omarchy's font is monospaced, so bold is as wide, and a
         # choice keeps the padding of any button: every chosen label fits where the plain one does.
-        qml = (ROOT / 'Panel.qml').read_text()
+        qml = panel_text()
         button = qml.split('component PanelButton: Button {')[1].split('component TimeRow')[0]
         self.assertIn('    horizontalPadding: Style.spacing.controlPaddingX\n', button)
         self.assertNotIn('u2713', qml)

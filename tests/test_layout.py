@@ -2,13 +2,14 @@
 see what a test (or the daemon's caller) replaces in `sunshift`."""
 import ast
 import importlib
+import re
 import unittest
 from unittest import mock
 
-from common import PROGRAM_FILES, ROOT, sunshift
+from common import PROGRAM_FILES, ROOT, SHARED_PIECES, panel_text, sunshift
 
 LONGEST = 2000  # lines
-SOURCES = [ROOT / 'share' / name for name in PROGRAM_FILES]
+SOURCES = [ROOT / 'share' / name for name in PROGRAM_FILES] + sorted(ROOT.glob('*.qml'))
 
 
 def defined_names(path):
@@ -50,3 +51,38 @@ class Layout(unittest.TestCase):
         with mock.patch.object(sunshift, 'ipc', lambda *args: asked.append(args) or '5000'):
             self.assertEqual(sunshift.screen_temperature(), 5000)
         self.assertEqual(asked, [('temperature',)])
+
+
+BLOCKS = ('Hero', 'PauseBlock', 'HoldBlock', 'ScheduleBlock', 'BedtimeBlock', 'ScreensBlock', 'LocationBlock', 'WifiBlock')
+
+
+class PanelParts(unittest.TestCase):
+    def test_each_block_of_the_panel_is_used_once_and_has_its_file(self):
+        panel = (ROOT / 'Panel.qml').read_text()
+        for name in BLOCKS:
+            with self.subTest(block=name):
+                self.assertEqual(len(re.findall(rf'^ +{name} \{{ (?:id: \w+; )?root: rootItem \}}$', panel, re.M)), 1)
+                self.assertTrue((ROOT / f'{name}.qml').exists())
+
+    def test_the_text_of_the_whole_panel_has_nothing_left_of_the_move(self):
+        # Tests that read what the panel does take it as one text again (common.panel_text); what only hands the panel on
+        # to its parts is not in it, and every part is.
+        text = panel_text()
+        for left in ('rootItem', 'panelBlock', 'required property var root'):
+            self.assertNotIn(left, text)
+        for name in SHARED_PIECES:
+            self.assertEqual(len(re.findall(rf'^  component {name}: ', text, re.M)), 1)
+        for name in BLOCKS:
+            self.assertNotRegex(text, rf'^ +{name} \{{', name)
+
+    def test_the_parts_find_the_panel_through_one_property_and_name_the_panel_items_they_need(self):
+        # A part takes `root` and names no id of the panel: what it needs of those, the panel hands it as properties.
+        for path in sorted(ROOT.glob('*.qml')):
+            if path.name in ('Panel.qml', 'Service.qml', 'Strings.qml'):
+                continue
+            text = path.read_text()
+            with self.subTest(part=path.name):
+                self.assertIn('required property var root', text)
+                for item in ('panelColumn', 'scrollArea', 'curve', 'settingsBlock', 'keyCatcher', 'noteText'):
+                    if re.search(rf'(?<![\w.]){item}\b(?!:)', text):
+                        self.assertRegex(text, rf'readonly property var {item}: root\.\w+Item', item)

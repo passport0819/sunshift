@@ -355,6 +355,10 @@ a preview of the day on today's curve.
   screen in `share/screens.py`, the daemon's loop in `share/loop.py` and what the panel reads in `share/panel_data.py`.
   Nothing changes for anyone using Sunshift; every name stays reachable as `sunshift.name`, and a test checks that no
   file of the program or the panel grows beyond 2000 lines (independent grading of 2.1).
+- The same for the panel: `Panel.qml` was one file of 2950 lines and is now 1850; eight parts of what it shows (the big
+  Kelvin number, pause, hold, schedule, bedtime, screens, location and the Wi-Fi switch) and the five pieces they are
+  made of (section head, note, button, time row, slider) are files beside it. The panel looks and works as before, and
+  the tests read it as one text again (independent grading of 2.1).
 
 ## 2.0.0 (2026-12-14)
 

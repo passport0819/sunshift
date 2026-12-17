@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from common import ROOT, TempCase, program_text, sunshift
+from common import ROOT, TempCase, panel_text, program_text, sunshift
 
 LOGIC = (ROOT / 'ServiceLogic.js').read_text()
 SERVICE = (ROOT / 'Service.qml').read_text()
@@ -197,7 +197,7 @@ class Logic(unittest.TestCase):
         self.assertIn('Logic.view(statusFile.text(), root.now, daemon.running)', SERVICE)
         self.assertIn('Logic.statusAnswer(statusFile.text(), root.now, daemon.running)', SERVICE)
         self.assertIn('readonly property bool daemonRunning: daemon.running', SERVICE)
-        self.assertIn('var fresh = (!!root.svc && root.svc.daemonRunning === true) || ', (ROOT / 'Panel.qml').read_text())
+        self.assertIn('var fresh = (!!root.svc && root.svc.daemonRunning === true) || ', panel_text())
 
     def test_what_the_panel_is_told_about_the_update(self):
         base = dict(service=True, finishing=False, error='', check='', checked=True, ownsNightlight=True)

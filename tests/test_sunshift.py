@@ -22,7 +22,7 @@ import unittest
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from common import PYTHON_ENV, ROOT, TempCase, program_text, solar, sunshift
+from common import PYTHON_ENV, ROOT, TempCase, panel_text, program_text, solar, sunshift
 
 ZURICH = dict(name='Zurich', latitude=47.37, longitude=8.54, timezone='Europe/Zurich')
 REYKJAVIK = dict(name='Reykjavik', latitude=64.15, longitude=-21.85, timezone='Atlantic/Reykjavik')
@@ -1699,7 +1699,7 @@ class ZoneHint(TempCase):
         self.assertEqual(source.count('until_clock('), source.count(', tz, now)'))
 
     def test_the_panel_shows_the_hint(self):
-        qml = (ROOT / 'Panel.qml').read_text()
+        qml = panel_text()
         self.assertIn('text: String(root.info.zone_hint || "")', qml)
         self.assertIn('visible: !!root.info.zone_hint', qml)
         # Under the curve, not in the folded settings: the curve and the pause times already follow the place.
@@ -3921,7 +3921,7 @@ class Runtime(TempCase):
         self.assertNotIn('STATE / UNDIM_REQUEST', source)
 
     def test_the_panel_reads_the_same_place(self):
-        qml = (ROOT / 'Panel.qml').read_text()
+        qml = panel_text()
         self.assertIn('readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir', qml)
         self.assertIn('path: root.runtimeDir + "/status.json"', qml)
 
@@ -6292,7 +6292,7 @@ class EachScreen(TempCase):
         # the command ran and the panel loaded again. Two clicks faster than that both say "follow": the screen is
         # no longer chosen, nothing is tried, and the message is gone. So the message names the wait.
         self.assertIn('onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral '
-                      '? "follow" : "neutral"], "")', (ROOT / 'Panel.qml').read_text())
+                      '? "follow" : "neutral"], "")', panel_text())
 
         def click(shown):
             """What the panel sends for a click while it shows `shown`, and what the daemon reads next."""

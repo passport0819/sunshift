@@ -616,6 +616,14 @@ previews, profiles and pauses), `share/desktop.py` (hyprsunset, Hyprland's event
 the bar icon read). `sunshift.py` imports the others at its end and gives their names out again, so a call or a test
 reaches every name as `sunshift.name`; a part looks a name that a test may replace up in `sunshift` when it uses it.
 
+The panel is laid out the same way: `Panel.qml` holds the panel's state, its functions and the order of its parts, and
+the parts are files beside it: `Hero.qml`, `PauseBlock.qml`, `HoldBlock.qml`, `ScheduleBlock.qml`, `BedtimeBlock.qml`,
+`ScreensBlock.qml`, `LocationBlock.qml` and `WifiBlock.qml` for what is shown, `SectionHead.qml`, `Note.qml`,
+`PanelButton.qml`, `TimeRow.qml` and `SliderBlock.qml` for what they are made of. A part is handed the panel as its
+`root` and says `root.` as before; the few things of the panel it needs besides (the list's column, the curve) the panel
+gives it as properties. The tests read the panel as one text again (`panel_text` in `tests/common.py`), so what they
+hold is what the panel does, not which file says it.
+
 The Wayland part of the helper for single screens (`Wayland` and `load_protocol` in `share/ctm.py`) needs
 `python-pywayland` and a running Hyprland, so no test runs it. With the package installed, check by hand: choose
 **Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in

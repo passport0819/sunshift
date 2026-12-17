@@ -9,6 +9,10 @@ import "Registry.js" as Registry
 import "ServiceLogic.js" as Logic
 import "PanelNav.js" as Nav
 
+// The parts of the panel in files of their own (HoldBlock.qml and the like) are handed the panel as their `root`. The
+// bodies of those used in this file say `root` as well: the panel's id and the part's property are the same object.
+// qmllint disable id-shadows-member
+
 // Sunshift in the bar: the night-light icon, and under it a panel in the look of
 // Omarchy's own display and battery panels with everything
 // Sunshift needs: today's curve, pause timer, schedule, colors and location.
@@ -23,6 +27,22 @@ Panel {
   moduleName: "sunshift.panel"
   ipcTarget: "sunshift"
   manageIpc: false
+
+  // Parts of the panel that are files of their own, with their old names (ids of those files are not seen here).
+  readonly property var rootItem: root
+  readonly property var eveningRow: pauseBox.eveningRowItem
+  readonly property var holdBlock: holdBox
+  readonly property var scheduleHead: scheduleBox.scheduleHeadItem
+  readonly property var locationColumn: locationBox
+  readonly property var locationField: locationBox.locationFieldItem
+  readonly property var searchRow: locationBox.searchRowItem
+  readonly property var suggestionRow: locationBox.suggestionRowItem
+  readonly property var changeButton: locationBox.changeButtonItem
+  readonly property var wifiRow: wifiBox
+  readonly property var curveItem: curve
+  readonly property var columnItem: panelColumn
+  readonly property var scrollItem: scrollArea
+  // end of the parts
 
   // Sunshift's words in the language picked under Setup > Language (Strings.qml, I18n.js): tr() for the panel's own
   // text, keyed by its English, with %1 … for values; loc() for an English message from the program or a script.
@@ -1118,6 +1138,7 @@ Panel {
 
             // What the update would change, before the click: the same rules as the update, nothing is written.
             PanelButton {
+              root: rootItem
               visible: root.canPreview
               width: parent.width
               text: root.planOpen ? root.tr("Hide what will change") : root.tr("Show what will change")
@@ -1137,6 +1158,7 @@ Panel {
             }
 
             PanelButton {
+              root: rootItem
               visible: root.setup !== "finishing" && root.setup !== "restart"
               width: parent.width
               // "takeover" also comes on a first install without 1.9, when nothing was updated: the button says what it does.
@@ -1150,6 +1172,7 @@ Panel {
             // The panel is newer than the running bar, which has no Sunshift service yet. The restart ends the bar and
             // this panel with it, so the command runs detached (as Omarchy's own panels start theirs) and outlives it.
             PanelButton {
+              root: rootItem
               id: restartButton
               visible: root.setup === "restart"
               width: parent.width
@@ -1180,6 +1203,7 @@ Panel {
             }
 
             PanelButton {
+              root: rootItem
               width: parent.width
               text: root.tr("Hide these notes")
               onClicked: if (root.svc) root.svc.updateNotes = []
@@ -1215,6 +1239,7 @@ Panel {
             }
 
             PanelButton {
+              root: rootItem
               width: parent.width
               text: root.tr("Try again")
               active: true
@@ -1223,88 +1248,7 @@ Panel {
           }
 
           // ---------- Hero: moon or sun · title/status · Kelvin ----------
-          Item {
-            width: parent.width
-            implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroKelvinBox.implicitHeight)
-
-            Text {
-              id: heroIcon
-              textFormat: Text.PlainText
-              text: root.stopped ? "\uf011" : root.phaseIcon(root.info.phase || root.barPhase)
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.display
-              width: Style.space(28)
-              horizontalAlignment: Text.AlignHCenter
-              anchors.left: parent.left
-              anchors.verticalCenter: parent.verticalCenter
-            }
-
-            Column {
-              id: heroLabels
-              anchors.left: heroIcon.right
-              anchors.leftMargin: Style.space(12)
-              anchors.right: heroKelvinBox.left
-              anchors.rightMargin: Style.space(10)
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(2)
-
-              Text {
-                text: "Sunshift"
-                color: root.fg
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.title
-                font.bold: true
-                elide: Text.ElideRight
-                width: parent.width
-              }
-
-              Text {
-                textFormat: Text.PlainText
-                text: root.stateLine()
-                color: root.stateError() ? Commons.Color.urgent : root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                font.letterSpacing: 1.2
-                // Every error in full, with the part that says what to do (Neon on 1.9.2, F-008; UX K1).
-                wrapMode: root.stateError() ? Text.WordWrap : Text.NoWrap
-                elide: root.stateError() ? Text.ElideNone : Text.ElideRight
-                width: parent.width
-              }
-            }
-
-            Column {
-              id: heroKelvinBox
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-
-              Text {
-                id: heroKelvin
-                textFormat: Text.PlainText
-                text: root.temperature > 0 ? root.temperature + "K" : "—"
-                color: root.fg
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.displayLarge
-                font.bold: true
-                anchors.right: parent.right
-
-                HoverHandler { id: kelvinHover }
-                PanelToolTip { visible: kelvinHover.hovered; text: root.tr("Lower Kelvin is warmer light."); fontFamily: root.fontFamily }
-              }
-              // 2.1, first-use review: a word under the number says how warm it is, without hovering (before: only the
-              // tooltip, UX A6).
-              Text {
-                visible: text !== ""
-                textFormat: Text.PlainText
-                text: root.kelvinWord(root.temperature)
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                anchors.right: parent.right
-              }
-            }
-          }
+          Hero { root: rootItem }
 
           // ---------- Today's curve ----------
           // A control of its own since 2.1: the day preview. The keys walk the day on it, Left and Right a quarter of an
@@ -1504,6 +1448,7 @@ Panel {
               spacing: Style.space(6)
 
               PanelButton {
+                root: rootItem
                 id: firstUseButton
                 visible: !!root.info.suggestion
                 text: root.useText(root.canUseSuggestion, root.prepareFailed, root.tr("Use %1", root.info.suggestion ? root.info.suggestion.name : ""))
@@ -1511,11 +1456,13 @@ Panel {
                 onClicked: root.choose(root.info.suggestion)
               }
               PanelButton {
+                root: rootItem
                 id: firstSearchButton
                 text: root.tr("Search")
                 onClicked: root.showSearch(firstSearchButton)
               }
               PanelButton {
+                root: rootItem
                 id: firstLaterButton
                 text: root.tr("Keep fixed times")
                 onClicked: root.change({ place_later: true }, root.tr("Fixed times kept · choose a place under Show settings when you want sun times"))
@@ -1540,100 +1487,7 @@ Panel {
           // ---------- Pause ----------
           PanelSeparator { foreground: root.fg }
 
-          Column {
-            width: parent.width
-            spacing: Style.space(10)
-
-            // Without a pause the head says so: "FILTER ON" beside PAUSE read as "pause: filter on".
-            SectionHead {
-              title: root.tr("PAUSE")
-              value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart || root.barError === Logic.NOT_RUNNING ? root.tr("NOT RUNNING") : root.info.paused
-                ? (Number(root.info.until) === -1 ? root.tr("UNTIL YOU RESUME") : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
-                : (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("NOT PAUSED"))
-            }
-
-            PanelButton {
-              visible: root.canStart
-              width: parent.width
-              text: root.tr("Start Sunshift")
-              active: true
-              tooltipText: root.tr("Follow your schedule again")
-              onClicked: root.start()
-            }
-
-            Row {
-              id: presetRow
-              visible: !root.notRunning && !root.info.paused
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing * 2) / 3
-
-              PanelButton { width: presetRow.cellWidth; text: root.tr("15 min"); onClicked: root.pause(15) }
-              PanelButton { width: presetRow.cellWidth; text: root.tr("1 hour"); onClicked: root.pause(60) }
-              PanelButton { width: presetRow.cellWidth; text: root.tr("3 hours"); onClicked: root.pause(180) }
-            }
-
-            // Until the evening starts today, and until it starts tomorrow. After
-            // today's evening has begun both mean tomorrow, so only one shows. The labels say
-            // "evening", not "sunset": with fixed times the evening starts at its clock time.
-            Row {
-              id: eveningRow
-              visible: !root.notRunning && !root.info.paused && !!root.info.tomorrow_sunset
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property bool today: !!root.info.next_sunset_today
-              readonly property real cellWidth: today ? (width - spacing) / 2 : width
-
-              PanelButton {
-                visible: eveningRow.today
-                width: eveningRow.cellWidth
-                text: root.tr("Until this evening")
-                tooltipText: root.info.next_sunset ? root.tr("Pause until the evening starts today (%1)", root.info.next_sunset) : root.tr("Pause until the evening starts today")
-                onClicked: root.run(["evening"], root.tr("Paused until the evening starts"))
-              }
-              PanelButton {
-                width: eveningRow.cellWidth
-                text: root.tr("Until tomorrow evening")
-                tooltipText: root.info.tomorrow_sunset ? root.tr("Pause until the evening starts tomorrow (%1)", root.info.tomorrow_sunset) : root.tr("Pause until the evening starts tomorrow")
-                onClicked: root.run(["tomorrow"], root.tr("Paused until tomorrow evening"))
-              }
-            }
-
-            Row {
-              id: pausedRow
-              visible: !root.notRunning && !!root.info.paused
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing * 2) / 3
-              readonly property bool timed: Number(root.info.until) !== -1
-
-              PanelButton {
-                width: pausedRow.cellWidth
-                text: root.tr("+5 min")
-                enabled: pausedRow.timed
-                onClicked: root.run(["extend", "--minutes", "5"], root.tr("Pause extended"))
-              }
-              PanelButton {
-                width: pausedRow.cellWidth
-                text: root.tr("+1 hour")
-                enabled: pausedRow.timed
-                onClicked: root.run(["extend", "--minutes", "60"], root.tr("Pause extended"))
-              }
-              PanelButton {
-                width: pausedRow.cellWidth
-                text: root.tr("Resume")
-                active: true
-                onClicked: root.run(["resume"], root.tr("Filter returns gradually"))
-              }
-            }
-
-            // Pause and Hold show the same length buttons; this line says what a pause does (UX A2). Only beside
-            // those buttons: off or not running, there is nothing to pause (UX review R5-1).
-            Note {
-              visible: root.hints && !root.notRunning
-              brief: root.tr("True colours for a while: the filter is off, then fades back.")
-            }
-          }
+          PauseBlock { id: pauseBox; root: rootItem }
 
           // ---------- Profiles ----------
           // One click: a colour (and for some a brightness) until the morning; the schedule stays as it is.
@@ -1648,6 +1502,7 @@ Panel {
 
             // NONE, not OFF: OFF beside PROFILE read as "Sunshift is off" while the screen was warm.
             SectionHead {
+              root: rootItem
               title: root.tr("PROFILE")
               value: root.barError === Logic.NOT_RUNNING ? root.tr("NOT RUNNING") : root.info.profile && !root.holding ? String(root.info.profile.until_text).toUpperCase() : root.tr("NONE")
             }
@@ -1664,6 +1519,7 @@ Panel {
                 model: root.info.profiles || []
 
                 PanelButton {
+                  root: rootItem
                   required property var modelData
                   readonly property bool chosen: !!root.info.profile && root.info.profile.key === modelData.key
                   width: profileGrid.cellWidth
@@ -1683,113 +1539,7 @@ Panel {
           // 04.12.). Before a hold the slider only chooses; while one runs, moving it changes the held colour.
           PanelSeparator { foreground: root.fg; visible: !root.notRunning }
 
-          Column {
-            id: holdBlock
-            visible: !root.notRunning
-            width: parent.width
-            spacing: Style.space(10)
-            readonly property var range: root.info.hold || ({ minimum: 1000, maximum: 6500, step: 100 })
-            readonly property bool timed: root.holding && Number(root.info.profile.until) !== -1
-            property int chosen: 0  // the slider's choice before a hold, until the panel closes (F-005); 0: the screen's colour now
-            Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }
-            readonly property int kelvin: root.holding ? Number(root.info.profile.temperature)
-                                                       : (chosen || root.holdStart(root.barTemperature, range))
-
-            SliderBlock {
-              title: root.tr("HOLD")
-              unit: "K"
-              preview: true
-              minimum: holdBlock.range.minimum
-              maximum: holdBlock.range.maximum
-              step: holdBlock.range.step
-              value: holdBlock.kelvin
-              override: root.holding ? (holdBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + String(root.info.profile.until_text) : ""
-              pick: function(k) {
-                if (root.holding) {
-                  // Shown at once, not only after the next read (reaudit 05.12., F-004).
-                  root.info = Object.assign({}, root.info, { profile: Object.assign({}, root.info.profile, { temperature: k }) })
-                  root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k))
-                }
-                else holdBlock.chosen = k
-              }
-            }
-
-            Row {
-              id: holdRow
-              visible: !root.holding
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing * 2) / 3
-
-              PanelButton { width: holdRow.cellWidth; text: root.tr("15 min"); onClicked: root.hold(["--minutes", "15"]) }
-              PanelButton { width: holdRow.cellWidth; text: root.tr("1 hour"); onClicked: root.hold(["--minutes", "60"]) }
-              PanelButton { width: holdRow.cellWidth; text: root.tr("3 hours"); onClicked: root.hold(["--minutes", "180"]) }
-            }
-
-            // Like the pause's: after today's evening has begun both mean tomorrow, so only one shows.
-            Row {
-              id: holdEveningRow
-              visible: !root.holding && !!root.info.tomorrow_sunset
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property bool today: !!root.info.next_sunset_today
-              readonly property real cellWidth: today ? (width - spacing) / 2 : width
-
-              PanelButton {
-                visible: holdEveningRow.today
-                width: holdEveningRow.cellWidth
-                text: root.tr("Until this evening")
-                tooltipText: root.info.next_sunset ? root.tr("Hold until the evening starts today (%1)", root.info.next_sunset) : root.tr("Hold until the evening starts today")
-                onClicked: root.hold(["--until", "evening"])
-              }
-              PanelButton {
-                width: holdEveningRow.cellWidth
-                text: root.tr("Until tomorrow evening")
-                tooltipText: root.info.tomorrow_sunset ? root.tr("Hold until the evening starts tomorrow (%1)", root.info.tomorrow_sunset) : root.tr("Hold until the evening starts tomorrow")
-                onClicked: root.hold(["--until", "tomorrow"])
-              }
-            }
-
-            PanelButton {
-              visible: !root.holding
-              width: parent.width
-              text: root.tr("Until you let go")
-              tooltipText: root.tr("Hold this colour day and night until you press Let go")
-              onClicked: root.hold(["--minutes", "0"])
-            }
-
-            Row {
-              id: holdingRow
-              visible: root.holding
-              width: parent.width
-              spacing: Style.space(6)
-              readonly property real cellWidth: (width - spacing * 2) / 3
-
-              PanelButton {
-                width: holdingRow.cellWidth
-                text: root.tr("+5 min")
-                enabled: holdBlock.timed
-                onClicked: root.run(["hold", "extend", "--minutes", "5"], root.tr("Hold extended"))
-              }
-              PanelButton {
-                width: holdingRow.cellWidth
-                text: root.tr("+1 hour")
-                enabled: holdBlock.timed
-                onClicked: root.run(["hold", "extend", "--minutes", "60"], root.tr("Hold extended"))
-              }
-              PanelButton {
-                width: holdingRow.cellWidth
-                text: root.tr("Let go")
-                active: true
-                onClicked: root.run(["hold", "off"], root.tr("Back to your schedule"))
-              }
-            }
-
-            Note {
-              brief: root.tr("One colour of your own, day and night, until the time you pick. Moving the slider while it holds changes the colour, not the end.")
-              more: root.tr("A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends the profile. Brightness stays with its slider.")
-            }
-          }
+          HoldBlock { id: holdBox; root: rootItem }
 
           // ---------- True colours: apps and full screen ----------
           PanelSeparator { visible: !root.stopped; foreground: root.fg }
@@ -1834,6 +1584,7 @@ Panel {
                 }
 
                 PanelButton {
+                  root: rootItem
                   id: removeButton
                   readonly property bool navDeletes: true  // Delete or x on it removes the app, as in Omarchy's lists
                   anchors.right: parent.right
@@ -1845,12 +1596,14 @@ Panel {
             }
 
             PanelButton {
+              root: rootItem
               width: parent.width
               text: root.tr("Add the app in front")
               onClicked: root.run(["app", "add"], root.tr("App added · true colours while it is in front"))
             }
 
             Note {
+              root: rootItem
               brief: root.tr("True colours while one of these apps is in front.")
               more: root.tr("For photo editing or films. Add adds the app you used last before opening this panel; Sunshift reads only the app's name, never what is in its window.")
             }
@@ -1878,6 +1631,7 @@ Panel {
               readonly property real cellWidth: (width - spacing) / 2
 
               PanelButton {
+                root: rootItem
                 width: fullscreenButtons.cellWidth
                 text: root.tr("Off")
                 choice: true
@@ -1885,6 +1639,7 @@ Panel {
                 onClicked: root.change({ pause_fullscreen: false }, root.tr("Full-screen pause off"))
               }
               PanelButton {
+                root: rootItem
                 width: fullscreenButtons.cellWidth
                 text: root.tr("On")
                 choice: true
@@ -1894,6 +1649,7 @@ Panel {
             }
 
             Note {
+              root: rootItem
               brief: root.tr("On: true colours while a window fills the screen (Super + F).")
               more: root.tr("For films and games. Full width and the screensaver do not count.")
             }
@@ -1911,6 +1667,7 @@ Panel {
             spacing: Style.space(6)
 
             PanelButton {
+              root: rootItem
               visible: !root.stopped && !root.oldService  // the service of Sunshift 1.9 would not hear it
               text: root.tr("Quit Sunshift")
               // The label stays short so the three buttons fit in one row; the tooltip says it is more than closing.
@@ -1921,6 +1678,7 @@ Panel {
             // Schedule, colours and location unfold right under these buttons (the user's choice, 02.12.). Shown also
             // for the running location search: one click folds it all, search included.
             PanelButton {
+              root: rootItem
               id: settingsButton
               text: root.settingsShown ? root.tr("Hide settings") : root.tr("Show settings")
               tooltipText: root.settingsShown ? "" : root.settingsSummary()
@@ -1929,6 +1687,7 @@ Panel {
             }
 
             PanelButton {
+              root: rootItem
               text: root.hints ? root.tr("Hide hints") : root.tr("Show hints")
               tooltipText: root.tr("The grey notes under the settings")
               enabled: root.loaded
@@ -1938,6 +1697,7 @@ Panel {
 
           // Quit's note right under its button (review C4), not past the unfolded settings far below it.
           Note {
+            root: rootItem
             visible: root.hints && !root.stopped && !root.oldService  // only with its button (UX review R5-2)
             brief: root.tr("Quit turns the filter off on every screen until you start Sunshift again or log in next time.")
           }
@@ -1955,97 +1715,13 @@ Panel {
             // ---------- Schedule ----------
             PanelSeparator { foreground: root.fg }
 
-            Column {
-              width: parent.width
-              spacing: Style.space(10)
-
-              SectionHead {
-                title: root.tr("SCHEDULE")
-                id: scheduleHead
-                value: root.solar ? root.placeName().toUpperCase() : root.tr("SAME TIMES EVERY DAY")
-              }
-
-              Row {
-                id: modeRow
-                width: parent.width
-                spacing: Style.space(6)
-                readonly property real cellWidth: (width - spacing) / 2
-
-                PanelButton {
-                  width: modeRow.cellWidth
-                  text: root.tr("Fixed times")
-                  choice: true
-                  active: root.loaded && !root.solar
-                  onClicked: root.chooseMode("manual")
-                }
-                PanelButton {
-                  id: sunTimesButton
-                  width: modeRow.cellWidth
-                  text: root.tr("Sun times")
-                  choice: true
-                  active: root.solar
-                  onClicked: root.chooseMode("solar", sunTimesButton)
-                }
-              }
-
-              TimeRow {
-                label: root.tr("Day starts")
-                value: root.solar ? (root.sched.morning || "—") : (root.cfg.morning || "—")
-                detail: root.solar ? root.sunDetail("morning", root.info.sun || {}, root.cfg.sunrise_offset) : ""
-                step: root.solar ? 30 : 15
-                canDown: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360)
-                canUp: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) + 30 <= 360)
-                onMoved: function(delta) {
-                  if (root.solar) root.change({ sunrise_offset: Number(root.cfg.sunrise_offset) + delta, mode: "solar" }, root.tr("Morning offset saved"))
-                  else root.change({ morning: root.shiftTime(root.cfg.morning, delta) }, root.tr("Day start saved"))
-                }
-              }
-
-              TimeRow {
-                label: root.tr("Evening starts")
-                value: root.solar ? (root.sched.evening || "—") : (root.cfg.evening || "—")
-                detail: root.solar ? root.sunDetail("evening", root.info.sun || {}, root.cfg.sunset_offset) : ""
-                step: root.solar ? 30 : 15
-                canDown: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) - 30 >= -360)
-                canUp: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) + 30 <= 360)
-                onMoved: function(delta) {
-                  if (root.solar) root.change({ sunset_offset: Number(root.cfg.sunset_offset) + delta, mode: "solar" }, root.tr("Evening offset saved"))
-                  else root.change({ evening: root.shiftTime(root.cfg.evening, delta) }, root.tr("Evening start saved"))
-                }
-              }
-
-              // With sun times: fade for the minutes of the slider, or through civil twilight, which is longer in summer
-              // and in the north (the user's choice, 04.12.).
-              Row {
-                id: twilightRow
-                visible: root.solar
-                width: parent.width
-                spacing: Style.space(6)
-                readonly property real cellWidth: (width - spacing) / 2
-
-                PanelButton {
-                  width: twilightRow.cellWidth
-                  text: root.tr("Fade for set minutes")
-                  choice: true
-                  active: root.loaded && !root.cfg.twilight
-                  tooltipText: root.tr("The evening fades from sunset for the minutes under Fade, the morning from sunrise")
-                  onClicked: if (root.cfg.twilight) root.change({ twilight: false }, root.tr("Fades last the minutes under Fade"))
-                }
-                PanelButton {
-                  width: twilightRow.cellWidth
-                  text: root.tr("Fade through twilight")
-                  choice: true
-                  active: !!root.cfg.twilight
-                  tooltipText: root.tr("The evening fades from sunset until dusk ends, the morning from dawn until sunrise")
-                  onClicked: if (!root.cfg.twilight) root.change({ twilight: true }, root.tr("Fades follow the twilight"))
-                }
-              }
-            }
+            ScheduleBlock { id: scheduleBox; root: rootItem }
 
             // ---------- Colors and fade ----------
             PanelSeparator { foreground: root.fg }
 
             SliderBlock {
+              root: rootItem
               title: root.tr("DAYTIME")
               saved: root.tr("Daytime saved")
               unit: "K"
@@ -2057,6 +1733,7 @@ Panel {
             }
 
             SliderBlock {
+              root: rootItem
               title: root.tr("EVENING")
               saved: root.tr("Evening saved")
               unit: "K"
@@ -2069,6 +1746,7 @@ Panel {
             }
 
             SliderBlock {
+              root: rootItem
               title: root.tr("FADE")
               saved: root.tr("Fade saved")
               unit: root.tr("min")
@@ -2081,6 +1759,7 @@ Panel {
             }
 
             SliderBlock {
+              root: rootItem
               title: root.tr("BRIGHTNESS")
               saved: root.tr("Brightness saved")
               unit: "%"
@@ -2093,12 +1772,14 @@ Panel {
             }
 
             Note {
+              root: rootItem
               brief: root.tr("Lower Kelvin is warmer light. Fade is how long the change takes; with Fade through twilight, dawn and dusk set it, and Fade counts only on days without them.")
               more: root.tr("Brightness dims below the screen's own minimum, day and night. Turning a laptop screen above half brightness sets the Brightness slider back to 100 % and ends the dimming.")
             }
 
             // The optional shortcuts: the one thing Sunshift writes into Hyprland's settings, and only on this click.
             PanelButton {
+              root: rootItem
               id: keysButton
               width: parent.width
               enabled: root.loaded
@@ -2108,6 +1789,7 @@ Panel {
             }
 
             Note {
+              root: rootItem
               brief: root.info.shortcuts ? root.tr("Super + brightness keys change Brightness in 5 % steps; brightness up at full ends the dimming.") : root.tr("Super + brightness keys can change Brightness in 5 % steps.")
               more: root.info.shortcuts ? root.tr("Removing Sunshift takes them out too, as long as Sunshift is switched on then. Switched off before, they stay in Hyprland's settings and do nothing: remove them here first, or by hand as docs/DETAILS.md says.") : root.tr("The button adds them to Hyprland's settings (one file and one line), and takes them out again.")
             }
@@ -2115,6 +1797,7 @@ Panel {
             // Omarchy's own night-light icon says what Sunshift's icon says. Sunshift changes the bar only on this
             // click; without indicators in the bar there is nothing to offer.
             PanelButton {
+              root: rootItem
               id: indicatorButton
               width: parent.width
               visible: root.indicatorState === "shown" || root.indicatorState === "hidden"
@@ -2125,6 +1808,7 @@ Panel {
             }
 
             Note {
+              root: rootItem
               visible: root.hints && indicatorButton.visible
               brief: root.tr("Sunshift's icon shows the night light, so Omarchy's own icon can go; this changes the bar's list of indicators.")
             }
@@ -2134,505 +1818,21 @@ Panel {
             // the morning fade; the panel's curve shows it.
             PanelSeparator { foreground: root.fg }
 
-            Column {
-              id: bedtimeBlock
-              width: parent.width
-              spacing: Style.space(10)
-              readonly property bool on: !!root.cfg.bedtime
-
-              SectionHead {
-                title: root.tr("BEDTIME")
-                value: bedtimeBlock.on ? root.tr("FROM %1", root.cfg.bedtime_start || "23:00") : root.tr("OFF")
-              }
-
-              Row {
-                id: bedtimeRow
-                width: parent.width
-                spacing: Style.space(6)
-                readonly property real cellWidth: (width - spacing) / 2
-
-                PanelButton {
-                  width: bedtimeRow.cellWidth
-                  text: root.tr("Off")
-                  choice: true
-                  active: root.loaded && !bedtimeBlock.on
-                  onClicked: if (bedtimeBlock.on) root.change({ bedtime: false }, root.tr("Bedtime off"))
-                }
-                PanelButton {
-                  width: bedtimeRow.cellWidth
-                  text: root.tr("On")
-                  choice: true
-                  active: bedtimeBlock.on
-                  tooltipText: root.tr("From your bedtime warmer still, and darker if you like, until the morning")
-                  onClicked: if (!bedtimeBlock.on) root.change({ bedtime: true }, root.tr("Bedtime on"))
-                }
-              }
-
-              TimeRow {
-                visible: bedtimeBlock.on
-                label: root.tr("Bedtime")
-                value: root.cfg.bedtime_start || "—"
-                detail: root.tr("then %1 min to the late colour", 30)
-                step: 15
-                canDown: root.loaded
-                canUp: root.loaded
-                onMoved: function(delta) { root.change({ bedtime_start: root.shiftTime(root.cfg.bedtime_start, delta) }, root.tr("Bedtime saved")) }
-              }
-
-              // Never cooler than the evening colour: the slider ends there. With an evening colour of 1000 K there
-              // is nothing to choose: it shows 1000 K and rests (ceiling).
-              SliderBlock {
-                visible: bedtimeBlock.on
-                title: root.tr("LATE COLOUR")
-                saved: root.tr("Late colour saved")
-                unit: "K"
-                key: "bedtime_night"
-                preview: true
-                minimum: 1000
-                maximum: Math.max(1100, Number(root.cfg.night) || 4000)
-                ceiling: Number(root.cfg.night) || 4000
-                step: 100
-                value: Math.min(Number(root.cfg.bedtime_night) || 2700, Number(root.cfg.night) || 4000)
-              }
-
-              SliderBlock {
-                visible: bedtimeBlock.on
-                title: root.tr("LATE BRIGHTNESS")
-                saved: root.tr("Late brightness saved")
-                unit: "%"
-                key: "bedtime_brightness"
-                minimum: 40
-                maximum: 100
-                step: 5
-                value: Number(root.cfg.bedtime_brightness) || 100
-              }
-
-              Note {
-                brief: root.tr("From the bedtime the screen fades over 30 minutes to the late colour and brightness, until the morning fade.")
-                more: root.tr("A bedtime before the evening starts it with the evening. The late brightness dims the screen unless Brightness is darker; set Brightness during the late stage and it counts until the morning. A pause, a profile or a held colour still wins.")
-              }
-            }
+            BedtimeBlock { id: bedtimeBox; root: rootItem }
 
             // ---------- Screens ----------
             // Single screens neutral: only with python-pywayland, which Sunshift's helper (share/ctm.py) needs; else
             // one line says which package to install.
             PanelSeparator { foreground: root.fg }
 
-            Column {
-              id: screensBlock
-              width: parent.width
-              spacing: Style.space(6)
-
-              SectionHead {
-                title: root.tr("SCREENS")
-                value: root.screensValue(root.screensInfo)
-              }
-
-              Repeater {
-                id: screensRepeater
-                model: root.screensInfo.available ? root.screensInfo.list : []
-
-                Item {
-                  id: screenRow
-                  required property var modelData
-                  width: screensBlock.width
-                  implicitHeight: Math.max(screenName.implicitHeight, screenButton.implicitHeight)
-
-                  Column {
-                    id: screenName
-                    anchors.left: parent.left
-                    anchors.right: screenButton.left
-                    anchors.rightMargin: Style.space(6)
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Text {
-                      width: parent.width
-                      textFormat: Text.PlainText
-                      text: root.screenLabel(screenRow.modelData)
-                      color: screenRow.modelData.connected ? root.fg : root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.bodySmall
-                      elide: Text.ElideRight
-                    }
-
-                    // What the screen really gets; a screen that does not follow its choice is said in the main colour.
-                    Text {
-                      width: parent.width
-                      visible: text !== ""
-                      textFormat: Text.PlainText
-                      text: root.screenColour(screenRow.modelData)
-                      color: screenRow.modelData.state === "failed" ? root.fg : root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                      font.bold: screenRow.modelData.state === "failed"
-                      elide: Text.ElideRight
-                    }
-                  }
-
-                  PanelButton {
-                    id: screenButton
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    enabled: root.loaded
-                    text: root.screenButton(screenRow.modelData, root.screensInfo.active)
-                    tooltipText: screenRow.modelData.neutral ? root.tr("Click: this screen follows the schedule again") : root.tr("Click: this screen stays neutral, without colour or dimming")
-                    onClicked: root.run(["screen", screenRow.modelData.name, screenRow.modelData.neutral ? "follow" : "neutral"], "")
-                  }
-                }
-              }
-
-              // Said also with the hints hidden: it is the only thing this part shows then.
-              Text {
-                width: parent.width
-                visible: !root.screensInfo.available || !!root.screensInfo.error
-                textFormat: Text.PlainText
-                text: root.screensInfo.error || root.screensInfo.hint || ""
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                wrapMode: Text.WordWrap
-              }
-
-              Note {
-                visible: root.hints && root.screensInfo.available
-                brief: root.tr("A neutral screen keeps true colours, for photo work or a TV.")
-                more: root.tr("The choice stays with the screen's name, also while it is unplugged. While one stays neutral, Sunshift's own helper takes hyprsunset's place.")
-              }
-            }
+            ScreensBlock { id: screensBox; root: rootItem }
 
             // ---------- Location ----------
             PanelSeparator { foreground: root.fg }
 
-            Column {
-              id: locationColumn
-              width: parent.width
-              spacing: Style.space(8)
+            LocationBlock { id: locationBox; root: rootItem }
 
-              Item {
-                width: parent.width
-                implicitHeight: Math.max(locationHeader.implicitHeight, changeButton.implicitHeight)
-
-                PanelSectionHeader {
-                  id: locationHeader
-                  text: root.tr("LOCATION")
-                  foreground: root.fg
-                  fontFamily: root.fontFamily
-                  anchors.left: parent.left
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-
-                PanelButton {
-                  id: changeButton
-                  // Nothing to change yet without a place (UX C1).
-                  text: root.editingLocation ? root.tr("Cancel") : root.cfg.location ? root.tr("Change") : root.tr("Choose")
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  onClicked: root.editingLocation = !root.editingLocation
-                }
-              }
-
-              Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                text: root.cfg.location ? root.loc(root.cfg.location.name) + " · " + root.cfg.location.timezone : root.configUnreadable ? root.tr("Your settings file could not be read. The screen keeps its current colour until the file is fixed; the settings shown here are only the defaults. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")
-                color: root.fg
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
-                wrapMode: Text.WordWrap
-              }
-
-              Item {
-                id: repairRow
-                visible: root.configUnreadable
-                width: parent.width
-                implicitHeight: Math.max(repairText.implicitHeight, repairButton.implicitHeight)
-
-                Text {
-                  id: repairText
-                  anchors.left: parent.left
-                  anchors.right: repairButton.left
-                  anchors.rightMargin: Style.space(6)
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  text: root.tr("Repair keeps the damaged file beside the original as a copy and starts with the default settings. Wi-Fi location and OpenStreetMap stay off.")
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                  wrapMode: Text.WordWrap
-                }
-
-                PanelButton {
-                  id: repairButton
-                  text: root.tr("Repair settings file")
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  onClicked: root.repairSettings()
-                }
-              }
-
-              Text {
-                visible: !root.configUnreadable && !!root.info.config_backup
-                width: parent.width
-                textFormat: Text.PlainText
-                text: root.info.config_backup ? root.tr("The settings file that could not be used is kept as %1 in the settings folder.", root.info.config_backup) : ""
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                wrapMode: Text.WordWrap
-              }
-
-              Item {
-                id: suggestionRow
-                visible: !root.cfg.location && !!root.info.suggestion
-                width: parent.width
-                implicitHeight: Math.max(suggestionText.implicitHeight, useButton.implicitHeight)
-
-                Text {
-                  id: suggestionText
-                  anchors.left: parent.left
-                  anchors.right: useButton.left
-                  anchors.rightMargin: Style.space(6)
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  text: (root.info.suggestion ? (root.info.suggestion.source === "weather" ? root.tr("Suggested from Omarchy's weather: %1", root.info.suggestion.name) : root.tr("Suggested from your time zone: %1", root.info.suggestion.name)) : "") + (root.suggestionBlocked ? "\n" + root.blockedText : "")
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                  wrapMode: Text.WordWrap
-                }
-
-                PanelButton {
-                  id: useButton
-                  text: root.useText(root.canUseSuggestion, root.prepareFailed, root.tr("Use"))
-                  enabled: root.canUseSuggestion  // until a read after the place list names the suggestion's time zone
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  onClicked: root.choose(root.info.suggestion)
-                }
-              }
-
-
-              Item {
-                id: searchRow
-                visible: root.editingLocation
-                width: parent.width
-                implicitHeight: Math.max(locationField.implicitHeight, searchButton.implicitHeight)
-                // Opening the search builds the place list's index if this version has none yet (a few seconds, once)
-                // while the user types; suggestions stay empty until it is ready.
-                onVisibleChanged: if (visible && !prepareProc.running) prepareProc.running = true
-
-                TextField {
-                  id: locationField
-                  readonly property bool navStop: true
-                  readonly property string navName: root.tr("Location search")
-                  // Clicked or opened by Change: the cursor is here, so Tab goes on from the field.
-                  onActiveFocusChanged: if (activeFocus) { root.navOn = true; root.navItem = locationField }
-                  anchors.left: parent.left
-                  anchors.right: searchButton.left
-                  anchors.rightMargin: Style.space(6)
-                  anchors.verticalCenter: parent.verticalCenter
-                  placeholderText: root.tr("Town or postal code")
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                  foreground: root.fg
-                  horizontalPadding: Style.spacing.controlGap
-                  verticalPadding: Style.spacing.controlPaddingY
-                  onAccepted: root.accept(text)
-                  onTextEdited: root.typed()
-                  Keys.onDownPressed: if (root.results.length) root.picked = root.stepPick(root.picked, root.results.length, 1); else root.navDo("down", false)
-                  Keys.onUpPressed: if (root.picked >= 0) root.picked = root.stepPick(root.picked, root.results.length, -1); else root.navDo("up", false)
-                  Keys.onEscapePressed: root.editingLocation = false
-                  // Tab goes on from the field to the next control, whatever the text input would do with it.
-                  Keys.onTabPressed: root.navDo("next", false)
-                  Keys.onBacktabPressed: root.navDo("previous", false)
-                  // The text of the search before is selected: typing replaces it.
-                  onVisibleChanged: if (visible) Qt.callLater(function() { locationField.forceActiveFocus(); locationField.selectAll() })
-                }
-
-                PanelButton {
-                  id: searchButton
-                  text: root.searching ? "…" : root.tr("Search")
-                  enabled: !root.searching
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  onClicked: root.search(locationField.text)
-                }
-              }
-
-              Note {
-                visible: root.editingLocation
-                brief: root.tr("A town or postal code is enough, no street address. Suggestions and Enter search a place list on this computer; nothing you type leaves it.")
-                more: root.cfg.osm_search ? root.tr("Only when you press Search online does the typed text go to Open-Meteo and OpenStreetMap (for a postal code with the country code of your time zone). Place list: GeoNames (CC BY 4.0); online data © OpenStreetMap contributors.")
-                  : root.tr("Only when you press Search online does the typed text go to Open-Meteo. Place list: GeoNames (CC BY 4.0).")
-              }
-
-              Repeater {
-                model: root.results  // only filled while the search is open
-
-                CursorSurface {
-                  id: resultRow
-                  required property var modelData
-                  required property int index
-                  readonly property bool isPicked: index === root.picked
-                  // A result is a control too: the cursor picks it, Enter or Space chooses it (gate N8).
-                  readonly property bool navStop: true
-                  readonly property string navName: String(resultRow.modelData.name)
-                  readonly property int navResult: resultRow.index
-                  function navActivate() { root.choose(resultRow.modelData) }
-                  // For screen readers: a list item named by its place and time zone, pressed like a click (review F-010).
-                  Accessible.role: Accessible.ListItem
-                  Accessible.name: resultRow.navName + ", " + resultRow.modelData.timezone
-                  Accessible.onPressAction: resultRow.navActivate()
-                  Accessible.selectable: true
-                  Accessible.selected: resultRow.isPicked  // the one Enter takes (release re-audit 13.12., F-010)
-                  onIsPickedChanged: if (isPicked) { var f = scrollArea.contentItem; f.contentY = root.scrollFor(resultRow.mapToItem(panelColumn, 0, 0).y, height, f.contentY, f.height) }
-                  width: panelColumn.width
-                  implicitHeight: resultText.implicitHeight + Style.spacing.lg
-                  foreground: root.fg
-                  hasCursor: resultRow.index === root.picked
-
-                  Text {
-                    id: resultText
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.leftMargin: Style.space(6)
-                    anchors.rightMargin: Style.space(6)
-                    anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
-                    text: resultRow.modelData.name + "\n" + resultRow.modelData.timezone
-                    color: root.fg
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    wrapMode: Text.WordWrap
-                  }
-
-                  MouseArea {
-                    id: resultMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: { var g = resultMouse.mapToGlobal(resultMouse.mouseX, resultMouse.mouseY); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
-                    onPositionChanged: function(mouse) { var g = resultMouse.mapToGlobal(mouse.x, mouse.y); if (root.pointerMoved(g.x, g.y)) root.picked = resultRow.index }
-                    onClicked: root.choose(resultRow.modelData)
-                  }
-                }
-              }
-
-              Row {
-                id: searchExtras
-                visible: root.editingLocation && (root.canSearchOnline || root.canForget)
-                width: parent.width
-                spacing: Style.space(6)
-                readonly property real cellWidth: (width - spacing) / 2
-
-                PanelButton {
-                  id: onlineButton
-                  visible: root.canSearchOnline
-                  width: searchExtras.cellWidth
-                  text: root.tr("Search online")
-                  onClicked: root.search(locationField.text, true)
-                }
-                PanelButton {
-                  id: forgetButton
-                  visible: root.canForget
-                  width: searchExtras.cellWidth
-                  text: root.tr("Forget searches")
-                  onClicked: root.forgetSearches()
-                }
-              }
-
-              Column {
-                id: osmRow
-                visible: root.editingLocation && root.loaded
-                width: parent.width
-                spacing: Style.space(6)
-
-                Text {
-                  width: parent.width
-                  textFormat: Text.PlainText
-                  text: root.tr("Online search also asks OpenStreetMap")
-                  color: root.fg
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                }
-
-                Row {
-                  id: osmButtons
-                  width: parent.width
-                  spacing: Style.space(6)
-                  readonly property real cellWidth: (width - spacing) / 2
-
-                  PanelButton {
-                    width: osmButtons.cellWidth
-                    text: root.tr("Off")
-                    choice: true
-                    active: !root.info.consent_unknown && !root.cfg.osm_search
-                    enabled: root.loaded && !root.info.consent_unknown
-                    onClicked: if (root.cfg.osm_search) root.change({ osm_search: false }, root.tr("OpenStreetMap off · online search asks Open-Meteo only"))
-                  }
-                  PanelButton {
-                    width: osmButtons.cellWidth
-                    text: root.tr("On")
-                    choice: true
-                    active: !root.info.consent_unknown && !!root.cfg.osm_search
-                    enabled: root.loaded && !root.info.consent_unknown
-                    onClicked: if (!root.cfg.osm_search) root.change({ osm_search: true }, root.tr("OpenStreetMap on · it finds streets and districts"))
-                  }
-                }
-
-                Note {
-                  visible: root.hints || !!root.info.consent_unknown
-                  brief: root.info.consent_unknown ? root.consentUnknown() : root.tr("OpenStreetMap knows districts and every postal code. On: online searches also go to its Nominatim service.")
-                  more: root.info.consent_unknown ? "" : root.tr("At most one request a second, answers kept for 30 days, as Nominatim asks; older ones go the next time Sunshift runs. Forget searches removes them, also before you remove Sunshift.")
-                }
-              }
-            }
-
-            Column {
-              id: wifiRow
-              visible: root.loaded && (root.editingLocation || !!root.cfg.auto_locate)  // cfg is empty before: "Off" would show for any setting
-              width: parent.width
-              spacing: Style.space(6)
-
-              Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                text: root.tr("Find location via Wi-Fi")
-                color: root.fg
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
-              }
-
-              Row {
-                id: wifiButtons
-                width: parent.width
-                spacing: Style.space(6)
-                readonly property real cellWidth: (width - spacing) / 2
-
-                PanelButton {
-                  width: wifiButtons.cellWidth
-                  text: root.tr("Off")
-                  choice: true
-                  active: !root.info.consent_unknown && !root.cfg.auto_locate && !root.locating
-                  enabled: root.loaded && (!root.info.consent_unknown || root.locating)
-                  onClicked: root.setAutoLocate(false)
-                }
-                PanelButton {
-                  width: wifiButtons.cellWidth
-                  text: root.locating ? root.tr("Finding …") : root.tr("On")
-                  choice: true
-                  active: !root.info.consent_unknown && (!!root.cfg.auto_locate || root.locating)
-                  enabled: root.loaded && !root.locating && !root.info.consent_unknown
-                  onClicked: root.setAutoLocate(true)
-                }
-              }
-
-              Note {
-                visible: root.hints || !!root.cfg.auto_locate || root.locating || !!root.info.consent_unknown
-                brief: root.locatedBrief()
-                more: root.locatedMore()
-              }
-            }
+            WifiBlock { id: wifiBox; root: rootItem }
 
           }
           // ---------- End of the settings ----------
@@ -2646,302 +1846,5 @@ Panel {
     }
   }
 
-  // A section's title on the left and its state on the right; a long state (an app or place name) is cut short
-  // before it runs into the title.
-  component SectionHead: Item {
-    id: head
-    property string title: ""
-    property string value: ""
-
-    width: parent ? parent.width : 0
-    implicitHeight: Math.max(headTitle.implicitHeight, headValue.implicitHeight)
-
-    PanelSectionHeader {
-      id: headTitle
-      text: head.title
-      foreground: root.fg
-      fontFamily: root.fontFamily
-      anchors.left: parent.left
-      anchors.verticalCenter: parent.verticalCenter
-    }
-
-    Text {
-      id: headValue
-      textFormat: Text.PlainText
-      text: head.value
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-      font.bold: true
-      horizontalAlignment: Text.AlignRight
-      elide: Text.ElideRight
-      anchors.left: headTitle.right
-      anchors.leftMargin: Style.space(10)
-      anchors.right: parent.right
-      anchors.rightMargin: Style.space(6)
-      anchors.verticalCenter: parent.verticalCenter
-    }
-  }
-
-  // A grey note under a setting, whole: one short sentence and the rest.
-  // Gone with the hints switched off, folded again when the panel closes.
-  component Note: Text {
-    id: note
-    property string brief: ""
-    property string more: ""
-
-    visible: root.hints
-    width: parent ? parent.width : 0
-    textFormat: Text.PlainText
-    text: root.noteWords(note.brief, note.more)
-    color: root.dim
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.caption
-    wrapMode: Text.WordWrap
-  }
-
-  // Every button of the panel: reached with the keyboard and pressed with Enter or Space (gate N8); the cursor
-  // paints the stock hover-cursor fill and border, the same mark as in Omarchy's own panels.
-  component PanelButton: Button {
-    id: panelButton
-    // A choice is a button whose fill says how something is set (Off / On, a profile), not "press here". A light fill
-    // alone did not say which half of a pair is set, and the stock Button paints the hover-cursor fill over it (UX A1,
-    // A4). The chosen one is the stock Button's selected state, as in Omarchy's own panels (the network panel's band
-    // pills): its fill, a bold label in the theme's selected colour that the cursor does not cover, and the selected
-    // border where the theme sets one. It replaced a check mark beside the label (the user's choice, 16.12.).
-    property bool choice: false
-    readonly property bool showsChosen: panelButton.choice && panelButton.active
-    selected: panelButton.showsChosen
-    readonly property bool navStop: true
-    readonly property string navName: panelButton.text
-    function navActivate() { panelButton.clicked() }
-    // For screen readers: Omarchy's Button is a plain rectangle to them, without a role, a name or a way to press it.
-    // The press action is theirs alone, a pointer's click does not go through it (bedienung-2).
-    Accessible.role: panelButton.choice ? Accessible.RadioButton : Accessible.Button
-    Accessible.name: panelButton.text
-    Accessible.description: panelButton.tooltipText
-    Accessible.onPressAction: if (panelButton.enabled) panelButton.clicked()
-    // A choice says whether it is the chosen half of its pair, as its bold label does (review F-010).
-    Accessible.checkable: panelButton.choice
-    Accessible.checked: panelButton.showsChosen
-    hasCursor: root.navShows(panelButton)
-    fontSize: Style.font.bodySmall
-    foreground: root.fg
-    fontFamily: root.fontFamily
-    // The stock Button gives the label its width less half this padding, and shrinks or elides only what still does
-    // not fit, the bold label of a chosen one included.
-    horizontalPadding: Style.spacing.controlPaddingX
-    verticalPadding: Style.spacing.controlPaddingY
-    bordered: true
-    opacity: enabled ? 1 : 0.4
-  }
-
-  // A start time with − / + buttons: 15-minute steps for fixed times, 30-minute
-  // offsets for sun times.
-  component TimeRow: Item {
-    id: timeRow
-    property string label: ""
-    property string value: ""
-    property string detail: ""
-    property int step: 15
-    property bool canDown: true
-    property bool canUp: true
-    signal moved(int delta)
-
-    width: parent ? parent.width : 0
-    implicitHeight: Math.max(timeLabels.implicitHeight, upButton.implicitHeight)
-
-    Column {
-      id: timeLabels
-      anchors.left: parent.left
-      anchors.right: timeValue.left
-      anchors.rightMargin: Style.space(8)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(2)
-
-      Text {
-        textFormat: Text.PlainText
-        text: timeRow.label
-        color: root.fg
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.body
-        elide: Text.ElideRight
-        width: parent.width
-      }
-
-      // Wraps instead of being cut: the offset ("30 min later") is the last part of the line, and it is
-      // the only place that says how far the time has moved from the sun. The row grows with this column.
-      // The dot between the parts holds on to the word before it, so a wrapped line does not start with it.
-      Text {
-        visible: timeRow.detail !== ""
-        textFormat: Text.PlainText
-        text: root.holdDots(timeRow.detail)
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        wrapMode: Text.WordWrap
-        width: parent.width
-      }
-    }
-
-    Text {
-      id: timeValue
-      textFormat: Text.PlainText
-      text: timeRow.value
-      color: root.fg
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.title
-      font.bold: true
-      anchors.right: downButton.left
-      anchors.rightMargin: Style.space(10)
-      anchors.verticalCenter: parent.verticalCenter
-    }
-
-    PanelButton {
-      id: downButton
-      width: Style.space(48)
-      text: "−" + timeRow.step
-      tooltipText: root.tr("%1 minutes earlier", timeRow.step)
-      Accessible.name: timeRow.label + ", " + downButton.tooltipText
-      Accessible.description: ""
-      enabled: timeRow.canDown
-      anchors.right: upButton.left
-      anchors.rightMargin: Style.space(6)
-      anchors.verticalCenter: parent.verticalCenter
-      onClicked: timeRow.moved(-timeRow.step)
-    }
-
-    PanelButton {
-      id: upButton
-      width: Style.space(48)
-      text: "+" + timeRow.step
-      tooltipText: root.tr("%1 minutes later", timeRow.step)
-      Accessible.name: timeRow.label + ", " + upButton.tooltipText
-      Accessible.description: ""
-      enabled: timeRow.canUp
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      onClicked: timeRow.moved(timeRow.step)
-    }
-  }
-
-  // A Kelvin or minutes slider like the display panel's brightness; saved on release.
-  component SliderBlock: Column {
-    id: block
-    property string title: ""
-    property string unit: ""
-    property string key: ""
-    property string saved: ""  // said once a moved slider is saved
-    property string override: ""  // what rules the screen instead of the slider for now
-    property var pick: null  // instead of saving a setting: what the chosen value does
-    property bool preview: false  // a colour: the screen shows it while the slider moves (N5)
-    property real minimum: 0
-    property real maximum: 1
-    property real step: 1
-    property real value: 0
-    property real ceiling: maximum  // the highest value that counts, where the slider is longer than its choice (Nav.kept)
-
-    width: parent ? parent.width : 0
-    spacing: Style.space(6)
-    // Until the first answer the sliders would save made-up values; one with nothing to choose rests.
-    enabled: root.loaded && block.ceiling > block.minimum
-
-    Item {
-      width: parent.width
-      implicitHeight: Math.max(blockHeader.implicitHeight, blockValue.implicitHeight)
-
-      PanelSectionHeader {
-        id: blockHeader
-        text: block.title
-        foreground: root.fg
-        fontFamily: root.fontFamily
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-      }
-
-      Text {
-        id: blockValue
-        textFormat: Text.PlainText
-        text: Nav.kept(slider.dragging || keyed.running ? slider.liveValue : block.value, block.step, block.ceiling) + " " + block.unit + (block.override ? " · " + block.override : "")
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        font.bold: true
-        // A long value (a countdown, a twilight note) is cut short instead of running over the title (F-013).
-        anchors.left: blockHeader.right
-        anchors.leftMargin: Style.space(8)
-        anchors.right: parent.right
-        horizontalAlignment: Text.AlignRight
-        elide: Text.ElideRight
-        anchors.rightMargin: Style.space(6)
-        anchors.verticalCenter: parent.verticalCenter
-      }
-    }
-
-    // The slider is a control of its own: Left and Right move it (Shift: five steps), saved once the keys rest; a
-    // colour slider shows its colour at each press, as a drag does.
-    CursorSurface {
-      id: sliderStop
-      readonly property bool navStop: true
-      readonly property string navName: block.title
-      function navAdjust(delta: int, big: bool) { slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); sliderStop.keyValue = slider.liveValue; keyed.restart(); if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling)) }
-      // For screen readers: the title, the value as shown, and one step as with the arrow keys (bedienung-2).
-      Accessible.role: Accessible.Slider
-      Accessible.name: block.title
-      Accessible.description: blockValue.text
-      Accessible.onIncreaseAction: if (sliderStop.enabled) sliderStop.navAdjust(1, false)
-      Accessible.onDecreaseAction: if (sliderStop.enabled) sliderStop.navAdjust(-1, false)
-      width: parent.width
-      height: slider.implicitHeight + Style.spacing.controlGap
-      hasCursor: root.navShows(sliderStop)
-      foreground: root.fg
-      outline: true
-
-      // One save for a run of key presses, not a command for each. The keys keep their own value and save it
-      // themselves, not through the pointer's release: a drag begun while they wait is not saved in its middle
-      // (Codex on 2.0, F-007) but saves the keys' value at once (keysDone), and the mark of a lost drag is not theirs.
-      property real keyValue: 0
-      Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }
-      function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue) }
-      function save(v) {
-        if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }
-        var changes = {}
-        changes[block.key] = Nav.kept(v, block.step, block.ceiling)
-        root.change(changes, block.saved)
-      }
-
-      // Should the pointer be lost another way while a drag runs, the drag ends without saving, so the knob stops
-      // following the pointer: when the list moves (it cannot be moved by the pointer while a slider holds it) and
-      // when the panel closes. Omarchy's slider has no handler for a lost pointer of its own.
-      // The button may still be down then: its release, when it comes, saves nothing either.
-      property bool lost: false
-      function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value }
-      Connections { target: scrollArea.contentItem; function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() } }
-      Connections { target: root; function onOpenedChanged() { if (!root.opened) sliderStop.letGo() } }
-
-      PanelSlider {
-        id: slider
-        bar: root.bar
-        anchors.fill: parent
-        anchors.leftMargin: Style.space(6)
-        anchors.rightMargin: Style.space(6)
-        minimum: block.minimum
-        maximum: block.maximum
-        step: block.step
-        integer: true
-        value: block.value
-        onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) { sliderStop.lost = false; sliderStop.keysDone() } }
-        Component.onDestruction: if (slider.dragging) root.sliderHeld = false
-        onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }
-        onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }
-      }
-      // Omarchy's slider changes and saves on every wheel step, also in the middle of scrolling this panel:
-      // the wheel never reaches it. Sliders move by dragging or clicking.
-      MouseArea {
-        anchors.fill: slider
-        acceptedButtons: Qt.NoButton
-        onWheel: function(wheel) { root.wheelOverSlider(wheel) }
-      }
-    }
-  }
+  // SectionHead, Note, PanelButton, TimeRow and SliderBlock are files of their own, beside this one.
 }

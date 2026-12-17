@@ -6,10 +6,10 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from common import ROOT, program_text
+from common import ROOT, panel_text, program_text
 import test_solar
 
-QML = (ROOT / 'Panel.qml').read_text()
+QML = panel_text()  # the panel as one text; its parts are files of their own (common.panel_text)
 # What the documents say: the short README and the details it links to.
 README = (ROOT / 'README.md').read_text() + (ROOT / 'docs/DETAILS.md').read_text()
 
@@ -2264,7 +2264,10 @@ class Text(unittest.TestCase):
         # What the marketplace asks for (gate N9).
         self.assertEqual([manifest['license'], manifest['repository'], manifest['barWidget']['category']],
                          ['MIT', 'https://github.com/passport0819/sunshift', 'Appearance'])
-        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts), ['Panel.qml', 'Service.qml', 'Strings.qml'])
+        self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts and 'tests' not in p.parts),
+                         ['BedtimeBlock.qml', 'Hero.qml', 'HoldBlock.qml', 'LocationBlock.qml', 'Note.qml', 'Panel.qml', 'PanelButton.qml', 'PauseBlock.qml',
+                          'ScheduleBlock.qml', 'ScreensBlock.qml', 'SectionHead.qml', 'Service.qml', 'SliderBlock.qml', 'Strings.qml', 'TimeRow.qml',
+                          'WifiBlock.qml'])
         if shutil.which('omarchy-plugin-validate'):
             done = subprocess.run(['omarchy-plugin-validate', str(ROOT)], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -2839,7 +2842,7 @@ console.log(JSON.stringify(seen))
         # Codex FEAT-003: on a journey it was not said when the place is looked up again. The time comes from the last
         # lookup alone, with the service's own waits; nothing more is looked up or kept for it.
         import sunshift
-        panel = (ROOT / 'Panel.qml').read_text()
+        panel = panel_text()
         self.assertIn('  readonly property int relocateEvery: 12 * 3600\n  readonly property int relocateRetry: 15 * 60\n', panel)
         every, retry = 12 * 3600, 15 * 60
         self.assertEqual((every, retry), (sunshift.RELOCATE_EVERY, sunshift.RELOCATE_RETRY))

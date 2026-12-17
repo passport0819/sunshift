@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from common import ROOT
+from common import ROOT, panel_text
 
 README = (ROOT / 'README.md').read_text()
 DETAILS_PATH = ROOT / 'docs/DETAILS.md'
@@ -278,7 +278,7 @@ class Details(unittest.TestCase):
     def test_a_way_by_hand_the_panel_points_to_is_in_that_document(self):
         # Final review of 2.1, doku-3: the note under the Super + brightness keys said to take them out "by hand as
         # the README says"; the README holds no such steps, docs/DETAILS.md does.
-        panel = (ROOT / 'Panel.qml').read_text()
+        panel = panel_text()
         files = {'the README': ROOT / 'README.md', 'docs/DETAILS.md': DETAILS_PATH}
         pointers = re.findall(r'by hand as (the README|docs/DETAILS\.md) says', panel)
         self.assertEqual(pointers, ['docs/DETAILS.md'])

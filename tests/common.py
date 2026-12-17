@@ -1,6 +1,7 @@
 """Shared helpers. Every test gets its own temporary directory, so tests can run in parallel."""
 import atexit
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -15,6 +16,55 @@ PROGRAM_FILES = ('sunshift.py', 'holds.py', 'desktop.py', 'screens.py', 'loop.py
 
 def program_text():
     return '\n'.join((ROOT / 'share' / name).read_text() for name in PROGRAM_FILES)
+
+
+SHARED_PIECES = ('SectionHead', 'Note', 'PanelButton', 'TimeRow', 'SliderBlock')
+# What a file of the panel holds that only passes the panel on to it (the same text as one file would have had).
+PASSED_ON = re.compile(r'^(?:\s*root: (?:\w+\.root|rootItem)|  id: panelBlock|  required property var root|  property alias \w+Item: \w+|'
+                       r'  readonly property var \w+: root\.\w+Item|  readonly property var scrollArea: root\.scrollItem)$')
+
+
+def piece_lines(path):
+    """A file of the panel without the lines that only pass the panel on: (comments before it, kind, body lines)."""
+    lines = path.read_text().split('\n')
+    start = next(i for i, line in enumerate(lines) if re.fullmatch(r'\w+ \{', line))
+    comments = []
+    i = start - 1
+    while i >= 0 and lines[i].startswith('//'):
+        comments.insert(0, lines[i])
+        i -= 1
+    body = [re.sub(r'(\w+) \{ root: [\w.]+; ', r'\1 { ', line) for line in lines[start + 1:] if not PASSED_ON.match(line)]
+    while body and body[-1] == '':
+        body.pop()
+    return comments, lines[start][:-2], body
+
+
+def panel_text(folder=ROOT):
+    """The text of the panel as it was written before its parts were moved into files of their own: Panel.qml with each
+    part put back where it is used. Tests that read what the panel does read this."""
+    text = (folder / 'Panel.qml').read_text()
+    text = re.sub(r'\n// The parts of the panel in files of their own.*?// qmllint disable id-shadows-member\n', '', text, flags=re.S)
+    text = re.sub(r'\n  // Parts of the panel that are files of their own.*?  // end of the parts\n', '', text, flags=re.S)
+
+    def part(match):
+        pad, name = match[1], match[2]
+        path = folder / f'{name}.qml'
+        if not path.exists():
+            return match[0]
+        _, _, body = piece_lines(path)
+        first = next(line for line in path.read_text().split('\n') if re.fullmatch(r'\w+ \{', line))
+        return '\n'.join([pad + first] + [pad + line if line else '' for line in body])
+    text = re.sub(r'^( *)(\w+) \{ (?:id: \w+; )?root: rootItem \}$', part, text, flags=re.M)
+    text = re.sub(r'(\w+) \{ root: [\w.]+; ', r'\1 { ', text)
+    text = '\n'.join(line for line in text.split('\n') if not re.fullmatch(r'\s*root: rootItem', line))
+
+    def pieces(_):
+        out = []
+        for name in SHARED_PIECES:
+            comments, kind, body = piece_lines(folder / f'{name}.qml')
+            out.append('\n'.join(['  ' + c for c in comments] + [f'  component {name}: {kind} {{'] + ['  ' + line if line else '' for line in body]))
+        return '\n\n'.join(out)
+    return re.sub(r'^  // SectionHead, Note, PanelButton, TimeRow and SliderBlock are files of their own.*$', pieces, text, flags=re.M)
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'share'))
