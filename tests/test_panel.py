@@ -2436,10 +2436,12 @@ class Text(unittest.TestCase):
         # FEAT-002: the panel words state and kelvin that panel_data delivers; it works nothing out itself.
         script = WORDS + 'const root = { ...WORDS }\n' + function('screenColour') + """
 const states = [{state: "follows", kelvin: 3800}, {state: "neutral", kelvin: null}, {state: "waiting", kelvin: 3800},
-                {state: "failed", kelvin: 3800}, {state: "away", kelvin: null}, {state: "follows", kelvin: null}]
+                {state: "failed", kelvin: 3800}, {state: "away", kelvin: null}, {state: "follows", kelvin: null},
+                {state: "waiting", kelvin: null}, {state: "failed", kelvin: null}]
 console.log(JSON.stringify(states.map(screenColour)))"""
         out = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ['3800 K now', 'Neutral · left out', '3800 K · not neutral yet', 'Not neutral, gets 3800 K', '', ''])
+        self.assertEqual(out, ['3800 K now', 'Neutral · left out', '3800 K · not neutral yet', 'Not neutral, gets 3800 K', '', '',
+                               'Not neutral yet', 'Not neutral, no colour sent yet'])
 
     def test_the_screens_list_shows_the_colour_of_each_screen(self):
         settings = QML[QML.index('id: settingsBlock'):]

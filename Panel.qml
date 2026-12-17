@@ -229,7 +229,7 @@ Panel {
   // The colour a screen gets, as the service sent it (state and kelvin come with the screen, panel_data): the schedule's
   // colour in Kelvin, "neutral" for a screen left out, and for one chosen to stay neutral that is not yet (waiting) or
   // no longer (failed) held, the colour it gets all the same. Nothing for a screen that is not connected.
-  function screenColour(s): string { return s.state === "neutral" ? root.tr("Neutral · left out") : s.state === "failed" ? root.tr("Not neutral, gets %1 K", s.kelvin) : s.state === "waiting" ? root.tr("%1 K · not neutral yet", s.kelvin) : s.state === "follows" && s.kelvin ? root.tr("%1 K now", s.kelvin) : "" }
+  function screenColour(s): string { return s.state === "neutral" ? root.tr("Neutral · left out") : s.state === "failed" ? (s.kelvin ? root.tr("Not neutral, gets %1 K", s.kelvin) : root.tr("Not neutral, no colour sent yet")) : s.state === "waiting" ? (s.kelvin ? root.tr("%1 K · not neutral yet", s.kelvin) : root.tr("Not neutral yet")) : s.state === "follows" && s.kelvin ? root.tr("%1 K now", s.kelvin) : "" }
   function screenButton(s, active: bool): string { return !s.neutral ? root.tr("Follows schedule") : active || !s.connected ? root.tr("Stays neutral") : root.tr("Neutral · not yet") }
   // What rules the screen's brightness instead of the slider is named in the slider's header, with what the screen
   // shows: the late stage, a pause (also for an app), a profile or a held colour. The service says which one (`by`,
