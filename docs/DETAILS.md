@@ -470,7 +470,7 @@ After an update, two things come first:
   Sunshift. The tidying is the work of the 2.1 that the bar has loaded; a bar that still runs the 2.0 it loaded
   before the update keeps no copy and tidies nothing. Removed without the restart: see "Already removed" below.
 
-Switched off before, nothing of this runs. So switch it on first (`omarchy plugin enable passport0819.sunshift`),
+Switched off before, nothing of this runs. Omarchy gives a plugin no hook for its removal: `omarchy plugin remove` (`omarchy-plugin-remove`) only switches it off, moves or deletes its folder and rescans, and a switched-off plugin's service is not loaded, so nothing of Sunshift is left to run. Tidying up on switching off instead would take your keys away from a plugin you meant to switch on again, and a permanent background service only for this is not worth it. So switch it on first (`omarchy plugin enable passport0819.sunshift`),
 then remove it. Already removed: take the keys out by hand (see [Super + brightness keys](#super--brightness-keys)),
 and add `"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json`
 (`omarchy bar set omarchy.indicators items '<the list>' --json`).
