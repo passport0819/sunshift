@@ -512,8 +512,10 @@ Network access happens only when you ask for it:
   command of the bar, which does not wait behind the commands before it. Other settings saved during that first
   lookup stop it too: switch it on again then. With fixed times Wi-Fi location sends nothing, though its switch
   stays on; it looks the place up again once you choose sun times.
-  Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, and your IP address
-  is not used to guess the location. The result is stored rounded to about 1 km and named after the nearest town of
+  Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, so are addresses
+  that a device made up itself (phone hotspots and the like: the second hex digit is 2, 6, A or E), and your IP address
+  is not used to guess the location. Sunshift lists the networks NetworkManager has already seen and starts no new
+  scan. With fewer than two networks left the lookup says so and nothing is sent. The result is stored rounded to about 1 km and named after the nearest town of
   the place list on your computer. Choosing a city in the search turns Wi-Fi location off.
 - **A settings file that is broken.** With a value in `config.json` that does not pass (edited by hand, say) the
   panel shows defaults for the schedule, but Wi-Fi location and OpenStreetMap as they are saved, so both can be
@@ -535,6 +537,10 @@ Like any web request, these services see your IP address. Their own privacy poli
   hand) stays until Sunshift sets its colour again, at most 5 minutes later.
 - `Super` + the brightness keys are not there until you add them in the panel: Hyprland's key bindings live in its
   own settings, which Sunshift changes only on that click.
+- Sunshift replaces a settings, state, calendar, menu or key file by writing a copy beside it, flushing the copy to the
+  disk, swapping it in and flushing the folder, so a power cut leaves the old or the new file, not an empty one. Where
+  a file system refuses to flush a folder, the file is in place all the same. Only the index of the place list and its
+  stamp, which are built again when lost, and the link to the removal helper are swapped in without that.
 - After `omarchy plugin update`, the panel is new only after a restart of the bar.
 - Sunshift takes its plugin folder gone for more than 2 seconds as removed, while it was switched on: a folder moved
   or deleted by hand counts like `omarchy plugin remove`, and the `Super` + brightness keys go and Omarchy's

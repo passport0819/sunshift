@@ -119,6 +119,20 @@ def status():
     return 'shown' if NAME in map(name, items) else 'hidden'
 
 
+def sync_folder(folder):
+    """The folder's entry reaches the disk after a file was put in place; a file system that refuses is no error."""
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 def write_memory(data):
     import tempfile  # loaded only here: the panel's look at the status runs without it
     path = memory_file()
@@ -128,7 +142,10 @@ def write_memory(data):
         with os.fdopen(fd, 'w') as stream:
             json.dump(data, stream, indent=2)
             stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary, path)
+        sync_folder(path.parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

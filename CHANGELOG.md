@@ -242,6 +242,15 @@ a preview of the day on today's curve.
   no end mark, which was not true, and editing them did not help (independent grading of 2.1).
 - In German, the button under the notes of **Finish the update** says "Update-Notizen ausblenden". Before, it said
   "Hinweise ausblenden", as the button that hides the grey hints does (independent grading of 2.1).
+- Wi-Fi location no longer sends addresses that a device made up itself, such as a phone's hotspot (second hex digit
+  of the address 2, 6, A or E): they say nothing about the place and change. If too few networks remain, the message
+  says that phone hotspots and networks with changing addresses are not used (user's choice after the final review
+  of 2.1).
+- Wi-Fi location asks NetworkManager for the list it already has (`--rescan no`) and starts no new scan of the radio
+  (user's choice after the final review of 2.1).
+- Every file Sunshift replaces by a copy (settings, state, calendars, the bar memory, `hyprland.lua`, the key file and
+  the menu file) is written to the disk before it takes the old file's place, and its folder after, so a power cut
+  does not leave an empty file (user's choice after the final review of 2.1).
 
 ### Changed
 

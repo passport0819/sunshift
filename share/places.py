@@ -72,7 +72,7 @@ def _digest():
         saved.parent.mkdir(parents=True, exist_ok=True)
         temp = saved.with_name(f'.stamp.{os.getpid()}')
         temp.write_text(f'{stamp}\n{digest}\n', encoding='utf-8')
-        os.replace(temp, saved)
+        os.replace(temp, saved)  # no fsync: a stamp that is made anew when it is lost
     except OSError:
         pass  # a read-only cache only costs the hash next time
     return digest
@@ -154,7 +154,7 @@ def build(path):
         db.close()
         if not done:
             temp.unlink(missing_ok=True)  # a full disk or a broken row leaves no half index
-    os.replace(temp, path)
+    os.replace(temp, path)  # no fsync of the folder: sqlite committed the file, and a lost index is built again
 
 
 def connect(wait=True, retry=True):

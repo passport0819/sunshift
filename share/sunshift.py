@@ -128,7 +128,10 @@ def atomic_json(path, data):
         with os.fdopen(fd, 'w') as stream:
             json.dump(data, stream, indent=2)
             stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())  # on the disk before the old file is replaced, not an empty one after a power cut
         os.replace(name, path)
+        solar.sync_folder(path.parent)
     finally:
         if os.path.exists(name):
             os.unlink(name)
@@ -1209,7 +1212,7 @@ def save_profile(state):
     trace (release audit 14.12., A12)."""
     if profile_problem():
         with contextlib.suppress(OSError):
-            os.replace(STATE / 'profile.json', STATE / 'profile.json.broken')
+            os.replace(STATE / 'profile.json', STATE / 'profile.json.broken')  # a rename of a file; the write below syncs the folder
     atomic_json(STATE / 'profile.json', state)
 
 

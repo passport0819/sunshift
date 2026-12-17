@@ -61,7 +61,7 @@ def keep(plugin, target):
         (fresh / 'plugin').write_text(str(plugin) + '\n')
         link = folder / f'.removal-link-{os.getpid()}-{time.monotonic_ns()}'
         os.symlink(fresh.name, link)
-        os.replace(link, target)
+        os.replace(link, target)  # no fsync: a link to a folder made anew at every start, nothing of the user's
     except BaseException:
         shutil.rmtree(fresh, ignore_errors=True)
         raise

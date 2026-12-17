@@ -849,15 +849,22 @@ def _nmcli_fields(line):
     return fields
 
 
+class _Points(list):
+    """The access points to send; skipped counts those left out because their address is made up."""
+    skipped = 0
+
+
 def nearby_wifi():
-    """Access points NetworkManager already sees: hardware address and signal in dBm, no names."""
+    """Access points NetworkManager already sees (no new scan: --rescan no): hardware address and signal in dBm, no
+    names. Addresses that a device made up itself (phone hotspots and the like: the second hex digit is 2, 6, A or
+    E, "locally administered") say nothing about the place and are left out."""
     import subprocess
     try:
-        listing = subprocess.run(['nmcli', '-t', '-e', 'yes', '-f', 'SSID,BSSID,SIGNAL', 'device', 'wifi', 'list'],
+        listing = subprocess.run(['nmcli', '-t', '-e', 'yes', '-f', 'SSID,BSSID,SIGNAL', 'device', 'wifi', 'list', '--rescan', 'no'],
                                  capture_output=True, text=True, timeout=15, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         raise ValueError('Wi-Fi location needs NetworkManager (nmcli), which is not available.') from None
-    points = {}
+    points, skipped = {}, 0
     for line in listing.splitlines():
         fields = _nmcli_fields(line)
         if len(fields) != 3:
@@ -866,8 +873,13 @@ def nearby_wifi():
         # Networks named *_nomap have opted out of location services.
         if ssid.lower().endswith('_nomap') or not re.fullmatch(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', bssid) or not signal.isdigit():
             continue
+        if bssid[1] in '26aeAE':
+            skipped += 1
+            continue
         points[bssid.lower()] = round(int(signal) / 2 - 100)
-    return [dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items()]
+    found = _Points(dict(macAddress=mac, signalStrength=dbm) for mac, dbm in points.items())
+    found.skipped = skipped
+    return found
 
 
 WIFI_OFF = 'Wi-Fi location was switched off, so nothing was sent.'
@@ -884,6 +896,9 @@ def locate_wifi(build=False, allowed=None):
     except OSError:
         raise ValueError('Wi-Fi location is unavailable right now. Your saved location is unchanged.') from None
     if len(points) < 2:
+        if getattr(points, 'skipped', 0):
+            raise ValueError('Not enough Wi-Fi networks nearby to find this place: phone hotspots and networks with '
+                             'changing addresses are not used. Search for your city instead.')
         raise ValueError('Not enough Wi-Fi networks nearby to find this place. Search for your city instead.')
     if allowed is not None and not allowed():
         # Switched off while the networks were listed: nothing is sent (release audit 14.12., A04).
@@ -976,6 +991,21 @@ def location_key(location):
     return json.dumps(validate_location(location), sort_keys=True)
 
 
+def sync_folder(folder):
+    """After a file was put in place: the folder's entry reaches the disk too. Where a file system refuses (or the
+    folder is gone), the file is in place anyway, so that is no error."""
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 def _write(path, value, make=True):
     import tempfile
     if make:  # False: a folder removed meanwhile stays removed (mkstemp fails)
@@ -985,7 +1015,10 @@ def _write(path, value, make=True):
         with os.fdopen(fd, 'w') as stream:
             json.dump(value, stream, separators=(',', ':'))
             stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(filename, path)
+        sync_folder(path.parent)
     finally:
         if os.path.exists(filename):
             os.unlink(filename)
@@ -1179,7 +1212,7 @@ def prepare_checked(root, location, year, rise_offset, set_offset, twilight=Fals
                     made, kept = cache_path(trial, location, selected_year), cache_path(root, location, selected_year)
                     try:
                         kept.parent.mkdir(parents=True, exist_ok=True)
-                        os.replace(made, kept)
+                        os.replace(made, kept)  # written with fsync by _write; a lost one is built again on demand
                         moved = kept
                     except OSError:
                         pass

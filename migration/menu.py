@@ -27,6 +27,20 @@ LONG_COMMENT = re.compile(r'--\[(=*)\[')
 LONG = re.compile(r'(?:--)?\[(=*)\[')
 
 
+def _sync_folder(folder):
+    # The folder's entry reaches the disk too; a file system that refuses is no error, the file is in place.
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 def write(path, text):
     # Beside the real file, so a linked menu file stays linked and is replaced on its own disk. A temporary file
     # with a name nobody can guess (F-016 of the 1.8.1 audit), taken away again when anything fails.
@@ -35,6 +49,8 @@ def write(path, text):
     try:
         with os.fdopen(descriptor, 'w', encoding='utf-8', errors='surrogateescape') as stream:
             stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())  # on the disk before it replaces the user's file
         if os.path.exists(target):
             os.chmod(new, os.stat(target).st_mode & 0o7777)
         else:
@@ -43,6 +59,7 @@ def write(path, text):
             os.umask(umask)
             os.chmod(new, 0o666 & ~umask)
         os.replace(new, target)
+        _sync_folder(os.path.dirname(target))
     except BaseException:
         try:
             os.unlink(new)

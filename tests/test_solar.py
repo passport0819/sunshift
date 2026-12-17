@@ -201,7 +201,7 @@ class Distance(unittest.TestCase):
 
 
 class Wifi(TempCase):
-    MAC = r'AA\:BB\:CC\:DD\:EE\:0'
+    MAC = r'A0\:BB\:CC\:DD\:EE\:0'
 
     def nearby(self, *lines):
         done = subprocess.CompletedProcess([], 0, stdout='\n'.join(lines) + '\n', stderr='')
@@ -211,16 +211,49 @@ class Wifi(TempCase):
     def test_nomap_is_skipped_in_any_case(self):
         found = self.nearby(f'Home_nomap:{self.MAC}1:70', f'Home_NOMAP:{self.MAC}2:70',
                             f'Home_NoMap:{self.MAC}3:70', f'Home:{self.MAC}4:70')
-        self.assertEqual(found, {'aa:bb:cc:dd:ee:04'})
+        self.assertEqual(found, {'a0:bb:cc:dd:ee:04'})
 
     def test_escaped_names(self):
         self.assertEqual(self.nearby(rf'Ends\\:{self.MAC}1:70', rf'Colon\:name:{self.MAC}2:60', rf':{self.MAC}3:50', 'broken', r'a\:b:c'),
-                         {'aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02', 'aa:bb:cc:dd:ee:03'})
+                         {'a0:bb:cc:dd:ee:01', 'a0:bb:cc:dd:ee:02', 'a0:bb:cc:dd:ee:03'})
 
     def test_lowercase_addresses_count_too(self):
         # NetworkManager writes them in capitals today; a lowercase listing must not drop every network (F-006).
-        self.assertEqual(self.nearby(r'Home:aa\:bb\:cc\:dd\:ee\:ff:70', r'Cafe:AA\:BB\:CC\:DD\:EE\:0f:60'),
-                         {'aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:0f'})
+        self.assertEqual(self.nearby(r'Home:a0\:bb\:cc\:dd\:ee\:ff:70', r'Cafe:A0\:BB\:CC\:DD\:EE\:0f:60'),
+                         {'a0:bb:cc:dd:ee:ff', 'a0:bb:cc:dd:ee:0f'})
+
+    def test_random_addresses_are_not_sent(self):
+        # Locally administered addresses (second hex digit 2, 6, A or E) are made up by phone hotspots and
+        # similar: they say nothing about the place and are not sent to BeaconDB.
+        lines = [f'N{n}:{mac}:70' for n, mac in enumerate(
+            (r'A2\:BB\:CC\:DD\:EE\:01', r'a6\:bb\:cc\:dd\:ee\:02', r'0A\:BB\:CC\:DD\:EE\:03',
+             r'0e\:BB\:CC\:DD\:EE\:04', r'02\:BB\:CC\:DD\:EE\:05', r'06\:BB\:CC\:DD\:EE\:06',
+             r'A0\:BB\:CC\:DD\:EE\:07', r'00\:BB\:CC\:DD\:EE\:08', r'F4\:BB\:CC\:DD\:EE\:09',
+             r'B8\:BB\:CC\:DD\:EE\:0A', r'03\:BB\:CC\:DD\:EE\:0B', r'07\:BB\:CC\:DD\:EE\:0C'))]
+        self.assertEqual(self.nearby(*lines), {'a0:bb:cc:dd:ee:07', '00:bb:cc:dd:ee:08', 'f4:bb:cc:dd:ee:09',
+                                               'b8:bb:cc:dd:ee:0a', '03:bb:cc:dd:ee:0b', '07:bb:cc:dd:ee:0c'})
+
+    def test_networkmanager_does_not_scan_again(self):
+        done = subprocess.CompletedProcess([], 0, stdout='', stderr='')
+        with mock.patch.object(solar.subprocess, 'run', return_value=done) as run:
+            solar.nearby_wifi()
+        command = run.call_args.args[0]
+        self.assertEqual(command[-2:], ['--rescan', 'no'])
+        self.assertEqual(command[:4], ['nmcli', '-t', '-e', 'yes'])
+
+    def test_too_few_networks_after_the_random_ones_are_left_out_says_why(self):
+        listing = subprocess.CompletedProcess([], 0, stdout='\n'.join(
+            ['Phone:A2\\:BB\\:CC\\:DD\\:EE\\:01:70', 'Home:A0\\:BB\\:CC\\:DD\\:EE\\:02:70']) + '\n', stderr='')
+        with mock.patch.object(solar.subprocess, 'run', return_value=listing), \
+             self.assertRaisesRegex(ValueError, r'^Not enough Wi-Fi networks nearby to find this place: phone hotspots and '
+                                                r'networks with changing addresses are not used\. Search for your city instead\.$'):
+            solar.locate_wifi()
+
+    def test_too_few_networks_without_random_ones_keeps_the_old_message(self):
+        listing = subprocess.CompletedProcess([], 0, stdout='Home:A0\\:BB\\:CC\\:DD\\:EE\\:02:70\n', stderr='')
+        with mock.patch.object(solar.subprocess, 'run', return_value=listing), \
+             self.assertRaisesRegex(ValueError, r'^Not enough Wi-Fi networks nearby to find this place\. Search for your city instead\.$'):
+            solar.locate_wifi()
 
     def test_place_abroad_gets_its_own_zone(self):
         data = json.dumps(dict(location=dict(lat=40.7123, lng=-74.0061))).encode()
@@ -521,10 +554,10 @@ class Strictness(TempCase):
             self.assertEqual(asked.get('countrycodes'), codes)
 
     def test_wifi_networks_come_from_networkmanager_without_names(self):
-        done = subprocess.CompletedProcess([], 0, stdout='Home:AA\\:BB\\:CC\\:DD\\:EE\\:01:70\n', stderr='')
+        done = subprocess.CompletedProcess([], 0, stdout='Home:A0\\:BB\\:CC\\:DD\\:EE\\:01:70\n', stderr='')
         with mock.patch.object(solar.subprocess, 'run', return_value=done) as run:
-            self.assertEqual(solar.nearby_wifi(), [dict(macAddress='aa:bb:cc:dd:ee:01', signalStrength=-65)])
-        self.assertEqual(run.call_args.args[0], ['nmcli', '-t', '-e', 'yes', '-f', 'SSID,BSSID,SIGNAL', 'device', 'wifi', 'list'])
+            self.assertEqual(solar.nearby_wifi(), [dict(macAddress='a0:bb:cc:dd:ee:01', signalStrength=-65)])
+        self.assertEqual(run.call_args.args[0], ['nmcli', '-t', '-e', 'yes', '-f', 'SSID,BSSID,SIGNAL', 'device', 'wifi', 'list', '--rescan', 'no'])
         self.assertEqual(run.call_args.kwargs, dict(capture_output=True, text=True, timeout=15, check=True))
         with mock.patch.object(solar.subprocess, 'run', side_effect=FileNotFoundError), \
              self.assertRaisesRegex(ValueError, r'^Wi-Fi location needs NetworkManager \(nmcli\), which is not available\.$'):
