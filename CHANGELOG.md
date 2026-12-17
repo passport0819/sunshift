@@ -5,7 +5,8 @@
 Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a
 last review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a
 name like migration-1), from a final check before the release (the points marked "final review"), and from an
-external review of 2.1 (10 findings, the points marked "external review of 2.1"). None of them
+external review of 2.1 (10 findings, the points marked "external review of 2.1"), and from an independent grading
+after it (the points marked "independent grading of 2.1"). None of them
 changes how Sunshift is used, except that Wi-Fi location rests while fixed times are chosen. One new thing to try:
 a preview of the day on today's curve.
 
@@ -212,7 +213,8 @@ a preview of the day on today's curve.
   calendar was not built again (external review of 2.1, F-005b).
 - A note of the last Wi-Fi lookup with a time no clock can show (a damaged restore, say) is left out, and the panel
   loads. Before, such a time went out in a form the panel cannot read, and the whole panel stayed empty on every
-  open (external review of 2.1, F-012).
+  open (external review of 2.1, F-012). The same goes for a time before 1970 or thousands of years ahead, with which
+  the note read "Last found ." without a time (independent grading of 2.1).
 - A file of saved online searches that is damaged (cut off, say) is deleted as soon as Sunshift reads it. Before, it
   stayed with the typed text in it, and the panel hid **Forget searches** because it found no searches. Searches
   older than 30 days now also leave while the settings file is broken (external review of 2.1, F-011).
@@ -235,6 +237,11 @@ a preview of the day on today's curve.
   cannot be reached right now (a drive that is not mounted), and says so. Before, it took that for no menu file,
   removed the install backup and the old command and said it was done; once the file was back, the menu showed the
   rows of 1.9 again instead of Omarchy's own night-light entries (external review of 2.1, F-007).
+- **Finish the update** takes Sunshift's rows out of a menu file that holds a character that is not UTF-8 (a comment
+  saved as Latin-1, say), and leaves that character as it was. Before, it stopped with the message that the rows had
+  no end mark, which was not true, and editing them did not help (independent grading of 2.1).
+- In German, the button under the notes of **Finish the update** says "Update-Notizen ausblenden". Before, it said
+  "Hinweise ausblenden", as the button that hides the grey hints does (independent grading of 2.1).
 
 ### Changed
 
