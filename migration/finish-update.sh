@@ -124,7 +124,7 @@ esac
 # session (marketplace review of 1.9.0, #16856).
 was_running=false
 if $own_service; then
-  echo "Note: $UNITS/sunshift.service is not the service Sunshift 1.9 set up, so it is neither stopped nor removed."
+  echo "Note: $UNITS/sunshift.service is not the service Sunshift 1.9 wrote, or was changed since, so it is neither stopped nor removed."
   state=inactive
 else
   state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
@@ -245,7 +245,12 @@ if unit_of_1_9; then
   systemctl --user disable sunshift.service 2>/dev/null || true
   rm -f -- "$UNITS/sunshift.service"
 fi
-if dropin_of_1_9; then rm -f -- "$UNITS/hyprsunset.service.d/sunshift.conf"; fi
+dropin=$UNITS/hyprsunset.service.d/sunshift.conf
+if dropin_of_1_9; then
+  rm -f -- "$dropin"
+elif [[ -e $dropin || -L $dropin ]]; then
+  echo "Note: $dropin is not the file Sunshift 1.9 wrote, or was changed since, so it stays."
+fi
 rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
 if $has_latest; then
   rm -f -- "$BACKUP/hyprsunset.conf" "$BACKUP/hyprsunset.conf.absent"
@@ -292,7 +297,11 @@ if panel_of_1_9 "$PLUGIN" || placed sunshift.panel; then
   else
     patiently omarchy plugin disable sunshift.panel || true
   fi
-  if panel_of_1_9 "$PLUGIN"; then remove_known "$PLUGIN" Panel.qml manifest.json; fi
+  if panel_unchanged_1_9 "$PLUGIN"; then
+    remove_known "$PLUGIN" Panel.qml manifest.json
+  elif panel_of_1_9 "$PLUGIN"; then
+    echo "Note: $PLUGIN holds a panel that was changed since Sunshift 1.9 put it there, so it stays."
+  fi
   omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 fi
 
@@ -411,8 +420,10 @@ for folder in "$DATA" "$DATA.new"; do
   fi
 done
 staged=$CONFIG_HOME/omarchy/.sunshift.panel.new
-if panel_of_1_9 "$staged"; then
+if panel_unchanged_1_9 "$staged"; then
   remove_known "$staged" Panel.qml manifest.json
+elif panel_of_1_9 "$staged"; then
+  echo "Note: $staged holds a panel that was changed since Sunshift 1.9 staged it, so it stays."
 elif [[ -e $staged || -L $staged ]]; then
   echo "Note: $staged is not a panel Sunshift 1.9 staged, so it stays."
 fi

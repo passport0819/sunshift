@@ -79,14 +79,25 @@ program_being_removed() { [[ -d $1 && ! -L $1 && -f $1/$PROGRAM_MARK && ! -L $1/
 # Every check below decides by what a file holds, never by its name alone: a file or folder of the user's own at one
 # of these places is not 1.9's, and check.sh and finish-update.sh use the same rules (release audit 14.12., A01).
 
-# unit_of_1_9: sunshift.service is the one every install.sh from 1.3 to 1.9.4 wrote: its description and its start
-# command (the folder written into it may be another than today's, and may be quoted, with systemd's backslash
-# escapes: 1.9 wrote a " in the folder as \", external review of 2.1, F-008).
+# The service file every install.sh from 1.3 to 1.9.4 wrote, but for its ExecStart line (the folder in it is the one
+# of that install).
+unit_text() {
+  printf '%s\n' '[Unit]' 'Description=Sunshift automatic screen color temperature' \
+    '# Wants, not Requires: Sunshift restarts hyprsunset itself and must not be restarted with it.' \
+    'Wants=hyprsunset.service' 'After=hyprsunset.service graphical-session.target' 'PartOf=graphical-session.target' \
+    'ConditionEnvironment=WAYLAND_DISPLAY' '' '[Service]' 'Type=simple' 'Restart=on-failure' 'RestartSec=3' \
+    'TimeoutStopSec=6' '' '[Install]' 'WantedBy=graphical-session.target'
+}
+# unit_of_1_9: sunshift.service is the one every install.sh from 1.3 to 1.9.4 wrote, as written: the same lines, and
+# a start command that runs a sunshift.py of some folder (the folder may be another than today's, and may be quoted,
+# with systemd's backslash escapes: 1.9 wrote a " in the folder as \", external review of 2.1, F-008). A line added,
+# changed or taken out makes it the user's own service, which stays (marketplace review of 2.0, 14.12.).
 unit_of_1_9() {
   local f=$UNITS/sunshift.service
   [[ -f $f && ! -L $f ]] || return 1
-  grep -qx 'Description=Sunshift automatic screen color temperature' -- "$f" 2>/dev/null &&
-    grep -qE '^ExecStart=/usr/bin/python3 ("([^"\\]|\\.)*/sunshift\.py"|[^ "]*/sunshift\.py) daemon$' -- "$f" 2>/dev/null
+  [[ $(grep -c '^ExecStart=' -- "$f" 2>/dev/null) == 1 ]] &&
+    grep -qE '^ExecStart=/usr/bin/python3 ("([^"\\]|\\.)*/sunshift\.py"|[^ "]*/sunshift\.py) daemon$' -- "$f" 2>/dev/null &&
+    cmp -s <(grep -v '^ExecStart=' -- "$f" 2>/dev/null) <(unit_text)
 }
 
 # The drop-in for hyprsunset's service, the same from 1.3 to 1.9.4.
@@ -102,6 +113,23 @@ dropin_of_1_9() {
 # names the panel sunshift.panel.
 panel_of_1_9() {
   [[ -d $1 && ! -L $1 && -f $1/manifest.json ]] && jq -e '.id == "sunshift.panel"' "$1/manifest.json" >/dev/null 2>&1
+}
+
+# sha_known <file> <name>: the file is, byte for byte, the Panel.qml or manifest.json of a release of 1.9 (or 1.8.x) that
+# wrote a panel folder (migration/panels-of-1-9.sha256). A link is not.
+sha_known() {
+  local sum
+  [[ -f $1 && ! -L $1 ]] && sum=$(sha256sum -- "$1" 2>/dev/null) || return 1
+  grep -qx -- "${sum%% *}  $2" "$(dirname "${BASH_SOURCE[0]}")/panels-of-1-9.sha256" 2>/dev/null
+}
+
+# panel_unchanged_1_9 <folder>: panel_of_1_9, and its manifest and its Panel.qml (when there is one) are still as the
+# installer wrote them. A panel the user changed is theirs: finish-update.sh leaves the whole folder, and check.sh does
+# not offer the update for it (marketplace review of 2.0, 14.12.). Files added beside them do not count here: they are
+# no reason to keep the two files of 1.9, as the folder then stays anyway.
+panel_unchanged_1_9() {
+  panel_of_1_9 "$1" && sha_known "$1/manifest.json" manifest.json &&
+    { [[ ! -e $1/Panel.qml && ! -L $1/Panel.qml ]] || sha_known "$1/Panel.qml" Panel.qml; }
 }
 
 # What install.sh of 1.3 to 1.9.4 kept in the install backup, and the mark finish-update.sh leaves there between

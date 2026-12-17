@@ -251,6 +251,12 @@ a preview of the day on today's curve.
 - Every file Sunshift replaces by a copy (settings, state, calendars, the bar memory, `hyprland.lua`, the key file and
   the menu file) is written to the disk before it takes the old file's place, and its folder after, so a power cut
   does not leave an empty file (user's choice after the final review of 2.1).
+- **Finish the update** leaves a file of 1.9 that you changed since. Before, it took the service file, the addition for
+  hyprsunset's service and the old panel folder by their names alone: a service with a
+  line of yours, an addition you had extended and a panel with your own changes were removed or stopped. Now each is
+  judged by what it holds, byte for byte against what 1.9 wrote: a service you changed is neither stopped nor removed,
+  an addition you changed stays, and a panel folder whose `Panel.qml` or `manifest.json` you changed stays whole. The
+  output names each of them, and the panel does not offer the update again because of them (marketplace review of 2.0).
 
 ### Changed
 

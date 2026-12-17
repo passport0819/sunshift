@@ -423,7 +423,11 @@ undone is left alone, and a run that failed is finished by the next one once the
 power cut, say) while it removed the old program: a mark it leaves in that folder first says that it is 1.9's. From the old
 program folder `~/.local/share/sunshift` and the install backup only the files Sunshift 1.9 put there go, one by
 one, never a whole folder and never through a link: a file of your own there, or one behind a link, stays, and
-the output names the folder that stays with it. A menu file that cannot be read, or one that is a link to a file
+the output names the folder that stays with it. The same goes for a file of 1.9 that you changed since: the service file `sunshift.service`, the addition for
+hyprsunset's service (`hyprsunset.service.d/sunshift.conf`) and the old panel folder `~/.config/omarchy/plugins/sunshift.panel`
+are judged by what they hold, byte for byte against what 1.9 wrote. A service you changed is neither stopped nor
+removed; an addition you changed stays; a panel folder whose `Panel.qml` or `manifest.json` you changed stays whole.
+The output names each of them, and the panel does not offer **Finish the update** again because of them. A menu file that cannot be read, or one that is a link to a file
 that cannot be reached right now (on a drive that is not mounted, say), stops the update before anything changes:
 Sunshift's rows may be in it, and they would come back with it. After a run from the button the panel shows these notes (where an
 earlier `hyprsunset.conf` was put, what stays and why, a step left to do by hand) until you hide them or the bar

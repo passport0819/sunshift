@@ -100,6 +100,11 @@ def launcher_1_9(data, older=False):
     return f'#!/bin/sh\nexec /usr/bin/python3 -P -c {jq_sh(code)} "$@"\n'
 
 
+def jq_panel_manifest():
+    """The manifest.json 1.9.3's install.sh put into the panel folder: its own manifest with the panel's id."""
+    return subprocess.run(['jq', '.id = "sunshift.panel"', str(LEGACY / 'manifest.json')], capture_output=True, text=True, check=True).stdout
+
+
 SHIPPED = shutil.ignore_patterns('.git', '.github', '.claude', '.mcp.json', '.ruff_cache', '__pycache__', 'tests', 'docs')
 
 
@@ -155,9 +160,8 @@ class MigrationCase(unittest.TestCase):
         shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__', '.ruff_cache', '.claude', 'ctm.py', 'i18n.py',
                                                                                         'indicator.py', 'keys.py', 'removal.py', 'run.py', 'protocols'))
         (where / 'share/VERSION').write_text('1.9.3\n')
-        shutil.copy(ROOT / 'Panel.qml', where / 'Panel.qml')
-        manifest = json.loads((ROOT / 'manifest.json').read_text())
-        (where / 'manifest.json').write_text(json.dumps(dict(manifest, version='1.9.3', kinds=['bar-widget'])))
+        # The panel and manifest of 1.9.3 as released: the update knows 1.9's panel by its content, so a stand-in would
+        # not be taken for it.
 
     def install_1_9(self, plugin=False):
         """./install.sh of 1.9.3 from a checkout, or (plugin) from the plugin's folder as its Set up button ran it."""
@@ -256,7 +260,7 @@ class Check(MigrationCase):
                                  else SHORTCUTS_1_9 if place.name == 'sunshift.lua'
                                  else 'hyprsunset' if place.name == 'sunshift.py'
                                  else (LEGACY / 'systemd/hyprsunset.service.d/sunshift.conf').read_text() if place.name == 'sunshift.conf'
-                                 else '{"id": "sunshift.panel"}' if place.name == 'manifest.json' else '')
+                                 else jq_panel_manifest() if place.name == 'manifest.json' else '')
                 if place.name == 'sunshift.py':  # the program folder counts only with what 1.9 always put into it
                     (place.parent / 'solar.py').write_text('')
                     (place.parent / 'VERSION').write_text('1.9.3\n')
@@ -661,7 +665,7 @@ class Finish(MigrationCase):
     def test_the_scripts_ship_with_the_plugin_and_nothing_of_the_installer_does(self):
         self.update()
         names = sorted(p.name for p in (self.plugin / 'migration').iterdir())
-        self.assertEqual(names, ['check.sh', 'cleanup.py', 'common.sh', 'finish-update.sh', 'menu.py', 'take-over.sh'])
+        self.assertEqual(names, ['check.sh', 'cleanup.py', 'common.sh', 'finish-update.sh', 'menu.py', 'panels-of-1-9.sha256', 'take-over.sh'])
         for gone in ('install.sh', 'uninstall.sh', 'installer', 'systemd', 'bin'):
             self.assertFalse((self.plugin / gone).exists(), gone)
 
@@ -973,13 +977,14 @@ class Ownership(MigrationCase):
         self.assertEqual(sorted(p.name for p in panel.iterdir()), ['mine.qml'])
         self.assertEqual(self.check(), '')
 
-    def test_a_service_of_1_9_whose_file_was_edited_by_hand_is_still_found(self):
-        # The folder in its start command is the one of that install; quoted or not, it is 1.9's.
+    def test_a_service_of_1_9_whose_file_was_edited_by_hand_is_the_users_own_now(self):
+        # Marketplace review of 2.0: what the user changed since is theirs. The folder in the start command is the one of
+        # that install (quoted or not), but a changed line anywhere else makes it a service of their own.
         self.install_1_9()
         self.update()
         unit = self.units / 'sunshift.service'
         unit.write_text(unit.read_text().replace('Restart=on-failure', 'Restart=always'))
-        self.assertEqual(self.check(), 'service')
+        self.assertNotEqual(self.check(), 'service')
 
     def test_a_service_of_1_9_in_a_folder_with_a_quote_is_found_and_removed(self):
         # External review of 2.1, F-008: the installer of 1.9 writes a " in the folder as \" into the start command,
@@ -1667,3 +1672,98 @@ class RemovedBeforeFinish(MigrationCase):
         done = self.uninstall()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertFalse(self.sunset.exists())
+
+
+class ChangedFilesOf1_9(MigrationCase):
+    """Marketplace review of 2.0 (14.12.): "Finish the update" took files of 1.9 by their path alone. A service, a
+    drop-in or a panel folder of 1.9 that the user changed since is theirs now: it is neither deleted nor replaced, and
+    the output names it. What is still as 1.9 wrote it goes."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_1_9()
+        self.update()
+        self.unit = self.units / 'sunshift.service'
+        self.dropin = self.units / 'hyprsunset.service.d/sunshift.conf'
+        self.panel = self.config / 'omarchy/plugins/sunshift.panel'
+
+    def stopped_or_disabled(self):
+        return [line for line in self.log('systemctl.log') if 'sunshift.service' in line and ('stop' in line or 'disable' in line)]
+
+    def test_files_as_1_9_wrote_them_go(self):
+        self.assertEqual(self.check(), 'service')
+        text = self.finished()
+        for path in (self.unit, self.dropin, self.panel / 'Panel.qml', self.panel / 'manifest.json'):
+            self.assertFalse(path.exists(), path)
+        self.assertNotIn('was changed', text)
+        self.assertEqual(self.check(), '')
+
+    def test_a_service_changed_since_stays_and_is_named(self):
+        changed = self.unit.read_text().replace('Restart=on-failure', 'Restart=always\nEnvironment=MY_OWN=1')
+        self.unit.write_text(changed)
+        text = self.finished()
+        self.assertEqual(self.unit.read_text(), changed)
+        self.assertIn(f'Note: {self.unit} is not the service Sunshift 1.9 wrote, or was changed since', text)
+        self.assertEqual(self.stopped_or_disabled(), [], 'no stop and no disable of a service that is the user\'s now')
+        self.assertFalse(self.dropin.exists(), 'what is still as 1.9 wrote it goes')
+        self.assertFalse((self.panel / 'Panel.qml').exists())
+
+    def test_a_service_with_a_line_added_or_a_line_gone_stays(self):
+        original = self.unit.read_text()
+        for changed in (original + 'Nice=5\n', original.replace('TimeoutStopSec=6\n', ''),
+                        original.replace('Description=Sunshift', 'Description=My Sunshift')):
+            with self.subTest(changed=changed[-40:]):
+                self.setUp()
+                self.unit.write_text(changed)
+                text = self.finished()
+                self.assertEqual(self.unit.read_text(), changed)
+                self.assertIn(str(self.unit), text)
+                self.assertEqual(self.stopped_or_disabled(), [])
+
+    def test_a_dropin_changed_since_stays_and_is_named(self):
+        changed = self.dropin.read_text() + 'Environment=MY_OWN=1\n'
+        self.dropin.write_text(changed)
+        text = self.finished()
+        self.assertEqual(self.dropin.read_text(), changed)
+        self.assertIn(f'Note: {self.dropin} is not the file Sunshift 1.9 wrote, or was changed since, so it stays.', text)
+        self.assertFalse(self.unit.exists(), 'the unchanged service goes')
+        self.assertEqual(self.check(), '')
+
+    def test_a_panel_file_changed_since_keeps_the_whole_panel_folder(self):
+        for name in ('Panel.qml', 'manifest.json'):
+            with self.subTest(name=name):
+                self.setUp()
+                before = {p.name: p.read_bytes() for p in self.panel.iterdir()}
+                path = self.panel / name
+                path.write_bytes(path.read_bytes() + (b'\n// mine\n' if name == 'Panel.qml' else b'\n'))
+                before[name] = path.read_bytes()
+                text = self.finished()
+                self.assertEqual({p.name: p.read_bytes() for p in self.panel.iterdir()}, before)
+                self.assertIn(f'Note: {self.panel} holds a panel that was changed since Sunshift 1.9 put it there, so it stays.', text)
+                self.assertFalse(self.unit.exists(), 'the unchanged service goes')
+                self.assertEqual(self.check(), '', 'a panel that stays is no reason to offer the update again')
+
+    def test_a_panel_folder_with_files_added_loses_only_the_files_of_1_9(self):
+        (self.panel / 'Mine.qml').write_text('Item {}\n')
+        text = self.finished()
+        self.assertEqual(sorted(p.name for p in self.panel.iterdir()), ['Mine.qml'])
+        self.assertIn('holds files Sunshift 1.9 did not put there', text)
+
+    def test_a_staged_panel_changed_since_stays(self):
+        staged = self.config / 'omarchy/.sunshift.panel.new'
+        shutil.copytree(self.panel, staged)
+        (staged / 'Panel.qml').write_text('Item {}\n')
+        text = self.finished()
+        self.assertEqual((staged / 'Panel.qml').read_text(), 'Item {}\n')
+        self.assertTrue((staged / 'manifest.json').exists())
+        self.assertIn(f'Note: {staged} holds a panel that was changed since Sunshift 1.9 staged it, so it stays.', text)
+        self.assertEqual(self.check(), '')
+
+    def test_every_panel_of_a_release_of_1_9_is_known(self):
+        # The list in migration/ holds the panel and manifest of each release that wrote a panel folder; the one the
+        # installer test uses is among them.
+        known = (ROOT / 'migration/panels-of-1-9.sha256').read_text()
+        for name, count in (('Panel.qml', 12), ('manifest.json', 14)):  # 1.8.0 to 1.9.4; some releases share a panel
+            self.assertEqual(len(re.findall(rf'^[0-9a-f]{{64}}  {re.escape(name)}$', known, re.M)), count)
+        panel = hashlib.sha256((LEGACY / 'Panel.qml').read_bytes()).hexdigest()
+        self.assertIn(f'{panel}  Panel.qml', known)

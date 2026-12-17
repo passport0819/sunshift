@@ -22,7 +22,7 @@ if [[ ! -e $UNITS/sunshift.service && ! -L $UNITS/sunshift.service ]] && command
     active|activating|reloading|refreshing) echo service; exit 0 ;;
   esac
 fi
-if dropin_of_1_9 || panel_of_1_9 "$PLUGIN" || panel_of_1_9 "$CONFIG_HOME/omarchy/.sunshift.panel.new" ||
+if dropin_of_1_9 || panel_unchanged_1_9 "$PLUGIN" || panel_unchanged_1_9 "$CONFIG_HOME/omarchy/.sunshift.panel.new" ||
   backup_of_1_9 "$BACKUP" || backup_of_1_9 "$BACKUP.old" || [[ -f $STATE_ROOT/installed ]]; then
   echo leftovers
   exit 0

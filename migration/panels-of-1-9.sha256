@@ -1,0 +1,32 @@
+# The panel folder that the install.sh of Sunshift 1.8.0 to 1.9.4 put in place (~/.config/omarchy/plugins/sunshift.panel):
+# the SHA-256 of each Panel.qml and manifest.json of those releases, as the installer wrote them (the manifest through
+# `jq '.id = "sunshift.panel"'`). A file that is not one of these was changed since, and stays (migration/common.sh).
+# Made from the tags v1.8.0 to v1.9.4 with:
+#   git show <tag>:Panel.qml | sha256sum
+#   git show <tag>:manifest.json | jq '.id = "sunshift.panel"' | sha256sum
+0fafb78a2afbd9cde6e518934e3db2ea44997e4b03d23886bcdf04db926bb3b2  manifest.json
+149ac33fdeaafbad440560d58d148167b57e235b5f53d721c0a0846897d56e28  manifest.json
+16097c79e99f451277380e8a510bf76e73465714b0493e6ea4be0316d2d06846  manifest.json
+1f5af4860a3f86c82748ff51bcba04689c0338f03fd6be118663dc3044f578fd  manifest.json
+3d011ecdf2f52797843cb697bf13b5f4bc3c71491fe1aacd210b9c25ebb87a52  manifest.json
+494c014550dcc00fee9370cb6e50825956d92d9265ea21a40bbb045d1760e7a3  manifest.json
+51641eb68ff667e4d32858da54c4c6ecc50e0d5efa45dd08cdaf70ed68eee02f  manifest.json
+6d956372faf21de29914bf88ee881290defdf47be7f246441ddf6253a1851f9a  manifest.json
+7f2ea60c1ed5181f78617e691d47347fc88d16b122acbfbbaa80b73d1ce64c48  manifest.json
+9fac5606cab62ab8196fd340859ff46f521ef8af8fff558c79d3b0fa7702e030  manifest.json
+b3f105a94e5f42b1a00d59af6a1ebc4aea1b62d2e6d1a13031c80d8ef851e58c  manifest.json
+b4a7569ba33351b81b7dd1a57e3ecbdde5b5c30396380894ce883f8cda05c349  manifest.json
+cea244c6d101ae038f536c4812b163338378997dcab245f1a9cfddc710fcabf8  manifest.json
+d1ca958a4f35fb55de6f44bea7ba7e95738ad90ee1e1506520447f96dc8578b1  manifest.json
+0addbeaa29fdd1372f933a31b267d8f1aaf2cfa0694c09412f73204c8e9c24c2  Panel.qml
+16b43e75f07a566338b335b5366c54275fdbb8f554963072a1c0c1fd9205a49e  Panel.qml
+207525210ad10f0b0931293d2b789899891ff54b2d7f3581a3606b3293da9884  Panel.qml
+302e64c53bfa2847c29008db54b0ccdc2f4878c089bd4e696200d83a5edca1bf  Panel.qml
+450f6ee799bfbf0c9b03a44b63cd739a9edf55620b2bfeefa9839b7f3f90d3dd  Panel.qml
+55dfe16a24aca7ac34f59d505a5fd2472f140456a1cb9ea77b6a863f766ed23a  Panel.qml
+56f371b8e2fd4fd260fcd9e99fbdb9914cccd5b1edc76aba2b7fa707453fe4ec  Panel.qml
+61c6ceb34745acff54c690a0592caa8239e81afb25b6ff43675f903deaae803f  Panel.qml
+677dffcd26e57fce092d6fba6dd148a680d89c25ade798050525393e6754f678  Panel.qml
+7822c1a322adb1cf441d624260896e531e56b32400427b23d52bcdcca9b1e209  Panel.qml
+ec0af8fc8560c4232ed8b5460093d51288021390bc4a7ca2dcfde4cc96e43d84  Panel.qml
+f69a377e3c2dc4495285b3dd6608ebd041c2b60ad3ed54f7b1847215ff344757  Panel.qml
