@@ -169,6 +169,8 @@ function command(name, a) {
     return a[0] && a[0].trim() ? { args: ["locate", "--online", "--", a[0]] } : use("locateOnline <town or postal code>")
   case "forgetSearches":
     return { args: ["locate", "--forget"] }
+  case "repairSettings":
+    return { args: ["repair"] }
   case "keys":
     return ["add", "remove", "status"].indexOf(a[0]) !== -1 ? { args: ["keys", a[0]] } : use("keys add|remove|status")
   case "indicator":

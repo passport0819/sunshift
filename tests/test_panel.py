@@ -3005,5 +3005,36 @@ class PlaceLater(unittest.TestCase):
         self.assertEqual(self.node(script), [['search', 'button'], ['say', 'Choose your location first, then sun times switch on.']])
 
 
+class RepairInPanel(unittest.TestCase):
+    """FEAT-202: a settings file that cannot be used gets a Repair button; nothing is set aside without the click."""
+
+    node = Functions.node
+
+    def block(self):
+        return QML[QML.index('id: repairRow'):].split('\n              }\n', 1)[0]
+
+    def test_the_button_shows_only_for_a_file_that_cannot_be_used_and_says_what_it_does(self):
+        block = self.block()
+        self.assertIn('visible: root.configUnreadable', block)
+        self.assertIn('text: root.tr("Repair settings file")', block)
+        self.assertIn('onClicked: root.repairSettings()', block)
+        self.assertIn('root.tr("Repair keeps the damaged file beside the original as a copy and starts with the default settings. '
+                      'Wi-Fi location and OpenStreetMap stay off.")', block)
+
+    def test_the_click_runs_the_repair_command_and_nothing_runs_without_it(self):
+        script = 'const calls = []\nconst root = { tr: t => t, run: (args, text) => calls.push([args, text]) }\n' + \
+            re.search(r'^  function repairSettings\(\) \{.*\}$', QML, re.M)[0] + \
+            '\nrepairSettings()\nconsole.log(JSON.stringify(calls))'
+        self.assertEqual(self.node(script), [[['repair'], 'Settings repaired']])
+
+    def test_the_panel_names_the_kept_copy_until_it_is_taken_away(self):
+        self.assertIn('visible: !root.configUnreadable && !!root.info.config_backup', QML)
+        self.assertIn('root.tr("The settings file that could not be used is kept as %1 in the settings folder.", root.info.config_backup)', QML)
+
+    def test_the_service_hands_the_command_on(self):
+        self.assertIn('function repairSettings(): string { return root.send("repairSettings", []) }', (ROOT / 'Service.qml').read_text())
+        self.assertIn('case "repairSettings":\n    return { args: ["repair"] }', (ROOT / 'ServiceLogic.js').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

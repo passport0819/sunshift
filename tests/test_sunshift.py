@@ -7214,3 +7214,141 @@ class ReleaseAuditPause(TempCase):
             self.assertEqual((late['step'], late['preview']), ('evening', False))
             self.assertIsNone(sunshift.active_preview(now))
             self.assertTrue(sunshift.paused(sunshift.read_pause(), now))
+
+
+class Repair(TempCase):
+    """FEAT-202: a settings file that cannot be used is set aside by one click and Sunshift starts over with the
+    defaults, with both consents off (user's choice after the final review of 2.1)."""
+
+    def settings(self):
+        return sunshift.CONFIG / 'config.json'
+
+    def backups(self):
+        return sorted(p.name for p in sunshift.CONFIG.glob('config.json.broken-*'))
+
+    def words(self, *words):
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['sunshift', *words]), contextlib.redirect_stdout(out), \
+                contextlib.suppress(SystemExit):
+            sunshift.main()
+        return json.loads(out.getvalue())
+
+    def test_a_file_that_is_no_json_is_kept_beside_and_the_defaults_start(self):
+        self.settings().parent.mkdir(parents=True)
+        self.settings().write_text('{ not json')
+        done = sunshift.repair_config(now=at('Europe/Zurich', 2026, 12, 17, 19, 1, 2))
+        name = 'config.json.broken-20261217-190102'
+        self.assertEqual(self.backups(), [name])
+        self.assertEqual((sunshift.CONFIG / name).read_text(), '{ not json')
+        self.assertEqual(done['backup'], name)
+        self.assertIn(name, done['note'])
+        self.assertEqual(sunshift.read_config(), sunshift.DEFAULT)
+        self.assertFalse(sunshift.panel_data()['config_unreadable'])
+
+    def test_a_value_that_does_not_pass_is_repaired_too(self):
+        sunshift.atomic_json(self.settings(), dict(night=7000, mode='solar'))
+        sunshift.repair_config()
+        self.assertEqual(json.loads((sunshift.CONFIG / self.backups()[0]).read_text()), dict(night=7000, mode='solar'))
+        self.assertEqual(sunshift.load_config(), sunshift.DEFAULT)
+
+    def test_both_consents_are_off_after_the_repair_whatever_the_old_file_said(self):
+        # G2: never silently on. The broken file asked for Wi-Fi location and OpenStreetMap; the repair does not.
+        sunshift.atomic_json(self.settings(), dict(night=7000, auto_locate=True, osm_search=True))
+        self.assertTrue(sunshift.panel_data()['config']['auto_locate'])
+        sunshift.repair_config()
+        data = sunshift.panel_data()
+        self.assertEqual((data['config']['auto_locate'], data['config']['osm_search']), (False, False))
+        self.assertEqual((sunshift.wifi_allowed(), sunshift.osm_search()), (False, False))
+        self.assertFalse(data['consent_unknown'])
+
+    def test_a_backup_is_never_overwritten(self):
+        now = at('Europe/Zurich', 2026, 12, 17, 19, 1, 2)
+        self.settings().parent.mkdir(parents=True)
+        for text in ('{ first', '{ second', '{ third'):
+            self.settings().write_text(text)
+            sunshift.repair_config(now=now)
+        self.assertEqual(self.backups(), ['config.json.broken-20261217-190102', 'config.json.broken-20261217-190102-2',
+                                          'config.json.broken-20261217-190102-3'])
+        self.assertEqual([(sunshift.CONFIG / b).read_text() for b in self.backups()], ['{ first', '{ second', '{ third'])
+
+    def test_a_good_file_is_not_touched_and_it_is_said(self):
+        sunshift.atomic_json(self.settings(), config(night=3000))
+        before = self.settings().read_bytes()
+        with self.assertRaisesRegex(ValueError, 'fine'):
+            sunshift.repair_config()
+        self.assertEqual((self.settings().read_bytes(), self.backups()), (before, []))
+        self.settings().unlink()  # no file at all is the first start, also nothing to repair
+        with self.assertRaisesRegex(ValueError, 'fine'):
+            sunshift.repair_config()
+        self.assertFalse(self.settings().exists())
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can write to any folder')
+    def test_a_folder_that_cannot_be_written_changes_nothing_and_says_so(self):
+        self.settings().parent.mkdir(parents=True)
+        self.settings().write_text('{')
+        self.settings().parent.chmod(0o500)
+        self.addCleanup(self.settings().parent.chmod, 0o700)
+        with self.assertRaisesRegex(ValueError, 'Nothing was changed'):
+            sunshift.repair_config()
+        self.assertEqual((self.settings().read_text(), self.backups()), ('{', []))
+
+    def test_a_failed_write_of_the_defaults_leaves_the_file_and_no_stray_copy(self):
+        self.settings().parent.mkdir(parents=True)
+        self.settings().write_text('{')
+
+        def full(path, data):
+            raise OSError(28, 'No space left on device')
+        self.patch(sunshift, 'atomic_json', full)
+        with self.assertRaisesRegex(ValueError, r'No space left on device\). Nothing was changed'):
+            sunshift.repair_config()
+        self.assertEqual((self.settings().read_text(), self.backups()), ('{', []))
+
+    def test_a_folder_in_the_place_of_the_file_changes_nothing(self):
+        self.settings().mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, 'Nothing was changed'):
+            sunshift.repair_config()
+        self.assertTrue(self.settings().is_dir())
+        self.assertEqual(self.backups(), [])
+
+    def test_a_linked_file_stays_a_link(self):
+        # Dotfiles keep the settings elsewhere and link them: the repair writes through the link, as every save does.
+        target = self.tmp / 'dotfiles' / 'config.json'
+        target.parent.mkdir(parents=True)
+        target.write_text('{')
+        self.settings().parent.mkdir(parents=True)
+        self.settings().symlink_to(target)
+        sunshift.repair_config()
+        self.assertTrue(self.settings().is_symlink())
+        self.assertEqual(json.loads(target.read_text()), sunshift.DEFAULT)
+        self.assertEqual((sunshift.CONFIG / self.backups()[0]).read_text(), '{')
+
+    def test_the_panel_names_the_newest_copy_and_none_without_one(self):
+        self.assertIsNone(sunshift.panel_data()['config_backup'])
+        self.settings().parent.mkdir(parents=True)
+        self.settings().write_text('{')
+        sunshift.repair_config(now=at('Europe/Zurich', 2026, 12, 17, 19, 1, 2))
+        self.settings().write_text('{')
+        sunshift.repair_config(now=at('Europe/Zurich', 2026, 12, 18, 8, 0, 0))
+        self.assertEqual(sunshift.panel_data()['config_backup'], 'config.json.broken-20261218-080000')
+
+    def test_the_command_answers_for_the_panel_and_a_refusal_is_a_message(self):
+        self.settings().parent.mkdir(parents=True)
+        self.settings().write_text('{')
+        done = self.words('repair')
+        self.assertEqual((done['ok'], done['backup']), (True, self.backups()[0]))
+        self.assertIn('Wi-Fi location and OpenStreetMap are off', done['note'])
+        refused = self.words('repair')  # now fine: the answer says so and changes nothing
+        self.assertEqual(refused['ok'], False)
+        self.assertIn('fine', refused['error'])
+        self.assertEqual(len(self.backups()), 1)
+
+    def test_the_command_takes_no_value(self):
+        self.assertNotEqual(self.main_code('repair', 'now'), 0)
+
+    def main_code(self, *args):
+        with mock.patch.object(sys, 'argv', ['sunshift', *args]), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                sunshift.main()
+            except SystemExit as exit_:
+                return exit_.code
+        return 0

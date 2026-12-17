@@ -320,6 +320,7 @@ omarchy-shell passport0819.sunshift locate 'Springfield, Illinois'           # s
 omarchy-shell passport0819.sunshift locateOnline Bern                        # also ask the network, as "Search online" does
 omarchy-shell passport0819.sunshift set '{"osm_search": true}'               # online searches also ask OpenStreetMap
 omarchy-shell passport0819.sunshift forgetSearches                           # remove the saved online searches
+omarchy-shell passport0819.sunshift repairSettings                          # set a damaged settings file aside, start with defaults
 omarchy-shell passport0819.sunshift finishUpdate                             # as the panel's button, after an update from 1.9
 omarchy-shell passport0819.sunshift screens                                  # the screens and their choice (see result)
 omarchy-shell passport0819.sunshift screen DP-1 neutral                      # DP-1 stays neutral; follow: it follows again
@@ -531,6 +532,14 @@ Network access happens only when you ask for it:
   the save would be refused for such a value. A file that cannot be read at all (no JSON) lets nothing go to
   BeaconDB or OpenStreetMap either: both switches are locked then, and once the file is fixed what it says counts
   again. An online search you start yourself still asks Open-Meteo, which has no switch.
+- **A settings file that cannot be used can be repaired.** With a settings file that is no JSON or holds a value that
+  does not pass, the panel's location part offers **Repair settings file**. Only the click changes anything: the damaged
+  file is kept as a copy named `config.json.broken-<date>-<time>` in `~/.config/sunshift/` (an older copy is never
+  written over: a second one in the same second gets `-2`), the default settings are saved in its place, and the
+  panel names the copy. Wi-Fi location and OpenStreetMap are off after it, as in the defaults, whatever the old file
+  said; choose a place and switch them on again if you want them. A file that is fine is refused with a message, and
+  when the folder cannot be written (or the disk is full) nothing is changed and the panel says why. Without the panel:
+  `omarchy-shell passport0819.sunshift repairSettings`.
 - **A place that was not saved leaves nothing.** A place Sunshift refuses, or whose settings could not be written,
   leaves no calendar with its name and coordinates in `~/.local/state/sunshift/`.
 

@@ -50,7 +50,7 @@ COMMANDS = [
     ('preview', ['3400'], ['preview', '3400']), ('preview', ['off'], ['preview', 'off']),
     ('warmer', [], ['warmer']), ('cooler', [], ['cooler']),
     ('screen', ['DP-1', 'neutral'], ['screen', 'DP-1', 'neutral']), ('screen', ['HDMI-A-1', 'follow'], ['screen', 'HDMI-A-1', 'follow']),
-    ('screens', [], ['screens']),
+    ('screens', [], ['screens']), ('repairSettings', [], ['repair']),
 ]
 REFUSED = [('pause', ['']), ('pause', ['-5']), ('pause', ['1.5']), ('pause', ['x']), ('extend', ['--minutes']),
            ('brightness', ['left']), ('profile', ['--help']), ('profile', ['']), ('hold', ['warm', '30']), ('hold', ['3400', 'never']),
@@ -493,7 +493,7 @@ class PreviewEnders(TempCase):
              ['set', '{"osm_search": false}']],
         nightlight=[['nightlight', 'refresh']], screen=[['screen', 'DP-1', 'neutral']], screens=[['screens']],
         app=[['app', 'list'], ['app', 'remove', 'mpv']], locate=[['locate', '--offline', 'Bern']],
-        status=[['status']], panel=[['panel']])
+        status=[['status']], panel=[['panel']], repair=[['repair']])
     # Not run here, and why none of them is a command that could end a preview behind the bar's queue.
     NOT_RUN = dict(open='only opens the panel', daemon='the background process itself, never a command of the bar',
                    relocate='the daemon\'s own Wi-Fi lookup', keys='writes the key file of Hyprland',

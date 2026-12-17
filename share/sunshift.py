@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import contextlib
 import datetime as dt
 import fcntl
+import itertools
 import json
 import math
 import os
@@ -2795,6 +2796,7 @@ def panel_data():
         sun=sun,
         # A broken settings file is not a first start: no place is suggested over the user's own (UX K1).
         config_unreadable=config_error is not None,
+        config_backup=newest_config_backup(),  # the copy a repair kept, named by the panel
         consent_unknown=saved is None,  # no file is the first start, not this
         suggestion=None if c['location'] or config_error else solar.suggestion(),
         located=located,
@@ -3093,6 +3095,59 @@ def set_answer(changes, now=None, asked=None):
     return done
 
 
+def newest_config_backup():
+    """The name of the newest settings file a repair set aside (config.json.broken-<time>), or None."""
+    try:
+        names = [p.name for p in CONFIG.glob('config.json.broken-*') if p.is_file()]
+    except OSError:
+        return None
+    return max(names, default=None)
+
+
+def repair_config(now=None):
+    """The panel's Repair button (FEAT-202): a settings file that cannot be used is kept as a copy beside it
+    (config.json.broken-<time>, never over an older one) and the defaults are saved in its place, so Sunshift starts
+    over. Both consents (Wi-Fi location, OpenStreetMap) are off then, as in the defaults. A file that is fine is left
+    alone, and whatever goes wrong changes nothing."""
+    path = CONFIG / 'config.json'
+    try:
+        with config_lock():
+            try:
+                validate(read_config())
+            except (ValueError, TypeError, ArithmeticError):
+                pass
+            else:
+                raise ValueError('The settings file is fine, so nothing was changed.')
+            stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(time.time() if now is None else now))
+            data = Path(os.path.realpath(path)).read_bytes()  # a linked file is read through its link, as every save
+            backup = None
+            for number in itertools.count(1):
+                candidate = CONFIG / (f'config.json.broken-{stamp}' + ('' if number == 1 else f'-{number}'))
+                try:
+                    fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                except FileExistsError:
+                    continue  # never over a copy that is there
+                backup = candidate
+                break
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                solar.sync_folder(CONFIG)
+                atomic_json(path, DEFAULT)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    backup.unlink()  # the file is as it was, so no copy of it is left lying about
+                raise
+    except OSError as error:
+        raise ValueError(f'Cannot repair the settings file ({getattr(error, "strerror", None) or error}). '
+                         'Nothing was changed.') from None
+    return dict(backup=backup.name,
+                note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
+                     'Wi-Fi location and OpenStreetMap are off.')
+
+
 # The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.
 LAST_CLOCK_TIME = 8.64e12
 
@@ -3342,7 +3397,7 @@ def open_panel():
 
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens'])
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens', 'repair'])
     parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1000-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1000-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps, 1 if not given (by day for a colour held until the evening, else for the evening colour)')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin · screen: follow or neutral')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
@@ -3418,6 +3473,10 @@ def main():
         if args.value is None or args.name is None:
             refuse('Use: sunshift screen <name> follow|neutral')
         answer(lambda: set_screen(args.value, args.name))
+    elif args.command == 'repair':
+        if args.value is not None:
+            refuse('repair takes no value')
+        answer(repair_config)
     elif args.command == 'screens':
         if args.value is not None:
             refuse('screens takes no value')

@@ -570,6 +570,8 @@ Panel {
   function searchSaid(): bool { return [root.tr("Searching …"), root.tr("Searching online …"), root.preparing].indexOf(root.note) >= 0 }
 
   // A search still running would save its answer after the forgetting (review F-002): it stops first.
+  // FEAT-202: the click sets the damaged settings file aside as a copy and starts with the defaults; nothing runs before it.
+  function repairSettings() { root.run(["repair"], root.tr("Settings repaired")) }
   function forgetSearches() { if (searchProc.running) { root.searchSeq++; searchProc.running = false; searchLimit.stop(); root.searching = false }; root.run(["locate", "--forget"], root.tr("Saved online searches removed")) }
 
   function setAutoLocate(on) {
@@ -2288,6 +2290,46 @@ Panel {
                 color: root.fg
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
+                wrapMode: Text.WordWrap
+              }
+
+              Item {
+                id: repairRow
+                visible: root.configUnreadable
+                width: parent.width
+                implicitHeight: Math.max(repairText.implicitHeight, repairButton.implicitHeight)
+
+                Text {
+                  id: repairText
+                  anchors.left: parent.left
+                  anchors.right: repairButton.left
+                  anchors.rightMargin: Style.space(6)
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: root.tr("Repair keeps the damaged file beside the original as a copy and starts with the default settings. Wi-Fi location and OpenStreetMap stay off.")
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  wrapMode: Text.WordWrap
+                }
+
+                PanelButton {
+                  id: repairButton
+                  text: root.tr("Repair settings file")
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  onClicked: root.repairSettings()
+                }
+              }
+
+              Text {
+                visible: !root.configUnreadable && !!root.info.config_backup
+                width: parent.width
+                textFormat: Text.PlainText
+                text: root.info.config_backup ? root.tr("The settings file that could not be used is kept as %1 in the settings folder.", root.info.config_backup) : ""
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
                 wrapMode: Text.WordWrap
               }
 

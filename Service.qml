@@ -361,6 +361,7 @@ Item {
     function screen(name: string, choice: string): string { return root.send("screen", [name, choice]) }
     function screens(): string { return root.send("screens", []) }
     function forgetSearches(): string { return root.send("forgetSearches", []) }
+    function repairSettings(): string { return root.send("repairSettings", []) }
     function keys(what: string): string { return root.send("keys", [what]) }
     function indicator(what: string): string { return root.send("indicator", [what]) }
     function preview(kelvin: string): string { return root.send("preview", [kelvin]) }
