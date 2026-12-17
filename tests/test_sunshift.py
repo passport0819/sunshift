@@ -4853,6 +4853,19 @@ class Robustness(TempCase):
             sunshift.answer(lambda: dict(value=float('inf')))
         self.assertIs(json.loads(out.getvalue(), parse_constant=strict)['ok'], False)
 
+    def test_a_last_wifi_lookup_at_a_time_no_clock_can_show_is_left_out(self):
+        # Independent grading of 2.1: a finite but absurd time (1e29 seconds) passed, the panel's Date could not
+        # hold it, and the note read "Last found ." with no time. Only a time a clock can show goes to the panel.
+        sunshift.STATE.mkdir(parents=True, exist_ok=True)
+        for time_ in (1e29, 8.64e12 + 1, -1, -1e29):
+            with self.subTest(time=time_):
+                (sunshift.STATE / 'locate.json').write_text(json.dumps(dict(time=time_, error=None)))
+                self.assertEqual(sunshift.panel_data()['located'], {})
+        for time_ in (0, 1780000000, 1780000000.5, 8.64e12):
+            with self.subTest(time=time_):
+                (sunshift.STATE / 'locate.json').write_text(json.dumps(dict(time=time_, error=None)))
+                self.assertEqual(sunshift.panel_data()['located'], dict(time=time_, error=None))
+
     def test_commands_that_fail_exit_non_zero(self):
         # Carbon F-018: the answer is still the JSON the panel reads; the exit code is for scripts.
         done = self.cli('set', '{"night": 9999}')

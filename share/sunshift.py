@@ -2738,11 +2738,13 @@ def panel_data():
         sunset_next, sunset_tomorrow, next_is_today = None, None, False
     # Only a time that is a real number and a message are passed on: one of 1e400 (infinity) or NaN went out as
     # Infinity or NaN, which the panel cannot read, and the whole panel stayed empty (external review of 2.1, F-012).
-    # A whole number too big for a float makes isfinite raise (CodeRabbit on the fix); it is no time either.
+    # A whole number too big for a float makes isfinite raise (CodeRabbit on the fix); it is no time either. Nor is
+    # one before 1970 or past what the panel's Date holds (8.64e15 ms): the note then read "Last found ." with no
+    # time (independent grading of 2.1).
     raw = read_json(STATE / 'locate.json', {})
     found, said = raw.get('time'), raw.get('error')
     try:
-        usable = type(found) in (int, float) and math.isfinite(found)
+        usable = type(found) in (int, float) and math.isfinite(found) and 0 <= found <= LAST_CLOCK_TIME
     except OverflowError:
         usable = False
     located = dict(time=found, error=localize(said) if isinstance(said, str) else None) if usable else {}
@@ -3072,6 +3074,10 @@ def set_answer(changes, now=None, asked=None):
         except (ValueError, TypeError, KeyError, OSError):
             pass  # the place is saved; the panel then says so without the time
     return done
+
+
+# The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.
+LAST_CLOCK_TIME = 8.64e12
 
 
 def next_wifi_lookup(now, located):
