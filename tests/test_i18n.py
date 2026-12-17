@@ -236,6 +236,15 @@ class Catalogue(unittest.TestCase):
             self.assertTrue(DE[f'Show {thing}'].endswith(' zeigen'), DE[f'Show {thing}'])
             self.assertTrue(DE[f'Hide {thing}'].endswith(' ausblenden'), DE[f'Hide {thing}'])
 
+    def test_buttons_that_show_or_hide_different_things_say_different_things(self):
+        # Independent grading of 2.1: "Hide hints" and "Hide these notes" (under the notes of "Finish the update")
+        # both read "Hinweise ausblenden", so the two buttons could not be told apart.
+        for verb in ('Show ', 'Hide '):
+            keys = [key for key in DE if key.startswith(verb) and isinstance(DE[key], str)]
+            german = [DE[key] for key in keys]
+            self.assertEqual(len(set(german)), len(german), {key: DE[key] for key in keys})
+        self.assertIn('Update', DE['Hide these notes'])
+
     def test_the_folded_area_has_one_german_name(self):
         # Review of U6: the button says "Optionen zeigen", while the hints button beside it spoke of the notes
         # "unter den Einstellungen". The same area gets the same word.
