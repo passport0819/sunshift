@@ -710,12 +710,19 @@ const keys = [a, {...a, temperature: 6400, target: 6000, updated: 2}, {...a, pau
 console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, statusKey(a, false) === statusKey({}, false)]))"""
         self.assertEqual(self.node(script), [True, 7, True])
 
-    def test_the_brightness_header_names_a_profile_that_rules_it(self):
-        script = 'const root = {}\n' + function('profileLabel') + '\nroot.profileLabel = profileLabel\n' + function('brightnessOverride') + '\nconsole.log(JSON.stringify([["Candlelight", 60, 100], ' \
-                 '["", 80, 80], ["Reading", 80, 80], ["Late night", 45, 45], ["Candlelight", 100, 80, true]]' \
-                 '.map(a => brightnessOverride(a[0], a[1], a[2], !!a[3]))))'
-        self.assertEqual(self.node(script), ['now 60 % · Candlelight', '', '', '', ''])  # paused: the pause rules (F-005)
-        self.assertIn('override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100, root.barPaused)', QML)
+    def test_the_brightness_header_names_what_rules_the_screen(self):
+        # The service says why (brightness_by, its own rule); the panel only words it, and only when the screen
+        # differs from the slider. Each row: why, profile name, app, what the screen shows, the slider.
+        script = 'const root = {}\n' + function('profileLabel') + '\nroot.profileLabel = profileLabel\n' + \
+                 function('appTip') + '\nroot.appTip = appTip\n' + function('brightnessOverride') + \
+                 '\nconsole.log(JSON.stringify([["late", "", "", 60, 100], ["pause", "", "", 100, 70], ["app", "", "mpv", 100, 70], ' \
+                 '["profile", "Candlelight", "", 60, 100], ["hold", "Hold 3400 K", "", 80, 100], [null, "", "", 80, 80], ' \
+                 '["", "Reading", "", 80, 80], ["late", "", "", 100, 100], ["pause", "", "", 100, 100], ["profile", "Late night", "", 45, 45]]' \
+                 '.map(a => brightnessOverride(a[0], a[1], a[2], a[3], a[4]))))'
+        self.assertEqual(self.node(script), ['now 60 % · bedtime', 'now 100 % · paused', 'now 100 % · paused (mpv in front)',
+                                             'now 60 % · Candlelight', 'now 80 % · Hold', '', '', '', '', ''])
+        self.assertIn('override: root.brightnessOverride(root.barBrightnessBy, root.barProfile, root.barApp, root.barBrightness, Number(root.cfg.brightness) || 100)', QML)
+        self.assertIn('root.barBrightnessBy = fresh && s.brightness_by ? String(s.brightness_by) : ""', QML)
 
     def test_the_tooltip_names_the_app_that_pauses(self):
         script = function('appTip') + '\nconsole.log(JSON.stringify(["mpv", ""].map(appTip)))'

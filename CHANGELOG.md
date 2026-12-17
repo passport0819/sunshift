@@ -30,6 +30,12 @@ a preview of the day on today's curve.
 
 ### Fixed
 
+- The Brightness slider's header names what really rules the screen's brightness, not only a dimming profile as
+  before: the late stage ("now 60 % · bedtime" beside the slider's 100 %), a pause ("now 100 % · paused") or a
+  pause for an app ("now 100 % · paused (mpv in front)"), a profile's own brightness or a held colour. Nothing is
+  added while the screen shows what the slider says. The service says which one rules, from the same rule that sets
+  the brightness (`brightness_by` in its status), so the panel does not work the order out a second time
+  (independent grading of 2.1).
 - After "Remove Super + brightness keys" with lines of your own in the key file, its first line is a whole sentence
   instead of the first half of Sunshift's old note.
 - In the late stage, under a held colour or a profile without its own brightness (Reading, Movie), the `Super` +

@@ -112,7 +112,8 @@ enables the plugin once more and changes no file; from a terminal the same is
   the rest of the night and its morning fade, brighter too, also
   when you choose the value the slider already shows, until you switch the late stage, move the bedtime or choose a
   new late brightness. A pause, a pause for an app, a profile, a
-  held colour and a preview win over the late stage as over the rest of the schedule, and "until the evening" means
+  held colour and a preview win over the late stage as over the rest of the schedule (the Brightness slider's header
+  then says what the screen shows and why, for example "now 60 % · bedtime" or "now 100 % · paused"), and "until the evening" means
   the evening's start as before. Today's curve in the panel shows the late stage, the bar icon's tooltip says
   "bedtime" and the panel's state line "Bedtime · until the morning" while it rules the screen. The first `Super` +
   brightness key of the late stage starts from your Brightness slider when that lies on the key's side, as during a

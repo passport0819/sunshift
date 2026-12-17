@@ -5964,6 +5964,14 @@ class DaemonPreview(TempCase):
         self.assertEqual([(status['late'], status['target']) for status, _ in rounds],
                          [(True, 2500), (False, 3300), (False, 6500)])
 
+    def test_the_status_carries_the_reason_for_the_screens_brightness(self):
+        def late(clock):
+            clock[0] = dt.datetime(2026, 6, 1, 23, 45).timestamp()
+        rounds = self.run_daemon([lambda clock: sunshift.hold_action(3300, 60, now=clock[0]),
+                                  lambda clock: sunshift.pause_action('pause', 30)], prepare=late,
+                                 bedtime=True, bedtime_start='23:00', bedtime_night=2500, bedtime_brightness=50)
+        self.assertEqual([status['brightness_by'] for status, _ in rounds], ['late', 'hold', 'pause'])
+
     def test_a_pause_during_it_wins_at_once(self):
         rounds = self.run_daemon([lambda clock: sunshift.preview_action(3000),
                                   lambda clock: sunshift.pause_action('pause', 30)])
@@ -6684,6 +6692,29 @@ class Bedtime(TempCase):
         self.assertEqual(sunshift.target_gamma(c, False, late, hold), 100)
         self.assertEqual(sunshift.target_gamma(c, False, late, candle), 60)
         self.assertEqual(sunshift.target_gamma(c, False, late), 50)
+
+    def test_the_brightness_rule_names_what_rules_the_screen(self):
+        # One rule for the screen and for the panel's words: the percent is target_gamma's, the reason says why.
+        night, noon = self.local(2026, 6, 2, 2, 0), self.local(2026, 6, 1, 12, 0)
+        hold = dict(key='hold', temperature=3300, brightness=None)
+        candle = dict(key='candlelight', temperature=2300, brightness=60)
+        reading = dict(key='reading', temperature=3400, brightness=None)
+        for name, c, args, want in (
+                ('late stage', self.c(bedtime_brightness=50), (False, night), (50, 'late')),
+                ('late stage, slider darker', self.c(bedtime_brightness=50, brightness=40), (False, night), (40, None)),
+                ('nothing', self.c(bedtime_brightness=50, brightness=80), (False, noon), (80, None)),
+                ('pause', self.c(brightness=70), (True, noon), (100, 'pause')),
+                ('pause beats late stage', self.c(bedtime_brightness=50), (True, night), (100, 'pause')),
+                ('pause for an app', self.c(brightness=70), (True, noon, None, None, 'mpv'), (100, 'app')),
+                ('profile with its own brightness', self.c(brightness=90), (False, noon, candle), (60, 'profile')),
+                ('profile beats late stage', self.c(bedtime_brightness=50), (False, night, candle), (60, 'profile')),
+                ('profile without one keeps the slider', self.c(brightness=90), (False, noon, reading), (90, None)),
+                ('hold beats late stage', self.c(bedtime_brightness=50), (False, night, hold), (100, 'hold')),
+                ('hold on a darker slider', self.c(brightness=70), (False, noon, hold), (70, 'hold'))):
+            with self.subTest(name):
+                percent, why = sunshift.brightness_rule(c, *args)
+                self.assertEqual((percent, why), want)
+                self.assertEqual(sunshift.target_gamma(c, *args[:4]), percent)  # the very same rule
 
     def test_pause_until_the_evening_is_the_same_evening(self):
         c = self.c(bedtime_start='15:00')

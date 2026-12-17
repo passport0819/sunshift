@@ -475,14 +475,26 @@ def target_temperature(c, is_paused, now, profile=None, events=None):
     return profile['temperature'] if profile else schedule_temperature(c, now, events)
 
 
+def brightness_rule(c, is_paused, now, profile=None, events=None, app=None):
+    """What rules the screen's brightness now: (percent, why). The one rule of the service (target_gamma is its
+    percent) and of the panel's words, so the panel does not work the order out a second time. why is 'pause' (a
+    timed pause or pause until you resume), 'app' (a pause for an app), 'profile' (a quick profile's own brightness),
+    'hold' (a held colour, which keeps the slider's brightness and so is not dimmed by the late stage), 'late' (the
+    late stage is darker than the slider), or None when the slider rules."""
+    if is_paused:
+        return 100, 'app' if app else 'pause'
+    if profile:
+        if profile['brightness'] is not None:
+            return profile['brightness'], 'profile'
+        return c['brightness'], 'hold' if profile['key'] == 'hold' else None
+    percent = schedule_gamma(c, now, events)
+    return percent, 'late' if percent < c['brightness'] else None
+
+
 def target_gamma(c, is_paused, now, profile=None, events=None):
     """Brightness in percent: the chosen one day and night (in the late stage the darker of it and the late
     brightness), full while paused, or the profile's own; a profile or hold without one keeps the slider's."""
-    if is_paused:
-        return 100
-    if profile:
-        return profile['brightness'] if profile['brightness'] is not None else c['brightness']
-    return schedule_gamma(c, now, events)
+    return brightness_rule(c, is_paused, now, profile, events)[0]
 
 
 def step_brightness(direction):
@@ -2348,7 +2360,7 @@ def keep_schedule(child):
                 # laptop's own screen nothing can be turned up: no look every two seconds through the late stage.
                 matters = bool(screens) and dimming_to_end(c, profile, now, days)
                 goal = target_temperature(c, is_paused, now, profile, days)
-                gamma_goal = target_gamma(c, is_paused, now, profile, days)
+                gamma_goal, brightness_by = brightness_rule(c, is_paused, now, profile, days, None if timed else app)
                 # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
                 preview = active_preview(now)
                 if preview:
@@ -2439,6 +2451,7 @@ def keep_schedule(child):
                 status = dict(temperature=value, sent=sent_value, target=round(goal), paused=is_paused, app=None if timed else app,
                               profile=profile['name'] if profile else None,
                               until=pause.get('until', 0), brightness=percent if gamma_seen is None else gamma_seen,
+                              brightness_by=brightness_by,
                               phase=phase(c, now, days),
                               error=profile_problem() or (PAUSE_DAMAGED if pause.get('damaged') else None),
                               preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error,
@@ -2486,7 +2499,7 @@ def keep_schedule(child):
                                 last_sent, neutral, sent_value, gamma_sent = time.monotonic(), True, 6500, 100
                                 gamma_seen = None
                             current, gamma, warm_sent = 6500., 100., False
-                            status = dict(status, temperature=6500, sent=6500, target=6500, brightness=100, paused=True,
+                            status = dict(status, temperature=6500, sent=6500, target=6500, brightness=100, brightness_by='pause', paused=True,
                                           until=pause.get('until', 0), app=None, profile=None, preview=None)
                         except (RuntimeError, OSError, subprocess.TimeoutExpired) as failed:
                             status = dict(error=f'{error} {failed}')

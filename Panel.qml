@@ -62,6 +62,7 @@ Panel {
   property int barTemperature: 0
   property string barPhase: ""
   property int barBrightness: 100     // what the screen shows now, in percent
+  property string barBrightnessBy: "" // what rules it instead of the slider: late, pause, app, profile, hold or none
   property string barProfile: ""      // the quick profile in use, by name
   property string barApp: ""          // the app in front that pauses Sunshift
   property int barNight: 0            // the evening colour, as the running program says (0: not known)
@@ -219,9 +220,10 @@ Panel {
   // (release audit 14.12., A07).
   function screensValue(i): string { return !i.available ? root.tr("ALL ALIKE") : i.error ? root.tr("ALL ALIKE · SEE BELOW") : !i.list.some(function(s) { return s.neutral && s.connected }) ? root.tr("ALL ALIKE") : i.active ? root.tr("EACH ON ITS OWN") : root.tr("ALL ALIKE FOR NOW") }
   function screenButton(s, active: bool): string { return !s.neutral ? root.tr("Follows schedule") : active || !s.connected ? root.tr("Stays neutral") : root.tr("Neutral · not yet") }
-  // A dimming profile rules the screen over the slider: the slider's header says so (IMP-06).
-  // During a pause the screen is at full for the pause, not for the profile (review F-005).
-  function brightnessOverride(profile: string, now: int, chosen: int, paused: bool): string { return profile && !paused && now !== chosen ? root.tr("now %1 % · %2", now, root.profileLabel(profile)) : "" }
+  // What rules the screen's brightness instead of the slider is named in the slider's header, with what the screen
+  // shows: the late stage, a pause (also for an app), a profile or a held colour. The service says which one (`by`,
+  // from its own rule, status.json); the panel only words it, and only when the screen differs from the slider.
+  function brightnessOverride(by: string, profile: string, app: string, now: int, chosen: int): string { return !by || now === chosen ? "" : root.tr("now %1 % · %2", now, by === "late" ? root.tr("bedtime") : by === "pause" ? root.tr("paused") : by === "app" ? root.appTip(app) : root.profileLabel(profile)) }
   function brightnessTip(percent: int): string { return percent > 0 && percent < 100 ? " · " + root.tr("%1 % brightness", percent) : "" }
   function profileTip(p) { return p.brightness ? root.tr("%1 K · %2 % brightness until the morning", p.temperature, p.brightness) : root.tr("%1 K until the morning", p.temperature) }
   function phaseName(phase) {
@@ -253,6 +255,7 @@ Panel {
     root.barTemperature = fresh && s.temperature !== undefined ? Number(s.temperature) : 0
     root.barPhase = fresh && s.phase ? String(s.phase) : ""
     root.barBrightness = fresh && s.brightness !== undefined ? Number(s.brightness) : 100
+    root.barBrightnessBy = fresh && s.brightness_by ? String(s.brightness_by) : ""
     root.barProfile = fresh && s.profile ? String(s.profile) : ""
     root.barApp = fresh && s.app ? String(s.app) : ""
     root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0
@@ -2043,7 +2046,7 @@ Panel {
               saved: root.tr("Brightness saved")
               unit: "%"
               key: "brightness"
-              override: root.brightnessOverride(root.barProfile, root.barBrightness, Number(root.cfg.brightness) || 100, root.barPaused)
+              override: root.brightnessOverride(root.barBrightnessBy, root.barProfile, root.barApp, root.barBrightness, Number(root.cfg.brightness) || 100)
               minimum: 40
               maximum: 100
               step: 5
