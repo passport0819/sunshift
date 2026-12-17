@@ -218,6 +218,31 @@ function updateOutcome(code, said, heard) {
   return code === 0 ? "" : lastError(said)
 }
 
+// Whether the panel can show what the update would change before it runs: only finish-update.sh has a preview
+// (migration/finish-update.sh --preview); take-over.sh changes no file.
+function canPreview(check) { return updateScript(check) === "migration/finish-update.sh" }
+
+// What the preview of the update said, for the panel: its "Would: " lines as steps, its "Note: " lines as what stays
+// and why. A file or folder inside a folder that is removed too is not listed on its own: the folder's step says
+// "and everything in it" (a folder goes only when all in it goes), which keeps the list short enough to read.
+function updatePlan(out) {
+  var steps = [], notes = []
+  String(out || "").split("\n").forEach(function(line) {
+    if (line.indexOf("Would: ") === 0) steps.push(line.slice(7).trim())
+    else if (line.indexOf("Note: ") === 0) notes.push(line.slice(6).trim())
+  })
+  var gone = steps.filter(function(step) { return step.indexOf("Remove ") === 0 }).map(function(step) { return step.slice(7) })
+  function inside(path, folder) { return path.length > folder.length + 1 && path.indexOf(folder + "/") === 0 }
+  steps = steps.filter(function(step) {
+    return step.indexOf("Remove ") !== 0 || !gone.some(function(folder) { return inside(step.slice(7), folder) })
+  }).map(function(step) {
+    if (step.indexOf("Remove ") !== 0) return step
+    var path = step.slice(7)
+    return gone.some(function(other) { return inside(other, path) }) ? "Remove " + path + " and everything in it" : step
+  })
+  return { steps: steps, notes: notes.filter(function(note) { return note !== "" }) }
+}
+
 // What the update's script noted on its way, from its output: its "Note:" lines without that word (final review of
 // 2.1, update-1). They say where an earlier hyprsunset.conf went, what stays and why, and a step left to do by hand;
 // before, only a run from a terminal showed them.
@@ -365,6 +390,6 @@ function readDue(statusText, tick) { return String(statusText || "") === "" || t
 if (typeof module !== "undefined") {
   module.exports = { apart: apart, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
-    mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, command: command, result: result, lastError: lastError,
+    mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, updatePlan: updatePlan, canPreview: canPreview, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
 }

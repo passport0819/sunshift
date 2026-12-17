@@ -61,6 +61,13 @@ Item {
   property bool finishing: false      // "Finish the update" is running
   property string updateError: ""
   property var updateNotes: []        // the notes of the last run of the update's script, for the panel
+  // What "Show what will change" asked finish-update.sh --preview (ServiceLogic.updatePlan): the steps it would take,
+  // what stays and why, or the error the real run would stop at. Nothing is changed by asking.
+  property bool planning: false
+  property bool planned: false        // an answer is in
+  property var planSteps: []
+  property var planNotes: []
+  property string planError: ""
   property var last: ({ command: "", ok: true, code: 0, output: "", error: "" })  // for `result`
   // What the panel shows at its top (ServiceLogic.updateState).
   readonly property string update: Logic.updateState({ service: true, finishing: root.finishing, error: root.updateError, check: root.check, checked: root.checked, ownsNightlight: root.ownsNightlight })
@@ -400,12 +407,66 @@ Item {
     }
   }
 
+  // The preview of the update: the same script and the same decisions, with --preview, so it writes, stops and starts
+  // nothing. Asked when the panel's list is opened, again at each opening, and not while the update runs.
+  function previewUpdate() {
+    if (planProc.running || finishProc.running || !Logic.canPreview(root.check)) return false
+    root.planSteps = []
+    root.planNotes = []
+    root.planError = ""
+    root.planned = false
+    planProc.said = ""
+    planProc.code = -1
+    planProc.heard = false
+    root.planning = true
+    planProc.running = true
+    return true
+  }
+
+  Process {
+    id: planProc
+    property string said: ""
+    property int code: -1
+    property bool heard: false
+    command: ["bash", root.here + "migration/finish-update.sh", "--preview"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var plan = Logic.updatePlan(text)
+        root.planSteps = plan.steps
+        root.planNotes = plan.notes
+      }
+    }
+    stderr: StdioCollector { waitForEnd: true; onStreamFinished: { planProc.said = text; planProc.heard = true; planProc.settle() } }
+    onExited: function(exitCode) {
+      planProc.code = exitCode
+      if (!planProc.heard) planGrace.restart()
+      planProc.settle()
+    }
+    // As with the update itself: the outcome waits for the exit code and the error text, in either order.
+    function settle() {
+      var outcome = Logic.updateOutcome(planProc.code, planProc.said, planProc.heard)
+      if (outcome === null || !root.planning) return
+      planGrace.stop()
+      root.planning = false
+      root.planError = outcome
+      root.planned = true
+    }
+  }
+  Timer { id: planGrace; interval: 2000; onTriggered: { planProc.heard = true; planProc.settle() } }
+
   // The update button: finish-update.sh after Sunshift 1.9, else take-over.sh, which only enables the plugin once more
   // (release audit 14.12., A01).
   function finishUpdate() {
     if (finishProc.running || root.update === "") return false
     root.updateError = ""
     root.updateNotes = []
+    planProc.running = false  // a look that is still running would see the run's own changes
+    root.planning = false
+    root.planned = false  // what was shown is no longer what is left to do
+    root.planSteps = []
+    root.planNotes = []
+    root.planError = ""
     finishProc.said = ""
     finishProc.code = -1
     finishProc.heard = false

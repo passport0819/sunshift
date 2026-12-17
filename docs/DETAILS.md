@@ -421,6 +421,14 @@ own icon shows the state. **Show Omarchy's night-light icon** in the panel's set
 (see [Omarchy's night-light icon](#omarchys-night-light-icon)). Until you click it, the old service keeps the schedule and
 Sunshift 2 does not start beside it.
 
+Before you click, **Show what will change** lists what the update would do: the service it would stop, each file or
+folder it would remove (a folder that goes with everything in it is one line), each file it would put back or take
+lines out of, and what stays as it is and why. Nothing is changed by looking: the panel runs the same script with
+`--preview` (`bash migration/finish-update.sh --preview` from a terminal prints every file, one `Would:` line each),
+which applies the same rules as the real run, so the list says what the click then does, as long as nothing on the
+computer changes in between. It is made again each time you open it. Where the real run would stop with an error (a
+menu file that cannot be read, say), the list says that the update would stop at once and why. The script takes no other option.
+
 The button runs `migration/finish-update.sh` from the plugin's folder; you can run it from a terminal of your
 desktop session too, or say `omarchy-shell passport0819.sunshift finishUpdate`. It can be run again: what is already
 undone is left alone, and a run that failed is finished by the next one once the cause is gone, also one cut off (a

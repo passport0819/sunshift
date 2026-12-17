@@ -25,7 +25,7 @@ KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
 # Literals in the QML that are no words for people: commands and their options, settings and state names, paths,
 # environment variables, keys of the panel's own test commands, symbols, glyphs and the brand.
 NOT_WORDS = {
-    '', ' ', ' K', ' · ', '· ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '–', '—', '…', '−', 'K', 'Sunshift',
+    '', ' ', ' K', ' · ', '· ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '\\n\\n', '–', '—', '…', '−', 'K', 'Sunshift',
     'Sunshift · ', 'Sunshift ', 'hh:mm', 'px \\"', 'rgba(', '00', '06', '12', '18', '24', '0', '5', '15', '60', '180', '2d',
     '00:00', '07:00', '20:00', '23:00',
     # The name the program gives a held colour in its status file, read back by profileLabel().
@@ -152,6 +152,12 @@ def migration_messages():
         # The notes, which the panel shows after a run (final review of 2.1, update-1), without their "Note: ".
         for m in re.finditer(r'echo "Note: (.*?)"(?=;|\s*$)', (ROOT / 'migration' / name).read_text(), re.M):
             out.add(numbered(m[1]))
+    # The steps of the preview (finish-update.sh --preview), which say what the real run would do: plan "<text>".
+    for name in ('finish-update.sh', 'common.sh'):
+        for m in re.finditer(r'\bplan "(.*?)"', (ROOT / 'migration' / name).read_text()):
+            out.add(numbered(m[1]))
+    # A folder the preview names with everything in it: ServiceLogic.updatePlan puts this one together.
+    out.add('Remove %1 and everything in it')
     # The notes put together by put_beside() and those of cleanup.py (test_every_note_of_the_update_is_one_of_these).
     out |= {'the %1 you had before Sunshift is in %2; your newer one is put back.', 'the %1 you had before Sunshift is in %2.',
             'a %1 saved by an earlier update is in %2.',

@@ -432,6 +432,37 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         self.assertIn('text: root.tr("Hide these notes")', box)
         self.assertIn('onClicked: if (root.svc) root.svc.updateNotes = []', box)
 
+    def test_the_panel_shows_what_the_update_will_change_before_the_click(self):
+        # FEAT-001: a button opens the list the service got from finish-update.sh --preview, in the panel's language,
+        # above the "Finish the update" button; it shows only where the update from 1.9 can be previewed.
+        shown = binding('canPreview')
+        script = 'const Logic = (() => { ' + (ROOT / 'ServiceLogic.js').read_text().replace('.pragma library', '') + \
+            '\nreturn { canPreview, updateScript } })()\n' \
+            'const root = { svc: null, setup: "" }\nObject.defineProperty(root, "canPreview", { get: () => ' + shown + ' })\n' \
+            'console.log(JSON.stringify([[null, "legacy"], [{ check: "service" }, "legacy"], [{ check: "leftovers" }, "failed"], ' \
+            '[{ check: "" }, "takeover"], [{ check: "service" }, "finishing"], [{ check: "service" }, ""]].map(([svc, setup]) => ' \
+            '{ root.svc = svc; root.setup = setup; return root.canPreview })))'
+        self.assertEqual(self.node(script), [False, True, True, False, False, False])
+        text = function('planText')
+        script = text + '\nconst root = { svc: null, planSteps: [], planNotes: [] }\nroot.planText = planText\n' \
+            'const said = []\n' \
+            'for (const svc of [null, { planning: true }, { planning: false, planned: false }, ' \
+            '{ planning: false, planned: true, planError: "the menu file cannot be read" }, ' \
+            '{ planning: false, planned: true, planError: "" }]) { root.svc = svc; root.planSteps = ["Remove /a", "Reload Hyprland\'s settings"]; ' \
+            'root.planNotes = svc && svc.planned && svc.planError === "" ? ["/b stays."] : []; said.push(root.planText()) }\n' \
+            'console.log(JSON.stringify(said))'
+        said = self.node(script)
+        self.assertEqual(said[:3], ['', 'Looking at what the update would change …', ''])
+        self.assertEqual(said[3], 'The update would stop at once, and nothing would be changed: the menu file cannot be read')
+        self.assertEqual(said[4], 'Nothing has been changed yet. The update will do this, one step after the other:\n· Remove /a\n'
+                                  '· Reload Hyprland\'s settings\n\nThese stay as they are:\n· /b stays.')
+        box = QML.split('// ---------- Finish the update (only after an update')[1].split('// ----------')[0]
+        self.assertIn('text: root.planOpen ? root.tr("Hide what will change") : root.tr("Show what will change")', box)
+        self.assertIn('onClicked: { root.planOpen = !root.planOpen; if (root.planOpen && root.svc) root.svc.previewUpdate() }', box)
+        self.assertLess(box.index('root.svc.previewUpdate()'), box.index('root.svc.finishUpdate()'))  # before the click
+        self.assertIn('text: root.planText()', box)
+        self.assertIn('onSetupChanged: if (root.setup === "finishing") root.planOpen = false', QML)
+
     def test_fixed_times_say_that_wifi_location_rests(self):
         # Final review of 2.1, datenschutz-1: with fixed times the background lookup sends nothing; the toast of the
         # change and the note under the switch say so, while the switch stays on as saved.
@@ -2291,6 +2322,10 @@ class Text(unittest.TestCase):
         # visible: and text: expressions, run for each state: which buttons show and what they say.
         setup = QML[QML.index('// ---------- Finish the update'):QML.index('// ---------- What the update noted')]
         buttons = [b for b in re.findall(r'PanelButton \{(.*?)\n {12}\}', setup, re.S)]
+        # The list of what the update will change has its own button, shown by canPreview and tested on its own
+        # (test_the_panel_shows_what_the_update_will_change_before_the_click).
+        self.assertEqual(len([b for b in buttons if 'visible: root.canPreview' in b]), 1)
+        buttons = [b for b in buttons if 'visible: root.canPreview' not in b]
         self.assertEqual(len(buttons), 2)
         exprs = [(re.search(r'\n\s*visible: (.*)', b)[1], re.search(r'\n\s*text: (.*)', b)[1]) for b in buttons]
         script = 'const root = {}\nconst seen = {}\n' \

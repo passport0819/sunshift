@@ -35,6 +35,13 @@ a preview of the day on today's curve.
   place; the panel then names the copy. Wi-Fi location and OpenStreetMap are off after it, whatever the old file said.
   Nothing happens without the click; a file that is fine is left alone, and a folder that cannot be written changes
   nothing and says so (user's choice after the final review of 2.1).
+- **Show what will change** under the update from 1.9 opens a list of what **Finish the update** would do, before you
+  click it: each file it would remove (a folder with everything in it counts as one line), each file it would put
+  back or take lines out of, the service it would stop, and what stays as it is and why. It is the same script with
+  `--preview` (`migration/finish-update.sh --preview`, also from a terminal), which goes through the same rules and
+  writes, stops and starts nothing; where the real run would stop with an error, the list says so instead. The list is
+  made again at each opening and is in German too. Nothing happens without the click (user's choice after the final
+  review of 2.1).
 - The note under the Wi-Fi location switch says when the next lookup comes at the earliest ("Next at the earliest
   21:40"), worked out from the last one; nothing more is looked up or kept for it.
 

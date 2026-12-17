@@ -1767,3 +1767,196 @@ class ChangedFilesOf1_9(MigrationCase):
             self.assertEqual(len(re.findall(rf'^[0-9a-f]{{64}}  {re.escape(name)}$', known, re.M)), count)
         panel = hashlib.sha256((LEGACY / 'Panel.qml').read_bytes()).hexdigest()
         self.assertIn(f'{panel}  Panel.qml', known)
+
+
+class Preview(MigrationCase):
+    """FEAT-001: `finish-update.sh --preview` runs the same rules as the real run but writes nothing, and names what the
+    real run then removes, puts back and changes."""
+
+    LOGS = ('omarchy.log', 'systemctl.log', 'mv.log', 'systemd-run.log')
+
+    def everything(self):
+        """Every path under the home folder, folders and links too."""
+        return {str(p.relative_to(self.home)) for p in self.home.rglob('*')}
+
+    def previewed(self, done):
+        """The paths a preview says it would remove."""
+        return {line[len('Would: Remove '):] for line in done.stdout.splitlines() if line.startswith('Would: Remove ')}
+
+    def preview(self, **env):
+        done = self.finish('--preview', **env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done
+
+    def test_a_preview_changes_no_file_and_calls_nothing_that_changes(self):
+        for plugin in (False, True):
+            with self.subTest(plugin=plugin):
+                self.setUp()
+                self.install_1_9(plugin)
+                self.update()
+                before = snapshot(self.tmp, skip=[f'a home/{name}' for name in self.LOGS])
+                calls = {name: self.log(name) for name in self.LOGS}  # the installer's own calls are in them
+                done = self.preview()
+                self.assertEqual(snapshot(self.tmp, skip=[f'a home/{name}' for name in self.LOGS]), before)
+                self.assertTrue((self.home / 'service-active').exists(), 'the service of 1.9 runs on')
+                self.assertEqual(self.log('omarchy.log'), calls['omarchy.log'])
+                self.assertEqual(self.log('mv.log'), calls['mv.log'])
+                self.assertEqual(self.log('systemd-run.log'), calls['systemd-run.log'])
+                asked = self.log('systemctl.log')[len(calls['systemctl.log']):]
+                self.assertTrue(asked, 'the service is asked about')
+                self.assertEqual([c for c in asked if re.search(r'\b(stop|disable|restart|daemon-reload|start|enable)\b', c)], [])
+                self.assertIn('Would: Stop the background service of Sunshift 1.9', done.stdout)
+                self.assertIn('Would: Enable Sunshift in the bar once more', done.stdout)
+
+    def test_a_preview_names_what_the_real_run_removes(self):
+        # The same install, once previewed and once finished: what vanished is what the preview named, no more, no less.
+        for plugin in (False, True):
+            for menu_before in (None, '// mine {\n{\n  "mine": {"label":"Mine"},\n}\n'):
+                with self.subTest(plugin=plugin, menu=menu_before is not None):
+                    self.setUp()
+                    if menu_before is not None:
+                        self.menu.write_text(menu_before)
+                    self.install_1_9(plugin)
+                    self.update()
+                    present = self.everything()
+                    named = self.previewed(self.preview())
+                    self.assertEqual(self.everything(), present)
+                    self.finished()
+                    # The fake systemctl's marker that the service runs goes when it is stopped; no file of Sunshift's.
+                    gone = {str(self.home / p) for p in present - self.everything() - {'service-active'}}
+                    self.assertTrue(gone, 'the real run removes something')
+                    self.assertEqual(named, gone)
+
+    def test_a_preview_names_the_files_it_puts_back_and_takes_out(self):
+        self.menu.write_text('// mine {\n{\n  "mine": {"label":"Mine"},\n}\n')
+        self.install_1_9()
+        self.update()
+        out = self.preview().stdout
+        self.assertIn(f'Would: Take Sunshift\'s rows out of {self.menu}', out)
+        self.assertIn(f'Would: Take the line that loads Sunshift\'s shortcut file out of {self.lua}', out)
+        self.assertIn(f'Would: Put back {self.sunset} as it was before Sunshift 1.9', out)
+        self.assertIn('Would: Tell systemd that the service files are gone', out)
+        self.assertIn('Would: Reload Hyprland\'s settings', out)
+        self.assertNotIn(f'Would: Remove {self.menu}\n', out)  # the user's own rows stay in it
+        self.assertNotIn(f'Would: Remove {self.lua}\n', out)
+
+    def test_a_menu_file_that_1_9_made_is_named_as_removed(self):
+        self.install_1_9()
+        self.update()
+        self.assertIn(f'Would: Remove {self.menu}\n', self.preview().stdout)
+
+    def test_what_stays_is_said_with_the_notes_of_the_real_run(self):
+        self.install_1_9()
+        command = self.home / '.local/bin/sunshift'
+        command.write_text('#!/bin/sh\necho my own tool\n')
+        self.sunset.write_text('profile { time = 6:00 }\n')
+        self.update()
+        done = self.preview()
+        self.assertNotIn(f'Would: Remove {command}', done.stdout)
+        self.assertIn(f'Note: {command} is not the command Sunshift 1.9 made, so it stays.', done.stdout)
+        self.assertNotIn(f'Would: Put back {self.sunset}', done.stdout)
+        self.assertIn(f'Note: {self.sunset} was changed after Sunshift was installed, so it stays as it is.', done.stdout)
+        self.assertEqual(command.read_text(), '#!/bin/sh\necho my own tool\n')
+
+    def test_a_folder_with_files_of_the_users_own_is_not_named_as_removed(self):
+        self.install_1_9()
+        (self.data / 'notes.txt').write_text('mine\n')
+        self.update()
+        named = self.previewed(self.preview())
+        self.assertNotIn(str(self.data), named)
+        self.assertNotIn(str(self.data / 'notes.txt'), named)
+        self.assertIn(str(self.data / 'sunshift.py'), named)
+        self.finished()
+        self.assertEqual([p.name for p in self.data.iterdir()], ['notes.txt'])
+
+    def test_a_preview_stops_where_the_real_run_would_and_changes_nothing(self):
+        self.install_1_9()
+        self.update()
+        text = self.menu.read_text()
+        self.menu.write_text(re.sub(r'// sunshift:end[^\n]*\n', '', text))
+        before = snapshot(self.tmp, skip=[f'a home/{name}' for name in self.LOGS])
+        done = self.finish('--preview')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('have no end mark', done.stderr)
+        self.assertEqual(snapshot(self.tmp, skip=[f'a home/{name}' for name in self.LOGS]), before)
+        self.assertEqual(self.finish().returncode, 1)  # the real run stops at the same place, for the same reason
+
+    def test_a_service_that_cannot_be_asked_stops_the_preview_like_the_real_run(self):
+        self.install_1_9()
+        self.update()
+        (self.home / 'no-bus').write_text('')
+        done = self.finish('--preview')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('could not confirm that the service of Sunshift 1.9 stopped', done.stderr)
+
+    def test_a_preview_needs_no_install_backup_and_no_1_9(self):
+        self.update()
+        done = self.preview()
+        self.assertEqual(self.previewed(done), set())
+        self.assertIn('Would: Enable Sunshift in the bar once more', done.stdout)
+
+    def test_a_preview_takes_no_other_option(self):
+        self.update()
+        for args in (('--preview', '--purge'), ('--preview', '--preview'), ('--previw',)):
+            with self.subTest(args=args):
+                done = self.finish(*args)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn('Usage: finish-update.sh [--preview]', done.stderr)
+        self.assertEqual(self.log('omarchy.log'), [])
+
+    def gone_by_the_run(self):
+        """Finish for real and say what vanished from the home folder (without the fake systemctl's marker file)."""
+        present = self.everything()
+        self.finished()
+        return {str(self.home / p) for p in present - self.everything() - {'service-active'}}
+
+    def test_the_copies_a_preview_names_are_the_copies_the_run_makes(self):
+        install = self.tmp / 'checkout/install.sh'
+        self.install_1_9()
+        for hour in (8, 9):
+            self.sunset.write_text(f'profile {{ time = {hour}:00 }}\n')
+            done = subprocess.run([str(install)], env=self.environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.update()
+        done = self.preview()
+        copies = re.findall(r'^Would: Copy (.*) to (.*), so that no saved version is lost$', done.stdout, re.M)
+        self.assertEqual(len(copies), 2, done.stdout)
+        self.assertEqual(len({target for _, target in copies}), 2, 'two copies do not share a name')
+        self.assertEqual(list(self.sunset.parent.glob('hyprsunset.conf.before-sunshift*')), [])  # none was made
+        self.assertIn(f'Would: Put back {self.sunset} as it was before Sunshift 1.9', done.stdout)
+        named = self.previewed(done)
+        self.assertEqual(self.gone_by_the_run(), named)
+        self.assertEqual(len(list(self.sunset.parent.glob('hyprsunset.conf.before-sunshift*'))), 2)
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 9:00 }\n')
+
+    def test_a_preview_after_a_run_that_failed_names_what_is_left_for_the_next_one(self):
+        self.install_1_9()
+        self.update()
+        stub = self.tmp / 'tools/python3'
+        stub.write_text('#!/bin/bash\nif [[ "$2" == unrequire ]]; then echo "disk full" >&2; exit 1; fi\nexec /usr/bin/python3 "$@"\n')
+        stub.chmod(0o755)
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        stub.unlink()
+        named = self.previewed(self.preview())
+        self.assertTrue(named)
+        self.assertEqual(self.gone_by_the_run(), named)
+        self.assertEqual(self.check(), '')
+
+    def test_the_panel_of_1_9_in_the_bar_is_named(self):
+        self.install_1_9()
+        self.update()
+        self.assertIn('sunshift.panel', self.bar())
+        out = self.preview().stdout
+        self.assertIn('Would: Take the panel of Sunshift 1.9 out of the bar', out)
+        self.finished()
+        self.assertNotIn('sunshift.panel', self.bar())
+
+    def test_the_shortcut_file_of_the_users_own_and_its_line_are_not_named(self):
+        self.install_1_9()
+        (self.config / 'hypr/sunshift.lua').write_text('-- my own keys\n')
+        self.update()
+        done = self.preview()
+        self.assertNotIn('Take the line that loads', done.stdout)
+        self.assertNotIn(f'Would: Remove {self.config / "hypr/sunshift.lua"}', done.stdout)
+        self.assertIn('Note: ' + str(self.config / 'hypr/sunshift.lua') + ' is not the shortcut file Sunshift 1.9 wrote', done.stdout)

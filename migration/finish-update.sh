@@ -21,12 +21,19 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=migration/common.sh
 . "$SRC/common.sh"
 
-# No options: a typing mistake must not start it.
+# One option, --preview (the panel's "Show what will change"): the same script with the same decisions, but every step
+# that would change something says "Would: <what>" instead and nothing is written, stopped or started. What the real
+# run would stop at, the preview stops at too, with the same error. No other option: a typing mistake must not start it.
 case ${1:-} in
-  -h|--help) echo "Usage: finish-update.sh"; exit 0 ;;
+  -h|--help) echo "Usage: finish-update.sh [--preview]"; exit 0 ;;
+  --preview) PREVIEW=yes; shift ;;
 esac
-(( $# == 0 )) || { echo "Usage: finish-update.sh" >&2; exit 2; }
-one_at_a_time "${BASH_SOURCE[0]}" "$@"
+(( $# == 0 )) || { echo "Usage: finish-update.sh [--preview]" >&2; exit 2; }
+if [[ -n $PREVIEW ]]; then
+  say() { :; }  # its headings say what is being done, and nothing is
+else
+  one_at_a_time "${BASH_SOURCE[0]}" "$@"
+fi
 [[ -e $BACKUP/done ]] || echo "No install backup found in $BACKUP; removing the files of Sunshift 1.9 only."
 # The service files of 1.9: without them systemd and hyprsunset's own service are left as they are. A run that ended
 # after it removed them and before it told systemd left a mark in the install backup, so this one tells it.
@@ -132,8 +139,15 @@ else
   # Without 1.9's file only a service that still runs is 1.9's (it runs until the next login); nothing else is asked
   # to stop.
   if unit_of_1_9 || [[ $state != inactive && $state != failed ]]; then
-    systemctl --user stop sunshift.service 2>/dev/null || true
-    state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
+    if [[ -n $PREVIEW ]]; then
+      # Only a service that runs is stopped; one whose state cannot be told stays "not stopped", as in the real run.
+      case $state in
+        active|activating|deactivating|reloading|refreshing) plan "Stop the background service of Sunshift 1.9"; state=inactive ;;
+      esac
+    else
+      systemctl --user stop sunshift.service 2>/dev/null || true
+      state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
+    fi
   fi
 fi
 case $state in
@@ -182,15 +196,20 @@ holds_a_saved_version() {
   return 1
 }
 for left in "$conf".sunshift-??????; do
-  if [[ -f $left && ! -L $left ]] && { [[ ! -s $left ]] || holds_a_saved_version "$left"; }; then rm -f -- "$left"; fi
+  if [[ -f $left && ! -L $left ]] && { [[ ! -s $left ]] || holds_a_saved_version "$left"; }; then drop "$left"; fi
 done
 for left in "$conf".before-sunshift "$conf".before-sunshift.??????; do
-  if [[ -f $left && ! -L $left && ! -s $left ]] && ! holds_a_saved_version "$left"; then rm -f -- "$left"; fi
+  if [[ -f $left && ! -L $left && ! -s $left ]] && ! holds_a_saved_version "$left"; then drop "$left"; fi
 done
 # The copies beside it are made first, while nothing is removed yet, and each one is checked: one that cannot be made
 # stops the update, the copies made so far go, and every saved file stays (marketplace review of 1.9.2, #16856).
 made=()
 notes=()
+was_made() {
+  local name
+  for name in "${made[@]}"; do [[ $name == "$1" ]] && return 0; done
+  return 1
+}
 # put_beside <saved> <note before the copy's name> <note after it>: a copy of a saved hyprsunset.conf next to it, under a name
 # not yet taken
 put_beside() {
@@ -203,11 +222,14 @@ put_beside() {
       return 0
     fi
   done
-  # A free name, without making a file of it first: an empty one would be left behind if the run were cut off.
-  if [[ -e $beside || -L $beside ]]; then
+  # A free name, without making a file of it first: an empty one would be left behind if the run were cut off. In a
+  # preview no copy is made, so the names it has chosen count as taken too.
+  if [[ -e $beside || -L $beside ]] || was_made "$beside"; then
     beside=$(mktemp -u -- "$conf.before-sunshift.XXXXXX") || beside=
   fi
-  if [[ -z $beside ]] || ! cp -pP -- "$1" "$beside" 2>/dev/null; then
+  if [[ -n $PREVIEW ]]; then
+    plan "Copy $1 to $beside, so that no saved version is lost"
+  elif [[ -z $beside ]] || ! cp -pP -- "$1" "$beside" 2>/dev/null; then
     [[ -z $beside ]] || rm -f -- "$beside"
     (( ${#made[@]} == 0 )) || rm -f -- "${made[@]}"
     stop_here "a copy of $1 could not be put beside $conf" "Every saved file stays in $BACKUP. Make $HYPR writable, then try again."
@@ -234,7 +256,7 @@ fi
 # The mark for a next run, before the first service file goes (see had_units above). It lies in the install backup
 # and goes with it; without a backup the folder is made for it, which the mark then says, so that the folder goes
 # with the mark. Where it cannot be written, the update goes on.
-if $had_units && [[ ! -L $BACKUP && ! -e $units_removed ]]; then
+if [[ -z $PREVIEW ]] && $had_units && [[ ! -L $BACKUP && ! -e $units_removed ]]; then
   if [[ -d $BACKUP ]]; then
     : > "$units_removed" || true
   elif mkdir -p -- "$BACKUP"; then
@@ -242,26 +264,57 @@ if $had_units && [[ ! -L $BACKUP && ! -e $units_removed ]]; then
   fi
 fi 2>/dev/null
 if unit_of_1_9; then
-  systemctl --user disable sunshift.service 2>/dev/null || true
-  rm -f -- "$UNITS/sunshift.service"
+  [[ -n $PREVIEW ]] || systemctl --user disable sunshift.service 2>/dev/null || true
+  drop "$UNITS/sunshift.service"
 fi
 dropin=$UNITS/hyprsunset.service.d/sunshift.conf
 if dropin_of_1_9; then
-  rm -f -- "$dropin"
+  drop "$dropin"
 elif [[ -e $dropin || -L $dropin ]]; then
   echo "Note: $dropin is not the file Sunshift 1.9 wrote, or was changed since, so it stays."
 fi
-rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
-if $has_latest; then
+if [[ -n $PREVIEW ]]; then
+  # The folder goes when nothing but the file of 1.9 is in it (rmdir takes an empty folder only).
+  dropins=$UNITS/hyprsunset.service.d
+  if [[ -d $dropins && ! -L $dropins ]]; then
+    others=$(ls -A -- "$dropins" 2>/dev/null) || others=x
+    if dropin_of_1_9; then others=$(printf '%s\n' "$others" | grep -vxF sunshift.conf || true); fi
+    [[ -n $others ]] || plan "Remove $dropins"
+  fi
+else
+  rmdir -- "$UNITS/hyprsunset.service.d" 2>/dev/null || true
+fi
+if $has_latest && [[ -z $PREVIEW ]]; then
   rm -f -- "$BACKUP/hyprsunset.conf" "$BACKUP/hyprsunset.conf.absent"
   mv -f -- "$latest" "$BACKUP/hyprsunset.conf"
 fi
-if holds_note; then
+if holds_note && [[ -n $PREVIEW ]]; then
+  # What restore does, and the removal after it: the saved file goes back, a file that was none is removed, and a file
+  # that is still only Sunshift's note goes.
+  if [[ -e $saved || -L $saved ]]; then
+    if [[ ! -L $saved ]] && cmp -s -- "$saved" <(hyprsunset_note); then
+      plan "Remove $conf"
+    else
+      plan "Put back $conf as it was before Sunshift 1.9"
+    fi
+  elif [[ -e $BACKUP/hyprsunset.conf.absent ]]; then
+    drop "$conf"
+  elif [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); then
+    drop "$conf"
+  fi
+elif holds_note; then
   restore "$conf" hyprsunset.conf
   # Without a backup the note is still there, and it is Sunshift's own file.
   if [[ ! -L $conf ]] && cmp -s -- "$conf" <(hyprsunset_note); then rm -f -- "$conf"; fi
 fi
-if $had_units; then
+if $had_units && [[ -n $PREVIEW ]]; then
+  plan "Tell systemd that the service files are gone"
+  if [[ -e $BACKUP/hyprsunset-was-active || ! -e $BACKUP/done ]]; then
+    plan "Start hyprsunset's own service again, as it ran before Sunshift 1.9"
+  else
+    plan "Stop hyprsunset's own service, as it was before Sunshift 1.9"
+  fi
+elif $had_units; then
   # Once the service is confirmed stopped, a systemd that stops answering does not stop the update (Fable R-010).
   # Not told, the mark stays: a run that stops before the install backup goes leaves it, so the next run asks systemd
   # again. Once the backup is gone (a run that finished, or one the bar stopped at its very last step), the note below
@@ -287,10 +340,17 @@ fi
 # the bar, the plugin takes its place first.
 if panel_of_1_9 "$PLUGIN" || placed sunshift.panel; then
   say "Removing the panel of Sunshift 1.9 from the bar"
-  if placed sunshift.panel && ! placed "$PLUGIN_ID"; then
+  if [[ -n $PREVIEW ]]; then
+    if placed sunshift.panel; then
+      if ! placed "$PLUGIN_ID"; then plan "Put Sunshift in the bar in the place of the panel of Sunshift 1.9"; fi
+      plan "Take the panel of Sunshift 1.9 out of the bar"
+    fi
+  elif placed sunshift.panel && ! placed "$PLUGIN_ID"; then
     patiently omarchy plugin enable "$PLUGIN_ID" --after sunshift.panel || true
   fi
-  if [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1 || ! panel_of_1_9 "$PLUGIN"; then
+  if [[ -n $PREVIEW ]]; then
+    :
+  elif [[ -e $SHELL_JSON ]] && ! jq empty "$SHELL_JSON" >/dev/null 2>&1 || ! panel_of_1_9 "$PLUGIN"; then
     # A broken bar file, or a panel whose folder is gone (Omarchy does not know it then; Neon on 1.9.2, F-009):
     # asking again does not mend it, so ask once and go on.
     omarchy plugin disable sunshift.panel >/dev/null 2>&1 || true
@@ -302,7 +362,7 @@ if panel_of_1_9 "$PLUGIN" || placed sunshift.panel; then
   elif panel_of_1_9 "$PLUGIN"; then
     echo "Note: $PLUGIN holds a panel that was changed since Sunshift 1.9 put it there, so it stays."
   fi
-  omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+  [[ -n $PREVIEW ]] || omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 fi
 
 # Quattro's night-light indicator, which Sunshift 1.9 hid, stays hidden: Sunshift's own icon shows the state, and
@@ -317,7 +377,9 @@ if [[ -e $BACKUP/indicator-items.json && -e $SHELL_JSON ]] && [[ ! -e $BACKUP/in
   memory=$STATE_ROOT/indicator.json
   if [[ $current != null && ! -e $memory ]] && jq -e --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) != null and (map(name) | index("NightLight")) == null' <<<"$current" >/dev/null; then
     # The saved entry itself, with its own settings if it had any, and its place in the list of that time.
-    if mkdir -p -- "$STATE_ROOT" && tmp=$(mktemp "$STATE_ROOT/.tmp-XXXXXX") &&
+    if [[ -n $PREVIEW ]]; then
+      plan "Remember where Omarchy's night-light icon was, in $memory"
+    elif mkdir -p -- "$STATE_ROOT" && tmp=$(mktemp "$STATE_ROOT/.tmp-XXXXXX") &&
       jq -n --argjson saved "$saved" "$INDICATOR_NAME"' ($saved | map(name) | index("NightLight")) as $at | {entry: $saved[$at], index: $at}' > "$tmp" &&
       mv -f -- "$tmp" "$memory"; then :
     else
@@ -347,7 +409,10 @@ elif [[ -e $lua || -L $lua ]]; then
     # A step after the first change that fails stops here: nothing more is changed, and the install backup stays.
     # The shortcut file goes only once a last look finds the line gone (1); "could not read it" (2) is no answer.
     gone=0
-    if python3 "$SRC/menu.py" unrequire "$lua"; then
+    if [[ -n $PREVIEW ]]; then
+      plan "Take the line that loads Sunshift's shortcut file out of $lua"
+      gone=1
+    elif python3 "$SRC/menu.py" unrequire "$lua"; then
       python3 "$SRC/menu.py" required "$lua" || gone=$?
     fi
     if [[ $gone -ne 1 ]]; then
@@ -358,7 +423,7 @@ elif [[ -e $lua || -L $lua ]]; then
 fi
 if shortcuts_of_1_9 && ! $keep_line; then
   changed_hypr=true
-  rm -f -- "$HYPR/sunshift.lua"
+  drop "$HYPR/sunshift.lua"
 fi
 
 rows=0
@@ -367,7 +432,13 @@ if [[ $rows -eq 2 ]]; then
   echo "Error: $MENU cannot be read or reached any more, so Sunshift's rows stay in it. The install backup stays in $BACKUP. Make it readable, then try again." >&2
   exit 1
 fi
-if [[ $rows -eq 0 ]]; then
+# The menu file as it is, or in a preview as it will be once the rows are out.
+menu_text() {
+  if [[ -n $PREVIEW && $rows -eq 0 ]]; then python3 "$SRC/menu.py" removed "$MENU"; else cat -- "$MENU"; fi
+}
+if [[ $rows -eq 0 && -n $PREVIEW ]]; then
+  plan "Take Sunshift's rows out of $MENU"
+elif [[ $rows -eq 0 ]]; then
   if ! python3 "$SRC/menu.py" remove "$MENU" || grep -q '// sunshift:begin' "$MENU"; then
     echo "Error: Sunshift's rows could not be taken out of $MENU. The install backup stays in $BACKUP. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again." >&2
     exit 1
@@ -379,26 +450,32 @@ fi
 if [[ -e $MENU ]]; then
   # A copy a run cut off left beside the real file (below): empty, or the saved one (final review of 2.1, update-3).
   for left in "$(readlink -f -- "$MENU")".??????.sunshift-new; do
-    if [[ -f $left && ! -L $left ]] && { [[ ! -s $left ]] || cmp -s -- "$left" "$BACKUP/omarchy-menu.jsonc"; }; then rm -f -- "$left"; fi
+    if [[ -f $left && ! -L $left ]] && { [[ ! -s $left ]] || cmp -s -- "$left" "$BACKUP/omarchy-menu.jsonc"; }; then drop "$left"; fi
   done
   # Sunshift made the file, or added the braces to one that had none.
   # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
-  if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(tr -d '[:space:]' < "$MENU") == '{}' ]]; then
-    rm -f -- "$MENU"
-  elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
-                                                  cmp -s "$MENU" <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
-    # Through a copy beside it, moved into place: the file is whole at every moment, as it was or as it will be.
-    real=$(readlink -f -- "$MENU")
-    if copy=$(mktemp "$real.XXXXXX.sunshift-new") && cp -p -- "$BACKUP/omarchy-menu.jsonc" "$copy" && mv -f -- "$copy" "$real"; then :
+  if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(menu_text | tr -d '[:space:]') == '{}' ]]; then
+    drop "$MENU"
+  elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s <(menu_text) <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
+                                                  cmp -s <(menu_text) <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
+    if [[ -n $PREVIEW ]]; then
+      plan "Put back $MENU as it was before Sunshift 1.9"
     else
-      rm -f -- "${copy:-}"
-      echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2
-      exit 1
+      # Through a copy beside it, moved into place: the file is whole at every moment, as it was or as it will be.
+      real=$(readlink -f -- "$MENU")
+      if copy=$(mktemp "$real.XXXXXX.sunshift-new") && cp -p -- "$BACKUP/omarchy-menu.jsonc" "$copy" && mv -f -- "$copy" "$real"; then :
+      else
+        rm -f -- "${copy:-}"
+        echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2
+        exit 1
+      fi
     fi
   fi
 fi
 # Only when a shortcut file or its line went: a reload nobody needs would only make the screen flicker.
-if $changed_hypr; then hyprctl reload >/dev/null 2>&1 || true; fi
+if $changed_hypr; then
+  if [[ -n $PREVIEW ]]; then plan "Reload Hyprland's settings"; else hyprctl reload >/dev/null 2>&1 || true; fi
+fi
 
 say "Removing the program of Sunshift 1.9"
 # With it the program and panel an update cut off had staged (Fable on 1.9.2). The plugin's own folder is not touched.
@@ -408,7 +485,8 @@ for folder in "$DATA" "$DATA.new"; do
     # Marked before the first file goes, never through a link: without the mark a run cut off after VERSION left a
     # folder no later run knew as 1.9's. A mark that cannot be written (a link in its place, or no free inode while
     # removing still works) keeps every file (CodeRabbit on the F-006 fix).
-    if [[ -L $folder/$PROGRAM_MARK ]] || ! : > "$folder/$PROGRAM_MARK" 2>/dev/null; then
+    # (A preview leaves no mark: it writes nothing.)
+    if [[ -L $folder/$PROGRAM_MARK ]] || { [[ -z $PREVIEW ]] && ! : > "$folder/$PROGRAM_MARK" 2>/dev/null; }; then
       echo "Error: the files of Sunshift 1.9 in $folder could not be marked for removal, so they stay. Make that folder writable and take away anything named $PROGRAM_MARK in it, then try again." >&2
       exit 1
     fi
@@ -430,7 +508,7 @@ fi
 # The command only when it is the one 1.9 wrote: a file or link of the user's own with that name stays (review of
 # 13.12., Codex F-001).
 if launcher_of_1_9; then
-  rm -f -- "$BIN/sunshift"
+  drop "$BIN/sunshift"
 elif [[ -e $BIN/sunshift || -L $BIN/sunshift ]]; then
   echo "Note: $BIN/sunshift is not the command Sunshift 1.9 made, so it stays."
 fi
@@ -440,7 +518,12 @@ fi
 for folder in "$BACKUP" "$BACKUP.old"; do
   if backup_of_1_9 "$folder"; then remove_known "$folder" "${BACKUP_FILES[@]}"; fi
 done
-rm -f -- "$STATE_ROOT/installed" "$STATE_ROOT/setup.log"
+drop "$STATE_ROOT/installed" "$STATE_ROOT/setup.log"
+
+if [[ -n $PREVIEW ]]; then
+  plan "Enable Sunshift in the bar once more, so that it takes over the night-light key from Omarchy"
+  exit 0
+fi
 
 # Enabled once more: the plugin now also holds a service, and enabling it is what makes Omarchy hand its own night
 # light (the key, the menu entries, the indicator) over to it. Its place in the bar stays.

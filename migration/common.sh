@@ -170,7 +170,7 @@ PROGRAM_FILES=(places.py places/areas.tsv.gz places/countries.tsv places/places.
 # stops the update; the line before the error names it. A folder in it that cannot be opened does not: it may be the
 # user's, so it stays whole, and a note says that files of 1.9 may be left in it.
 remove_known() {
-  python3 -I "$(dirname "${BASH_SOURCE[0]}")/cleanup.py" "$@" || {
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/cleanup.py" ${PREVIEW:+--preview} "$@" || {
     echo "Error: the files of Sunshift 1.9 in $1 could not all be removed. Make that folder and the folders in it writable, then try again." >&2
     exit 1
   }
@@ -194,6 +194,27 @@ shortcuts_of_1_9() {
   python3 "$(dirname "${BASH_SOURCE[0]}")/menu.py" own-lines "$f" 2>/dev/null || answer=$?
   [[ $answer -eq 1 ]] || return 1
   # Python itself ends with 1 on an error it did not catch; own-lines catches the ones reading can raise.
+}
+
+# The preview of finish-update.sh ("finish-update.sh --preview", the panel's "Show what will change"): the same script,
+# the same decisions, but every step that would change something says "Would: <what>" instead, and nothing is written.
+# PREVIEW is set (to "yes") by finish-update.sh; empty is a real run. Both go through the helpers below, so the rule
+# for what is removed lives in one place (migration/cleanup.py, the checks above, and these).
+PREVIEW=
+# plan <text>: one line of the preview
+plan() { printf 'Would: %s\n' "$*"; }
+# drop <path>...: remove the files and links that are there, or in a preview say that they would go. Single files and
+# links only, never a folder.
+drop() {
+  local path
+  for path in "$@"; do
+    if [[ -n $PREVIEW ]]; then
+      [[ -e $path || -L $path ]] && plan "Remove $path"
+    else
+      rm -f -- "$path"
+    fi
+  done
+  return 0
 }
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }

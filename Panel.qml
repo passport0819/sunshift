@@ -112,6 +112,12 @@ Panel {
   // service yet.
   // The notes of the update's last run (an older service, until the bar restarts after an update, has none).
   readonly property var updateNotes: root.svc && Array.isArray(root.svc.updateNotes) ? root.svc.updateNotes : []
+  // "Show what will change": what finish-update.sh --preview said (the service asks it; it changes nothing).
+  property bool planOpen: false
+  readonly property var planSteps: root.svc && Array.isArray(root.svc.planSteps) ? root.svc.planSteps : []
+  readonly property var planNotes: root.svc && Array.isArray(root.svc.planNotes) ? root.svc.planNotes : []
+  readonly property bool canPreview: !!root.svc && (root.setup === "legacy" || root.setup === "failed") && Logic.canPreview(root.svc.check)
+  onSetupChanged: if (root.setup === "finishing") root.planOpen = false
   readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")
   property bool svcWaited: false  // the service is loaded beside the panel: "restart" is said only once it had its time
   // The service of Sunshift 1.9 is still in charge of the screen, until "Finish the update".
@@ -335,6 +341,7 @@ Panel {
   readonly property string preparing: root.tr("Preparing the place list on this computer, once per version …")
   function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.searchFailed(root.tr("Location search took too long. Check your connection and try again. Your saved location is unchanged.")) }
 
+  function planText(): string { return !root.svc ? "" : root.svc.planning ? root.tr("Looking at what the update would change …") : !root.svc.planned ? "" : root.svc.planError !== "" ? root.tr("The update would stop at once, and nothing would be changed: %1", root.loc(root.svc.planError)) : root.tr("Nothing has been changed yet. The update will do this, one step after the other:") + root.planSteps.map(function (step) { return "\n" + "· " + root.loc(step) }).join("") + (root.planNotes.length > 0 ? "\n\n" + root.tr("These stay as they are:") + root.planNotes.map(function (note) { return "\n" + "· " + root.loc(note) }).join("") : "") }
   function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("The update did not finish: %1", root.loc(root.svc ? root.svc.updateError : "")) : state === "finishing" ? root.tr("Finishing the update …") : state === "restart" ? root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell") : "" }
 
   Process {
@@ -1099,6 +1106,26 @@ Panel {
               textFormat: Text.PlainText
               text: root.setupText(root.setup)
               color: root.setup === "failed" ? Commons.Color.urgent : root.fg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+
+            // What the update would change, before the click: the same rules as the update, nothing is written.
+            PanelButton {
+              visible: root.canPreview
+              width: parent.width
+              text: root.planOpen ? root.tr("Hide what will change") : root.tr("Show what will change")
+              onClicked: { root.planOpen = !root.planOpen; if (root.planOpen && root.svc) root.svc.previewUpdate() }
+            }
+
+            Text {
+              id: planListText
+              visible: root.canPreview && root.planOpen && text !== ""
+              textFormat: Text.PlainText
+              text: root.planText()
+              color: root.fg
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               wrapMode: Text.Wrap

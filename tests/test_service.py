@@ -222,6 +222,27 @@ class Logic(unittest.TestCase):
                                    'L.updateNotes(null), L.updateNotes("A Note: d\\nNote:  \\n")]'),
                          [['a is in b.', 'c stays.'], [], [], []])
 
+    def test_the_preview_of_the_update_is_read_from_the_scripts_output(self):
+        # FEAT-001: finish-update.sh --preview says "Would: <step>" and the notes of the real run; a folder that goes
+        # with everything in it is one step, and what is in it is not listed again.
+        out = ('Would: Stop the background service of Sunshift 1.9\n'
+               'Would: Remove /h/.local/share/sunshift/vendor/astral/sun.py\n'
+               'Would: Remove /h/.local/share/sunshift/vendor/astral\n'
+               'Would: Remove /h/.local/share/sunshift\n'
+               'Would: Remove /h/.local/share/sunshift-other/x\n'
+               'Would: Remove /h/.local/bin/sunshift\n'
+               'Note: /h/.config/hypr/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays.\n'
+               'No install backup found in /h; removing the files of Sunshift 1.9 only.\n')
+        plan = self.node(f'L.updatePlan({json.dumps(out)})')
+        self.assertEqual(plan['steps'], ['Stop the background service of Sunshift 1.9',
+                                         'Remove /h/.local/share/sunshift and everything in it',
+                                         'Remove /h/.local/share/sunshift-other/x', 'Remove /h/.local/bin/sunshift'])
+        self.assertEqual(plan['notes'], ['/h/.config/hypr/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays.'])
+        self.assertEqual(self.node('[L.updatePlan(""), L.updatePlan(null), L.updatePlan("Would: \\nNote: \\n")]'),
+                         [dict(steps=[], notes=[])] * 2 + [dict(steps=[''], notes=[])])
+        # only the update from 1.9 has a preview; the take-over changes no file
+        self.assertEqual(self.node('["service", "leftovers\\n", "", null].map(L.canPreview)'), [True, True, False, False])
+
     def test_the_bars_commands_map_onto_the_programs(self):
         answers = self.node(f'{json.dumps([[name, given] for name, given, _ in COMMANDS])}.map(c => L.command(c[0], c[1]))')
         self.assertEqual(answers, [dict(args=args) for _, _, args in COMMANDS])
@@ -1068,6 +1089,13 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         self.assertIn('root.updateNotes = []', start)
         for name in ('finish-update.sh', 'take-over.sh'):
             self.assertTrue((ROOT / 'migration' / name).is_file(), name)
+        # The preview runs the same script with --preview, never the real one, and is not started while that one runs.
+        self.assertIn('command: ["bash", root.here + "migration/finish-update.sh", "--preview"]', SERVICE)
+        self.assertIn('if (planProc.running || finishProc.running || !Logic.canPreview(root.check)) return false', SERVICE)
+        self.assertIn('var plan = Logic.updatePlan(text)', SERVICE)
+        start = SERVICE[SERVICE.index('  function finishUpdate() {'):SERVICE.index('finishProc.running = true')]
+        self.assertIn('planProc.running = false', start)  # a look still running would see the run's own changes
+        self.assertIn('root.planned = false', start)
         self.assertIn('root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc', SERVICE)
 
 

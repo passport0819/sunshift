@@ -47,7 +47,7 @@ the panel is new as well.
 ### From Sunshift 1.9.x
 
 1. Update as above (or run the install command if you installed 1.9 with its `install.sh`), then restart the bar: `omarchy restart shell`, or **Restart the bar** when the panel offers it.
-2. Open the panel and click **Finish the update**: it removes the old service, command and changes to the menu, the shortcuts and hyprsunset's settings, and puts your earlier files back.
+2. Open the panel, look at **Show what will change** if you like, and click **Finish the update**: it removes the old service, command and changes to the menu, the shortcuts and hyprsunset's settings, and puts your earlier files back.
 3. Your settings, a running pause and your saved searches stay; `sunshift …` is now `omarchy-shell passport0819.sunshift …`. [More](docs/DETAILS.md#updating-from-sunshift-19)
 
 ## Remove

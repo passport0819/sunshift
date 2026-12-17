@@ -5,6 +5,8 @@ handling for the optional brightness shortcuts.
 
 menu.py removable FILE                          exit 0: the file holds no Sunshift block, or one whole block; else 1
 menu.py remove FILE                             take that block out (exit 1, file unchanged, when it is not whole)
+menu.py removed FILE                            print the file as it would be after "remove", and write nothing (the
+                                                preview of the update; the same rules, the same exit codes)
 menu.py required HYPRLAND-LUA                   exit 0: it requires hypr.sunshift (a line in a comment or a long
                                                 string does not count), else 1
 menu.py unrequire HYPRLAND-LUA                  take that line out again
@@ -81,9 +83,9 @@ def removable(path):
     return 0 if begun == whole <= 1 else 1
 
 
-def remove(path):
-    """Take out Sunshift's block. A block without its end mark, or more than one, is not guessed at: the file stays
-    as it is and the exit code says so (release audit 14.12., A02/M3)."""
+def without_block(path):
+    """(the file's text, the text with Sunshift's block taken out), or None after the message when the block is not
+    whole. The same two texts for the real removal and for its preview."""
     with open(path, encoding='utf-8', errors='surrogateescape') as stream:
         text = stream.read()
     begun, whole = blocks(text)
@@ -91,9 +93,28 @@ def remove(path):
         print(f"Error: Sunshift's rows in {path} have no end mark, or are there more than once, so the file was left "
               "as it is. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again.",
               file=sys.stderr)
+        return None
+    return text, BLOCK.sub('', text, count=1)
+
+
+def remove(path):
+    """Take out Sunshift's block. A block without its end mark, or more than one, is not guessed at: the file stays
+    as it is and the exit code says so (release audit 14.12., A02/M3)."""
+    texts = without_block(path)
+    if texts is None:
         return 1
-    if whole:
-        write(path, BLOCK.sub('', text, count=1))
+    if texts[0] != texts[1]:
+        write(path, texts[1])
+    return 0
+
+
+def removed(path):
+    """What `remove` would leave in the file, printed; nothing is written (the preview of the update)."""
+    texts = without_block(path)
+    if texts is None:
+        return 1
+    sys.stdout.buffer.write(texts[1].encode('utf-8', errors='surrogateescape'))
+    sys.stdout.buffer.flush()
     return 0
 
 
@@ -241,4 +262,4 @@ def own_lines(path):
 
 
 if __name__ == '__main__':
-    sys.exit(dict(removable=removable, remove=remove, required=required, unrequire=unrequire, own_lines=own_lines)[sys.argv[1].replace('-', '_')](*sys.argv[2:]))
+    sys.exit(dict(removable=removable, remove=remove, removed=removed, required=required, unrequire=unrequire, own_lines=own_lines)[sys.argv[1].replace('-', '_')](*sys.argv[2:]))
