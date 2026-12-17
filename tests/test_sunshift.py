@@ -105,6 +105,18 @@ class Settings(TempCase):
                 config(preview_tried=value)
         self.assertIs(config(preview_tried=True)['preview_tried'], True)
 
+    def test_place_later(self):
+        # 2.1: "Keep fixed times" under the first-start line folds the place box for good: a setting, false out of the
+        # box. It never lets sun times through without a place.
+        self.assertIs(sunshift.DEFAULT['place_later'], False)
+        for value in (0, 'yes', None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                config(place_later=value)
+        self.assertIs(config(place_later=True)['place_later'], True)
+        self.assertIs(config(place_later=True)['location'], None)
+        with self.assertRaises(ValueError):
+            config(place_later=True, mode='solar')  # no place: sun times are still refused
+
     def test_adding_the_app_in_front(self):
         # FEAT-001 (H2): one click adds the class of the window used last; nothing else changes, nothing twice.
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000, pause_apps=['mpv']))

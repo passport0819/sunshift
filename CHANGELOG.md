@@ -22,6 +22,10 @@ a preview of the day on today's curve.
   file stay) and brings Omarchy's night-light icon back if Sunshift took it out of the bar. Before, both had to be
   done in the panel first. It needs Sunshift switched on while it is removed, and after an update from 2.0 a bar
   that was restarted once since (`omarchy restart shell`).
+- Fixed times need no place: the first-start line has a third button, **Keep fixed times**, which folds the open
+  place settings for good (kept in the settings file, so it stays after a restart). A place can still be chosen under
+  **Show settings**, and **Sun times** without a place still asks for one instead of switching on (user's choice after the
+  final review of 2.1).
 - For newcomers: a word under the big Kelvin number says how warm the colour is (neutral, almost neutral, slightly
   warm, warm, very warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
   ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows the panel of 2.1.

@@ -61,7 +61,7 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False,
                neutral_screens=[], bedtime=False, bedtime_start='23:00', bedtime_night=2700, bedtime_brightness=100,
-               preview_tried=False)
+               preview_tried=False, place_later=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 NO_HYPRSUNSET = 'hyprsunset is not installed, so Sunshift cannot colour the screen. Install it with: omarchy pkg add hyprsunset'
@@ -204,8 +204,9 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
-    # hints: the panel's grey notes; preview_tried: the panel's one-time line on the day preview goes for good
-    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight', 'bedtime', 'preview_tried'):
+    # hints: the panel's grey notes; preview_tried: the panel's one-time line on the day preview goes for good;
+    # place_later: "Keep fixed times" folded the first-start place box for good (sun times still need a place)
+    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight', 'bedtime', 'preview_tried', 'place_later'):
         if type(c[key]) is not bool:
             raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:

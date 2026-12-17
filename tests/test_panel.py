@@ -739,7 +739,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         self.assertIn('root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }', function('panelOpened'))
         self.assertIn('onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false', QML)
         self.assertIn('readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation', QML)
-        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable', QML)  # review F-002
+        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable && root.cfg.place_later !== true', QML)  # review F-002
         self.assertIn('onClicked: if (root.settingsShown) { root.settingsOpen = false; root.editingLocation = false } else root.settingsOpen = true', QML)
         fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- End of the settings')]
         for part in ('title: root.tr("SCHEDULE")', 'key: "day"', 'key: "brightness"', 'id: locationField'):
@@ -1652,7 +1652,7 @@ infoProc.end('{"ok": true}'); out.push(state())            // that answer knows 
         script = 'const prepareProc = { running: false }\nlet reads = 0\n' \
             'const root = { opened: true, loaded: true, cfg: {}, configUnreadable: false, prepareFailed: false, prepared: 0,\n' \
             '  refresh() { reads++ },\n' \
-            '  get settingsNeeded() { return this.loaded && !this.cfg.location && !this.configUnreadable } }\n' + \
+            '  get settingsNeeded() { return this.loaded && !this.cfg.location && !this.configUnreadable && this.cfg.place_later !== true } }\n' + \
             function('prepareFirstPlace') + '\n' + function('prepareEnded') + '\nconst out = []\n' \
             'for (const broken of [false, true]) { root.configUnreadable = broken; prepareProc.running = false; reads = 0\n' \
             '  prepareFirstPlace(); prepareEnded(0); out.push([prepareProc.running, reads]) }\n' \
@@ -2695,7 +2695,7 @@ console.log(JSON.stringify(seen))
         # UX K1: with config.json broken the service reports the defaults, without a place; the panel opened its
         # settings with "No location chosen" and a suggestion, as if nothing had ever been set.
         self.assertIn('readonly property bool configUnreadable: !!root.info.config_unreadable', QML)
-        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable', QML)
+        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable && root.cfg.place_later !== true', QML)
         self.assertIn('root.configUnreadable ? root.tr("Your settings file could not be read. The screen keeps its current colour until the file is fixed; the settings shown here are only the defaults. Nothing has been overwritten.") : root.tr("No location chosen. Sun times need one.")', QML)
 
     def test_switching_wifi_on_prepares_the_place_list_beside_the_queue(self):
@@ -2969,6 +2969,40 @@ class FirstUse(unittest.TestCase):
                  + function('dayShow') + '\ndayShow(600, false); dayShow(600, true); dayShow(700, true);\n' \
                  'console.log(JSON.stringify([changes, shown, root.previewTriedNow]))'
         self.assertEqual(self.node(script), [[[{'preview_tried': True}, '']], [4000, 4000], True])
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class PlaceLater(unittest.TestCase):
+    """FEAT-201: fixed times need no place; the first-start box can be folded for good, sun times still ask for one."""
+
+    node = Functions.node
+
+    def needed(self, states):
+        script = 'const root = {}\n' + ''.join(
+            f'Object.defineProperty(root, "{n}", {{ get: () => {binding(n)} }})\n' for n in ('configUnreadable', 'settingsNeeded')) + \
+            'const out = []\nfor (const s of ' + json.dumps(states) + ') { Object.assign(root, s); out.push(root.settingsNeeded) }\n' \
+            'console.log(JSON.stringify(out))'
+        return self.node(script.replace('const root = {}', 'const root = { loaded: true, info: {}, cfg: {} }'))
+
+    def test_the_box_stays_open_until_a_place_or_the_later_button(self):
+        loc = {'name': 'x'}
+        self.assertEqual(self.needed([
+            {'cfg': {}}, {'cfg': {'place_later': False}}, {'cfg': {'place_later': True}},
+            {'cfg': {'location': loc}}, {'cfg': {}, 'info': {'config_unreadable': True}}, {'cfg': {}, 'info': {}, 'loaded': False}]),
+            [True, True, False, False, False, False])
+
+    def test_the_button_says_what_it_does_and_saves_the_choice(self):
+        block = QML[QML.index('id: firstPlaceRow'):QML.index('// ---------- Pause ----------')]
+        self.assertIn('text: root.tr("Keep fixed times")', block)
+        self.assertIn('onClicked: root.change({ place_later: true }, root.tr("Fixed times kept · choose a place under Show settings when you want sun times"))', block)
+        self.assertIn('readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable && root.cfg.place_later !== true', QML)
+
+    def test_sun_times_without_a_place_still_ask_for_one(self):
+        choose = re.search(r'^  function chooseMode\(mode, from\) \{\n.*?\n  \}$', QML, re.M | re.S)[0]
+        script = 'const seen = []\nconst root = { loaded: true, cfg: { mode: "manual", place_later: true }, ' \
+            'showSearch: f => seen.push(["search", f]), say: (t, e) => seen.push(["say", t]), change: c => seen.push(["change", c]) }\n' + choose + \
+            '\nchooseMode("solar", "button")\nconsole.log(JSON.stringify(seen))'
+        self.assertEqual(self.node(script), [['search', 'button'], ['say', 'Choose your location first, then sun times switch on.']])
 
 
 if __name__ == '__main__':

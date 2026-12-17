@@ -197,7 +197,9 @@ enables the plugin once more and changes no file; from a terminal the same is
   or else the main city of your time zone, worked out on your computer. Until a place is chosen, a line right under
   the curve says "No place yet: the screen is warm from 20:00 to 07:00. Choose your place for sun times." (with your
   fixed times), with **Use** and the suggested place's name and **Search**, which opens the search at the bottom of
-  the panel and scrolls to it. **Use** shows "…" until the place list on this computer is prepared and the
+  the panel and scrolls to it. **Keep fixed times** folds the box for good (the setting `place_later`): fixed times need no place, the
+  settings stay folded, and a place can still be chosen under **Show settings**. **Sun times** without a place still asks for one and
+  switches nothing on. **Use** shows "…" until the place list on this computer is prepared and the
   suggestion read again with the place's own time zone. If the place list cannot be prepared, **Use** stays off and
   the panel says to search for your place instead; the button beside "No location chosen" says **Choose**. You can search for a town or postal code
   instead, in any country and in the local or your own language (München, Munich, Мюнхен), from a place list that

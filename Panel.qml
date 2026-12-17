@@ -82,8 +82,9 @@ Panel {
   // No place yet (a first start): the settings, with the suggested place, are open (review F-002; sun times without a
   // place are refused, so the mode alone never asked for it).
   // A settings file that cannot be read gives the defaults, without a place: that is not a first start (UX K1).
+  // "Keep fixed times" (place_later) folds the box for good: fixed times need no place, and sun times still ask for one.
   readonly property bool configUnreadable: !!root.info.config_unreadable
-  readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable
+  readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable && root.cfg.place_later !== true
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
   // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight. Not while a first
   // place is being saved: the view goes to SCHEDULE once it is (UX C2).
@@ -1480,6 +1481,11 @@ Panel {
                 id: firstSearchButton
                 text: root.tr("Search")
                 onClicked: root.showSearch(firstSearchButton)
+              }
+              PanelButton {
+                id: firstLaterButton
+                text: root.tr("Keep fixed times")
+                onClicked: root.change({ place_later: true }, root.tr("Fixed times kept · choose a place under Show settings when you want sun times"))
               }
             }
 
