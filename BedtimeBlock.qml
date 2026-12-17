@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "PanelRules.js" as Rules
 
 Column {
   required property var root
@@ -65,10 +66,10 @@ Column {
     key: "bedtime_night"
     preview: true
     minimum: 1000
-    maximum: Math.max(1100, Number(root.cfg.night) || 4000)
-    ceiling: Number(root.cfg.night) || 4000
+    maximum: Rules.bedtimeColour(root.cfg).maximum
+    ceiling: Rules.bedtimeColour(root.cfg).ceiling
     step: 100
-    value: Math.min(Number(root.cfg.bedtime_night) || 2700, Number(root.cfg.night) || 4000)
+    value: Rules.bedtimeColour(root.cfg).value
   }
 
   SliderBlock {

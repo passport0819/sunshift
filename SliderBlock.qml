@@ -3,6 +3,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "PanelNav.js" as Nav
+import "PanelRules.js" as Rules
 
 // A Kelvin or minutes slider like the display panel's brightness; saved on release.
 Column {
@@ -25,7 +26,7 @@ Column {
   width: parent ? parent.width : 0
   spacing: Style.space(6)
   // Until the first answer the sliders would save made-up values; one with nothing to choose rests.
-  enabled: root.loaded && block.ceiling > block.minimum
+  enabled: Rules.sliderEnabled(root.loaded, block.ceiling, block.minimum)
 
   Item {
     width: parent.width

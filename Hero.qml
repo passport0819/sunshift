@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "PanelRules.js" as Rules
 
 Item {
   id: panelBlock
@@ -50,8 +51,8 @@ Item {
       font.bold: true
       font.letterSpacing: 1.2
       // Every error in full, with the part that says what to do (Neon on 1.9.2, F-008; UX K1).
-      wrapMode: root.stateError() ? Text.WordWrap : Text.NoWrap
-      elide: root.stateError() ? Text.ElideNone : Text.ElideRight
+      wrapMode: Rules.stateLineFull(root.stateError()) ? Text.WordWrap : Text.NoWrap
+      elide: Rules.stateLineFull(root.stateError()) ? Text.ElideNone : Text.ElideRight
       width: parent.width
     }
   }

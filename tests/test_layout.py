@@ -86,3 +86,9 @@ class PanelParts(unittest.TestCase):
                 for item in ('panelColumn', 'scrollArea', 'curve', 'settingsBlock', 'keyCatcher', 'noteText'):
                     if re.search(rf'(?<![\w.]){item}\b(?!:)', text):
                         self.assertRegex(text, rf'readonly property var {item}: root\.\w+Item', item)
+
+    def test_each_file_that_uses_the_rules_imports_them(self):
+        for path in sorted(ROOT.glob('*.qml')):
+            text = path.read_text()
+            with self.subTest(file=path.name):
+                self.assertEqual('Rules.' in text, 'import "PanelRules.js" as Rules' in text)

@@ -197,7 +197,7 @@ class Logic(unittest.TestCase):
         self.assertIn('Logic.view(statusFile.text(), root.now, daemon.running)', SERVICE)
         self.assertIn('Logic.statusAnswer(statusFile.text(), root.now, daemon.running)', SERVICE)
         self.assertIn('readonly property bool daemonRunning: daemon.running', SERVICE)
-        self.assertIn('var fresh = (!!root.svc && root.svc.daemonRunning === true) || ', panel_text())
+        self.assertIn('var fresh = Rules.isFresh(s, !!root.svc && root.svc.daemonRunning === true, ', panel_text())
 
     def test_what_the_panel_is_told_about_the_update(self):
         base = dict(service=True, finishing=False, error='', check='', checked=True, ownsNightlight=True)

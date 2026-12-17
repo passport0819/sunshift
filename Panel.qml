@@ -8,6 +8,7 @@ import qs.Ui
 import "Registry.js" as Registry
 import "ServiceLogic.js" as Logic
 import "PanelNav.js" as Nav
+import "PanelRules.js" as Rules
 
 // The parts of the panel in files of their own (HoldBlock.qml and the like) are handed the panel as their `root`. The
 // bodies of those used in this file say `root` as well: the panel's id and the part's property are the same object.
@@ -103,8 +104,8 @@ Panel {
   // place are refused, so the mode alone never asked for it).
   // A settings file that cannot be read gives the defaults, without a place: that is not a first start (UX K1).
   // "Keep fixed times" (place_later) folds the box for good: fixed times need no place, and sun times still ask for one.
-  readonly property bool configUnreadable: !!root.info.config_unreadable
-  readonly property bool settingsNeeded: root.loaded && !root.cfg.location && !root.configUnreadable && root.cfg.place_later !== true
+  readonly property bool configUnreadable: Rules.configUnreadable(root.info)
+  readonly property bool settingsNeeded: Rules.settingsNeeded(root.loaded, root.cfg, root.configUnreadable)
   readonly property bool settingsShown: root.settingsOpen || root.settingsNeeded || root.editingLocation
   // Unfolded at the bottom of the panel: scrolled up to the header, so the settings are in sight. Not while a first
   // place is being saved: the view goes to SCHEDULE once it is (UX C2).
@@ -186,7 +187,7 @@ Panel {
   readonly property string blockedText: root.tr("The suggested place needs the place list on this computer, which could not be prepared. Search for your place instead.")
   readonly property bool suggestionBlocked: root.prepareFailed && !root.canUseSuggestion && !!root.info.suggestion && !root.cfg.location
   // A service that died leaves no "stopped" mark: the start button must show for it too.
-  readonly property bool canStart: (root.stopped || root.barError === Logic.NOT_RUNNING) && !!root.svc && !root.oldService
+  readonly property bool canStart: Rules.canStart(root.stopped, root.barError, Logic.NOT_RUNNING, !!root.svc, root.oldService)
   // Off after Quit, or died: pause, profiles and hold would report success with nothing to carry them out (UX K2),
   // so they hide; "Start Sunshift" stays where this bar can start it. Died counts also where it cannot (no service
   // in this bar yet, or the old one in charge): the heads say NOT RUNNING there, and no button may claim otherwise.
@@ -201,7 +202,7 @@ Panel {
   function start() { if (!root.svc) return; root.svc.start(); root.say(root.tr("Sunshift is on again"), false); startedTimer.restart() }
   Timer { id: startedTimer; interval: 700; repeat: true; property int rounds: 0; onRunningChanged: if (running) rounds = 0; onTriggered: { root.reloadStatus(); root.refresh(); if (++rounds >= 8 || !root.canStart) stop() } }
   // The status file is read every 2 s, the panel's data only every 30 s: the fresher one counts (IMP-03).
-  readonly property int temperature: barTemperature > 0 ? barTemperature : info.temperature !== undefined && info.temperature !== null ? Number(info.temperature) : 0
+  readonly property int temperature: Rules.shownTemperature(barTemperature, info)
 
   // ------------------------------------------------------------ helpers
   function parse(text) { try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null } }
@@ -277,28 +278,30 @@ Panel {
   // bar's, not a copy (wartbarkeit-3).
   function readStatus(text) {
     var s = root.parse(text) || {}
-    var fresh = (!!root.svc && root.svc.daemonRunning === true) || s.updated !== undefined && Date.now() / 1000 - Number(s.updated) <= Logic.STALE_AFTER
-    root.stopped = !!s.stopped
-    root.stoppedError = s.stopped && s.error ? String(s.error) : ""
-    // An old status is a dead daemon, whatever error it last wrote: then the Start button shows (CodeRabbit).
-    root.barError = s.stopped ? "" : !fresh ? Logic.NOT_RUNNING : s.error ? String(s.error) : ""
-    root.barPaused = fresh && !!s.paused
-    root.barTemperature = fresh && s.temperature !== undefined ? Number(s.temperature) : 0
-    root.barPhase = fresh && s.phase ? String(s.phase) : ""
-    root.barBrightness = fresh && s.brightness !== undefined ? Number(s.brightness) : 100
-    root.barBrightnessBy = fresh && s.brightness_by ? String(s.brightness_by) : ""
-    root.barProfile = fresh && s.profile ? String(s.profile) : ""
-    root.barApp = fresh && s.app ? String(s.app) : ""
-    root.barNight = fresh && Number(s.night) > 0 ? Number(s.night) : 0
-    root.barDay = fresh && Number(s.day) > 0 ? Number(s.day) : 0
-    root.barWheel = fresh && s.wheel === "hold" ? "hold" : "evening"
-    root.barHeld = fresh && Number(s.held) > 0 ? Number(s.held) : 0
-    root.barLate = fresh && s.late === true
-    root.barPreview = fresh && s.preview && Number(s.preview.temperature) > 0 ? Number(s.preview.temperature) : 0
+    var fresh = Rules.isFresh(s, !!root.svc && root.svc.daemonRunning === true, Date.now() / 1000, Logic.STALE_AFTER)
+    var bar = Rules.barFacts(s, fresh, Logic.NOT_RUNNING)
+    root.stopped = bar.stopped
+    root.stoppedError = bar.stoppedError
+    root.barError = bar.error
+    root.barPaused = bar.paused
+    root.barTemperature = bar.temperature
+    root.barPhase = bar.phase
+    root.barBrightness = bar.brightness
+    root.barBrightnessBy = bar.brightnessBy
+    root.barProfile = bar.profile
+    root.barApp = bar.app
+    root.barNight = bar.night
+    root.barDay = bar.day
+    root.barWheel = bar.wheel
+    root.barHeld = bar.held
+    root.barLate = bar.late
+    root.barPreview = bar.preview
     // A pause, an app in front, a profile, a new phase or an error: the open panel reads its data at once instead
     // of at the next 30-second read (IMP-03).
     var seen = root.statusKey(s, fresh)
-    if (seen !== root.lastStatus) { root.lastStatus = seen; if (root.opened) root.refresh() }
+    var again = Rules.readsAgain(seen, root.lastStatus, root.opened)
+    root.lastStatus = seen
+    if (again) root.refresh()
   }
   property string lastStatus: ""
   function statusKey(s, fresh: bool): string { return JSON.stringify(fresh ? [!!s.stopped, !!s.paused, s.app || "", s.phase || "", s.profile || "", s.error || "", s.until || 0, !!s.late, !!s.each_screen, s.screens_error || ""] : [!!s.stopped, "old"]) }
@@ -507,7 +510,7 @@ Panel {
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < root.shortest(query) || liveProc.running) return
     root.liveQuery = query
-    liveProc.command = root.cmd.concat(["locate", "--live", "--offline", "--", query])
+    liveProc.command = Rules.liveCommand(root.cmd, query)
     liveProc.running = true
   }
 
@@ -573,7 +576,6 @@ Panel {
 
   // What the panel shows counts for the search: the OpenStreetMap switch is saved by a command in the queue, and a
   // search started meanwhile would still read "on" from the settings file (Neon on 1.9.2, F-001).
-  function searchFlags(online: bool, osm: bool): var { return online ? (osm ? ["--online"] : ["--online", "--no-osm"]) : ["--offline"] }
 
   function search(text, online) {
     if (searchProc.running) return
@@ -587,7 +589,7 @@ Panel {
     root.results = []
     root.say(prepareProc.running ? root.preparing : online ? root.tr("Searching online …") : root.tr("Searching …"), false)
     searchProc.query = root.clean(text)
-    searchProc.command = root.cmd.concat(["locate"], root.searchFlags(!!online, !!root.cfg.osm_search), ["--", String(text || "")])
+    searchProc.command = Rules.searchCommand(root.cmd, text, !!online, !!root.cfg.osm_search)
     searchProc.seq = ++root.searchSeq
     searchProc.running = true
     searchLimit.restart()
@@ -1346,7 +1348,7 @@ Panel {
                   ctx.fillStyle = root.css(root.accent, 0.10)
                   ctx.fill()
 
-                  var now = Math.max(0, Math.min(1440, Number(root.info.now_minute) || 0))
+                  var now = Rules.nowMinute(root.info)
                   var at = Math.min(pts.length - 1, Math.floor(now / step))
                   var kelvin = at + 1 < pts.length ? pts[at] + (pts[at + 1] - pts[at]) * (now / step - at) : pts[at]
                   var dotR = Style.space(4)

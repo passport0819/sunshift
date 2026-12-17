@@ -624,6 +624,13 @@ the parts are files beside it: `Hero.qml`, `PauseBlock.qml`, `HoldBlock.qml`, `S
 gives it as properties. The tests read the panel as one text again (`panel_text` in `tests/common.py`), so what they
 hold is what the panel does, not which file says it.
 
+What the panel decides from plain values lives in `PanelRules.js` and is run with node in `tests/test_rules.py`: whether
+Start is offered, when the first start is on, when a status is too old, what the bar icon takes from the status, which
+number the curve's mark and the sliders stand at, how far a sun time may be moved, the command a search runs, and which
+of the switches that send something may be clicked. Where the program decides the same, `tests/test_cross.py` runs both
+on the same cases (the hold's range, the steps of the wheel, the late colour, the sun-time limit, the 12 seconds) and
+holds them to one answer.
+
 The Wayland part of the helper for single screens (`Wayland` and `load_protocol` in `share/ctm.py`) needs
 `python-pywayland` and a running Hyprland, so no test runs it. With the package installed, check by hand: choose
 **Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in

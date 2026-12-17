@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "PanelRules.js" as Rules
 
 Column {
   id: panelBlock
@@ -48,8 +49,8 @@ Column {
     value: root.solar ? (root.sched.morning || "—") : (root.cfg.morning || "—")
     detail: root.solar ? root.sunDetail("morning", root.info.sun || {}, root.cfg.sunrise_offset) : ""
     step: root.solar ? 30 : 15
-    canDown: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) - 30 >= -360)
-    canUp: root.loaded && (!root.solar || Number(root.cfg.sunrise_offset) + 30 <= 360)
+    canDown: Rules.offsetMayMove(root.loaded, root.solar, root.cfg.sunrise_offset, -30)
+    canUp: Rules.offsetMayMove(root.loaded, root.solar, root.cfg.sunrise_offset, 30)
     onMoved: function(delta) {
       if (root.solar) root.change({ sunrise_offset: Number(root.cfg.sunrise_offset) + delta, mode: "solar" }, root.tr("Morning offset saved"))
       else root.change({ morning: root.shiftTime(root.cfg.morning, delta) }, root.tr("Day start saved"))
@@ -62,8 +63,8 @@ Column {
     value: root.solar ? (root.sched.evening || "—") : (root.cfg.evening || "—")
     detail: root.solar ? root.sunDetail("evening", root.info.sun || {}, root.cfg.sunset_offset) : ""
     step: root.solar ? 30 : 15
-    canDown: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) - 30 >= -360)
-    canUp: root.loaded && (!root.solar || Number(root.cfg.sunset_offset) + 30 <= 360)
+    canDown: Rules.offsetMayMove(root.loaded, root.solar, root.cfg.sunset_offset, -30)
+    canUp: Rules.offsetMayMove(root.loaded, root.solar, root.cfg.sunset_offset, 30)
     onMoved: function(delta) {
       if (root.solar) root.change({ sunset_offset: Number(root.cfg.sunset_offset) + delta, mode: "solar" }, root.tr("Evening offset saved"))
       else root.change({ evening: root.shiftTime(root.cfg.evening, delta) }, root.tr("Evening start saved"))

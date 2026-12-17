@@ -18,6 +18,20 @@ def program_text():
     return '\n'.join((ROOT / 'share' / name).read_text() for name in PROGRAM_FILES)
 
 
+def library(path, name):
+    """A pragma library of the panel (its functions and variables) as the constant `name` in a node script."""
+    source = (ROOT / path).read_text().replace('.pragma library', '')
+    names = re.findall(r'^(?:function|var) (\w+)', source, re.M)
+    return f'const {name} = (() => {{ {source}\nreturn {{ {", ".join(names)} }} }})()\n'
+
+
+def run_node(script):
+    """What a node script prints with console.log(JSON.stringify(...)), parsed."""
+    import json
+    import subprocess
+    return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+
+
 SHARED_PIECES = ('SectionHead', 'Note', 'PanelButton', 'TimeRow', 'SliderBlock')
 # What a file of the panel holds that only passes the panel on to it (the same text as one file would have had).
 PASSED_ON = re.compile(r'^(?:\s*root: (?:\w+\.root|rootItem)|  id: panelBlock|  required property var root|  property alias \w+Item: \w+|'

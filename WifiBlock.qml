@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "PanelRules.js" as Rules
 
 Column {
   required property var root
@@ -31,7 +32,7 @@ Column {
       text: root.tr("Off")
       choice: true
       active: !root.info.consent_unknown && !root.cfg.auto_locate && !root.locating
-      enabled: root.loaded && (!root.info.consent_unknown || root.locating)
+      enabled: Rules.wifiOffEnabled(root.loaded, root.info.consent_unknown, root.locating)
       onClicked: root.setAutoLocate(false)
     }
     PanelButton {
@@ -40,7 +41,7 @@ Column {
       text: root.locating ? root.tr("Finding …") : root.tr("On")
       choice: true
       active: !root.info.consent_unknown && (!!root.cfg.auto_locate || root.locating)
-      enabled: root.loaded && !root.locating && !root.info.consent_unknown
+      enabled: Rules.wifiOnEnabled(root.loaded, root.info.consent_unknown, root.locating)
       onClicked: root.setAutoLocate(true)
     }
   }

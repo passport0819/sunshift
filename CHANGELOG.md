@@ -359,6 +359,12 @@ a preview of the day on today's curve.
   Kelvin number, pause, hold, schedule, bedtime, screens, location and the Wi-Fi switch) and the five pieces they are
   made of (section head, note, button, time row, slider) are files beside it. The panel looks and works as before, and
   the tests read it as one text again (independent grading of 2.1).
+- For those who work on Sunshift's code: eighteen decisions of the panel that were conditions inside its text (whether
+  Start is offered, what the bar icon takes from the status, how far a sun time may be moved, the late colour's slider,
+  the command of a search, which switches may be clicked, and the like) are functions in `PanelRules.js`, and the tests
+  run them with node instead of reading their text. A new test runs the rules that the program applies as well (the
+  hold's range, the steps of the wheel, the late colour, the limit of a sun time, when a status is too old) on both
+  sides and holds them to one answer (independent grading of 2.1).
 
 ## 2.0.0 (2026-12-14)
 

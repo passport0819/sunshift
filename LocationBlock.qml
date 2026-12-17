@@ -3,6 +3,7 @@ import QtQuick.Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "PanelRules.js" as Rules
 
 Column {
   required property var root
@@ -283,7 +284,7 @@ Column {
         text: root.tr("Off")
         choice: true
         active: !root.info.consent_unknown && !root.cfg.osm_search
-        enabled: root.loaded && !root.info.consent_unknown
+        enabled: Rules.osmSwitchEnabled(root.loaded, root.info.consent_unknown)
         onClicked: if (root.cfg.osm_search) root.change({ osm_search: false }, root.tr("OpenStreetMap off · online search asks Open-Meteo only"))
       }
       PanelButton {
@@ -292,7 +293,7 @@ Column {
         text: root.tr("On")
         choice: true
         active: !root.info.consent_unknown && !!root.cfg.osm_search
-        enabled: root.loaded && !root.info.consent_unknown
+        enabled: Rules.osmSwitchEnabled(root.loaded, root.info.consent_unknown)
         onClicked: if (!root.cfg.osm_search) root.change({ osm_search: true }, root.tr("OpenStreetMap on · it finds streets and districts"))
       }
     }

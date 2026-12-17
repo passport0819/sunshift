@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "PanelRules.js" as Rules
 
 Column {
   required property var root
@@ -9,7 +10,7 @@ Column {
   visible: !root.notRunning
   width: parent.width
   spacing: Style.space(10)
-  readonly property var range: root.info.hold || ({ minimum: 1000, maximum: 6500, step: 100 })
+  readonly property var range: Rules.holdRange(root.info)
   readonly property bool timed: root.holding && Number(root.info.profile.until) !== -1
   property int chosen: 0  // the slider's choice before a hold, until the panel closes (F-005); 0: the screen's colour now
   Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }
