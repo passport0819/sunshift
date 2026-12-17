@@ -70,10 +70,23 @@ Item {
   property string planError: ""
   property var last: ({ command: "", ok: true, code: 0, output: "", error: "" })  // for `result`
   // What the panel shows at its top (ServiceLogic.updateState).
-  readonly property string update: Logic.updateState({ service: true, finishing: root.finishing, error: root.updateError, check: root.check, checked: root.checked, ownsNightlight: root.ownsNightlight })
+  readonly property string update: Logic.updateState({ service: true, finishing: root.finishing, error: root.updateError, check: root.check, checked: root.checked, ownsNightlight: root.ownsNightlight, newVersion: root.newVersion })
   // The version this running service was loaded with; the manifest is handed over anew after `omarchy plugin update`.
   property string loadedVersion: ""
-  readonly property bool restartNeeded: root.loadedVersion !== "" && !!root.manifest && !!root.manifest.version && String(root.manifest.version) !== root.loadedVersion
+  // The version in the plugin's folder, read from share/VERSION (watched: an update replaces it); "" until read.
+  property string diskVersion: ""
+  // A version in the folder that is not the loaded one, from share/VERSION or the manifest ("" when they agree).
+  readonly property string newVersion: Logic.newerVersion(root.loadedVersion, root.manifest ? root.manifest.version : "", root.diskVersion)
+  readonly property bool restartNeeded: root.newVersion !== ""
+  FileView {
+    id: versionFile
+    path: root.here + "share/VERSION"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.diskVersion = text().trim()
+    onLoadFailed: root.diskVersion = ""
+  }
   onManifestChanged: if (root.loadedVersion === "" && root.manifest && root.manifest.version) root.loadedVersion = String(root.manifest.version)
 
   function readStatus() { root.now = Date.now() / 1000; statusFile.reload() }
@@ -344,7 +357,7 @@ Item {
     function open(): string { return root.openPanel() ? "ok" : words.t("The panel is not in the bar.") }
     function status(): string { root.freshView(); return JSON.stringify(Logic.statusAnswer(statusFile.text(), root.now, daemon.running), null, 2) }
     function result(): string { return JSON.stringify(root.last) }
-    function version(): string { return root.restartNeeded ? words.t("Sunshift %1 (%2 is installed: restart the bar with `omarchy restart shell`)", root.loadedVersion, root.manifest.version) : "Sunshift " + (root.loadedVersion || "?") }
+    function version(): string { return root.restartNeeded ? words.t("Sunshift %1 (%2 is installed: restart the bar with `omarchy restart shell`)", root.loadedVersion, root.newVersion) : "Sunshift " + (root.loadedVersion || "?") }
     function start(): string { root.start(); return "ok" }
     function quit(): string { return root.send("quit", []) }
     function toggle(): string { return root.send("toggle", []) }

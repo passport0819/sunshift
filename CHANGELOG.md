@@ -44,6 +44,9 @@ a preview of the day on today's curve.
   review of 2.1).
 - The note under the Wi-Fi location switch says when the next lookup comes at the earliest ("Next at the earliest
   21:40"), worked out from the last one; nothing more is looked up or kept for it.
+- After `omarchy plugin update`, the panel says that a new version was installed and the bar must restart: it names both
+  versions and offers **Restart the bar** (`omarchy restart shell`). Before, the old panel stayed until the bar was
+  restarted, without a word (independent grading of 2.1).
 
 ### Fixed
 

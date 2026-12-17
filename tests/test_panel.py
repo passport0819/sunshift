@@ -2305,6 +2305,16 @@ class Text(unittest.TestCase):
         self.assertEqual(texts[4:], ['Sunshift was updated. Restart the bar to finish loading it. If the button does '
                                      'nothing, run: omarchy restart shell', ''])
 
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_new_version_in_the_plugin_folder_is_named_in_the_panel(self):
+        # L07: the service names the version that lies in the plugin folder but is not the one this bar loaded; the
+        # panel says so, with both versions, and offers the same restart button as for a missing service.
+        script = function('setupText') + '\nconst root = { svc: { newVersion: "2.2.0", loadedVersion: "2.1.0" } }\n' \
+                 'console.log(JSON.stringify(setupText("restart")))'
+        text = Functions.node(self, script)
+        self.assertEqual(text, 'Sunshift 2.2.0 is installed, but this bar still runs 2.1.0. Restart the bar to load it. '
+                               'If the button does nothing, run: omarchy restart shell')
+
     def test_restart_the_bar_is_a_button(self):
         # Without it, a newer panel than the running bar asked for a terminal. The bar ends on the click, and with it
         # this panel, so the command runs detached and outlives it.

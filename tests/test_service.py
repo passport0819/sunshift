@@ -222,6 +222,23 @@ class Logic(unittest.TestCase):
                                    'L.updateNotes(null), L.updateNotes("A Note: d\\nNote:  \\n")]'),
                          [['a is in b.', 'c stays.'], [], [], []])
 
+    def test_a_new_version_in_the_plugin_folder_asks_for_a_restart(self):
+        # L07: after `omarchy plugin update` the files are new but this bar still runs the old panel. A version in
+        # share/VERSION or manifest.json that is not the one the bar loaded is named; no difference, or nothing read
+        # yet (an empty or missing file, an update still writing), says nothing.
+        cases = [('2.1.0', '2.1.0', '2.1.0', ''), ('2.1.0', '2.1.0', '2.2.0', '2.2.0'), ('2.1.0', '2.2.0', '2.1.0', '2.2.0'),
+                 ('2.1.0', '2.1.0', '', ''), ('2.1.0', None, None, ''), ('2.1.0', '2.1.0', ' 2.1.0\n', ''),
+                 ('2.1.0', '2.3.0', '2.2.0', '2.2.0'), ('', '2.2.0', '2.2.0', ''), ('2.1.0', '2.1.0', '2.0.0', '2.0.0')]
+        got = self.node(f'{json.dumps([c[:3] for c in cases])}.map(c => L.newerVersion(c[0], c[1], c[2]))')
+        self.assertEqual(got, [c[3] for c in cases])
+        base = dict(service=True, finishing=False, error='', check='', checked=True, ownsNightlight=True)
+        states = self.node(f'{json.dumps([dict(base, newVersion="2.2.0"), dict(base, newVersion=""), dict(base, newVersion="2.2.0", finishing=True), dict(base, newVersion="2.2.0", check="service")])}.map(L.updateState)')
+        self.assertEqual(states, ['restart', '', 'finishing', 'restart'])
+        # The service reads the version file beside the manifest and tells the panel.
+        self.assertIn('path: root.here + "share/VERSION"', SERVICE)
+        self.assertIn('readonly property string newVersion: Logic.newerVersion(root.loadedVersion, root.manifest ? root.manifest.version : "", root.diskVersion)', SERVICE)
+        self.assertIn('newVersion: root.newVersion })', SERVICE)
+
     def test_the_preview_of_the_update_is_read_from_the_scripts_output(self):
         # FEAT-001: finish-update.sh --preview says "Would: <step>" and the notes of the real run; a folder that goes
         # with everything in it is one step, and what is in it is not listed again.

@@ -33,7 +33,7 @@ NOT_WORDS = {
     # The keys and words of the panel's own test commands (key, locationKey), for scripts.
     'down, up, enter, online',
 }
-MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/(?:run|removal)\.py|'
+MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/(?:(?:run|removal)\.py|VERSION)|'
                      r'migration/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
 # Shell code the service runs, and its own words for Omarchy's night-light commands.
 SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock|sed) ')

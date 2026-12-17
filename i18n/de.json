@@ -312,6 +312,7 @@
   "Sun times": "Sonnenzeiten",
   "Sun times on": "Sonnenzeiten an",
   "Sunshift %1 (%2 is installed: restart the bar with `omarchy restart shell`)": "Sunshift %1 (%2 ist installiert: starte die Leiste neu mit `omarchy restart shell`)",
+  "Sunshift %1 is installed, but this bar still runs %2. Restart the bar to load it. If the button does nothing, run: omarchy restart shell": "Sunshift %1 ist installiert, aber diese Leiste läuft noch mit %2. Starte die Leiste neu, um es zu laden. Tut der Knopf nichts, führe aus: omarchy restart shell",
   "Sunshift 1.9 is being set up right now, so nothing was changed. Wait until that has finished, then try again.": "Sunshift 1.9 wird gerade eingerichtet, also wurde nichts geändert. Warte, bis das fertig ist, und versuch es dann noch mal.",
   "Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.": "Sunshift 2 läuft allein aus der Leiste. Sunshift 1.9 ist noch daneben installiert: sein Hintergrunddienst, sein Befehl und seine Änderungen am Menü, an den Tastenkürzeln und an den Einstellungen von hyprsunset. Update abschließen räumt sie weg und legt deine eigenen Dateien zurück; deine Sunshift-Einstellungen bleiben.",
   "Sunshift could not do that.": "Das hat Sunshift nicht geschafft.",

@@ -113,12 +113,28 @@ function afterExit(o) {
 // beside it.
 function mayStart(check) { return String(check || "").trim() !== "service" }
 
-// What the panel shows at its top: "restart" (the panel is newer than the running bar: no service yet), "finishing",
+// The version that lies in the plugin folder (share/VERSION, else manifest.json) when it is not the one this bar
+// loaded: after `omarchy plugin update` the files are new, the panel and the service still the old ones until the bar
+// restarts. "" when they agree, when nothing is loaded yet, or while a file reads empty (an update still writing).
+function newerVersion(loaded, manifest, disk) {
+  loaded = String(loaded || "").trim()
+  if (loaded === "") return ""
+  var seen = [disk, manifest]
+  for (var i = 0; i < seen.length; i++) {
+    var v = String(seen[i] || "").trim()
+    if (v !== "" && v !== loaded) return v
+  }
+  return ""
+}
+
+// What the panel shows at its top: "restart" (the panel is newer than the running bar: no service yet, or a new
+// version in the plugin folder), "finishing",
 // "failed", "legacy" (Sunshift 1.9 is still installed), "takeover" (Omarchy's own night light still answers the key),
 // or "" when all is done.
 function updateState(o) {
   if (!o.service) return "restart"
   if (o.finishing) return "finishing"
+  if (o.newVersion) return "restart"  // the plugin folder holds a version this bar did not load (newerVersion)
   if (o.error) return "failed"
   var check = String(o.check || "").trim()
   if (check === "service" || check === "leftovers") return "legacy"
@@ -390,6 +406,6 @@ function readDue(statusText, tick) { return String(statusText || "") === "" || t
 if (typeof module !== "undefined") {
   module.exports = { apart: apart, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
-    mayStart: mayStart, updateState: updateState, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, updatePlan: updatePlan, canPreview: canPreview, command: command, result: result, lastError: lastError,
+    mayStart: mayStart, updateState: updateState, newerVersion: newerVersion, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, updatePlan: updatePlan, canPreview: canPreview, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
 }
