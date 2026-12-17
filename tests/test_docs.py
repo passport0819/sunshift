@@ -1,5 +1,6 @@
 """The documents: a short README with the details in docs/DETAILS.md, the pictures still wanted in docs/PICTURES.md,
-and a 2.0.0 changelog that starts with what breaks and how to update."""
+and the changelog: the entry of 2.0.0 starts with what breaks and how to update, and the newest entry is the version
+the manifest names."""
 import json
 import os
 import re

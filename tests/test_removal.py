@@ -296,17 +296,16 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(self.items(), ITEMS)
 
     def test_a_folder_back_within_a_moment_is_no_removal(self):
-        # Gone and back at once (a reinstall by hand, a folder moved aside and back): nothing is tidied.
+        # Gone and back at once (a reinstall by hand, a folder moved aside and back): nothing is tidied. The helper
+        # notes when it has started, so the folder goes while it watches (independent grading of 2.1: the test
+        # slept half a second and hoped it had started by then).
         self.with_keys()
         copy = self.keep()
-        process = subprocess.Popen([sys.executable, '-P', str(copy / 'share/removal.py'), '--after'],
-                                   env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: process.poll() is None and process.kill())
+        process, trace = self.helper(copy)
+        self.noted(trace, 'read')
         aside = self.tmp / 'aside'
-        time.sleep(.5)
         self.plugin.rename(aside)
-        time.sleep(.3)  # back well within the second it must stay gone
-        aside.rename(self.plugin)
+        aside.rename(self.plugin)  # back at once, well within the seconds it must stay gone
         out, err = process.communicate(timeout=60)
         self.assertEqual((process.returncode, out), (0, ''), err)
         self.assertIn(keys.LINE, self.main.read_text())
