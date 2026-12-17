@@ -9,6 +9,13 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
+# The program is split over these files (sunshift.py holds the rest and imports them); a test that reads its text takes all.
+PROGRAM_FILES = ('sunshift.py', 'holds.py', 'desktop.py', 'screens.py', 'loop.py', 'panel_data.py')
+
+
+def program_text():
+    return '\n'.join((ROOT / 'share' / name).read_text() for name in PROGRAM_FILES)
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'share'))
 # Sunshift keeps its status in the session's runtime folder: a test must never read or write the real one, where

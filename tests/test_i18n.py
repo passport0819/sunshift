@@ -11,13 +11,13 @@ import subprocess
 import unittest
 from unittest import mock
 
-from common import ROOT, TempCase
+from common import ROOT, TempCase, program_text
 import i18n
 
 EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
 DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
 QML_FILES = ('Panel.qml', 'Service.qml')
-PY_FILES = ('share/sunshift.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
+PY_FILES = ('share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/loop.py', 'share/panel_data.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
 # A key handed to tr() (the panel's, the service's words.t()), as the first argument.
 KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
@@ -305,7 +305,7 @@ class Catalogue(unittest.TestCase):
         # UX A8: three notes leaned on words a newcomer does not know ("takes the hold's place", "window class",
         # a bare package name). They stay whole (no More, the user's choice of 03.12.) and say it plainly instead.
         qml = (ROOT / 'Panel.qml').read_text()
-        program = (ROOT / 'share' / 'sunshift.py').read_text()
+        program = program_text()
         for old in ("takes the hold's place", 'window class is read', 'to keep single screens neutral'):
             self.assertNotIn(old, qml + program, old)
             self.assertFalse([k for k in DE if old in k], old)

@@ -349,6 +349,12 @@ a preview of the day on today's curve.
   a slow start under load no longer turns them red (final review, update-4).
 - "Known limits" in the details say that Sunshift started while an idle dimmer holds the laptop's screen down
   takes the screen's way back as turning it up, as it never saw the dip (final review, dienst-2).
+- For those who work on Sunshift's code: the program is no longer one file of 3600 lines. `share/sunshift.py` keeps the
+  settings, the schedule and the colour and brightness to show; holds, previews, profiles and pauses are in
+  `share/holds.py`, hyprsunset, Hyprland's events and the daemon's sleep in `share/desktop.py`, the colour for each
+  screen in `share/screens.py`, the daemon's loop in `share/loop.py` and what the panel reads in `share/panel_data.py`.
+  Nothing changes for anyone using Sunshift; every name stays reachable as `sunshift.name`, and a test checks that no
+  file of the program or the panel grows beyond 2000 lines (independent grading of 2.1).
 
 ## 2.0.0 (2026-12-14)
 

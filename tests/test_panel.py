@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from common import ROOT
+from common import ROOT, program_text
 import test_solar
 
 QML = (ROOT / 'Panel.qml').read_text()
@@ -360,7 +360,7 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
         self.assertIn('Component { id: revoker; Process { property var panel: null; property int round: 0; onRunningChanged: if (!running && panel) { panel.revoked(round); destroy() } } }', QML)
         self.assertIn('revoker.createObject(root, { panel: root, round: root.revokeRound, command: ', QML)
         self.assertIn('Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revokeRound++; root.revoking = 0; root.next() } }', QML)
-        self.assertIn("CONSENTS = ('auto_locate', 'osm_search')", (ROOT / 'share/sunshift.py').read_text())
+        self.assertIn("CONSENTS = ('auto_locate', 'osm_search')", program_text())
 
     def test_a_revoke_given_up_on_does_not_release_a_newer_one(self):
         # Final review of 2.1, leiste-1: the queue gave up waiting for a revoke after 30 s; when that process ended
@@ -2278,7 +2278,7 @@ class Text(unittest.TestCase):
         self.assertIn('readonly property var cmd: ["/usr/bin/python3", "-P", root.here + "share/run.py"]', QML)
         service = (ROOT / 'Service.qml').read_text()
         self.assertIn('readonly property var program: ["/usr/bin/python3", "-P", root.here + "share/run.py"]', service)
-        for text in (QML, service, (ROOT / 'share/sunshift.py').read_text(), (ROOT / 'share/keys.py').read_text()):
+        for text in (QML, service, program_text(), (ROOT / 'share/keys.py').read_text()):
             self.assertNotIn('systemctl', text)
 
     def test_finish_the_update_is_offered_by_the_service(self):

@@ -22,7 +22,7 @@ import unittest
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from common import PYTHON_ENV, ROOT, TempCase, solar, sunshift
+from common import PYTHON_ENV, ROOT, TempCase, program_text, solar, sunshift
 
 ZURICH = dict(name='Zurich', latitude=47.37, longitude=8.54, timezone='Europe/Zurich')
 REYKJAVIK = dict(name='Reykjavik', latitude=64.15, longitude=-21.85, timezone='Atlantic/Reykjavik')
@@ -225,8 +225,8 @@ class Locking(TempCase):
         with sunshift.config_lock():
             pass
         self.assertEqual((sunshift.STATE / 'config.lock').read_text(), 'x')
-        self.assertIn("open_lock(STATE / 'pause.lock')", inspect.getsource(sunshift))
-        self.assertIn("open_lock(STATE / 'daemon.lock')", inspect.getsource(sunshift.daemon))
+        self.assertIn("open_lock(S.STATE / 'pause.lock')", program_text())
+        self.assertIn("open_lock(S.STATE / 'daemon.lock')", inspect.getsource(sunshift.daemon))
         self.assertIn("_open_lock(path.with_name('.index.lock'))", inspect.getsource(places))
         index_lock = self.tmp / '.index.lock'
         index_lock.symlink_to(other)
@@ -3914,10 +3914,10 @@ class Runtime(TempCase):
         self.assertIn(self.where(XDG_RUNTIME_DIR='relative/run', XDG_STATE_HOME=str(self.tmp / 's')), expected)
 
     def test_the_status_and_the_key_request_use_it(self):
-        source = inspect.getsource(sunshift)
+        source = program_text()
         # Only the clean-up of the old place names it (versions up to 1.8.3 wrote it there).
         self.assertEqual(source.count("STATE / 'status.json'"), 1)
-        self.assertIn("(STATE / 'status.json').unlink(missing_ok=True)", source)
+        self.assertIn("(S.STATE / 'status.json').unlink(missing_ok=True)", source)
         self.assertNotIn('STATE / UNDIM_REQUEST', source)
 
     def test_the_panel_reads_the_same_place(self):
@@ -4779,7 +4779,7 @@ class Robustness(TempCase):
     def test_the_last_status_cannot_fail_the_shutdown(self):
         # Neon on 1.9.2 (F-009): the status written when the daemon ends was the one write without a guard.
         end = inspect.getsource(sunshift.keep_schedule).split('    finally:')[-1]
-        self.assertIn("with contextlib.suppress(OSError):\n                    atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
+        self.assertIn("with contextlib.suppress(OSError):\n                    S.atomic_json(S.RUNTIME / 'status.json', dict(updated=S.time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
 
     def cli(self, *args):
         env = os.environ | dict(XDG_CONFIG_HOME=str(self.tmp / 'xc'), XDG_STATE_HOME=str(self.tmp / 'xs'), HOME=str(self.tmp))

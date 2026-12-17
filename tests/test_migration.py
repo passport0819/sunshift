@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from common import ROOT
+from common import PROGRAM_FILES, ROOT
 
 DEFAULTS = ['PasswordlessSudo', 'ScreenRecording', 'RemoteSession', 'Reminder', 'NightLight', 'Dnd', 'StayAwake']
 NEW_MENU = '''{
@@ -158,7 +158,8 @@ class MigrationCase(unittest.TestCase):
         # Only what share/ of 1.9.3 held: today's share/ has files 1.9 never installed (ctm.py, keys.py and others),
         # and the update must recognise 1.9's program folder by 1.9's files (release audit 14.12., A01).
         shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__', '.ruff_cache', '.claude', 'ctm.py', 'i18n.py',
-                                                                                        'indicator.py', 'keys.py', 'removal.py', 'run.py', 'protocols'))
+                                                                                        'indicator.py', 'keys.py', 'removal.py', 'run.py', 'protocols',
+                                                                                        *PROGRAM_FILES[1:]))
         (where / 'share/VERSION').write_text('1.9.3\n')
         # The panel and manifest of 1.9.3 as released: the update knows 1.9's panel by its content, so a stand-in would
         # not be taken for it.

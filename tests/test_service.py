@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from common import ROOT, TempCase, sunshift
+from common import ROOT, TempCase, program_text, sunshift
 
 LOGIC = (ROOT / 'ServiceLogic.js').read_text()
 SERVICE = (ROOT / 'Service.qml').read_text()
@@ -439,7 +439,7 @@ return [sent, said]""")
     def test_the_consents_are_the_programs(self):
         # The bar's own copy of the list, held to the program's (wartbarkeit-2).
         self.assertEqual(sorted(self.node('L.CONSENTS')), sorted(sunshift.CONSENTS))
-        self.assertIn(f"raise ValueError('{self.node('L.WITHDRAWN')}')", (ROOT / 'share/sunshift.py').read_text())
+        self.assertIn(f"raise ValueError('{self.node('L.WITHDRAWN')}')", program_text())
 
     def test_commands_that_come_fast_run_one_at_a_time(self):
         # A dragged slider or a turned wheel: one process at a time. A preview waiting sends only the latest colour,

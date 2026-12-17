@@ -609,6 +609,13 @@ tests/run.sh --parallel    # every test class in a process of its own
 The tests work in temporary folders with stand-ins for Omarchy's commands. They don't touch your desktop,
 your settings or the network.
 
+The program is laid out by task, so that no file is longer than 2000 lines (`tests/test_layout.py` holds it to that):
+`share/sunshift.py` (the settings, the schedule, the colour and brightness to show, and `main`), `share/holds.py` (holds,
+previews, profiles and pauses), `share/desktop.py` (hyprsunset, Hyprland's events, the watched files, the loop's sleep),
+`share/screens.py` (a colour for each screen), `share/loop.py` (the daemon) and `share/panel_data.py` (what the panel and
+the bar icon read). `sunshift.py` imports the others at its end and gives their names out again, so a call or a test
+reaches every name as `sunshift.name`; a part looks a name that a test may replace up in `sunshift` when it uses it.
+
 The Wayland part of the helper for single screens (`Wayland` and `load_protocol` in `share/ctm.py`) needs
 `python-pywayland` and a running Hyprland, so no test runs it. With the package installed, check by hand: choose
 **Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in
