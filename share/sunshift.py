@@ -596,6 +596,63 @@ def turned_up(before, after, dips=None, now=0.):
     return up
 
 
+DIMMER = 'dimmer.json'  # in the state folder: for each screen that got darker, the level it stood at and when it fell
+DIMMER_DAMAGED = ('dimmer.json is damaged and is ignored. Sunshift writes it anew the next time the screen gets darker; '
+                  'until then it does not know the level from before a dip.')
+
+
+def read_dimmer():
+    """The saved dips as {screen: (level it stood at, wall-clock time it fell)}, or None when the file is damaged: not a
+    JSON object, or an entry that is not two finite numbers with a level from 0 to 100. No file is no dips."""
+    path = STATE / DIMMER
+    try:
+        raw = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    found = {}
+    for name, entry in raw.items():
+        if not (isinstance(entry, list) and len(entry) == 2 and all(type(x) in (int, float) for x in entry)):
+            return None
+        try:
+            if not (math.isfinite(entry[0]) and math.isfinite(entry[1]) and 0 <= entry[0] <= 100):
+                return None
+        except OverflowError:
+            return None
+        found[name] = tuple(entry)
+    return found
+
+
+def dimmer_problem():
+    """DIMMER_DAMAGED when the saved dips cannot be used, else None (no file is fine)."""
+    return DIMMER_DAMAGED if read_dimmer() is None else None
+
+
+def load_dips(levels, now, wall):
+    """The dips saved by an earlier run that still hold: the screen is there and still darker than it stood (dienst-2).
+    Started while an idle dimmer or a light sensor holds the screen down, Sunshift did not know the level from before,
+    and the way back past half counted as turning up. now: the monotonic clock of the dips, wall: the wall clock."""
+    dips = {}
+    for name, (stood, fell) in (read_dimmer() or {}).items():
+        if name in levels and levels[name] < stood - .5:
+            dips[name] = (stood, now - max(0., wall - fell))
+    return dips
+
+
+def save_dips(dips, now, wall):
+    """Writes the dips down (atomically), so a start while they hold knows them. An error is no reason to stop: the
+    next change tries again."""
+    try:
+        atomic_json(STATE / DIMMER, {name: [round(stood, 1), round(wall - (now - fell), 1)]
+                                     for name, (stood, fell) in dips.items()})
+    except OSError:
+        return False
+    return True
+
+
 def undim():
     """Turning the screen up past half sets the slider back to 100 %, until the user moves it again."""
     with config_lock():
@@ -2195,7 +2252,10 @@ def keep_schedule(child):
     speed = fade_speed()
     slept = asleep_so_far()
     screens, chosen, stamp = backlight(), None, None
-    dips = {}  # screens that got darker: where they stood before (turned_up)
+    # Screens that got darker: where they stood before (turned_up). Those a run before saw and that still hold are kept.
+    dips = load_dips(screens, time.monotonic(), time.time())
+    stored = read_dimmer()
+    dips_saved = dict(dips) if stored is None or set(stored) == set(dips) else None  # None: the file holds old ones
     (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
     (RUNTIME / PREVIEW).unlink(missing_ok=True)  # left by the bar before it restarted: back to the schedule
     preview, previewed, returning = None, None, False
@@ -2279,6 +2339,8 @@ def keep_schedule(child):
                 levels = backlight()
                 requested = undim_on_request()
                 rose = turned_up(screens, levels, dips, time.monotonic())  # every round: it also notes what fell
+                if dips != dips_saved and save_dips(dips, time.monotonic(), time.time()):
+                    dips_saved = dict(dips)
                 undimmed = requested or rose
                 screens = levels
                 if undimmed and not requested:
@@ -2455,7 +2517,7 @@ def keep_schedule(child):
                               until=pause.get('until', 0), brightness=percent if gamma_seen is None else gamma_seen,
                               brightness_by=brightness_by,
                               phase=phase(c, now, days),
-                              error=profile_problem() or (PAUSE_DAMAGED if pause.get('damaged') else None),
+                              error=profile_problem() or (PAUSE_DAMAGED if pause.get('damaged') else None) or dimmer_problem(),
                               preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error,
                               wheel=wheel_mode(c, now, timed, app, profile, days),
                               late=not is_paused and not profile and late_share(c, now, days) >= .0005,
@@ -2769,7 +2831,7 @@ def panel_data():
     # What the panel shows is in the desktop's language; the values it computes with stay as they are.
     return dict(
         # The damaged pause is named here too: the service says so only from its next round on.
-        error=localize(s.get('error') or config_error or (PAUSE_DAMAGED if pause.get('damaged') else None)),
+        error=localize(s.get('error') or config_error or (PAUSE_DAMAGED if pause.get('damaged') else None) or dimmer_problem()),
         stopped=bool(s.get('stopped')),
         temperature=s.get('temperature'),
         target=s.get('target'),
@@ -2780,7 +2842,7 @@ def panel_data():
         remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
         status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'],
                                     profile_until=profile_until,
-                                    error=s.get('error') or (PAUSE_DAMAGED if pause.get('damaged') else None)), tz),
+                                    error=s.get('error') or (PAUSE_DAMAGED if pause.get('damaged') else None) or dimmer_problem()), tz),
         profile=profile and dict(key=profile['key'], name=profile['name'], temperature=profile['temperature'],
                                  until=profile['until'], until_text=profile_until_text,
                                  remaining=-1 if profile['until'] == -1 else max(0, math.ceil(profile['until'] - now))),

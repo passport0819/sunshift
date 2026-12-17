@@ -184,15 +184,16 @@ class Details(unittest.TestCase):
         self.assertIn('[Removing](#removing)', part)
 
     def test_known_limits_name_a_start_during_an_idle_dim(self):
-        # Final review of 2.1, dienst-2: a daemon started while an idle dimmer holds the screen down never saw the dip,
-        # so the way back counts as turning up. Not built for 2.1 (it would need the dips kept in a file across
-        # restarts); said where the limits are instead.
+        # Final review of 2.1, dienst-2: a daemon started while an idle dimmer holds the screen down never saw the dip.
+        # Built since: the dips are kept in dimmer.json across restarts; only a dip begun while Sunshift was not
+        # running stays unknown, and the limits say so.
         details = read(DETAILS_PATH)
         part = ' '.join(details[details.index('## Known limits'):details.index('## Tests')].split())
-        self.assertIn('Sunshift knows only the dips it saw. When it starts while an idle dimmer holds the laptop\'s '
-                      'screen down', part)
-        self.assertIn('counts as turning it up: Brightness goes to 100 %', part)
+        self.assertIn('Sunshift knows only the dips it saw or saved.', part)
+        self.assertIn('`dimmer.json` in the state folder', part)
+        self.assertIn('counts as turning up: Brightness goes to 100 %', part)
         self.assertIn('Move the Brightness slider back where it was.', part)
+        self.assertIn('A damaged `dimmer.json` is ignored and named in the panel', part)
 
     def test_the_tools_the_tests_are_said_to_use_are_called_by_one(self):
         # P7: the line named lua, which no test calls. A tool counts as used when a test file names it as a command

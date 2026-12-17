@@ -16,7 +16,10 @@
   "%1 holds a panel that was changed since Sunshift 1.9 put it there, so it stays.": "In %1 liegt ein Panel, das du seit Sunshift 1.9 geändert hast; es bleibt deshalb, samt Ordner.",
   "%1 holds a panel that was changed since Sunshift 1.9 staged it, so it stays.": "In %1 liegt ein Panel, das du seit Sunshift 1.9 geändert hast; es bleibt deshalb, samt Ordner.",
   "%1 holds files Sunshift 1.9 did not put there, so they stay, and so does the folder.": "In %1 liegen Dateien, die nicht von Sunshift 1.9 stammen; sie bleiben, und der Ordner auch.",
-  "%1 hours": { "one": "%1 Stunde", "other": "%1 Stunden" },
+  "%1 hours": {
+    "one": "%1 Stunde",
+    "other": "%1 Stunden"
+  },
   "%1 is already on the list": "%1 steht schon auf der Liste",
   "%1 is not Sunshift's own file, so Sunshift does not replace it. Move or rename it, then try again. Sunshift changed nothing.": "%1 stammt nicht von Sunshift, also ersetzt Sunshift die Datei nicht. Verschiebe oder benenne sie um und versuche es dann noch einmal. Sunshift hat nichts geändert.",
   "%1 is not a panel Sunshift 1.9 staged, so it stays.": "%1 ist kein Panel, das Sunshift 1.9 bereitgelegt hat, und bleibt deshalb.",
@@ -31,8 +34,14 @@
   "%1 min": "%1 min",
   "%1 min earlier": "−%1 min",
   "%1 min later": "+%1 min",
-  "%1 minutes earlier": { "one": "%1 Minute früher", "other": "%1 Minuten früher" },
-  "%1 minutes later": { "one": "%1 Minute später", "other": "%1 Minuten später" },
+  "%1 minutes earlier": {
+    "one": "%1 Minute früher",
+    "other": "%1 Minuten früher"
+  },
+  "%1 minutes later": {
+    "one": "%1 Minute später",
+    "other": "%1 Minuten später"
+  },
   "%1 must hold a JSON object. Fix or remove %2 first.": "%1 muss ein JSON-Objekt enthalten. Korrigiere oder entferne zuerst %2.",
   "%1 removed": "%1 entfernt",
   "%1 returned an invalid response.": "%1 hat eine ungültige Antwort geschickt.",
@@ -452,6 +461,7 @@
   "could not remember where Omarchy's night-light icon was; Show Omarchy's night-light icon in the panel puts it after the indicators that come before it in Omarchy's own order.": "Der Platz des Nachtlicht-Symbols von Omarchy ließ sich nicht merken; „Nachtlicht-Symbol von Omarchy einblenden“ im Panel setzt es hinter die Anzeigen, die in Omarchys eigener Reihenfolge davor kommen.",
   "day": "Tag",
   "daylight": "Tageslicht",
+  "dimmer.json is damaged and is ignored. Sunshift writes it anew the next time the screen gets darker; until then it does not know the level from before a dip.": "dimmer.json ist beschädigt und wird nicht beachtet. Sunshift schreibt sie neu, sobald der Bildschirm das nächste Mal dunkler wird; bis dahin kennt es die Helligkeit vor einem Abdunkeln nicht.",
   "evening fade": "Übergang am Abend",
   "from dawn %1 · sunrise %2 · %3": "Dämmerung %1 · Aufgang %2 · %3",
   "hyprsunset is not installed, so Sunshift cannot colour the screen. Install it with: omarchy pkg add hyprsunset": "hyprsunset ist nicht installiert, also kann Sunshift den Bildschirm nicht färben. Installiere es mit: omarchy pkg add hyprsunset",

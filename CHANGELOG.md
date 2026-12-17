@@ -50,6 +50,10 @@ a preview of the day on today's curve.
 
 ### Fixed
 
+- An idle dimmer or a light sensor holding the screen down while Sunshift starts (after a crash, an update or a bar
+  restart) no longer sets Brightness to 100 % when the screen comes back: the level from before each dip is saved
+  (`dimmer.json`, state folder) and read again at the start. A damaged file is ignored and named in the panel (user's
+  choice after the final review of 2.1).
 - The Brightness slider's header names what really rules the screen's brightness, not only a dimming profile as
   before: the late stage ("now 60 % · bedtime" beside the slider's 100 %), a pause ("now 100 % · paused") or a
   pause for an app ("now 100 % · paused (mpv in front)"), a profile's own brightness or a held colour. Nothing is

@@ -2748,6 +2748,47 @@ class Brightness(TempCase):
         sunshift.turned_up({'x': 10}, {}, dips, 2000.)  # the screen went (a lid, a dock): its dip goes with it
         self.assertEqual(dips, {})
 
+    def test_a_dip_is_kept_across_a_restart(self):
+        # dienst-2: Sunshift started while an idle dimmer held the screen down did not know the level from before, and
+        # the way back counted as turning up. The dips are saved and read again at the start.
+        self.patch(sunshift, 'STATE', self.tmp / 'st')
+        path = self.tmp / 'st' / sunshift.DIMMER
+        dips = {}
+        sunshift.turned_up({'x': 80}, {'x': 10}, dips, 500.)
+        sunshift.save_dips(dips, 500., 1_000_000.)
+        self.assertEqual(sunshift.read_json(path, {}), {'x': [80, 1_000_000]})
+        found = sunshift.load_dips({'x': 10.}, 40., 1_000_030.)  # a start 30 seconds later, still dimmed
+        self.assertEqual(found, {'x': (80, 10.)})
+        self.assertEqual(sunshift.turned_up({'x': 10}, {'x': 80}, found, 60.), False)  # the dimmer's way back
+        self.assertEqual(sunshift.dimmer_problem(), None)
+        # Later than half an hour only the exact return counts, as in a run that never stopped.
+        late = sunshift.load_dips({'x': 10.}, 5000., 1_000_000. + 4000)
+        self.assertEqual(sunshift.turned_up({'x': 10}, {'x': 70}, dict(late), 5001.), True)
+        self.assertEqual(sunshift.turned_up({'x': 10}, {'x': 80}, dict(late), 5001.), False)
+
+    def test_a_dip_that_is_over_is_not_kept(self):
+        self.patch(sunshift, 'STATE', self.tmp / 'st')
+        sunshift.atomic_json(self.tmp / 'st' / sunshift.DIMMER, {'x': [80, 1_000_000], 'gone': [60, 1_000_000]})
+        self.assertEqual(sunshift.load_dips({'x': 80.}, 0., 1_000_010.), {})  # the screen is back where it stood
+        self.assertEqual(sunshift.load_dips({'x': 90.}, 0., 1_000_010.), {})  # even brighter
+        self.assertEqual(sunshift.load_dips({}, 0., 1_000_010.), {})  # the screen is not there
+        self.assertEqual(sunshift.load_dips({'x': 30.}, 0., 1_000_010.), {'x': (80, 0. - 10)})  # the age is kept
+
+    def test_a_damaged_dimmer_file_is_ignored_and_named(self):
+        self.patch(sunshift, 'STATE', self.tmp / 'st')
+        path = self.tmp / 'st' / sunshift.DIMMER
+        path.parent.mkdir(parents=True)
+        self.assertEqual(sunshift.dimmer_problem(), None)  # no file: nothing to name
+        for text in ('{', '[]', '{"x": 80}', '{"x": [80]}', '{"x": ["a", 1]}', '{"x": [150, 1]}', '{"x": [-1, 1]}',
+                     '{"x": [NaN, 1]}', '{"x": [80, Infinity]}', '{"x": [true, 1]}', '{"x": [80, 1e999]}'):
+            with self.subTest(text=text):
+                path.write_text(text)
+                self.assertEqual(sunshift.load_dips({'x': 10.}, 0., 100.), {})
+                self.assertEqual(sunshift.dimmer_problem(), sunshift.DIMMER_DAMAGED)
+        path.write_text('{}')
+        self.assertEqual(sunshift.dimmer_problem(), None)
+        self.assertEqual(sunshift.localize(sunshift.DIMMER_DAMAGED, lang='de')[:12], 'dimmer.json ')
+
     def test_each_screen_has_its_own_dip(self):
         dips = {}
         self.assertFalse(sunshift.turned_up({'a': 80, 'b': 30}, {'a': 10, 'b': 30}, dips, 0.))
@@ -3422,6 +3463,50 @@ exit 0''',
         self.screen(90)
         self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100
                    and 'hyprsunset gamma 100' in self.calls()[mark:])
+
+    def test_started_while_the_screen_is_dimmed_the_way_back_keeps_the_slider(self):
+        # dienst-2: the idle dimmer held the screen at 10 % when Sunshift started (after a crash, an update or a bar
+        # restart). The level from before was saved, so the way back is the dimmer's, not a turning up.
+        self.start(**self.night(), brightness=60, gamma_reply='60', prepare=lambda: (
+            self.screen(10), sunshift.atomic_json(self.tmp / 'st/sunshift/dimmer.json',
+                                                  {'intel_backlight': [80, time.time() - 60]})))
+        self.until(lambda: self.status().get('brightness') == 60 and 'hyprsunset gamma 60' in self.calls())
+        mark = len(self.calls())
+        self.screen(80)
+        self.settled()
+        self.assertEqual(sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {})['brightness'], 60)
+        self.assertNotIn('hyprsunset gamma 100', self.calls()[mark:])
+        self.screen(95)  # further than it stood: the user, and the dip is forgotten
+        self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100
+                   and sunshift.read_json(self.tmp / 'st/sunshift/dimmer.json', None) == {})
+
+    def test_started_while_dimmed_without_a_saved_level_it_is_as_before(self):
+        # Nothing is known about the level from before: the way back past half counts as turning up, as the limit says.
+        self.start(**self.night(), brightness=60, gamma_reply='60', prepare=lambda: self.screen(10))
+        self.until(lambda: self.status().get('brightness') == 60 and 'hyprsunset gamma 60' in self.calls())
+        self.screen(80)
+        self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100)
+
+    def test_a_dip_seen_while_running_is_saved_for_the_next_start(self):
+        self.screen(80)
+        self.start(**self.night(), brightness=60, gamma_reply='60')
+        self.until(lambda: self.status().get('brightness') == 60 and 'hyprsunset gamma 60' in self.calls())
+        self.settled()
+        self.assertFalse((self.tmp / 'st/sunshift/dimmer.json').exists())  # no dimming, no file
+        self.screen(10)
+        self.until(lambda: sunshift.read_json(self.tmp / 'st/sunshift/dimmer.json', {}).get('intel_backlight', [0])[0] == 80)
+        self.screen(95)  # further than it stood: the user, and the dip is forgotten
+        self.until(lambda: sunshift.read_json(self.tmp / 'st/sunshift/dimmer.json', None) == {})
+
+    def test_a_damaged_dimmer_file_is_named_in_the_status(self):
+        self.screen(10)
+        self.start(**self.night(), brightness=60, gamma_reply='60',
+                   prepare=lambda: (self.tmp / 'st/sunshift').mkdir(parents=True) or
+                   (self.tmp / 'st/sunshift/dimmer.json').write_text('{"intel_backlight": "much"}'))
+        self.until(lambda: self.status().get('error') == sunshift.DIMMER_DAMAGED)
+        self.assertEqual((self.tmp / 'st/sunshift/dimmer.json').read_text(), '{"intel_backlight": "much"}')  # kept
+        self.screen(80)  # unknown level before: the old behaviour
+        self.until(lambda: sunshift.read_json(self.tmp / 'cfg/sunshift/config.json', {}).get('brightness') == 100)
 
     def test_brightness_key_at_full_ends_the_dimming_at_once(self):
         self.screen(100)
