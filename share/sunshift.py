@@ -143,6 +143,7 @@ def atomic_json(path, data):
             stream.write('\n')
             stream.flush()
             os.fsync(stream.fileno())  # on the disk before the old file is replaced, not an empty one after a power cut
+        solar.set_mode(name, path)
         os.replace(name, path)
         solar.sync_folder(path.parent)
     finally:

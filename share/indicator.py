@@ -133,6 +133,18 @@ def sync_folder(folder):
         os.close(descriptor)
 
 
+def set_mode(temporary, target):
+    """The mode a file gets that replaces `target`: the old file's own, or, for a new file, what the user's umask
+    gives an ordinary file (mkstemp makes every file private, which would turn a 0644 settings file into 0600)."""
+    try:
+        mode = os.stat(target).st_mode & 0o7777
+    except OSError:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    os.chmod(temporary, mode)
+
+
 def write_memory(data):
     import tempfile  # loaded only here: the panel's look at the status runs without it
     path = memory_file()
@@ -144,6 +156,7 @@ def write_memory(data):
             stream.write('\n')
             stream.flush()
             os.fsync(stream.fileno())
+        set_mode(temporary, path)
         os.replace(temporary, path)
         sync_folder(path.parent)
     finally:
