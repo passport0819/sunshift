@@ -1080,7 +1080,7 @@ SETTING_NAMES = dict(
     pause_fullscreen='Pause in full screen', hints='Hints', osm_search='Online search also asks OpenStreetMap',
     twilight='Fade through twilight', neutral_screens='Neutral screens', bedtime='Bedtime',
     bedtime_start='Bedtime starts', bedtime_night='Late colour', bedtime_brightness='Late brightness',
-    preview_tried='Day preview note', place_later='Place chosen later')
+    preview_tried='Day preview hint', place_later='Keep fixed times')
 
 
 def setting_names(keys):
@@ -1091,7 +1091,8 @@ def setting_names(keys):
 def config_reset():
     """What the newest repair reset to the default, in the panel's words: the settings of the copy it kept that do not
     pass, found the way the repair found them. Empty when there is no copy, or the copy was no settings object (the
-    repair then started over with the defaults, and there is nothing to name)."""
+    repair then started over with the defaults, and there is nothing to name). A setting that has been set to another value
+    since is not named any more, so the line goes once every one named was changed."""
     name = newest_config_backup()
     if name is None:
         return []
@@ -1099,7 +1100,15 @@ def config_reset():
         broken = json.loads((CONFIG / name).read_text())
     except (OSError, ValueError, RecursionError):  # ValueError: not JSON, or bytes that are not UTF-8
         return []
-    return setting_names(salvage_config(broken)[1]) if isinstance(broken, dict) else []
+    if not isinstance(broken, dict):
+        return []
+    try:
+        now = read_config()
+    except ValueError:  # the settings file cannot be read now: the panel shows the repair button, not this line
+        return []
+    # Named only while the settings file still holds the default for it: one set again is no longer "reset".
+    return setting_names([k for k in salvage_config(broken)[1]
+                          if k not in now or (now[k] == DEFAULT[k] and type(now[k]) is type(DEFAULT[k]))])
 
 
 def newest_config_backup():

@@ -558,8 +558,8 @@ Network access happens only when you ask for it:
   file is kept as a copy named `config.json.broken-<date>-<time>` in `~/.config/sunshift/` (an older copy is never
   written over: a second one in the same second gets `-2`), its settings are saved in its place, and the
   note names the copy and the settings it reset in the panel's own words ("Evening starts", "Late colour"; in German "Abend beginnt",
-  "Spätfarbe"), never the keys of the file. The note goes after a few seconds; a line under the location keeps naming the copy and
-  the settings it reset, found again from the copy itself, until the copy is taken away. Only a file in which nothing passes, or that is no JSON, is said
+  "Spätfarbe"), never the keys of the file. The note goes after a few seconds; a line under the location keeps naming the settings it reset, found again from the copy itself, only while the settings file still holds
+  the default for them (one you have set again drops off the line, and the line goes with the last one), and the line naming the copy stays until the copy is taken away. Only a file in which nothing passes, or that is no JSON, is said
   to start over; a file whose good values merely equal the defaults is not. Every value that passes Sunshift's checks on its own stays (the place,
   the pause list, the times; only the two consents are never carried over, even when they were fine); a value that does not pass goes back to the default, and so does a mode that needs a place
   that is gone. A file that is no JSON gets the default settings. Wi-Fi location and OpenStreetMap are off after it, as in the defaults, whatever the old file

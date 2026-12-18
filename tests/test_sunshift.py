@@ -7518,6 +7518,23 @@ class Repair(TempCase):
         self.german()
         self.assertEqual(sunshift.panel_data()['config_reset'], ['Abend beginnt'])
 
+    def test_a_reset_setting_is_named_only_while_it_still_holds_the_default(self):
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', night=3000, bedtime_night=1))
+        sunshift.repair_config()
+        self.assertEqual(sunshift.panel_data()['config_reset'], ['Evening starts', 'Late colour'])
+        sunshift.set_config(dict(evening='21:30'))  # the user set one of them again
+        self.assertEqual(sunshift.panel_data()['config_reset'], ['Late colour'])
+        sunshift.set_config(dict(bedtime_night=2800))  # and the other: the line has nothing left to name
+        self.assertEqual(sunshift.panel_data()['config_reset'], [])
+        self.assertIsNotNone(sunshift.panel_data()['config_backup'])  # the kept-copy line stays
+
+    def test_the_names_of_the_two_flags_are_the_words_the_panel_shows(self):
+        self.assertEqual(sunshift.SETTING_NAMES['preview_tried'], 'Day preview hint')
+        self.assertEqual(sunshift.SETTING_NAMES['place_later'], 'Keep fixed times')
+        self.german()
+        self.assertEqual(sunshift.setting_names(['preview_tried', 'place_later']),
+                         ['Hinweis zur Tagesvorschau', 'Feste Zeiten behalten'])
+
     def test_the_panel_data_names_nothing_for_a_copy_that_is_no_settings_object(self):
         self.settings().parent.mkdir(parents=True)
         self.settings().write_text('{ not json')
