@@ -51,36 +51,6 @@ Column {
     wrapMode: Text.WordWrap
   }
 
-  Item {
-    id: repairRow
-    visible: root.configUnreadable
-    width: parent.width
-    implicitHeight: Math.max(repairText.implicitHeight, repairButton.implicitHeight)
-
-    Text {
-      id: repairText
-      anchors.left: parent.left
-      anchors.right: repairButton.left
-      anchors.rightMargin: Style.space(6)
-      anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
-      text: root.tr("Repair keeps the damaged file beside the original as a copy and starts with the default settings. Wi-Fi location and OpenStreetMap stay off.")
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.bodySmall
-      wrapMode: Text.WordWrap
-    }
-
-    PanelButton {
-      root: locationColumn.root
-      id: repairButton
-      text: root.tr("Repair settings file")
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      onClicked: root.repairSettings()
-    }
-  }
-
   Text {
     visible: !root.configUnreadable && !!root.info.config_backup
     width: parent.width

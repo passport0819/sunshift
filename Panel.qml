@@ -1252,6 +1252,34 @@ Panel {
           // ---------- Hero: moon or sun · title/status · Kelvin ----------
           Hero { root: rootItem }
 
+          // ---------- A settings file that cannot be used ----------
+          // Right under the hero line that says it in red, not in the folded settings: the button is the way out, so it is
+          // in sight without opening anything. The location part still says what happened to the settings shown.
+          Column {
+            id: repairRow
+            visible: root.configUnreadable
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.tr("Repair keeps the damaged file beside the original as a copy and starts with the default settings. Wi-Fi location and OpenStreetMap stay off.")
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+              width: parent.width
+            }
+
+            PanelButton {
+              root: rootItem
+              width: parent.width
+              text: root.tr("Repair settings file")
+              active: true
+              onClicked: root.repairSettings()
+            }
+          }
+
           // ---------- Today's curve ----------
           // A control of its own since 2.1: the day preview. The keys walk the day on it, Left and Right a quarter of an
           // hour (Shift: an hour), Enter shows the colour of the time under the cursor (at first: now), and the screen

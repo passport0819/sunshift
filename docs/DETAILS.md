@@ -548,7 +548,7 @@ Network access happens only when you ask for it:
   BeaconDB or OpenStreetMap either: both switches are locked then, and once the file is fixed what it says counts
   again. An online search you start yourself still asks Open-Meteo, which has no switch.
 - **A settings file that cannot be used can be repaired.** With a settings file that is no JSON or holds a value that
-  does not pass, the panel's location part offers **Repair settings file**. Only the click changes anything: the damaged
+  does not pass, the panel offers **Repair settings file** right under its top line, with the settings still folded. Only the click changes anything: the damaged
   file is kept as a copy named `config.json.broken-<date>-<time>` in `~/.config/sunshift/` (an older copy is never
   written over: a second one in the same second gets `-2`), the default settings are saved in its place, and the
   panel names the copy. Wi-Fi location and OpenStreetMap are off after it, as in the defaults, whatever the old file

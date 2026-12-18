@@ -36,7 +36,7 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   warm, warm, very warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
   ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows the panel of 2.1.
 - A settings file that cannot be used (no JSON, or a value that does not pass) shows a **Repair settings file** button
-  in the panel's location part, and `repairSettings` from a terminal does the same. One click keeps the damaged file as
+  right under the top line of the panel (so it is in sight without opening the settings), and `repairSettings` from a terminal does the same. One click keeps the damaged file as
   `config.json.broken-<date>-<time>` beside it (a copy, never over an older one) and saves the default settings in its
   place; the panel then names the copy. Wi-Fi location and OpenStreetMap are off after it, whatever the old file said.
   Nothing happens without the click; a file that is fine is left alone, and a folder that cannot be written changes

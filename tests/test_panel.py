@@ -3096,7 +3096,17 @@ class RepairInPanel(unittest.TestCase):
     node = Functions.node
 
     def block(self):
-        return QML[QML.index('id: repairRow'):].split('\n              }\n', 1)[0]
+        panel = (ROOT / 'Panel.qml').read_text()
+        return panel[panel.index('id: repairRow'):].split('\n          }\n', 1)[0]
+
+    def test_the_button_sits_right_under_the_hero_and_not_in_the_folded_settings(self):
+        # A file that cannot be used was only said in red in the hero while the button hid in the folded settings.
+        panel = (ROOT / 'Panel.qml').read_text()
+        self.assertNotIn('Repair settings file', (ROOT / 'LocationBlock.qml').read_text())
+        self.assertLess(panel.index('Hero { root: rootItem }'), panel.index('id: repairRow'))
+        self.assertLess(panel.index('id: repairRow'), panel.index("// ---------- Today's curve"))
+        self.assertLess(panel.index('id: repairRow'), panel.index('id: settingsBlock'))
+        self.assertNotIn('visible: root.settingsShown', self.block())
 
     def test_the_button_shows_only_for_a_file_that_cannot_be_used_and_says_what_it_does(self):
         block = self.block()
