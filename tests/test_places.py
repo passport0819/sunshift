@@ -450,6 +450,50 @@ class Index(TempCase):
         with mock.patch.object(places, 'index_path', return_value=path):
             self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
 
+    def corrupted_index(self, name):
+        """An index whose first row of every table still reads (so the probe passes) but whose later pages of the
+        places are garbage: only a search that reaches them fails."""
+        path = self.tmp / name
+        # Enough places to fill several pages, Bern last: the first row, which the probe reads, stays whole.
+        data = self.tmp / f'data-{name}'
+        shutil.copytree(self.data, data)
+        fillers = [(f'Filler {n}', '', '46.0', '7.0', 'CH', 'Bern', 'Europe/Zurich', '10') for n in range(1500)]
+        with gzip.open(data / 'places.tsv.gz', 'wt', encoding='utf-8') as stream:
+            stream.writelines('\t'.join(row) + '\n' for row in [*fillers, self.PLACES[0]])
+        with mock.patch.object(places, 'DATA', data), mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()
+        db = sqlite3.connect(path)
+        leaves = [row[0] for row in db.execute("SELECT pageno FROM dbstat WHERE name = 'places' AND pagetype = 'leaf' "
+                                               'ORDER BY pageno')]
+        db.close()
+        with open(path, 'r+b') as stream:
+            for page in leaves[1:]:
+                stream.seek((page - 1) * 4096)
+                stream.write(b'\xff' * 4096)
+        return path
+
+    def test_an_index_damaged_beyond_the_probe_is_discarded_and_built_again(self):
+        path = self.corrupted_index('index-d.sqlite')
+        with mock.patch.object(places, 'index_path', return_value=path):
+            places.connect().close()  # the probe reads one row per table: it passes
+            with self.assertRaises(places.IndexDamaged):
+                places.search('Bern', 'CH')
+            self.assertFalse(path.exists())
+            self.assertEqual(places.search('Bern', 'CH')[0]['name'], 'Bern, Switzerland')
+
+    def test_a_damaged_index_says_so_and_the_next_search_works(self):
+        for number, (search, found) in enumerate(((lambda: solar.find_locations('Bern', self.tmp), lambda r: r[0][0]['name']),
+                                                  (lambda: solar.suggest_locations('Bern'), lambda r: r[0]['name']))):
+            with self.subTest(number=number):
+                path = self.corrupted_index(f'index-e{number}.sqlite')
+                with mock.patch.object(places, 'index_path', return_value=path), \
+                        mock.patch.object(solar, 'system_country', return_value='CH'):
+                    with self.assertRaisesRegex(solar.PlaceListError, '^The place index on this computer was damaged') as raised:
+                        search()
+                    self.assertNotIn('reinstall', str(raised.exception).lower())
+                    self.assertFalse(path.exists())
+                    self.assertEqual(found(search()), 'Bern, Switzerland')
+
     def test_an_index_with_one_empty_table_is_built_again(self):
         path = self.tmp / 'index-n.sqlite'
         with mock.patch.object(places, 'index_path', return_value=path):

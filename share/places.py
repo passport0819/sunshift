@@ -5,6 +5,7 @@ goes online.
 The shipped lists are packed text. The first search unpacks them into an SQLite index in the user's cache folder
 (a few seconds, once per version of the lists: an update that ships the same lists keeps it); every later
 search reads only the rows it needs."""
+import contextlib
 import fcntl
 import gzip
 import hashlib
@@ -222,9 +223,29 @@ def probe(db):
             raise sqlite3.DatabaseError(f'the place index has no {table}')
 
 
-def _discard(path, wait):
+class IndexDamaged(sqlite3.DatabaseError):
+    """A search met a damaged page that the probe's one row per table does not reach. The index has been removed, so
+    the next search builds it again."""
+
+
+@contextlib.contextmanager
+def guarded(db, wait=True):
+    """Around the reads of a search: a DatabaseError means the index is damaged somewhere the probe did not look.
+    The index is closed and removed (as connect does for a missing or unusable one), and IndexDamaged says so."""
+    try:
+        yield
+    except IndexDamaged:
+        raise
+    except sqlite3.DatabaseError as error:
+        db.close()
+        _discard(index_path(), wait, deep=True)
+        raise IndexDamaged(str(error)) from error
+
+
+def _discard(path, wait, deep=False):
     """Removes a damaged index under the lock of the build, unless another process has mended it meanwhile.
-    False if the lock is held and wait is off: typing never waits for a build."""
+    False if the lock is held and wait is off: typing never waits for a build. deep: the whole file is checked, as
+    the damage may lie where the probe does not look."""
     with _open_lock(path.with_name('.index.lock')) as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
@@ -234,6 +255,8 @@ def _discard(path, wait):
             check = sqlite3.connect(path)
             try:
                 probe(check)
+                if deep and check.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                    raise sqlite3.DatabaseError('the place index is damaged')
                 return True
             finally:
                 check.close()
@@ -447,11 +470,12 @@ def search(query, country=None, postal=False, wait=True):
     if db is None:
         return []
     try:
-        if postal:
-            return search_postal(db, query, country)
-        # Codes with a part of letters only ("VLT 1117", "D02 TYKP", "HM 11") look like names; when no name fits,
-        # they are tried as postal codes (review F-004). Names come first, so a name never turns into a code.
-        return search_names(db, query, country) or (search_postal(db, query, country) if _code_like(query) else [])
+        with guarded(db, wait):
+            if postal:
+                return search_postal(db, query, country)
+            # Codes with a part of letters only ("VLT 1117", "D02 TYKP", "HM 11") look like names; when no name fits,
+            # they are tried as postal codes (review F-004). Names come first, so a name never turns into a code.
+            return search_names(db, query, country) or (search_postal(db, query, country) if _code_like(query) else [])
     finally:
         db.close()
 

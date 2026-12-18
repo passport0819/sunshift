@@ -271,6 +271,10 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 - When the place list on this computer cannot be read (a file of it missing after an update that was cut off, say),
   a search with Enter offers **Search online**, as its message advises. Before, the button was hidden, and only a
   reinstall was left to set a place (external review of 2.1, F-010).
+- A place index that is damaged deeper than its first rows (the check on opening reads one row per table) is removed
+  when a search runs into it, and the next search builds it again, as for a missing index. The message says that the
+  index was damaged and removed and to search again or search online; before, a search failed with a database error
+  and the message advised reinstalling Sunshift, which does not help, because the shipped files are fine.
 - The service of Sunshift 1.9 is found also when the folder it was installed in has a double quote in its name.
   Before, it was taken for a service of your own: it kept running beside the bar's Sunshift, **Finish the update**
   left it enabled while removing its program, and it failed at every login (external review of 2.1, F-008).

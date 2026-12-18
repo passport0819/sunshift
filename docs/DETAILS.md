@@ -516,6 +516,8 @@ Network access happens only when you ask for it:
   damaged (cut off, say) is deleted as soon as it is read, since nothing in it can be used. The time zone of an
   OpenStreetMap result is taken from the nearest town in the place list (or the time-zone table on your computer);
   no coordinates are sent for it.
+  If the index of the place list in `~/.cache/sunshift` turns out to be damaged during a search, Sunshift removes it, says
+  so (search again to build it anew, or search online), and the next search builds it again.
 - **What an online search leaves on your computer.** A place found online is kept to two decimals of a degree, about
   1 km, like one found via Wi-Fi: in the list of results, in your settings (`~/.config/sunshift/config.json`), in
   the sun calendars (`~/.local/state/sunshift/calendars/`) and in the saved answers. Sun times need no more. Its

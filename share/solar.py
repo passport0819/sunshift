@@ -315,7 +315,8 @@ def _offline_zone(country, lat, lon):
         db = places.connect() if places.available() else None
         if db is not None:
             try:
-                near = places.nearest(db, country, lat, lon)
+                with places.guarded(db):
+                    near = places.nearest(db, country, lat, lon)
             finally:
                 db.close()
             if near:
@@ -519,10 +520,14 @@ def _find_locations(query, cache_root, online, osm, pin, osm_allowed=None):
         folder = found.st_dev, found.st_ino
     country = system_country()
     postal = is_postal(query)
-    offline, readable = _offline_search(query, country, postal)
+    failure = PlaceListError(PLACE_LIST_FAILED)
+    try:
+        offline, readable = _offline_search(query, country, postal)
+    except PlaceIndexDamaged as damaged:  # removed by now: the network may still help, the next search builds it
+        offline, readable, failure = [], False, damaged
     if not online:
         if not readable:
-            raise PlaceListError(PLACE_LIST_FAILED)
+            raise failure
         return _best(offline), False
     def removed():  # before every request: removed meanwhile, nothing more is asked (Codex on 1.9.2, F-002)
         if folder is not None and _folder(cache_root) != folder:
@@ -574,7 +579,7 @@ def _find_locations(query, cache_root, online, osm, pin, osm_allowed=None):
                 raise ValueError('Location search took too long. Check your connection and try again. Your saved location is unchanged.')
             raise ValueError('Location search is unavailable. Check your connection and try again. Your saved location is unchanged.')
         if not readable and not locations:
-            raise PlaceListError(PLACE_LIST_FAILED)  # the network found nothing, and the list could not be asked
+            raise failure  # the network found nothing, and the list could not be asked
         # Only answers from the network are kept, and only complete ones: a result missing one source would be
         # served for 30 days without that source being asked again.
         if found and not failures and not switched_off:
@@ -595,6 +600,14 @@ class PlaceListError(ValueError):
     panel offers the Search online its message advises (external review of 2.1, F-010)."""
 
 
+PLACE_INDEX_DAMAGED = ('The place index on this computer was damaged and has been removed. Search again to build it '
+                       'anew, or search online.')
+
+
+class PlaceIndexDamaged(PlaceListError):
+    """PLACE_INDEX_DAMAGED: not a reinstall's matter, as the shipped files are fine; the next search builds the index."""
+
+
 def _offline_search(query, country, postal, wait=True):
     """The shipped place list: its places, and whether it could be read. A damaged or unreadable list finds nothing,
     so the network can still help, but it is not "no results" either (Astra on 2.0, A17)."""
@@ -606,6 +619,9 @@ def _offline_search(query, country, postal, wait=True):
             # place is not in the list" (Codex release review 15.12., F-006).
             raise OSError('a file of the place list is missing')
         return places.search(query, country, postal, wait=wait), True
+    except places.IndexDamaged as error:
+        print(f'sunshift: place list: {error}', file=sys.stderr)
+        raise PlaceIndexDamaged(PLACE_INDEX_DAMAGED) from error
     except (OSError, EOFError, ValueError, sqlite3.Error) as error:
         print(f'sunshift: place list: {error}', file=sys.stderr)
         return [], False
@@ -947,7 +963,8 @@ def _place_near(lat, lng, build=False):
         if db is None:
             return None
         try:
-            near = places.nearest(db, None, lat, lng)
+            with places.guarded(db, wait=False):  # a damaged index is removed here too; the next search builds it
+                near = places.nearest(db, None, lat, lng)
         finally:
             db.close()
     except (OSError, EOFError, ValueError, sqlite3.Error):
