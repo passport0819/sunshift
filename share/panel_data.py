@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import sunshift as S
 from sunshift import (
     CONSENTS, DEFAULT, HOLD, LAST_CLOCK_TIME, PROFILES, dated_schedule, dimmer_problem,
-    late_kelvin, newest_config_backup, schedule_temperature, schedule_zone, solar_settings, validate
+    config_reset, late_kelvin, newest_config_backup, schedule_temperature, schedule_zone, solar_settings, validate
 )
 from holds import PAUSE_DAMAGED, next_evening, read_pause, tomorrow_evening
 from screens import screens_info
@@ -181,6 +181,7 @@ def panel_data():
         # A broken settings file is not a first start: no place is suggested over the user's own (UX K1).
         config_unreadable=config_error is not None,
         config_backup=newest_config_backup(),  # the copy a repair kept, named by the panel
+        config_reset=config_reset(),  # what that repair reset to the default, in the panel's words
         consent_unknown=saved is None,  # no file is the first start, not this
         suggestion=None if c['location'] or config_error else solar.suggestion(),
         located=located,

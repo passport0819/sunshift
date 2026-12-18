@@ -41,7 +41,10 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   every value that passes the checks on its own stays (the place, the pause list, the times; only the two consents are never
   carried over), and only the ones that do
   not pass go back to the default, so one bad time no longer costs everything; a file that is no JSON gets the default
-  settings. The panel names the copy and the settings it reset. Wi-Fi location and OpenStreetMap are off after it,
+  settings. The note names the copy and the settings it reset in the panel's own words ("Evening starts", "Late colour", in German
+  "Abend beginnt", "Spätfarbe"), never the keys of the file, and a line under the location keeps naming them, from the copy,
+  after the note has gone. A file whose good values merely equal the defaults is not said to start over: only a file in which
+  nothing passes, or that is no JSON, is. Wi-Fi location and OpenStreetMap are off after it,
   whatever the old file said.
   Nothing happens without the click; a file that is fine is left alone, and a folder that cannot be written changes
   nothing and says so (user's choice after the final review of 2.1).

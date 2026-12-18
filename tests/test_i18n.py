@@ -13,6 +13,7 @@ from unittest import mock
 
 from common import ROOT, TempCase, panel_text, program_text
 import i18n
+import sunshift
 
 EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
 DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
@@ -384,7 +385,8 @@ SERVICE_USAGE = (
 # Words that reach the catalogue another way: the profiles' names, the days of the week, names the program gives a
 # place found via Wi-Fi (shown by the panel), and the service's fallback for a failed update.
 EXTRA = {'Reading', 'Movie', 'Candlelight', 'Late night', 'Hold %1 K', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
-         'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'}
+         'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'} | \
+    set(sunshift.SETTING_NAMES.values())  # the names the repair gives the settings it reset
 # Units and a word German shares with English.
 # 'warm': the caption at the bottom of the curve is the same word in German (UX A6).
 SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE', 'neutral', 'warm'}

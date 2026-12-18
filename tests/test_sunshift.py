@@ -7403,8 +7403,8 @@ class Repair(TempCase):
         self.assertEqual((saved['night'], saved['brightness'], saved['pause_apps']), (3000, 70, ['gimp', 'mpv']))
         self.assertEqual((saved['mode'], saved['twilight'], saved['hints']), ('solar', True, False))
         self.assertEqual(saved['location']['name'], 'Zurich')
-        self.assertIn('evening', done['note'])
-        self.assertNotIn('night', done['note'].split('reset')[-1])
+        self.assertIn('Evening starts', done['note'])
+        self.assertNotIn('Evening colour', done['note'])
         self.assertEqual(json.loads((sunshift.CONFIG / self.backups()[0]).read_text())['evening'], '25:99')
 
     def test_a_value_that_only_fails_beside_another_is_kept_when_the_other_goes(self):
@@ -7413,7 +7413,7 @@ class Repair(TempCase):
         done = sunshift.repair_config()
         saved = sunshift.load_config()
         self.assertEqual((saved['day'], saved['night'], saved['transition']), (3000, 2500, sunshift.DEFAULT['transition']))
-        self.assertIn('transition', done['note'])
+        self.assertIn('reset to the default: Fade.', done['note'])
 
     def test_a_mode_without_a_place_is_reset_and_the_rest_stays(self):
         sunshift.atomic_json(self.settings(), dict(mode='solar', location=dict(name='x'), night=3100))
@@ -7451,6 +7451,66 @@ class Repair(TempCase):
         self.assertEqual((data['config']['auto_locate'], data['config']['osm_search']), (False, False))
         self.assertEqual((sunshift.wifi_allowed(), sunshift.osm_search()), (False, False))
         self.assertFalse(data['consent_unknown'])
+
+    def german(self):
+        path = self.tmp / 'language'
+        path.write_text('de\n')
+        self.env(OMARCHY_LANGUAGE_FILE=str(path))
+
+    def test_the_note_names_the_reset_values_with_the_words_of_the_panel_not_the_keys(self):
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', bedtime_night=1, night=3000, brightness=70))
+        done = sunshift.repair_config()
+        self.assertIn('reset to the default: Evening starts, Late colour.', done['note'])
+        for key in ('evening', 'bedtime_night'):
+            self.assertNotIn(key, done['note'])
+        self.assertEqual(done['reset'], ['Evening starts', 'Late colour'])
+
+    def test_the_note_is_german_in_the_german_panel_with_no_key_left_in_it(self):
+        self.german()
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', bedtime_night=1, night=3000))
+        said = self.words('repair')['note']
+        self.assertIn('auf den Grundwert zurückgesetzt wurden: Abend beginnt, Spätfarbe.', said)
+        for key in ('evening', 'bedtime_night', 'reset'):
+            self.assertNotIn(key, said)
+
+    def test_every_setting_has_a_name_in_both_languages(self):
+        for key in sunshift.DEFAULT:
+            self.assertIn(key, sunshift.SETTING_NAMES)
+        self.assertEqual(set(sunshift.SETTING_NAMES), set(sunshift.DEFAULT))
+        self.assertEqual(len(set(sunshift.SETTING_NAMES.values())), len(sunshift.SETTING_NAMES))
+
+    def test_what_was_reset_stays_in_the_panel_data_after_the_note_is_gone(self):
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', night=3000))
+        self.assertEqual(sunshift.panel_data()['config_reset'], [])
+        sunshift.repair_config()
+        self.assertEqual(sunshift.panel_data()['config_reset'], ['Evening starts'])
+        self.german()
+        self.assertEqual(sunshift.panel_data()['config_reset'], ['Abend beginnt'])
+
+    def test_the_panel_data_names_nothing_for_a_copy_that_is_no_settings_object(self):
+        self.settings().parent.mkdir(parents=True)
+        self.settings().write_text('{ not json')
+        sunshift.repair_config()
+        self.assertEqual(sunshift.panel_data()['config_reset'], [])
+        self.settings().write_text('[1]')
+        sunshift.repair_config()
+        self.assertEqual(sunshift.panel_data()['config_reset'], [])
+
+    def test_kept_values_that_equal_the_defaults_do_not_say_it_starts_over(self):
+        # Only the evening is wrong; the night colour is the default's own value. The file did not start over:
+        # what was fine stays, and the one setting that was reset is named.
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', night=sunshift.DEFAULT['night']))
+        done = sunshift.repair_config()
+        self.assertNotIn('starts over', done['note'])
+        self.assertIn('Every setting that was fine stays', done['note'])
+        self.assertIn('reset to the default: Evening starts.', done['note'])
+
+    def test_a_file_in_which_nothing_passes_says_it_starts_over_and_still_names_what_was_reset(self):
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', night=7000))
+        done = sunshift.repair_config()
+        self.assertIn('starts over', done['note'])
+        self.assertNotIn('Every setting that was fine stays', done['note'])
+        self.assertEqual(sunshift.panel_data()['config_reset'], ['Evening starts', 'Evening colour'])
 
     def test_a_backup_is_never_overwritten(self):
         now = at('Europe/Zurich', 2026, 12, 17, 19, 1, 2)

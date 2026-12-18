@@ -1047,6 +1047,37 @@ def set_answer(changes, now=None, asked=None):
     return done
 
 
+# The words the panel uses for each setting, for a message that has to name one (the repair's note and the line under
+# the location): never the key of the settings file.
+SETTING_NAMES = dict(
+    morning='Day starts', evening='Evening starts', day='Day colour', night='Evening colour', transition='Fade',
+    mode='Schedule', location='Location', sunrise_offset='Morning offset', sunset_offset='Evening offset',
+    auto_locate='Find location via Wi-Fi', brightness='Brightness', pause_apps='Pause for apps',
+    pause_fullscreen='Pause in full screen', hints='Hints', osm_search='Online search also asks OpenStreetMap',
+    twilight='Fade through twilight', neutral_screens='Neutral screens', bedtime='Bedtime',
+    bedtime_start='Bedtime starts', bedtime_night='Late colour', bedtime_brightness='Late brightness',
+    preview_tried='Day preview note', place_later='Place chosen later')
+
+
+def setting_names(keys):
+    """The keys of settings as the panel's words, in the desktop's language."""
+    return [tr(SETTING_NAMES[key]) for key in keys]
+
+
+def config_reset():
+    """What the newest repair reset to the default, in the panel's words: the settings of the copy it kept that do not
+    pass, found the way the repair found them. Empty when there is no copy, or the copy was no settings object (the
+    repair then started over with the defaults, and there is nothing to name)."""
+    name = newest_config_backup()
+    if name is None:
+        return []
+    try:
+        broken = json.loads((CONFIG / name).read_text())
+    except (OSError, ValueError, RecursionError):  # ValueError: not JSON, or bytes that are not UTF-8
+        return []
+    return setting_names(salvage_config(broken)[1]) if isinstance(broken, dict) else []
+
+
 def newest_config_backup():
     """The name of the newest settings file a repair set aside (config.json.broken-<time>), or None."""
     try:
@@ -1093,9 +1124,13 @@ def repair_config(now=None):
             else:
                 raise ValueError('The settings file is fine, so nothing was changed.')
             try:
-                repaired, reset = salvage_config(read_config())
+                old = read_config()
+                repaired, reset = salvage_config(old)
+                # Whether any value of the file came through (a consent never does): kept values that merely equal the
+                # defaults are still the file's own, so the note must not say that Sunshift starts over.
+                kept = any(k in old and k not in reset and k not in CONSENTS for k in DEFAULT)
             except ValueError:  # no JSON, no object, cannot be read: nothing to keep
-                repaired, reset = DEFAULT, []
+                repaired, reset, kept = DEFAULT, [], False
             stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(time.time() if now is None else now))
             data = Path(os.path.realpath(path)).read_bytes()  # a linked file is read through its link, as every save
             backup = None
@@ -1121,15 +1156,16 @@ def repair_config(now=None):
     except OSError as error:
         raise ValueError(f'Cannot repair the settings file ({getattr(error, "strerror", None) or error}). '
                          'Nothing was changed.') from None
-    if repaired == DEFAULT:
-        return dict(backup=backup.name, note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
-                                              'Wi-Fi location and OpenStreetMap are off.')
+    names = setting_names(reset)
+    if not kept:
+        return dict(backup=backup.name, reset=names, note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
+                                                           'Wi-Fi location and OpenStreetMap are off.')
     if not reset:  # only a consent was not valid (it is never carried over): everything else came through
-        return dict(backup=backup.name, note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays. '
-                                              'Wi-Fi location and OpenStreetMap are off.')
-    return dict(backup=backup.name,
+        return dict(backup=backup.name, reset=names, note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays. '
+                                                           'Wi-Fi location and OpenStreetMap are off.')
+    return dict(backup=backup.name, reset=names,
                 note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays; these were '
-                     f'reset to the default: {", ".join(reset)}. Wi-Fi location and OpenStreetMap are off.')
+                     f'reset to the default: {", ".join(names)}. Wi-Fi location and OpenStreetMap are off.')
 
 
 # The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.

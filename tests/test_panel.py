@@ -3127,6 +3127,12 @@ class RepairInPanel(unittest.TestCase):
         self.assertIn('visible: !root.configUnreadable && !!root.info.config_backup', QML)
         self.assertIn('root.tr("The settings file that could not be used is kept as %1 in the settings folder.", root.info.config_backup)', QML)
 
+    def test_the_panel_keeps_naming_what_was_reset_after_the_note_is_gone(self):
+        # The toast goes after 6 seconds; the line under the location stays, with the names the service gives.
+        block = (ROOT / 'LocationBlock.qml').read_text()
+        self.assertIn('visible: !root.configUnreadable && !!root.info.config_backup && !!root.info.config_reset && root.info.config_reset.length > 0', block)
+        self.assertIn('root.tr("These settings were reset to the default: %1.", root.info.config_reset.join(", "))', block)
+
     def test_the_service_hands_the_command_on(self):
         self.assertIn('function repairSettings(): string { return root.send("repairSettings", []) }', (ROOT / 'Service.qml').read_text())
         self.assertIn('case "repairSettings":\n    return { args: ["repair"] }', (ROOT / 'ServiceLogic.js').read_text())

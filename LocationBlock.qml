@@ -62,6 +62,18 @@ Column {
     wrapMode: Text.WordWrap
   }
 
+  // What the repair reset, in the panel's words as the service gives them: it stays after the message has gone.
+  Text {
+    visible: !root.configUnreadable && !!root.info.config_backup && !!root.info.config_reset && root.info.config_reset.length > 0
+    width: parent.width
+    textFormat: Text.PlainText
+    text: visible ? root.tr("These settings were reset to the default: %1.", root.info.config_reset.join(", ")) : ""
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    wrapMode: Text.WordWrap
+  }
+
   Item {
     id: suggestionRow
     visible: !root.cfg.location && !!root.info.suggestion
