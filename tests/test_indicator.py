@@ -204,6 +204,34 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.memory.write_text('[' * 200000)
         self.assertIsNone(indicator.remembered())
 
+    def test_putting_the_memory_back_is_atomic_and_keeps_the_old_file_when_it_fails_midway(self):
+        # Nothing changed in the bar (the only other indicator was taken out by hand meanwhile, so the ask is
+        # refused), so the remembered layout is put back. That goes through a temporary copy and os.replace, so a failure leaves the old file whole.
+        import os
+        import stat
+        self.bar()
+        self.memory.parent.mkdir(parents=True, exist_ok=True)
+        old = '{"entry": "NightLight", "index": 3}\n'  # what was remembered before this run
+        self.memory.write_text(old)
+        self.memory.chmod(0o640)
+        self.meanwhile('["NightLight"]')
+        real, replaced = os.replace, []
+
+        def failing(source, target):
+            # The first replace is the entry being remembered before the ask; the second puts the old file back.
+            replaced.append(target)
+            if len(replaced) == 2:
+                raise OSError(28, 'No space left on device')
+            return real(source, target)
+        with mock.patch.object(os, 'replace', failing):
+            with self.assertRaises(OSError):
+                indicator.hide()
+        self.assertEqual(len(replaced), 2)
+        remembered = json.loads(self.memory.read_text())
+        self.assertEqual(remembered['entry'], 'NightLight')  # whole, readable JSON: not truncated
+        self.assertEqual(stat.S_IMODE(self.memory.stat().st_mode), 0o640)
+        self.assertEqual([p.name for p in self.memory.parent.iterdir()], [self.memory.name])
+
     def test_a_busy_bar_is_asked_again(self):
         self.bar()
         (self.tmp / 'busy').write_text('2')

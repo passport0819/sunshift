@@ -144,15 +144,15 @@ def set_mode(temporary, target):
     os.chmod(temporary, mode)
 
 
-def write_memory(data):
+def write_atomic(path, content):
+    """Put `content` (bytes) in place of `path` through a temporary copy that is flushed first, keeps the old file's
+    mode and replaces it in one step, so a crash or a full disk leaves the old file whole."""
     import tempfile  # loaded only here: the panel's look at the status runs without it
-    path = memory_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
     try:
-        with os.fdopen(fd, 'w') as stream:
-            json.dump(data, stream, indent=2)
-            stream.write('\n')
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
         set_mode(temporary, path)
@@ -161,6 +161,10 @@ def write_memory(data):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def write_memory(data):
+    write_atomic(memory_file(), (json.dumps(data, indent=2) + '\n').encode())
 
 
 def remembered():
@@ -245,7 +249,7 @@ def hide():
         if before is None:
             path.unlink(missing_ok=True)
         else:
-            path.write_bytes(before)
+            write_atomic(path, before)
 
     def build(late):
         fresh = current()

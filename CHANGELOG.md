@@ -69,6 +69,9 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   private mode (`0600`) replaced it, so a settings file you had made `0644` lost its mode. A new file stays private (`0600`), so the
   home coordinates, the Wi-Fi lookup result and the calendars are not readable by other accounts, and the umask of the
   process is never changed.
+- Putting the remembered bar layout back after a refused or cancelled hide (the bar memory file) now goes through the
+  same flushed temporary copy, mode-keeping replace as every other file Sunshift writes: before, the file was
+  rewritten in place, so a crash or a full disk in the middle left it truncated.
 - An idle dimmer or a light sensor holding the screen down while Sunshift starts (after a crash, an update or a bar
   restart) no longer sets Brightness to 100 % when the screen comes back: the level from before each dip is saved
   (`dimmer.json`, state folder) and read again at the start. A damaged file is ignored and named in the panel (user's
