@@ -7402,6 +7402,21 @@ class Repair(TempCase):
         saved = sunshift.load_config()
         self.assertEqual((saved['mode'], saved['location'], saved['night']), ('manual', None, 3100))
 
+    def test_a_file_whose_only_flaw_is_a_consent_does_not_say_everything_was_lost(self):
+        for bad in (dict(auto_locate='yes'), dict(osm_search=1)):
+            with self.subTest(bad=bad):
+                sunshift.atomic_json(self.settings(), dict(bad, night=3000))
+                done = sunshift.repair_config()
+                saved = sunshift.load_config()
+                self.assertEqual((saved['night'], saved['auto_locate'], saved['osm_search']), (3000, False, False))
+                self.assertNotIn('starts over', done['note'])
+                self.assertIn('Every setting that was fine stays', done['note'])
+                self.assertNotIn('reset to the default', done['note'])
+
+    def test_a_file_that_ends_up_as_the_defaults_says_it_starts_over(self):
+        sunshift.atomic_json(self.settings(), dict(auto_locate='yes'))
+        self.assertIn('starts over', sunshift.repair_config()['note'])
+
     def test_the_consents_stay_off_while_the_rest_is_kept(self):
         sunshift.atomic_json(self.settings(), dict(evening='25:99', auto_locate=True, osm_search=True, night=3000))
         sunshift.repair_config()

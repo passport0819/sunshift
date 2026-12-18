@@ -1095,8 +1095,6 @@ def repair_config(now=None):
                 repaired, reset = salvage_config(read_config())
             except ValueError:  # no JSON, no object, cannot be read: nothing to keep
                 repaired, reset = DEFAULT, []
-            if repaired == DEFAULT:
-                reset = []
             stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(time.time() if now is None else now))
             data = Path(os.path.realpath(path)).read_bytes()  # a linked file is read through its link, as every save
             backup = None
@@ -1122,10 +1120,12 @@ def repair_config(now=None):
     except OSError as error:
         raise ValueError(f'Cannot repair the settings file ({getattr(error, "strerror", None) or error}). '
                          'Nothing was changed.') from None
-    if not reset:
-        return dict(backup=backup.name,
-                    note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
-                         'Wi-Fi location and OpenStreetMap are off.')
+    if repaired == DEFAULT:
+        return dict(backup=backup.name, note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
+                                              'Wi-Fi location and OpenStreetMap are off.')
+    if not reset:  # only a consent was not valid (it is never carried over): everything else came through
+        return dict(backup=backup.name, note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays. '
+                                              'Wi-Fi location and OpenStreetMap are off.')
     return dict(backup=backup.name,
                 note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays; these were '
                      f'reset to the default: {", ".join(reset)}. Wi-Fi location and OpenStreetMap are off.')

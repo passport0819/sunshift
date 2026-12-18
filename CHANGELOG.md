@@ -38,7 +38,8 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 - A settings file that cannot be used (no JSON, or a value that does not pass) shows a **Repair settings file** button
   right under the top line of the panel (so it is in sight without opening the settings), and `repairSettings` from a terminal does the same. One click keeps the damaged file as
   `config.json.broken-<date>-<time>` beside it (a copy, never over an older one) and saves its settings in its place:
-  every value that passes the checks on its own stays (the place, the pause list, the times), and only the ones that do
+  every value that passes the checks on its own stays (the place, the pause list, the times; only the two consents are never
+  carried over), and only the ones that do
   not pass go back to the default, so one bad time no longer costs everything; a file that is no JSON gets the default
   settings. The panel names the copy and the settings it reset. Wi-Fi location and OpenStreetMap are off after it,
   whatever the old file said.
