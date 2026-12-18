@@ -301,10 +301,15 @@ class Pictures(unittest.TestCase):
         self.assertIn(f'still wanted for {short}', head)
         self.assertIn(f'Sunshift {short}', head)
         self.assertNotIn('2.0', head)
-        card = [line for line in pictures.splitlines() if line.startswith('| `preview.png`')]
-        self.assertEqual(len(card), 1)
-        self.assertIn('1920 × 1080', card[0])
-        self.assertTrue((ROOT / 'preview.png').exists())
+        # The card of the marketplace and the README's panel show the panel of this version now: there, in their
+        # size, and no longer in the list of wanted pictures.
+        for name, size in (('preview.png', (1920, 1080)), ('docs/panel.png', (760, 1616))):
+            with self.subTest(name=name):
+                head_bytes = (ROOT / name).read_bytes()[:24]
+                self.assertEqual(head_bytes[:8], b'\x89PNG\r\n\x1a\n')
+                self.assertEqual((int.from_bytes(head_bytes[16:20], 'big'), int.from_bytes(head_bytes[20:24], 'big')), size)
+                self.assertEqual([line for line in pictures.splitlines() if line.startswith(f'| `{name}`')], [])
+                self.assertIn(f'`{name}`', head)
         # Not shown in the README before they exist.
         for name in names:
             if not (ROOT / name).exists():
