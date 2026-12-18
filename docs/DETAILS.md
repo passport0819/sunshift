@@ -631,6 +631,12 @@ of the switches that send something may be clicked. Where the program decides th
 on the same cases (the hold's range, the steps of the wheel, the late colour, the sun-time limit, the 12 seconds) and
 holds them to one answer.
 
+`tests/test_mutation_gaps.py` holds tests that came out of mutation testing: `tools/mutation.py` changes one place of the
+program at a time on a throw-away copy of the repository (a number, a comparison, a string, a return value), runs the
+test classes that cover that place, and reports the changes that no test noticed. Each of these tests pins down one
+behaviour such a change used to leave unnoticed. The tool is for development only (`tools/mutation.py prepare`, `cover`,
+`run`, `report`; it needs `coverage` and `pytest`) and is not part of the plugin.
+
 The Wayland part of the helper for single screens (`Wayland` and `load_protocol` in `share/ctm.py`) needs
 `python-pywayland` and a running Hyprland, so no test runs it. With the package installed, check by hand: choose
 **Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in

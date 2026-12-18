@@ -10,6 +10,10 @@ after it (the points marked "independent grading of 2.1"). None of them
 changes how Sunshift is used, except that Wi-Fi location rests while fixed times are chosen. One new thing to try:
 a preview of the day on today's curve.
 
+- Tests that came out of mutation testing (`tests/test_mutation_gaps.py`, `tools/mutation.py`): the program's decisions,
+  files, colours and the removal's safety are pinned by tests that fail when one place of the program is changed
+  slightly (independent grading of 2.1). Nothing changes for the user.
+
 ### New
 
 - Today's curve in the panel previews the day: the pointer over it names the time and its colour, and held and
