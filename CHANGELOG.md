@@ -2,15 +2,17 @@
 
 ## 2.1.0 (2026-12-15)
 
-Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a
-last review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a
-name like migration-1), from a final check before the release (the points marked "final review"), and from an
-external review of 2.1 (10 findings, the points marked "external review of 2.1"), and from an independent grading
-after it (the points marked "independent grading of 2.1"). None of them
-changes how Sunshift is used, except that Wi-Fi location rests while fixed times are chosen. One new thing to try:
-a preview of the day on today's curve.
+Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a last
+review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a name
+like migration-1), from a final check before the release (the points marked "final review"), and from an external
+review of 2.1 (10 findings, the points marked "external review of 2.1"), and from an independent grading after it (the
+points marked "independent grading of 2.1"). The fixes do not change how Sunshift is used, except that Wi-Fi location
+rests while fixed times are chosen and leaves out addresses that a device made up itself, such as a phone's hotspot.
+New things to try are listed under New: a preview of the day on today's curve, fixed times without a place, a repair
+button for a settings file that cannot be used, a look at what "Finish the update" would change, the colour each
+screen gets, and a note when a new version of the plugin is waiting for the bar.
 
-- Tests that came out of mutation testing (`tests/test_mutation_gaps.py`, `tools/mutation.py`): the program's decisions,
+- Tests that came out of mutation testing (`tests/test_mutation_*.py`, `tools/mutation.py`): the program's decisions,
   files, colours and the removal's safety are pinned by tests that fail when one place of the program is changed
   slightly (independent grading of 2.1). Nothing changes for the user.
 

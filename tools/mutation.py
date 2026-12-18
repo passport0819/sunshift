@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,8 +37,11 @@ import tokenize
 FILES = ['share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/loop.py', 'share/panel_data.py',
          'share/solar.py', 'share/removal.py', 'share/keys.py', 'share/indicator.py', 'migration/cleanup.py', 'migration/menu.py']
 # What the tests of these files do is run the program; the others read texts or the panel and are not meant for this.
+# The tests written against mutants that an earlier run left unnoticed belong here too: without them those mutants
+# come back as survivors, and a test that stopped catching its mutant would never be noticed.
 TEST_FILES = ['test_ctm', 'test_durability', 'test_indicator', 'test_keys', 'test_migration', 'test_places', 'test_removal',
-              'test_service', 'test_solar', 'test_sunshift']
+              'test_service', 'test_solar', 'test_sunshift', 'test_mutation_desktop', 'test_mutation_gaps', 'test_mutation_holds',
+              'test_mutation_loop', 'test_mutation_migration', 'test_mutation_solar', 'test_mutation_sunshift']
 # What reads the program's text instead of running it: the only tests that can catch a changed message nobody runs.
 TEXT_TESTS = ['tests/test_i18n.py', 'tests/test_docs.py', 'tests/test_layout.py']
 SWAPS = {'==': '!=', '!=': '==', '<': '<=', '<=': '<', '>': '>=', '>=': '>', 'is': 'is not', 'is not': 'is', 'in': 'not in',
@@ -46,6 +50,19 @@ SWAPS = {'==': '!=', '!=': '==', '<': '<=', '<=': '<', '>': '>=', '>=': '>', 'is
 
 def run(command, **options):
     return subprocess.run(command, capture_output=True, text=True, **options)
+
+
+def run_limited(command, limit, **options):
+    """Like run, with a time limit that ends the whole process group: a test that started the program as a process of
+    its own must not leave it running when the limit is up (it would slow every later mutant)."""
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options) as process:
+        try:
+            out, err = process.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, out, err)
 
 
 def environment(work, temp, python):
@@ -363,8 +380,7 @@ def run_mutant(work, python, mutant, text, tests, slot, limit, prefix='copy'):
     env = environment(work, folder, python)
     started = time.monotonic()
     try:
-        done = subprocess.run([python, '-m', 'pytest', '-q', '-x', '-p', 'no:cacheprovider', '--no-header', *tests], cwd=copy, env=env,
-                              capture_output=True, text=True, timeout=limit)
+        done = run_limited([python, '-m', 'pytest', '-q', '-x', '-p', 'no:cacheprovider', '--no-header', *tests], limit, cwd=copy, env=env)
         status = 'survived' if done.returncode == 0 else 'killed'
         failed = next((line for line in done.stdout.splitlines() if line.startswith(('FAILED', 'ERROR'))), '')
         if done.returncode not in (0, 1):
