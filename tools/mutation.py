@@ -41,7 +41,9 @@ FILES = ['share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/scree
 # come back as survivors, and a test that stopped catching its mutant would never be noticed.
 TEST_FILES = ['test_ctm', 'test_durability', 'test_indicator', 'test_keys', 'test_migration', 'test_places', 'test_removal',
               'test_service', 'test_solar', 'test_sunshift', 'test_mutation_desktop', 'test_mutation_gaps', 'test_mutation_holds',
-              'test_mutation_loop', 'test_mutation_migration', 'test_mutation_solar', 'test_mutation_sunshift']
+              'test_mutation_loop', 'test_mutation_migration', 'test_mutation_solar', 'test_mutation_sunshift',
+              'test_mutation_rules_e01_03', 'test_mutation_rules_e04_10', 'test_mutation_rules_e07', 'test_mutation_rules_e09_13',
+              'test_mutation_rules_e14_15']
 # What reads the program's text instead of running it: the only tests that can catch a changed message nobody runs.
 TEXT_TESTS = ['tests/test_i18n.py', 'tests/test_docs.py', 'tests/test_layout.py']
 SWAPS = {'==': '!=', '!=': '==', '<': '<=', '<=': '<', '>': '>=', '>=': '>', 'is': 'is not', 'is not': 'is', 'in': 'not in',
