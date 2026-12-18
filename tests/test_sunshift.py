@@ -7089,6 +7089,20 @@ class ReleaseAuditPause(TempCase):
         self.assertEqual(kept, sorted(json.dumps(c) for c in (dict(key=[]), dict(key='no-such-profile'))))
         self.assertIn('profile.json.broken-<time>', sunshift.PROFILE_DAMAGED)
 
+    def test_damaged_profile_files_are_kept_where_the_folder_takes_no_hard_links_too(self):
+        # A folder on a file system without hard links (FAT, some network shares) refuses os.link: the damaged file
+        # is renamed to its free name instead of being lost under the new profile.
+        path = sunshift.STATE / 'profile.json'
+        refused = mock.patch.object(os, 'link', side_effect=PermissionError(1, 'Operation not permitted'))
+        with refused:
+            for content in (dict(key=[]), dict(key='no-such-profile')):
+                sunshift.atomic_json(path, content)
+                sunshift.profile_action('reading')
+        names = sorted(p.name for p in sunshift.STATE.glob('profile.json.broken*'))
+        self.assertEqual(len(names), 2, names)
+        kept = sorted(json.dumps(json.loads((sunshift.STATE / n).read_text())) for n in names)
+        self.assertEqual(kept, sorted(json.dumps(c) for c in (dict(key=[]), dict(key='no-such-profile'))))
+
     def test_a_profile_or_hold_with_unusable_fields_is_named_too(self):
         # opencode review 15.12., F-205: a known key with fields nothing can use ended the hold or profile without a
         # word. Named like any damage, unless its end is readable and over: then nothing is lost.

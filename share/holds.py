@@ -442,6 +442,12 @@ def set_profile_aside():
             os.link(path, candidate)  # fails when the name is taken: nothing is overwritten
         except FileExistsError:
             continue
+        except OSError:
+            # A file system without hard links (FAT, some network shares): rename to the free name instead.
+            if os.path.lexists(candidate):
+                continue
+            os.rename(path, candidate)
+            return
         path.unlink()  # the write that follows syncs the folder
         return
 
