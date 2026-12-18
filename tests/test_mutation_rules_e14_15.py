@@ -234,6 +234,44 @@ class Status(TempCase):
                     state = sunshift.snapshot()
                 self.assertEqual(state.get('error') is None, fresh)
 
+    # Valid JSON for Python, but no number the panel can be sent: 1e999 reads as infinity, NaN and Infinity as written by hand.
+    ODD_NUMBERS = ('1e999', 'NaN', 'Infinity', '-Infinity', '1e14', '-5', '"hot"', 'true', '1' + '0' * 400)
+
+    def odd_status(self, field, number):
+        sunshift.RUNTIME.mkdir(parents=True, exist_ok=True)
+        fresh = '' if field == 'updated' else '"updated": %r, ' % NOW
+        (sunshift.RUNTIME / 'status.json').write_text('{%s"%s": %s}' % (fresh, field, number))
+
+    def test_a_status_with_a_number_the_panel_cannot_read_is_a_damaged_one(self):
+        for field in ('temperature', 'target', 'sent', 'brightness', 'until', 'updated'):
+            for number in self.ODD_NUMBERS:
+                for runs in (False, True):
+                    with self.subTest(field=field, number=number[:12], runs=runs):
+                        self.odd_status(field, number)
+                        with mock.patch.object(sunshift.time, 'time', lambda: NOW), mock.patch.object(sunshift, 'daemon_runs', lambda r=runs: r):
+                            state, data = sunshift.snapshot(), sunshift.panel_data()
+                            (sunshift.RUNTIME / 'status.json').write_text('{')
+                            unreadable = sunshift.snapshot()
+                        self.assertEqual(state, unreadable)
+                        self.assertIsNone(data['temperature'])
+                        self.assertIsNone(data['target'])
+                        json.dumps(data, allow_nan=False)  # what the bar passes on to the panel
+
+    def test_a_colour_no_screen_can_show_is_no_colour(self):
+        for field in ('temperature', 'target', 'sent'):
+            for number in ('25000', '0', '-4000'):
+                with self.subTest(field=field, number=number):
+                    self.odd_status(field, number)
+                    with mock.patch.object(sunshift.time, 'time', lambda: NOW), mock.patch.object(sunshift, 'daemon_runs', lambda: True):
+                        self.assertEqual(sunshift.snapshot(), {})
+
+    def test_a_status_with_ordinary_numbers_still_counts(self):
+        sunshift.RUNTIME.mkdir(parents=True, exist_ok=True)
+        status = dict(updated=NOW, temperature=3999.5, sent=4000, target=4000, brightness=80.0, until=-1, preview=None, paused=False)
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', status)
+        with mock.patch.object(sunshift.time, 'time', lambda: NOW), mock.patch.object(sunshift, 'daemon_runs', lambda: False):
+            self.assertEqual(sunshift.snapshot(), status)
+
 
 class Fades(LoopCase):
     """The daemon's rounds, with the clocks, hyprctl and the sleeper as stand-ins (test_mutation_loop)."""

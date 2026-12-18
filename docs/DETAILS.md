@@ -644,6 +644,11 @@ of the switches that send something may be clicked. Where the program decides th
 on the same cases (the hold's range, the steps of the wheel, the late colour, the sun-time limit, the 12 seconds) and
 holds them to one answer.
 
+A status file that is valid JSON but holds a number the panel cannot be sent (infinity from `1e999`, `NaN`, a colour
+outside 1 to 20000 K, a brightness outside 0 to 100, a time more than 8.64e12 seconds from 1970) is read as one that
+cannot be read at all: nothing of it is used and the panel stays usable. It shows Sunshift as not running when the service
+does not run, and no colour until the service writes a new status when it does.
+
 The files `tests/test_mutation_*.py` hold tests that came out of mutation testing: `tools/mutation.py` changes one
 place of the program at a time on a throw-away copy of the repository (a number, a comparison, a string, a return
 value), runs the test classes that cover that place, and reports the changes that no test noticed. Each of these tests

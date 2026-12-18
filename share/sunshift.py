@@ -864,8 +864,32 @@ def ipc(*args):
     return result.stdout.strip()
 
 
+# The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.
+LAST_CLOCK_TIME = 8.64e12
+
+# What the panel reads of a status, as each number may be at most: a colour in Kelvin is up to hyprsunset's own limit.
+STATUS_NUMBERS = dict(temperature=(1, 20000), sent=(1, 20000), target=(1, 20000), held=(1, 20000), night=(1, 20000),
+                      day=(1, 20000), brightness=(0, 100), until=(-1, LAST_CLOCK_TIME), updated=(0, LAST_CLOCK_TIME),
+                      preview=(-LAST_CLOCK_TIME, LAST_CLOCK_TIME))
+
+
+def status_readable(state):
+    """Whether every number a status holds is one the panel can be sent: a real number inside its range. A file of
+    valid JSON with 1e999 (infinity) or NaN written by hand, or with a colour that no screen has, is as damaged as
+    one that does not parse: before, it went out as Infinity or NaN, which the panel cannot read, and it stayed
+    empty until the daemon wrote a new status. None is no number (a colour not set yet); a whole number too big for
+    a float is compared as it is."""
+    for key, (low, high) in STATUS_NUMBERS.items():
+        value = state.get(key)
+        if value is not None and not (type(value) in (int, float) and low <= value <= high):
+            return False
+    return True
+
+
 def snapshot():
     state = read_json(RUNTIME / 'status.json', {})
+    if not status_readable(state):
+        state = {}  # as an unreadable one: the daemon is not reporting
     if state.get('stopped'):
         error = state.get('error')
         return dict(stopped=True, error=error if isinstance(error, str) and error else None)
@@ -1166,10 +1190,6 @@ def repair_config(now=None):
     return dict(backup=backup.name, reset=names,
                 note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays; these were '
                      f'reset to the default: {", ".join(names)}. Wi-Fi location and OpenStreetMap are off.')
-
-
-# The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.
-LAST_CLOCK_TIME = 8.64e12
 
 
 def next_wifi_lookup(now, located):

@@ -68,6 +68,12 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 
 ### Fixed
 
+- A status file of valid JSON with a number that cannot be shown (`1e999`, which reads as infinity, `NaN` written by
+  hand, a colour no screen has, a brightness above 100 or a time thousands of years ahead) is treated like one that
+  cannot be read: nothing of it is used and the panel keeps working. It shows Sunshift as not running when the service
+  does not run, and no colour until the service writes a new status when it does. Before, such a number went out in
+  a form the panel cannot read, and the whole panel stayed empty (checked: `temperature`, `sent`, `target`, `held`,
+  `night`, `day`, `brightness`, `until`, `updated` and `preview`).
 - A settings, state, calendar or bar-memory file that Sunshift replaces keeps its file mode: before, the temporary copy's
   private mode (`0600`) replaced it, so a settings file you had made `0644` lost its mode. A new file stays private (`0600`), so the
   home coordinates, the Wi-Fi lookup result and the calendars are not readable by other accounts, and the umask of the
