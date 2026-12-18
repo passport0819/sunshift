@@ -1263,7 +1263,7 @@ Panel {
 
             Text {
               textFormat: Text.PlainText
-              text: root.tr("Repair keeps the damaged file beside the original as a copy and starts with the default settings. Wi-Fi location and OpenStreetMap stay off.")
+              text: root.tr("Repair keeps the damaged file beside the original as a copy. Every setting that is fine stays; a setting that does not pass goes back to the default, and a file that is no JSON starts over with the default settings. Wi-Fi location and OpenStreetMap stay off.")
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.bodySmall

@@ -1055,10 +1055,32 @@ def newest_config_backup():
     return max(names, default=None)
 
 
+def salvage_config(broken):
+    """The settings of a file that does not pass as a whole: every value that passes validation is kept, the others are
+    left out, so they come back as the defaults. Returns (the settings, the names of the values that were reset). A value
+    that fails only beside another one (night above day, a mode that needs a place) is tried again after the others, so
+    the order in the file does not decide. The consents never come over: they are off after a repair."""
+    kept = {}
+    pending = [k for k in DEFAULT if k in broken and k not in CONSENTS]
+    progress = True
+    while pending and progress:
+        progress = False
+        for key in list(pending):
+            try:
+                validate(kept | {key: broken[key]})
+            except (ValueError, TypeError, KeyError, ArithmeticError, RecursionError):
+                continue
+            kept[key] = broken[key]
+            pending.remove(key)
+            progress = True
+    return validate(kept), pending
+
+
 def repair_config(now=None):
     """The panel's Repair button (FEAT-202): a settings file that cannot be used is kept as a copy beside it
-    (config.json.broken-<time>, never over an older one) and the defaults are saved in its place, so Sunshift starts
-    over. Both consents (Wi-Fi location, OpenStreetMap) are off then, as in the defaults. A file that is fine is left
+    (config.json.broken-<time>, never over an older one). In its place go the settings of the file that pass the
+    program's own checks, each on its own, and the defaults for the rest; a file that is no JSON gets the defaults.
+    Both consents (Wi-Fi location, OpenStreetMap) are off then, as in the defaults. A file that is fine is left
     alone, and whatever goes wrong changes nothing."""
     path = CONFIG / 'config.json'
     try:
@@ -1069,6 +1091,12 @@ def repair_config(now=None):
                 pass
             else:
                 raise ValueError('The settings file is fine, so nothing was changed.')
+            try:
+                repaired, reset = salvage_config(read_config())
+            except ValueError:  # no JSON, no object, cannot be read: nothing to keep
+                repaired, reset = DEFAULT, []
+            if repaired == DEFAULT:
+                reset = []
             stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(time.time() if now is None else now))
             data = Path(os.path.realpath(path)).read_bytes()  # a linked file is read through its link, as every save
             backup = None
@@ -1086,7 +1114,7 @@ def repair_config(now=None):
                     stream.flush()
                     os.fsync(stream.fileno())
                 solar.sync_folder(CONFIG)
-                atomic_json(path, DEFAULT)
+                atomic_json(path, repaired)
             except BaseException:
                 with contextlib.suppress(OSError):
                     backup.unlink()  # the file is as it was, so no copy of it is left lying about
@@ -1094,9 +1122,13 @@ def repair_config(now=None):
     except OSError as error:
         raise ValueError(f'Cannot repair the settings file ({getattr(error, "strerror", None) or error}). '
                          'Nothing was changed.') from None
+    if not reset:
+        return dict(backup=backup.name,
+                    note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
+                         'Wi-Fi location and OpenStreetMap are off.')
     return dict(backup=backup.name,
-                note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
-                     'Wi-Fi location and OpenStreetMap are off.')
+                note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays; these were '
+                     f'reset to the default: {", ".join(reset)}. Wi-Fi location and OpenStreetMap are off.')
 
 
 # The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.

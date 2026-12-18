@@ -7373,6 +7373,41 @@ class Repair(TempCase):
         self.assertEqual(json.loads((sunshift.CONFIG / self.backups()[0]).read_text()), dict(night=7000, mode='solar'))
         self.assertEqual(sunshift.load_config(), sunshift.DEFAULT)
 
+    def test_a_value_that_does_not_pass_costs_only_itself(self):
+        # One bad time must not throw away the place, the pause list and the rest (release audit, repair-behaelt).
+        place = dict(name='Zurich', latitude=47.37, longitude=8.54, timezone='Europe/Zurich')
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', night=3000, brightness=70, pause_apps=['gimp', 'mpv'],
+                                                   location=place, mode='solar', twilight=True, hints=False))
+        done = sunshift.repair_config()
+        saved = sunshift.load_config()
+        self.assertEqual(saved['evening'], sunshift.DEFAULT['evening'])
+        self.assertEqual((saved['night'], saved['brightness'], saved['pause_apps']), (3000, 70, ['gimp', 'mpv']))
+        self.assertEqual((saved['mode'], saved['twilight'], saved['hints']), ('solar', True, False))
+        self.assertEqual(saved['location']['name'], 'Zurich')
+        self.assertIn('evening', done['note'])
+        self.assertNotIn('night', done['note'].split('reset')[-1])
+        self.assertEqual(json.loads((sunshift.CONFIG / self.backups()[0]).read_text())['evening'], '25:99')
+
+    def test_a_value_that_only_fails_beside_another_is_kept_when_the_other_goes(self):
+        # day=3000 is fine with night=2500, so the pair in the file is kept as long as both pass in the end
+        sunshift.atomic_json(self.settings(), dict(day=3000, night=2500, transition=999))
+        done = sunshift.repair_config()
+        saved = sunshift.load_config()
+        self.assertEqual((saved['day'], saved['night'], saved['transition']), (3000, 2500, sunshift.DEFAULT['transition']))
+        self.assertIn('transition', done['note'])
+
+    def test_a_mode_without_a_place_is_reset_and_the_rest_stays(self):
+        sunshift.atomic_json(self.settings(), dict(mode='solar', location=dict(name='x'), night=3100))
+        sunshift.repair_config()
+        saved = sunshift.load_config()
+        self.assertEqual((saved['mode'], saved['location'], saved['night']), ('manual', None, 3100))
+
+    def test_the_consents_stay_off_while_the_rest_is_kept(self):
+        sunshift.atomic_json(self.settings(), dict(evening='25:99', auto_locate=True, osm_search=True, night=3000))
+        sunshift.repair_config()
+        saved = sunshift.load_config()
+        self.assertEqual((saved['auto_locate'], saved['osm_search'], saved['night']), (False, False, 3000))
+
     def test_both_consents_are_off_after_the_repair_whatever_the_old_file_said(self):
         # G2: never silently on. The broken file asked for Wi-Fi location and OpenStreetMap; the repair does not.
         sunshift.atomic_json(self.settings(), dict(night=7000, auto_locate=True, osm_search=True))

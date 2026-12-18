@@ -3113,8 +3113,9 @@ class RepairInPanel(unittest.TestCase):
         self.assertIn('visible: root.configUnreadable', block)
         self.assertIn('text: root.tr("Repair settings file")', block)
         self.assertIn('onClicked: root.repairSettings()', block)
-        self.assertIn('root.tr("Repair keeps the damaged file beside the original as a copy and starts with the default settings. '
-                      'Wi-Fi location and OpenStreetMap stay off.")', block)
+        self.assertIn('root.tr("Repair keeps the damaged file beside the original as a copy. Every setting that is fine stays; '
+                      'a setting that does not pass goes back to the default, and a file that is no JSON starts over with '
+                      'the default settings. Wi-Fi location and OpenStreetMap stay off.")', block)
 
     def test_the_click_runs_the_repair_command_and_nothing_runs_without_it(self):
         script = 'const calls = []\nconst root = { tr: t => t, run: (args, text) => calls.push([args, text]) }\n' + \
