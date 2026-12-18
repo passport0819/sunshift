@@ -134,14 +134,13 @@ def sync_folder(folder):
 
 
 def set_mode(temporary, target):
-    """The mode a file gets that replaces `target`: the old file's own, or, for a new file, what the user's umask
-    gives an ordinary file (mkstemp makes every file private, which would turn a 0644 settings file into 0600)."""
+    """Give the file that replaces `target` the old file's own mode (mkstemp makes every file private, which would
+    turn a 0644 settings file into 0600). A new file stays private (0600): it can hold the home coordinates. The
+    umask is never read, because that can only be done by changing it for the whole process."""
     try:
         mode = os.stat(target).st_mode & 0o7777
     except OSError:
-        umask = os.umask(0)
-        os.umask(umask)
-        mode = 0o666 & ~umask
+        return
     os.chmod(temporary, mode)
 
 

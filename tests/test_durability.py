@@ -58,33 +58,45 @@ class Durable(TempCase):
         self.check(log)
         self.assertEqual(target.read_text(), 'new\n')
 
-    def test_a_replaced_file_keeps_its_mode_and_a_new_one_follows_the_umask(self):
+    def writers(self):
         def memory(path):
             self.patch(indicator, 'memory_file', lambda: path)
             indicator.write_memory({'k': 1})
-        writers = {
+        return {
             'atomic': lambda path: sunshift.atomic_json(path, {'a': 1}),
             'calendar': lambda path: solar._write(path, [1]),
             'memory': memory,
         }
+
+    def test_a_replaced_file_keeps_its_mode_and_a_new_one_is_private(self):
         old = os.umask(0o022)
         self.addCleanup(os.umask, old)
-        for name, write in writers.items():
-            with self.subTest(name):
-                kept = self.tmp / name / 'kept.json'
-                kept.parent.mkdir()
-                kept.write_text('{}')
-                kept.chmod(0o644)
-                write(kept)
-                self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o644)
+        for name, write in self.writers().items():
+            for mode in (0o644, 0o600):
+                with self.subTest(name, mode=oct(mode)):
+                    kept = self.tmp / name / f'kept{mode:o}.json'
+                    kept.parent.mkdir(exist_ok=True)
+                    kept.write_text('{}')
+                    kept.chmod(mode)
+                    write(kept)
+                    self.assertEqual(stat.S_IMODE(kept.stat().st_mode), mode)
+            with self.subTest(name, new=True):
                 fresh = self.tmp / name / 'fresh.json'
                 write(fresh)
-                self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o644)
-                os.umask(0o077)
-                private = self.tmp / name / 'private.json'
-                write(private)
+                self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o600)
+                os.umask(0o000)
+                loose = self.tmp / name / 'loose.json'
+                write(loose)
                 os.umask(0o022)
-                self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(loose.stat().st_mode), 0o600)
+
+    def test_a_write_never_touches_the_process_umask(self):
+        with mock.patch.object(os, 'umask', side_effect=AssertionError('umask called')) as umask:
+            for name, write in self.writers().items():
+                with self.subTest(name):
+                    write(self.tmp / name / 'new.json')
+                    write(self.tmp / name / 'new.json')
+            umask.assert_not_called()
 
     def test_a_folder_that_cannot_be_flushed_does_not_fail_the_write(self):
         # Some file systems refuse fsync on a folder: the file is in place by then, so that is no error.
