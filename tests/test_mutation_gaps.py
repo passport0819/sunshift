@@ -1346,6 +1346,15 @@ class MenuGaps(TempCase):
         self.menu.write(old, 'b')
         self.assertEqual((stat.S_IMODE(old.stat().st_mode), old.read_text()), (0o640, 'b'))
 
+    def test_a_new_menu_file_never_calls_umask_and_still_follows_it(self):
+        before = os.umask(0o027)
+        self.addCleanup(os.umask, before)
+        fresh = self.tmp / 'fresh.lua'
+        with mock.patch.object(os, 'umask', side_effect=AssertionError('umask called')) as umask:
+            self.menu.write(fresh, 'x\n')
+            umask.assert_not_called()
+        self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o640)
+
     def test_a_block_that_is_not_whole_is_not_guessed_at_and_the_exit_code_says_so(self):
         broken = self.tmp / 'broken.lua'
         broken.write_text('a\n// sunshift:begin\nb\n')

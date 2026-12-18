@@ -583,7 +583,7 @@ Like any web request, these services see your IP address. Their own privacy poli
   a file system refuses to flush a folder, the file is in place all the same. Only the index of the place list and its
   stamp, which are built again when lost, and the link to the removal helper are swapped in without that.
   A file that is replaced keeps its mode (a settings file you made `0644` stays `0644`); a new file (the home
-  coordinates, the Wi-Fi lookup result, the calendars) stays private, `0600`, whatever your umask is.
+  coordinates, the Wi-Fi lookup result, the calendars) stays private, `0600`, whatever your umask is. The one exception is a new Hyprland menu file, which gets the mode any new file would get from your umask (`0644` under the usual `022`); Sunshift only reads the umask and never sets it.
   This includes putting the remembered bar layout back after a hide that was refused or cancelled: it is written the same way, never in place.
 - After `omarchy plugin update`, the running bar keeps the old panel until it restarts. The panel notices the new version in the plugin folder (`share/VERSION`, else `manifest.json`) and says so at its top, naming both versions, with a **Restart the bar** button (it runs `omarchy restart shell`). The note goes away when the folder holds the loaded version again.
 - Sunshift takes its plugin folder gone for more than 2 seconds as removed, while it was switched on: a folder moved

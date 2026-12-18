@@ -43,6 +43,18 @@ def _sync_folder(folder):
         os.close(descriptor)
 
 
+def _umask():
+    """The process umask, read without changing it (os.umask can only read by setting). 0o022 when it cannot be read."""
+    try:
+        with open('/proc/self/status', encoding='ascii') as stream:
+            for line in stream:
+                if line.startswith('Umask:'):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0o022
+
+
 def write(path, text):
     # Beside the real file, so a linked menu file stays linked and is replaced on its own disk. A temporary file
     # with a name nobody can guess (F-016 of the 1.8.1 audit), taken away again when anything fails.
@@ -57,9 +69,7 @@ def write(path, text):
             os.chmod(new, os.stat(target).st_mode & 0o7777)
         else:
             # mkstemp makes the file private; a file made by open() would have followed the umask.
-            umask = os.umask(0)
-            os.umask(umask)
-            os.chmod(new, 0o666 & ~umask)
+            os.chmod(new, 0o666 & ~_umask())
         os.replace(new, target)
         _sync_folder(os.path.dirname(target))
     except BaseException:

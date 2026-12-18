@@ -77,7 +77,8 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 - A settings, state, calendar or bar-memory file that Sunshift replaces keeps its file mode: before, the temporary copy's
   private mode (`0600`) replaced it, so a settings file you had made `0644` lost its mode. A new file stays private (`0600`), so the
   home coordinates, the Wi-Fi lookup result and the calendars are not readable by other accounts, and the umask of the
-  process is never changed.
+  process is never changed (not even for a moment: the menu file writer reads it from `/proc/self/status`, and a new
+  Hyprland menu file, the one file that follows the umask, gets the mode a plain file would get).
 - Putting the remembered bar layout back after a refused or cancelled hide (the bar memory file) now goes through the
   same flushed temporary copy, mode-keeping replace as every other file Sunshift writes: before, the file was
   rewritten in place, so a crash or a full disk in the middle left it truncated.
