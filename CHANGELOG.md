@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.0 (2026-12-15)
+## 2.2.0 (unreleased)
 
 Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a last
 review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a name
@@ -68,6 +68,16 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 
 ### Fixed
 
+- A permission switched off in the panel or through the bar stays off even if an older request to turn it on
+  waited in the other queue (F-401). A repeated copy of the same switch-off no longer cancels a later grant.
+- Damaged and future dates in saved searches no longer stop the schedule, block the panel or keep searches
+  beyond their normal lifetime (F-402).
+- A wheel turn waiting behind another bar command is dropped on pause too. Explicit commands are kept (F-403).
+- Repair keeps valid times together, including a day that starts at night (F-404). A link or unrelated file
+  cannot take the place of the newest repair copy in the panel.
+- The update checks both old program folders for a blocked removal marker before stopping the service.
+  The preview explains that it has made no changes itself (F-405).
+- The panel and the bar ignore invalid status numbers and keep showing the current colour during a preview.
 - A status file of valid JSON with a number that cannot be shown (`1e999`, which reads as infinity, `NaN` written by
   hand, a colour no screen has, a brightness above 100 or a time thousands of years ahead) is treated like one that
   cannot be read: nothing of it is used and the panel keeps working. It shows Sunshift as not running when the service

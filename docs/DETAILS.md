@@ -32,7 +32,7 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 Single screens were tested only in their logic, with a stand-in for the screens: the Wayland part that needs
 `python-pywayland` was not run, and no second screen was used.
 
-Sunshift 2.1 ran on a desktop on 15 December 2026 as it was before its last review; what that review changed
+Sunshift 2.2 is based on the 2.1 development build. That build ran on a desktop on 15 December 2026 as it was before its last review; what that review changed
 afterwards was checked with the tests only, see [Tests](#tests). The tidying when the plugin is removed was never
 tried on a desktop: a real `omarchy plugin remove` was not run. `tests/test_removal.py` runs it with a stand-in for
 the bar and starts the helper itself, so no test shows that the real bar starts it when the plugin goes, or that it
@@ -190,7 +190,7 @@ enables the plugin once more and changes no file; from a terminal the same is
   during a pause, a profile or a held colour a ring shows where the screen really is. High on the curve is daylight,
   low is warm, as its two captions at the left say; "now" stands at the dot where there is room. Hovering over the
   big Kelvin number says that lower Kelvin is warmer light.
-  **The curve is also a preview of the day** (since 2.1): the pointer over it marks a time with its clock and
+  **The curve is also a preview of the day** (since 2.2): the pointer over it marks a time with its clock and
   colour; held and dragged along it, the screen shows the colour of each time for a moment, 10 seconds after the
   last move, as the colour sliders do. With the keyboard the cursor stops on the curve: Left and Right walk the day
   by a quarter of an hour, Shift + Left or Right by an hour, Enter shows the time under the cursor (at first now).
@@ -436,9 +436,11 @@ Before you click, **Show what will change** lists what the update would do: the 
 folder it would remove (a folder that goes with everything in it is one line), each file it would put back or take
 lines out of, and what stays as it is and why. Nothing is changed by looking: the panel runs the same script with
 `--preview` (`bash migration/finish-update.sh --preview` from a terminal prints every file, one `Would:` line each),
-which applies the same rules as the real run, so the list says what the click then does, as long as nothing on the
-computer changes in between. It is made again each time you open it. Where the real run would stop with an error (a
-menu file that cannot be read, say), the list says that the update would stop at once and why. The script takes no other option.
+which checks the menu file and whether the old program folder can be marked for removal before the service stops.
+If the preview stops with an error, you can still see the steps it had already listed. The list is made again
+each time you open it. A preview cannot predict a failed write or a service that refuses to
+stop. The real update may already have completed some steps when a later step fails. Fix the problem and run it
+again. The script takes no other option.
 
 The button runs `migration/finish-update.sh` from the plugin's folder; you can run it from a terminal of your
 desktop session too, or say `omarchy-shell passport0819.sunshift finishUpdate`. It can be run again: what is already
@@ -467,7 +469,7 @@ itself: it takes its `Super` + brightness keys out of Hyprland's settings (a key
 place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-light icon** or in the update from 1.9.
 An icon you hid in Omarchy's own settings stays hidden. As the plugin's folder is gone at once, this runs from a copy
 of the few files it needs, kept in Sunshift's state folder (`~/.local/state/sunshift/removal`) whenever the bar
-starts Sunshift, from 2.1 on; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes
+starts Sunshift, from 2.2 on; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes
 none of it.
 
 After an update, two things come first:
@@ -478,7 +480,7 @@ After an update, two things come first:
   uninstaller of 1.9, `~/.local/share/sunshift/uninstall.sh`: it ends 1.9 and puts your earlier files back. Your
   settings stay; what Sunshift remembers (`~/.local/state/sunshift`) goes with it.
 - After an update from 2.0, restart the bar once (`omarchy restart shell`, or log in anew) before you remove
-  Sunshift. The tidying is the work of the 2.1 that the bar has loaded; a bar that still runs the 2.0 it loaded
+  Sunshift. The tidying is the work of the 2.2 that the bar has loaded; a bar that still runs the 2.0 it loaded
   before the update keeps no copy and tidies nothing. Removed without the restart: see "Already removed" below.
 
 Switched off before, nothing of this runs. Omarchy gives a plugin no hook for its removal: `omarchy plugin remove` (`omarchy-plugin-remove`) only switches it off, moves or deletes its folder and rescans, and a switched-off plugin's service is not loaded, so nothing of Sunshift is left to run. Tidying up on switching off instead would take your keys away from a plugin you meant to switch on again, and a permanent background service only for this is not worth it. So switch it on first (`omarchy plugin enable passport0819.sunshift`),
@@ -538,7 +540,8 @@ Network access happens only when you ask for it:
   when the next lookup comes at the earliest, worked out from the last one.
   Switching it off ends a lookup that is still running, and a request that has not left by then is not sent;
   that also holds for the first lookup right after it was switched on, and for a switching-off sent with the `set`
-  command of the bar, which does not wait behind the commands before it. Other settings saved during that first
+  command of the bar, which does not wait behind the commands before it. An earlier request to turn the switch
+  on, still waiting in the panel or the bar, cannot turn it back on after that. Other settings saved during that first
   lookup stop it too: switch it on again then. With fixed times Wi-Fi location sends nothing, though its switch
   stays on; it looks the place up again once you choose sun times.
   Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, so are addresses
@@ -566,6 +569,9 @@ Network access happens only when you ask for it:
   said; choose a place and switch them on again if you want them. A file that is fine is refused with a message, and
   when the folder cannot be written (or the disk is full) nothing is changed and the panel says why. Without the panel:
   `omarchy-shell passport0819.sunshift repairSettings`.
+  Morning, evening and fade are checked together so an overnight schedule survives an unrelated error.
+  Repair copies may include the old location. Sunshift never automatically discards them. Move them to a private
+  backup folder when you no longer want the repair reminder.
 - **A place that was not saved leaves nothing.** A place Sunshift refuses, or whose settings could not be written,
   leaves no calendar with its name and coordinates in `~/.local/state/sunshift/`.
 
@@ -590,7 +596,7 @@ Like any web request, these services see your IP address. Their own privacy poli
 - Sunshift takes its plugin folder gone for more than 2 seconds as removed, while it was switched on: a folder moved
   or deleted by hand counts like `omarchy plugin remove`, and the `Super` + brightness keys go and Omarchy's
   night-light icon comes back (see [Removing](#removing)). An update does not: it changes files inside the folder.
-- At the very first start of 2.1 the copy that tidies up after a removal takes a moment to be written (about 50
+- At the very first start of 2.2 the copy that tidies up after a removal takes a moment to be written (about 50
   milliseconds when measured). A removal in that moment leaves the keys and the icon as they are; take them out by
   hand then, as [Removing](#removing) says.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.

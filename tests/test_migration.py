@@ -859,6 +859,18 @@ class Ownership(MigrationCase):
         self.assertFalse(self.data.exists())
         self.assertEqual(self.check(), '')
 
+    def test_read_only_program_stops_before_touching_the_service(self):
+        self.install_1_9()
+        self.update()
+        self.data.chmod(0o555)
+        self.addCleanup(self.data.chmod, 0o755)
+        for args in [('--preview',), ()]:
+            done = self.finish(*args)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn('could not be marked', done.stderr)
+            self.assertTrue((self.units / 'sunshift.service').exists())
+            self.assertTrue((self.home / 'service-active').exists())
+
     def test_no_file_goes_without_the_mark_that_lets_a_next_run_resume(self):
         # CodeRabbit on the F-006 fix: a mark that could not be written (a link in its place, or no free inode while
         # removing still works) let the files go all the same, and a run cut off after VERSION left a folder that no
@@ -869,6 +881,8 @@ class Ownership(MigrationCase):
         done = self.finish()
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(f'Error: the files of Sunshift 1.9 in {self.data} could not be marked for removal, so they stay.', done.stderr)
+        self.assertTrue((self.units / 'sunshift.service').exists())
+        self.assertTrue((self.home / 'service-active').exists())
         for name in ('VERSION', 'solar.py', 'sunshift.py'):
             self.assertTrue((self.data / name).exists(), name)
         self.assertFalse((self.tmp / 'elsewhere').exists())

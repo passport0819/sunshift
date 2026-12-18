@@ -277,7 +277,7 @@ Panel {
   // rule as `sunshift status`; Sunshift 1.9 wrote it every 5 s), unless it was quit on purpose. The number is the
   // bar's, not a copy (wartbarkeit-3).
   function readStatus(text) {
-    var s = root.parse(text) || {}
+    var s = Logic.readStatus(text)
     var fresh = Rules.isFresh(s, !!root.svc && root.svc.daemonRunning === true, Date.now() / 1000, Logic.STALE_AFTER)
     var bar = Rules.barFacts(s, fresh, Logic.NOT_RUNNING)
     root.stopped = bar.stopped
@@ -335,7 +335,7 @@ Panel {
   }
   property string statusNew: ""
   property string statusOld: ""
-  function fresher(a: string, b: string): string { var x = root.parse(a) || {}, y = root.parse(b) || {}; return Number(y.updated) > (Number(x.updated) || 0) ? b : a }
+  function fresher(a: string, b: string): string { var x = Logic.readStatus(a), y = Logic.readStatus(b); return Number(y.updated) > (Number(x.updated) || 0) ? b : a }
 
   // The service reads the status and shares it (its statusText): the panel then reads no file of its own, also not
   // while it is closed (Astra on 2.0: both read it every 2 seconds). The tick still judges the age of the status.
@@ -368,7 +368,20 @@ Panel {
   readonly property string preparing: root.tr("Preparing the place list on this computer, once per version …")
   function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.searchFailed(root.tr("Location search took too long. Check your connection and try again. Your saved location is unchanged.")) }
 
-  function planText(): string { return !root.svc ? "" : root.svc.planning ? root.tr("Looking at what the update would change …") : !root.svc.planned ? "" : root.svc.planError !== "" ? root.tr("The update would stop at once, and nothing would be changed: %1", root.loc(root.svc.planError)) : root.tr("Nothing has been changed yet. The update will do this, one step after the other:") + root.planSteps.map(function (step) { return "\n" + "· " + root.loc(step) }).join("") + (root.planNotes.length > 0 ? "\n\n" + root.tr("These stay as they are:") + root.planNotes.map(function (note) { return "\n" + "· " + root.loc(note) }).join("") : "") }
+  function planText(): string {
+    if (!root.svc) return ""
+    if (root.svc.planning) return root.tr("Looking at what the update would change …")
+    if (!root.svc.planned) return ""
+    var failed = root.svc.planError !== ""
+    var message = failed
+      ? root.tr("No changes were made by this preview. Fix this before updating: %1", root.loc(root.svc.planError))
+      : root.tr("Nothing has been changed yet. The update will do this, one step after the other:")
+    if (failed && root.planSteps.length) message += "\n\n" + root.tr("Steps planned before the problem:")
+    root.planSteps.forEach(function (step) { message += "\n" + "· " + root.loc(step) })
+    if (root.planNotes.length) message += "\n\n" + root.tr("These stay as they are:")
+    root.planNotes.forEach(function (note) { message += "\n" + "· " + root.loc(note) })
+    return message
+  }
   function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("The update did not finish: %1", root.loc(root.svc ? root.svc.updateError : "")) : state === "finishing" ? root.tr("Finishing the update …") : state === "restart" ? (root.svc && root.svc.newVersion ? root.tr("Sunshift %1 is installed, but this bar still runs %2. Restart the bar to load it. If the button does nothing, run: omarchy restart shell", root.svc.newVersion, root.svc.loadedVersion) : root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell")) : "" }
 
   Process {
@@ -413,14 +426,17 @@ Panel {
     // the second switch does not wait for the first. A switching-on still waiting goes. The queue goes on only once
     // these processes have ended, so a switch turned on again afterwards is saved after them and stays on (F-011).
     // The command below runs as before, for its message and the read after it.
+    // A revoke from the bar can overtake a grant waiting here, or the other way round (F-401).
+    // Both copies of an off carry the same click time.
+    var stamp = ("osm_search" in changes || "auto_locate" in changes) ? ["--asked", String(Date.now() / 1000)] : []
     var back = root.takenBack(changes)
     if (back) {
       root.queue = root.queue.filter(function (job) { return !root.grants(job.changes, back) })
       root.revoking++
       revokeLimit.restart()
-      revoker.createObject(root, { panel: root, round: root.revokeRound, command: root.cmd.concat(["set", JSON.stringify(back)]) }).running = true
+      revoker.createObject(root, { panel: root, round: root.revokeRound, command: root.cmd.concat(["set", JSON.stringify(back)], stamp) }).running = true
     }
-    root.run(["set", JSON.stringify(changes)], okText, locates, changes)
+    root.run(["set", JSON.stringify(changes)].concat(stamp), okText, locates, changes)
   }
   property int revoking: 0  // the revokes under way
   property int revokeRound: 0  // goes up when the queue gives up waiting: a revoke of an earlier round that ends late counts for nothing

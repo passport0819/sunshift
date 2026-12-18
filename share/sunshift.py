@@ -869,8 +869,7 @@ LAST_CLOCK_TIME = 8.64e12
 
 # What the panel reads of a status, as each number may be at most: a colour in Kelvin is up to hyprsunset's own limit.
 STATUS_NUMBERS = dict(temperature=(1, 20000), sent=(1, 20000), target=(1, 20000), held=(1, 20000), night=(1, 20000),
-                      day=(1, 20000), brightness=(0, 100), until=(-1, LAST_CLOCK_TIME), updated=(0, LAST_CLOCK_TIME),
-                      preview=(-LAST_CLOCK_TIME, LAST_CLOCK_TIME))
+                      day=(1, 20000), brightness=(0, 100), until=(-1, LAST_CLOCK_TIME), updated=(0, LAST_CLOCK_TIME))
 
 
 def status_readable(state):
@@ -883,7 +882,15 @@ def status_readable(state):
         value = state.get(key)
         if value is not None and not (type(value) in (int, float) and low <= value <= high):
             return False
-    return True
+    # The daemon writes the entire active preview, not just its end time.
+    preview = state.get('preview')
+    if preview is None:
+        return True
+    if not isinstance(preview, dict):
+        return False
+    colour, end = preview.get('temperature'), preview.get('until')
+    return (type(colour) in (int, float) and 1 <= colour <= 20000
+            and type(end) in (int, float) and 0 <= end <= LAST_CLOCK_TIME)
 
 
 def snapshot():
@@ -918,7 +925,7 @@ def consent_off(key):
 def grant_expired(key, asked):
     """Whether a switching-on asked for at that time (the bar says when, with --asked) came before this consent was
     last taken back: it waited behind a revoke that overtook it, and must not switch on again what the user switched
-    off after it (F-302). Without a time (the panel, which waits for its own revokes, and a terminal) nothing is known
+    off after it (F-302). Without a time (a direct terminal command or a legacy panel) nothing is known
     of the order. A note from the future is a wall clock set back since: it no longer says what came first."""
     if type(asked) not in (int, float):
         return False
@@ -969,18 +976,23 @@ def revoke(changes, asked=None):
             (RUNTIME / f'{key}.off').touch()
     with config_lock():
         saved = read_config()  # a dict, or it raises
-        atomic_json(CONFIG / 'config.json', saved | changes)
+        # A panel click runs immediately and again in its regular queue for the reply.
+        # Once the first copy was saved, replaying it must not cancel a newer grant from the bar.
+        pending = {key: False for key in changes if not grant_expired(key, asked)}
+        if pending:
+            atomic_json(CONFIG / 'config.json', saved | pending)
         # Saved as off: the settings say it now. Only here: a switching-on that saves at this moment must not take
         # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010). What stays is when
         # it was asked for, so a switching-on asked for before it, and run after it, is refused (F-302).
         for key in changes:
-            note_revoked(key, when)
+            if key in pending:
+                note_revoked(key, when)
             with contextlib.suppress(OSError):
                 (RUNTIME / f'{key}.off').unlink(missing_ok=True)
     try:
         return load_config()
     except (ValueError, TypeError):
-        return DEFAULT | saved | changes
+        return DEFAULT | saved | pending
 
 
 CHANGED_MEANWHILE = 'Settings changed meanwhile, so Wi-Fi location stays off. Try again.'
@@ -1113,11 +1125,17 @@ def config_reset():
 
 def newest_config_backup():
     """The name of the newest settings file a repair set aside (config.json.broken-<time>), or None."""
+    latest = None
     try:
-        names = [p.name for p in CONFIG.glob('config.json.broken-*') if p.is_file()]
+        for path in CONFIG.glob('config.json.broken-*'):
+            match = re.fullmatch(r'config\.json\.broken-([0-9]{8}-[0-9]{6})(?:-([0-9]+))?', path.name)
+            if match and not path.is_symlink() and path.is_file():
+                stamp = (match[1], int(match[2] or 1), path.name)
+                if latest is None or stamp > latest:
+                    latest = stamp
     except OSError:
         return None
-    return max(names, default=None)
+    return latest[2] if latest else None
 
 
 def salvage_config(broken):
@@ -1127,6 +1145,21 @@ def salvage_config(broken):
     the order in the file does not decide. The consents never come over: they are off after a repair."""
     kept = {}
     pending = [k for k in DEFAULT if k in broken and k not in CONSENTS]
+    # A night worker may have two valid times that each collide with the opposite default.
+    # Take the largest valid subset together, preferring the times over the fade on a tie.
+    times = [k for k in ('morning', 'evening', 'transition') if k in pending]
+    for size in range(len(times), 0, -1):
+        for group in itertools.combinations(times, size):
+            candidate = {k: broken[k] for k in group}
+            try:
+                validate(candidate)
+            except (ValueError, TypeError):
+                continue
+            kept.update(candidate)
+            pending = [k for k in pending if k not in group]
+            break
+        if kept:
+            break
     progress = True
     while pending and progress:
         progress = False

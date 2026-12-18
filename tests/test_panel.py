@@ -313,7 +313,7 @@ console.log(JSON.stringify(out))
                                              {'osm_search': True, 'night': 2500}, {'osm_search': True, 'night': 3000},
                                              {'osm_search': True, 'night': 3000}])
         for line in ('if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue)',
-                     'root.run(["set", JSON.stringify(changes)], okText, locates, changes)', 'actionProc.changes = job.changes'):
+                     'root.run(["set", JSON.stringify(changes)].concat(stamp), okText, locates, changes)', 'actionProc.changes = job.changes'):
             self.assertIn(line, QML)
 
     def test_a_consent_taken_back_is_saved_at_once_beside_the_queue(self):
@@ -333,6 +333,8 @@ console.log(JSON.stringify(out))
             found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
             functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
         script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked')) + '''
+let tick = 1000
+const Date = { now: () => tick++ }
 const started = [], beside = []
 function proc(label) { let on = false; return { parts: { done: true }, command: [], get running() { return on },
   set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
@@ -354,7 +356,8 @@ ended(beside[1]); ended(actionProc); ended(actionProc); ended(actionProc)
 console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, root.revoking]))
 '''
         at_click, while_revoking, started, queued, revoking = self.node(script)
-        off, on, wifi = 'set {"osm_search":false}', 'set {"osm_search":true}', 'set {"auto_locate":false}'
+        off, on, wifi = ('set {"osm_search":false} --asked 1.002', 'set {"osm_search":true} --asked 1.003',
+                         'set {"auto_locate":false} --asked 1.001')
         self.assertEqual(at_click, ['queue pause', f'beside {wifi}', f'beside {off}'], 'each handed over at its click')
         self.assertEqual(while_revoking, at_click, 'the queue waits for all of them')
         self.assertEqual(started, at_click + [f'queue {wifi}', f'queue {off}', f'queue {on}'])
@@ -374,6 +377,8 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
             functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
         limit = re.search(r'Timer \{ id: revokeLimit; interval: 30000; onTriggered: \{ (.*?) \} \}', QML)[1]
         script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked')) + '''
+let tick = 1000
+const Date = { now: () => tick++ }
 const started = [], beside = []
 function proc(label) { let on = false; return { parts: { done: true }, command: [], get running() { return on },
   set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
@@ -396,10 +401,10 @@ ended(actionProc); ended(actionProc)
 console.log(JSON.stringify([before, late, started, root.revoking, root.queue.length]))
 '''.replace('LIMIT', limit)
         before, late, started, revoking, queued = self.node(script)
-        off, on = 'set {"osm_search":false}', 'set {"osm_search":true}'
-        self.assertEqual(before, [f'beside {off}', f'queue {off}', f'beside {off}'])
+        off, on = 'set {"osm_search":false} --asked 1', 'set {"osm_search":true} --asked 1.002'
+        self.assertEqual(before, [f'beside {off}', f'queue {off}', f'beside {off}.001'])
         self.assertEqual(late, {'started': before, 'revoking': 1, 'queue': 2}, 'the late end of A counts for nothing')
-        self.assertEqual(started, before + [f'queue {off}', f'queue {on}'])
+        self.assertEqual(started, before + [f'queue {off}.001', f'queue {on}'])
         self.assertEqual((revoking, queued), (0, 0))
 
     def test_the_update_button_names_the_script_it_runs(self):
@@ -445,7 +450,7 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
             '[{ check: "" }, "takeover"], [{ check: "service" }, "finishing"], [{ check: "service" }, ""]].map(([svc, setup]) => ' \
             '{ root.svc = svc; root.setup = setup; return root.canPreview })))'
         self.assertEqual(self.node(script), [False, True, True, False, False, False])
-        text = function('planText')
+        text = re.search(r'  function planText\(\): string \{.*?\n  \}', QML, re.S)[0].replace(': string', '')
         script = text + '\nconst root = { svc: null, planSteps: [], planNotes: [] }\nroot.planText = planText\n' \
             'const said = []\n' \
             'for (const svc of [null, { planning: true }, { planning: false, planned: false }, ' \
@@ -455,7 +460,8 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
             'console.log(JSON.stringify(said))'
         said = self.node(script)
         self.assertEqual(said[:3], ['', 'Looking at what the update would change …', ''])
-        self.assertEqual(said[3], 'The update would stop at once, and nothing would be changed: the menu file cannot be read')
+        self.assertEqual(said[3], 'No changes were made by this preview. Fix this before updating: the menu file cannot be read\n\n'
+                                  'Steps planned before the problem:\n· Remove /a\n· Reload Hyprland\'s settings')
         self.assertEqual(said[4], 'Nothing has been changed yet. The update will do this, one step after the other:\n· Remove /a\n'
                                   '· Reload Hyprland\'s settings\n\nThese stay as they are:\n· /b stays.')
         box = QML.split('// ---------- Finish the update (only after an update')[1].split('// ----------')[0]
@@ -1135,7 +1141,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
 
     def test_the_status_written_last_counts_during_an_update(self):
         # Review F-009: after `omarchy plugin update` the new panel runs beside the old service for a while.
-        script = function('parse') + '\nconst root = { parse: parse }\n' + function('fresher') + \
+        script = library('ServiceLogic.js', 'Logic') + function('fresher') + \
                  '\nconsole.log(JSON.stringify([fresher(\'{"updated": 5}\', \'{"updated": 9}\'), fresher(\'{"updated": 9}\', \'{"updated": 5}\'), ' \
                  'fresher("", \'{"updated": 1}\'), fresher(\'{"updated": 1}\', "")]))'
         self.assertEqual(self.node(script), ['{"updated": 9}', '{"updated": 9}', '{"updated": 1}', '{"updated": 1}'])
@@ -3136,6 +3142,113 @@ class RepairInPanel(unittest.TestCase):
     def test_the_service_hands_the_command_on(self):
         self.assertIn('function repairSettings(): string { return root.send("repairSettings", []) }', (ROOT / 'Service.qml').read_text())
         self.assertIn('case "repairSettings":\n    return { args: ["repair"] }', (ROOT / 'ServiceLogic.js').read_text())
+
+
+QT_TEST = shutil.which('qmltestrunner6') or shutil.which('/usr/lib/qt6/bin/qmltestrunner')
+
+
+@unittest.skipUnless(QT_TEST, 'Qt 6 Quick Test is not installed')
+class WifiControls(unittest.TestCase):
+    def test_real_wifi_controls_in_both_languages(self):
+        """Use Qt's bindings, button clicks and accessibility state. Only the shell theme and base button are doubles."""
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            here = Path(folder)
+            for name in ('WifiBlock.qml', 'PanelButton.qml', 'Note.qml', 'PanelRules.js', 'I18n.js'):
+                shutil.copyfile(ROOT / name, here / name)
+            commons = here / 'qs/Commons'
+            ui = here / 'qs/Ui'
+            commons.mkdir(parents=True)
+            ui.mkdir()
+            (commons / 'qmldir').write_text('module qs.Commons\nsingleton Style 1.0 Style.qml\n')
+            (commons / 'Style.qml').write_text('''pragma Singleton
+import QtQuick
+QtObject {
+    property var font: ({body: 14, bodySmall: 13, caption: 12})
+    property var spacing: ({controlPaddingX: 4, controlPaddingY: 4})
+    function space(n) { return n }
+}''')
+            (ui / 'qmldir').write_text('module qs.Ui\nButton 1.0 Button.qml\n')
+            (ui / 'Button.qml').write_text('''import QtQuick
+import QtQuick.Controls as Controls
+Controls.Button {
+    property bool active
+    property bool selected
+    property bool bordered
+    property bool hasCursor
+    property int fontSize
+    property color foreground
+    property string fontFamily
+    property string tooltipText
+}''')
+            test = '''import QtQuick
+import QtTest
+import "I18n.js" as Words
+Item {
+    id: model
+    width: 400
+    height: 300
+    property bool loaded: true
+    property bool editingLocation: true
+    property bool locating: false
+    property bool hints: false
+    property var cfg: ({auto_locate: false})
+    property var info: ({consent_unknown: true})
+    property var dictionary: ({})
+    property string fontFamily: "sans-serif"
+    property color fg: "white"
+    property color dim: "gray"
+    property var clicks: []
+    function tr(key) { return Words.translate(dictionary, key, []) }
+    function navShows(button) { return false }
+    function setAutoLocate(on) { clicks.push(on) }
+    function locatedBrief() { return info.consent_unknown ? consentUnknown() : "" }
+    function locatedMore() { return "" }
+    property var root: model
+    CONSENT
+    NOTES
+    WifiBlock { id: wifi; root: model }
+    TestCase {
+        name: "Wifi"
+        when: windowShown
+        function test_clicks_data() {
+            return [{tag: "English", dictionary: {}, on: "On", off: "Off", note: "BeaconDB"},
+                    {tag: "German", dictionary: CATALOGUE, on: "An", off: "Aus", note: "nichts an BeaconDB"}]
+        }
+        function test_clicks(data) {
+            model.clicks = []
+            model.locating = false
+            model.info = {consent_unknown: true}
+            model.dictionary = data.dictionary
+            var buttons = wifi.children[1].children, off = buttons[0], on = buttons[1]
+            compare(on.text, data.on)
+            compare(off.text, data.off)
+            verify(!on.enabled && !off.enabled)
+            verify(wifi.children[2].visible)
+            verify(wifi.children[2].text.indexOf(data.note) >= 0)
+            mouseClick(on)
+            mouseClick(off)
+            compare(model.clicks.length, 0)
+            model.info = {consent_unknown: false}
+            verify(on.enabled && off.enabled && off.Accessible.checked)
+            mouseClick(on)
+            model.locating = true
+            verify(!on.enabled && off.enabled)
+            mouseClick(off)
+            compare(model.clicks, [true, false])
+        }
+    }
+}'''
+            test = test.replace('CONSENT', function('consentUnknown')).replace('NOTES', function('noteWords'))
+            (here / 'tst_wifi.qml').write_text(test.replace('CATALOGUE', (ROOT / 'i18n/de.json').read_text()))
+            env = dict(os.environ, HOME=folder, QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
+                       XDG_RUNTIME_DIR=folder, XDG_CACHE_HOME=folder)
+            done = subprocess.run([QT_TEST, '-input', folder, '-import', folder], env=env, cwd=folder,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[:2000])
+            for language in ('English', 'German'):
+                self.assertRegex(done.stdout + done.stderr, rf'PASS\s+: (?:qmltestrunner::)?Wifi::test_clicks\({language}\)')
 
 
 if __name__ == '__main__':

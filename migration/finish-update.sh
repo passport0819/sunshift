@@ -117,6 +117,21 @@ restore() {
   fi
 }
 
+# Check both trees before stopping the service. Recheck at creation in case the folder changed.
+mark_error() {
+  echo "Error: the files of Sunshift 1.9 in $1 could not be marked for removal, so they stay. Make that folder writable and take away anything named $PROGRAM_MARK in it, then try again." >&2
+  exit 1
+}
+check_mark() {
+  local marker=$1/$PROGRAM_MARK
+  if [[ ! -w $1 || ! -x $1 || -L $marker || ( -e $marker && ( ! -f $marker || ! -w $marker ) ) ]]; then
+    mark_error "$1"
+  fi
+}
+for folder in "$DATA" "$DATA.new"; do
+  if program_of_1_9 "$folder"; then check_mark "$folder"; fi
+done
+
 say "Stopping the background service of Sunshift 1.9"
 # The Set up of a 1.9 panel runs as a unit of its own and starts the service at its end: undone halfway, it could start
 # it again after the check below (review 05.12., F-008).
@@ -486,9 +501,9 @@ for folder in "$DATA" "$DATA.new"; do
     # folder no later run knew as 1.9's. A mark that cannot be written (a link in its place, or no free inode while
     # removing still works) keeps every file (CodeRabbit on the F-006 fix).
     # (A preview leaves no mark: it writes nothing.)
-    if [[ -L $folder/$PROGRAM_MARK ]] || { [[ -z $PREVIEW ]] && ! : > "$folder/$PROGRAM_MARK" 2>/dev/null; }; then
-      echo "Error: the files of Sunshift 1.9 in $folder could not be marked for removal, so they stay. Make that folder writable and take away anything named $PROGRAM_MARK in it, then try again." >&2
-      exit 1
+    check_mark "$folder"
+    if [[ -z $PREVIEW && ! -e $folder/$PROGRAM_MARK ]]; then
+      (set -C; : > "$folder/$PROGRAM_MARK") 2>/dev/null || mark_error "$folder"
     fi
     remove_known "$folder" "${PROGRAM_FILES[@]}"
   elif program_being_removed "$folder"; then

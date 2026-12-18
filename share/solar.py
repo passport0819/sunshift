@@ -386,8 +386,10 @@ def _fresh_cache_locked(root):
             pass  # a read-only folder: still never served
         return path, {}
     now = dt.datetime.now().timestamp()
+    # Compare before doing arithmetic on untrusted values. A future date must not extend retention.
+    oldest = now - SEARCH_CACHE_DAYS * 86400
     kept = {k: v for k, v in cache.items() if isinstance(v, list) and len(v) == 2
-            and type(v[0]) in (int, float) and isinstance(v[1], list) and now - v[0] < SEARCH_CACHE_DAYS * 86400}
+            and type(v[0]) in (int, float) and oldest < v[0] <= now and isinstance(v[1], list)}
     if len(kept) != len(cache):
         try:
             if kept:

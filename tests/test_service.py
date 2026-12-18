@@ -83,6 +83,30 @@ class Logic(unittest.TestCase):
                                [True, False, True], [True, True, True]])
         self.assertEqual(self.node('L.FALLBACK_TICKS'), 15)
 
+    def test_invalid_status_is_ignored_in_the_bar_too(self):
+        bad = [dict(temperature=4000, updated=NOW) | {k: value}
+               for k, (lo, hi) in sunshift.STATUS_NUMBERS.items() for value in (lo - 1, hi + 1, True, '123')]
+        bad += [dict(updated=NOW, temperature=4000, preview=dict(temperature=3100, until=1e40))]
+        texts = [json.dumps(s) for s in bad] + ['{"updated":1e999,"temperature":4000}']
+        result = self.node(f'{json.dumps(texts)}.map(t => [L.view(t, {NOW}).running, L.statusAnswer(t, {NOW}, true)])')
+        self.assertEqual(result, [[False, {}]] * len(texts))
+        good = dict(updated=NOW, temperature=4000, preview=dict(temperature=3100, until=NOW+10))
+        self.assertEqual(self.node(f'L.statusAnswer({json.dumps(json.dumps(good))}, {NOW}, true)'), good)
+
+    def test_wheel_waiting_behind_a_slow_job(self):
+        sent, queue = self.service(('run', 'nextJob', 'dropPreview', 'stepWheel', 'stepNext'), """
+root.run("set", ["set", "{}"])
+stepWheel(1)
+stepWheel(2)
+root.run("warmer", ["warmer"])
+dropPreview()
+tick = 2000
+stepWheel(-1)
+while (replies.length) replies.shift()({ok:true})
+return [sent, root.stepQueue]""", 'root.launch = (name, args, done) => { sent.push(args); replies.push(done) }')
+        self.assertEqual(sent, [['set', '{}'], ['warmer'], ['cooler', '1', '--asked', '2']])
+        self.assertEqual(queue, dict(busy=False, waiting=None))
+
     def test_the_status_file_is_read_as_the_program_writes_it(self):
         texts = [status(), status(paused=True, temperature=6500), status(updated=NOW - 60),
                  json.dumps(dict(stopped=True, updated=NOW, error=None)),

@@ -77,8 +77,8 @@ class Readme(unittest.TestCase):
         self.assertIn('does not end Sunshift 1.9', details)
         self.assertIn('~/.local/share/sunshift/uninstall.sh', details)
         self.assertRegex(details, r'update from 2\.0[^.]*`omarchy restart shell`')
-        # The copy is kept by 2.1 and later: "an update changes none of it" held only from there on.
-        self.assertIn('from 2.1 on', details)
+        # The copy is kept by 2.2 and later: "an update changes none of it" held only from there on.
+        self.assertIn('from 2.2 on', details)
         # The warning stands before the command, not after it.
         self.assertLess(details.index('~/.local/state/sunshift/install-backup'), details.index('rm -rf ~/.config/sunshift'))
         self.assertIn('your files from before Sunshift 1.9', details)

@@ -19,6 +19,24 @@ function parse(text) {
   try { return JSON.parse(String(text || "").trim() || "null") } catch (e) { return null }
 }
 
+// Read status.json with the same bounds as sunshift.status_readable, including the active preview.
+var LAST_CLOCK_TIME = 8.64e12
+var STATUS_BOUNDS = { temperature: [1, 20000], sent: [1, 20000], target: [1, 20000], held: [1, 20000],
+  night: [1, 20000], day: [1, 20000], brightness: [0, 100], until: [-1, LAST_CLOCK_TIME], updated: [0, LAST_CLOCK_TIME] }
+function inRange(value, bounds) {
+  return typeof value === "number" && bounds[0] <= value && value <= bounds[1]
+}
+function readStatus(text) {
+  var s = parse(text)
+  if (!s || typeof s !== "object" || Array.isArray(s)) return {}
+  for (var key in STATUS_BOUNDS) {
+    if (s[key] != null && !inRange(s[key], STATUS_BOUNDS[key])) return {}
+  }
+  var p = s.preview
+  if (p != null && (!inRange(p.temperature, STATUS_BOUNDS.temperature) || !inRange(p.until, STATUS_BOUNDS.updated))) return {}
+  return s
+}
+
 // Whether the status counts as the word of a running program: the bar's own process runs (alive; the status is
 // written only when it changes, so its age says nothing then), or it was written within the last STALE_AFTER seconds
 // (by Sunshift 1.9's service, or just before the process ended).
@@ -28,8 +46,7 @@ function current(s, now, alive) {
 
 // The status file as the service needs it. now: seconds since 1970; alive: the bar's own process runs.
 function view(text, now, alive) {
-  var s = parse(text)
-  if (!s || typeof s !== "object") s = {}
+  var s = readStatus(text)
   var stopped = !!s.stopped
   var fresh = current(s, now, alive)
   return {
@@ -44,8 +61,7 @@ function view(text, now, alive) {
 
 // What `status` answers: the status file's content, as the program's own `status` command gives it.
 function statusAnswer(text, now, alive) {
-  var s = parse(text)
-  if (!s || typeof s !== "object") s = {}
+  var s = readStatus(text)
   if (s.stopped) return { stopped: true, error: typeof s.error === "string" && s.error ? s.error : null }
   if (!current(s, now, alive)) s.error = NOT_RUNNING
   return s

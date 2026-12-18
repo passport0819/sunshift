@@ -876,6 +876,15 @@ class ClickTimes(TempCase):
         self.assertEqual(overtook, [True])
         self.assertIs(sunshift.read_config()['osm_search'], False)
 
+    def test_replaying_the_panels_off_after_a_newer_grant_does_not_cancel_it(self):
+        click = round(time.time() - 10, 3)
+        sunshift.set_config(dict(osm_search=False), asked=click)
+        self.assertIs(self.grant(click + 1), True)
+        sunshift.set_config(dict(osm_search=False), asked=click)
+        self.assertTrue(sunshift.osm_search())
+        sunshift.set_config(dict(osm_search=False), asked=click + 2)
+        self.assertFalse(sunshift.osm_search())
+
     def test_two_revokes_that_arrive_in_the_wrong_order_keep_the_later_click(self):
         base = time.time() - 100
         sunshift.set_config(dict(osm_search=False), asked=base + 11)
@@ -904,7 +913,7 @@ class ClickTimes(TempCase):
                 sunshift.set_config(dict(osm_search=False), asked=asked)
                 self.assertTrue(before - 1 <= self.note() <= time.time(), self.note())
                 self.assertIs(sunshift.read_config()['osm_search'], False)
-        self.assertIs(self.grant(None), True)  # the panel and a terminal say no time: as before
+        self.assertIs(self.grant(None), True)  # a direct terminal command has no click time
         self.assertIs(self.grant(float('nan')), True)
 
     def test_the_note_is_no_longer_the_one_of_a_revoke_under_way(self):
@@ -1448,6 +1457,26 @@ class Panel(TempCase):
     def twice(self, zone, *when):
         """Both passes of a time the clocks show twice in autumn."""
         return [dt.datetime(*when, fold=fold, tzinfo=ZoneInfo(zone)).timestamp() for fold in (0, 1)]
+
+    def test_cache_times_cannot_break_the_panel_or_the_daemon(self):
+        path = sunshift.STATE / 'search-cache.json'
+        good = {'fresh': [time.time() - 10, []]}
+        for read in (sunshift.forget_old_searches, sunshift.panel_data):
+            sunshift.atomic_json(path, good | {'future': [time.time() + 86400, []], 'huge': [10**400, []],
+                                             'inf': [float('inf'), []], 'nan': [float('nan'), []]})
+            data = read()
+            if data is not None:
+                self.assertTrue(data['search_history'])
+            self.assertEqual(json.loads(path.read_text()), good)
+
+    def test_status_with_an_active_preview(self):
+        now = time.time()
+        status = dict(updated=now, temperature=3100, preview=dict(temperature=3100, until=now + 10))
+        sunshift.atomic_json(sunshift.RUNTIME / 'status.json', status)
+        self.assertEqual(sunshift.snapshot(), status)
+        self.assertEqual(sunshift.panel_data()['temperature'], 3100)
+        for preview in ({}, {'temperature': 3100}, dict(temperature=10**400, until=now), dict(temperature=3100, until=float('inf'))):
+            self.assertFalse(sunshift.status_readable(status | dict(preview=preview)))
 
     def test_the_curve_follows_the_pass_that_runs_of_an_hour_that_comes_twice(self):
         # F-308: in the second pass the curve read that hour as the first, and "now" on it showed a colour the
@@ -7405,6 +7434,15 @@ class Repair(TempCase):
             sunshift.main()
         return json.loads(out.getvalue())
 
+    def test_repair_keeps_a_night_workers_schedule(self):
+        for morning, evening, fade in [('20:00', '07:00', 60), ('20:15', '06:50', 90), ('20:00', '20:15', 5)]:
+            with self.subTest(morning=morning, evening=evening):
+                good = config(morning=morning, evening=evening, transition=fade, day=3000, night=2500)
+                sunshift.atomic_json(self.settings(), good | dict(brightness=101, osm_search=True))
+                sunshift.repair_config()
+                self.assertEqual(sunshift.load_config(), sunshift.validate(good))
+                self.assertEqual(sunshift.config_reset(), ['Brightness'])
+
     def test_a_file_that_is_no_json_is_kept_beside_and_the_defaults_start(self):
         self.settings().parent.mkdir(parents=True)
         self.settings().write_text('{ not json')
@@ -7569,6 +7607,16 @@ class Repair(TempCase):
         self.assertEqual(self.backups(), ['config.json.broken-20261217-190102', 'config.json.broken-20261217-190102-2',
                                           'config.json.broken-20261217-190102-3'])
         self.assertEqual([(sunshift.CONFIG / b).read_text() for b in self.backups()], ['{ first', '{ second', '{ third'])
+
+    def test_only_real_repair_copies_are_named_in_numeric_order(self):
+        for _ in range(10):
+            sunshift.atomic_json(self.settings(), {'night': 9000})
+            newest = sunshift.repair_config(now=1800000000)['backup']
+        (sunshift.CONFIG / 'config.json.broken-20991231-235959').symlink_to(self.settings())
+        (sunshift.CONFIG / 'config.json.broken-notes').write_text('not a repair')
+        self.assertTrue(newest.endswith('-10'))
+        self.assertEqual(sunshift.newest_config_backup(), newest)
+        self.assertEqual(sunshift.config_reset(), ['Evening colour'])
 
     def test_a_good_file_is_not_touched_and_it_is_said(self):
         sunshift.atomic_json(self.settings(), config(night=3000))

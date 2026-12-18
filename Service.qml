@@ -280,6 +280,15 @@ Item {
   function dropPreview() {
     root.previewQueue = Logic.drop(root.previewQueue)
     root.stepQueue = Logic.drop(root.stepQueue)
+    // The first physical step may have left stepQueue but still be waiting for a process (F-403).
+    // Only physical steps carry --asked. Their callback owns the busy flag and will never run now.
+    var kept = root.jobs.filter(function(job) {
+      return !((job.name === "warmer" || job.name === "cooler") && job.args.indexOf("--asked") >= 0)
+    })
+    if (kept.length !== root.jobs.length) {
+      root.jobs = kept
+      root.stepQueue = Logic.idle()
+    }
   }
   function previewNext(step) {
     root.previewQueue = step.q

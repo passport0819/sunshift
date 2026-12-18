@@ -1,8 +1,8 @@
 # Pictures wanted
 
-The README and `docs/DETAILS.md` show only pictures that exist. These are the ones still wanted for 2.1
+The README and `docs/DETAILS.md` show only pictures that exist. These are the ones still wanted for 2.2
 (`docs/panel.png` and the marketplace card `preview.png` show the panel of 2.1, rendered offscreen from `Panel.qml`
-with made-up data on 18.12.2026). Take them on a desktop running Sunshift 2.1 in English, with Omarchy's default
+with made-up data on 18.12.2026). Take them on a desktop running Sunshift 2.2 in English, with Omarchy's default
 theme, at a scale of 1, and save them as PNG under the names below. Then link each one where the last column says.
 Crop to the panel or the part named; leave out other windows, notifications and anything personal (place names other
 than a big city, window titles, file names).
