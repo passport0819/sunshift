@@ -125,7 +125,7 @@ def keep_schedule(child):
     days, days_for = None, None
     watch = Watch()
     each = EachScreen()
-    zone, written, written_at, failing, matters = S.notice_zone_change(None), None, 0., False, True
+    zone, written, failing, matters = S.notice_zone_change(None), None, False, True
     started_version, version_due, updating, why = code_version(), None, False, 'time'
     child_fd, seconds = None, 1.
     try:
@@ -447,12 +447,11 @@ def keep_schedule(child):
                 # at once and kept a core busy (all four reviews of 28.11.).
                 with contextlib.suppress(OSError):
                     stamp = S.watched_files()
-            # The time of writing: restarting the colors above can take seconds. A full disk must not end the daemon.
-            # Only when it changed, else as a heartbeat (Neon F-003, Fable R-015).
-            if S.status_due(written, status, written_at, S.time.monotonic(), not (S.RUNTIME / 'status.json').exists()):
+            # Only when it changed or the file is gone (Neon F-003, Fable R-015). A full disk must not end the daemon.
+            if S.status_due(written, status, not (S.RUNTIME / 'status.json').exists()):
                 with contextlib.suppress(OSError):
                     S.atomic_json(S.RUNTIME / 'status.json', status | dict(updated=S.time.time()))
-                    written, written_at = status, S.time.monotonic()
+                    written = status
             if not events and S.time.monotonic() >= events_due:
                 events, events_due = S.hyprland_events(), S.time.monotonic() + 10
                 # A new socket starts with a new event. What is followed stays: the next round may be minutes away.
@@ -528,7 +527,7 @@ def notice_zone_change(known):
     return stamp
 
 
-def status_due(written, status, written_at, now, gone=False):
+def status_due(written, status, gone=False):
     """Whether status.json needs writing: only when its content (without the time) changed, or the file is gone
     (deleted by hand or a clean-up: the panel would show a running Sunshift without its colour until the next change;
     opencode review 15.12., F-204). Whether the daemon runs is told by its lock (daemon_runs) and, in the bar, by its

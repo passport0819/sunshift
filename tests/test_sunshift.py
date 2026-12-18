@@ -5299,13 +5299,12 @@ class Robustness(TempCase):
     def test_status_is_written_only_when_it_changes(self):
         # Gate N3: no heartbeat any more. Whether the daemon runs is told by its lock and its process.
         status = dict(temperature=4000, error=None)
-        self.assertTrue(sunshift.status_due(None, status, 0, 100))
-        self.assertFalse(sunshift.status_due(status, dict(status), 100, 102))
-        self.assertFalse(sunshift.status_due(status, dict(status), 100, 100 + 3600))
-        self.assertTrue(sunshift.status_due(status, status | dict(temperature=3999), 100, 100.1))
+        self.assertTrue(sunshift.status_due(None, status))
+        self.assertFalse(sunshift.status_due(status, dict(status)))
+        self.assertTrue(sunshift.status_due(status, status | dict(temperature=3999)))
         # opencode review 15.12., F-204: a status file that is gone is written again, whatever it said.
-        self.assertTrue(sunshift.status_due(status, dict(status), 100, 102, True))
-        self.assertFalse(sunshift.status_due(status, dict(status), 100, 102, False))
+        self.assertTrue(sunshift.status_due(status, dict(status), True))
+        self.assertFalse(sunshift.status_due(status, dict(status), False))
 
 
     def test_small_colour_steps_wait_during_a_slow_fade(self):
