@@ -6,6 +6,7 @@ a name that a test (or another part) may replace is looked up as `S.name` when i
 import contextlib
 import datetime as dt
 import fcntl
+import itertools
 import json
 import os
 from contextlib import contextmanager
@@ -399,7 +400,7 @@ def active_profile_of(state, now):
 
 
 PROFILE_DAMAGED = ('profile.json is damaged and is ignored. Choosing a profile or a held colour replaces it; '
-                   'the damaged file is kept as profile.json.broken.')
+                   'the damaged file is kept as profile.json.broken-<time>.')
 
 
 def profile_problem():
@@ -430,12 +431,27 @@ def profile_problem():
     return None if active_profile_of(state, until - 1 if until != -1 else S.time.time()) else PROFILE_DAMAGED
 
 
+def set_profile_aside():
+    """The damaged profile file, renamed to profile.json.broken-<date>-<time> (a counter after it if that name is taken):
+    a copy that is there is never replaced, so a second damaged file does not cost the first."""
+    stamp = S.time.strftime('%Y%m%d-%H%M%S', S.time.localtime(S.time.time()))
+    path = S.STATE / 'profile.json'
+    for number in itertools.count(1):
+        candidate = S.STATE / (f'profile.json.broken-{stamp}' + ('' if number == 1 else f'-{number}'))
+        try:
+            os.link(path, candidate)  # fails when the name is taken: nothing is overwritten
+        except FileExistsError:
+            continue
+        path.unlink()  # the write that follows syncs the folder
+        return
+
+
 def save_profile(state):
     """A new profile state, written over the old file; a damaged one is kept beside it first, not lost without a
-    trace (release audit 14.12., A12)."""
+    trace (release audit 14.12., A12), each under a name of its own."""
     if profile_problem():
         with contextlib.suppress(OSError):
-            os.replace(S.STATE / 'profile.json', S.STATE / 'profile.json.broken')  # a rename of a file; the write below syncs the folder
+            set_profile_aside()
     S.atomic_json(S.STATE / 'profile.json', state)
 
 

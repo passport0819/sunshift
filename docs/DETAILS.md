@@ -128,6 +128,9 @@ enables the plugin once more and changes no file; from a terminal the same is
   A pause file (`~/.local/state/sunshift/pause.json`) changed by hand to an end no clock can show is ignored and
   named in the panel, like a damaged profile file: the schedule goes on, and a new pause or
   `omarchy-shell passport0819.sunshift resume` replaces the file.
+  A damaged `profile.json` is treated the same way: choosing a profile or a held colour replaces it, and the damaged
+  file is kept beside it as `profile.json.broken-<date>-<time>` in `~/.local/state/sunshift/` (a counter is added if
+  that name is taken; an older copy is never replaced).
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. In the panel, "Add the app in front" adds the app you used last
   before opening it, and each app has its own Remove. Sunshift compares the class of the window in front with your

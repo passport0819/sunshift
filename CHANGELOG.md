@@ -94,6 +94,9 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 - A status file that is gone is written again in the daemon's next round, and a saved profile or held colour with
   unusable values (also an end no clock can show) is reported as damaged in the panel instead of ending without a
   word or keeping the panel from loading.
+- A damaged profile file that is replaced (by choosing a profile or a held colour) is kept as
+  `profile.json.broken-<date>-<time>` beside it, each one under a name of its own: a second damaged file no longer
+  takes the place of the first copy.
 - The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
   your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
   and a second run after the cause is gone finishes the update.

@@ -7055,10 +7055,16 @@ class ReleaseAuditPause(TempCase):
         self.assertLessEqual(len(looks), 920 // sunshift.REASSERT_EVERY + 2)
 
     # ---------------------------------------------------------------- A12 (D4)
+    def only_copy(self):
+        found = list(sunshift.STATE.glob('profile.json.broken*'))
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
     def test_a_damaged_profile_blocks_nothing_and_is_named(self):
         path = sunshift.STATE / 'profile.json'
         for content in (dict(key=[]), dict(key={}), dict(key='no-such-profile'), [1, 2]):
             with self.subTest(content=content):
+                [p.unlink() for p in sunshift.STATE.glob('profile.json.broken*')]
                 sunshift.atomic_json(path, content) if isinstance(content, dict) else path.write_text(json.dumps(content))
                 stamp, profile, c = sunshift.read_round(time.time())
                 self.assertIsNone(profile)
@@ -7067,8 +7073,21 @@ class ReleaseAuditPause(TempCase):
                 self.assertEqual(json.loads(path.read_text()), content)  # not overwritten without a word
                 sunshift.profile_action('reading')
                 self.assertEqual(sunshift.active_profile(time.time())['key'], 'reading')
-                self.assertEqual(json.loads((sunshift.STATE / 'profile.json.broken').read_text()), content)
+                self.assertEqual(json.loads(self.only_copy().read_text()), content)
                 self.assertIsNone(sunshift.profile_problem())
+
+    def test_two_damaged_profile_files_in_a_row_leave_two_copies(self):
+        path = sunshift.STATE / 'profile.json'
+        copies = lambda: sorted(p.name for p in sunshift.STATE.glob('profile.json.broken*'))
+        for content in (dict(key=[]), dict(key='no-such-profile')):
+            sunshift.atomic_json(path, content)
+            sunshift.profile_action('reading')
+        names = copies()
+        self.assertEqual(len(names), 2)
+        self.assertTrue(all(n.startswith('profile.json.broken-') for n in names), names)
+        kept = sorted(json.dumps(json.loads((sunshift.STATE / n).read_text())) for n in names)
+        self.assertEqual(kept, sorted(json.dumps(c) for c in (dict(key=[]), dict(key='no-such-profile'))))
+        self.assertIn('profile.json.broken-<time>', sunshift.PROFILE_DAMAGED)
 
     def test_a_profile_or_hold_with_unusable_fields_is_named_too(self):
         # opencode review 15.12., F-205: a known key with fields nothing can use ended the hold or profile without a
@@ -7088,7 +7107,7 @@ class ReleaseAuditPause(TempCase):
                         dict(key='reading', until=1e300), dict(key='reading', until=-1)):
             with self.subTest(content=content):
                 sunshift.atomic_json(path, content)
-                (sunshift.STATE / 'profile.json.broken').unlink(missing_ok=True)
+                [p.unlink() for p in sunshift.STATE.glob('profile.json.broken*')]
                 self.assertIsNone(sunshift.active_profile(time.time()))
                 self.assertIsNone(sunshift.panel_data()['profile'])  # and the panel still loads
                 if content.get('until') == 1.5:  # over long ago: nothing to report
@@ -7096,7 +7115,7 @@ class ReleaseAuditPause(TempCase):
                     continue
                 self.assertEqual(sunshift.profile_problem(), sunshift.PROFILE_DAMAGED)
                 sunshift.hold_action(3000, minutes=30)
-                kept = json.loads((sunshift.STATE / 'profile.json.broken').read_text())
+                kept = json.loads(self.only_copy().read_text())
                 self.assertEqual(repr(kept), repr(content))  # repr: not a number is not equal to itself
                 self.assertIsNone(sunshift.profile_problem())
 
@@ -7121,7 +7140,7 @@ class ReleaseAuditPause(TempCase):
         sunshift.hold_action(3000, minutes=30)
         self.assertEqual(sunshift.active_profile(time.time())['temperature'], 3000)
         self.assertIsNone(sunshift.profile_problem())
-        self.assertFalse((sunshift.STATE / 'profile.json.broken').exists())
+        self.assertEqual(list(sunshift.STATE.glob('profile.json.broken*')), [])
 
     def test_the_daemon_says_the_profile_is_damaged_and_follows_the_schedule(self):
         status = {}

@@ -1387,7 +1387,7 @@ from holds import (
     evening_day, morning_day, planned_evening, _with_day, hold_follows_schedule, hold_action, _change_hold,
     hold_extend, hold_colour, preview_kelvin, sunshift_runs, preview_lock, end_preview, preview_action,
     active_preview, night_step, wheel_step, wheel_hold, active_profile, active_profile_of, PROFILE_DAMAGED,
-    profile_problem, save_profile, end_profile_brightness, pause_follows_schedule, profile_follows_morning,
+    profile_problem, save_profile, set_profile_aside, end_profile_brightness, pause_follows_schedule, profile_follows_morning,
     profile_state, follow_zone, profile_action, PAUSE_DAMAGED, read_pause, end_expired, PAUSE_COMMANDS, pause_action
 )  # noqa: E402,F401
 from desktop import (
