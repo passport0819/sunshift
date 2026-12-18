@@ -443,10 +443,22 @@ def set_profile_aside():
         except FileExistsError:
             continue
         except OSError:
-            # A file system without hard links (FAT, some network shares): rename to the free name instead.
-            if os.path.lexists(candidate):
+            # A file system without hard links (FAT, some network shares): claim the free name exclusively (a name
+            # that appears at any moment is never taken over), copy the bytes into it, then remove the original.
+            try:
+                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, os.stat(path).st_mode & 0o777)
+            except FileExistsError:
                 continue
-            os.rename(path, candidate)
+            try:
+                with os.fdopen(fd, 'wb') as out:
+                    out.write(path.read_bytes())
+                    out.flush()
+                    os.fsync(out.fileno())
+            except BaseException:  # a copy that fails half way is removed again, the original stays
+                with contextlib.suppress(OSError):
+                    os.unlink(candidate)
+                raise
+            path.unlink()
             return
         path.unlink()  # the write that follows syncs the folder
         return

@@ -7103,6 +7103,23 @@ class ReleaseAuditPause(TempCase):
         kept = sorted(json.dumps(json.loads((sunshift.STATE / n).read_text())) for n in names)
         self.assertEqual(kept, sorted(json.dumps(c) for c in (dict(key=[]), dict(key='no-such-profile'))))
 
+    def test_the_no_hard_links_fallback_never_takes_a_name_that_appears_meanwhile(self):
+        # The fallback must claim its name exclusively: a file that appears after any look at the folder is not
+        # replaced. The existence check is made blind here, so only an exclusive create can keep the other file.
+        path = sunshift.STATE / 'profile.json'
+        sunshift.atomic_json(path, dict(key=[]))
+        stamp = '20260101-000000'
+        taken = sunshift.STATE / f'profile.json.broken-{stamp}'
+        taken.write_text('somebody else')
+        blind = mock.patch.object(os.path, 'lexists', return_value=False)
+        refused = mock.patch.object(os, 'link', side_effect=PermissionError(1, 'Operation not permitted'))
+        with refused, blind, mock.patch.object(sunshift.time, 'strftime', return_value=stamp):
+            sunshift.set_profile_aside()
+        self.assertEqual(taken.read_text(), 'somebody else')
+        second = sunshift.STATE / f'profile.json.broken-{stamp}-2'
+        self.assertEqual(json.loads(second.read_text()), dict(key=[]))
+        self.assertFalse(path.exists())
+
     def test_a_profile_or_hold_with_unusable_fields_is_named_too(self):
         # opencode review 15.12., F-205: a known key with fields nothing can use ended the hold or profile without a
         # word. Named like any damage, unless its end is readable and over: then nothing is lost.

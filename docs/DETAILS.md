@@ -130,7 +130,8 @@ enables the plugin once more and changes no file; from a terminal the same is
   `omarchy-shell passport0819.sunshift resume` replaces the file.
   A damaged `profile.json` is treated the same way: choosing a profile or a held colour replaces it, and the damaged
   file is kept beside it as `profile.json.broken-<date>-<time>` in `~/.local/state/sunshift/` (a counter is added if
-  that name is taken; an older copy is never replaced).
+  that name is taken; an older copy is never replaced; on a file system without hard links the copy is made by writing a new file under a free name, which
+  never replaces a file that is already there).
 - **Pause for certain apps.** List apps that need true colors (photo editing, films), and the filter
   steps aside while one of them is in front. In the panel, "Add the app in front" adds the app you used last
   before opening it, and each app has its own Remove. Sunshift compares the class of the window in front with your

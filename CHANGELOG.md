@@ -106,7 +106,8 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   word or keeping the panel from loading.
 - A damaged profile file that is replaced (by choosing a profile or a held colour) is kept as
   `profile.json.broken-<date>-<time>` beside it, each one under a name of its own: a second damaged file no longer
-  takes the place of the first copy.
+  takes the place of the first copy. On a file system without hard links the copy is a new file
+  created under a free name, so a file that appears under that name meanwhile is never replaced.
 - The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
   your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
   and a second run after the cause is gone finishes the update.
