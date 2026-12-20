@@ -67,6 +67,29 @@ def status(**values):
 
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
 class Logic(unittest.TestCase):
+    def test_open_after_one_of_several_bars_goes_away(self):
+        # Exercise the fallback used when the shell cannot summon its own bar.
+        from common import library, run_node
+        body = re.search(r'  function openPanel\(\) \{.*?\n  \}', SERVICE, re.S)[0]
+        self.assertIn('Component.onCompleted: Registry.addPanel(root)', panel_text())
+        self.assertIn('Component.onDestruction: Registry.removePanel(root)', panel_text())
+        script = library('Registry.js', 'Registry') + body + """
+const calls = [], root = {shell:null}
+const a = {open() { calls.push('a') }}, b = {open() { calls.push('b') }}
+const c = {open() { calls.push('c') }}
+Registry.addPanel(a); Registry.addPanel(b); Registry.addPanel(c)
+Registry.removePanel(b); openPanel()
+Registry.removePanel(c); openPanel()
+Registry.addPanel(b); Registry.removePanel(a); openPanel()
+root.shell = {summon() { calls.push('shell'); return true }}
+openPanel()
+root.shell = {summon() { return false }}
+openPanel()
+Registry.removePanel(b)
+console.log(JSON.stringify([calls,openPanel()]))
+"""
+        self.assertEqual(run_node(script), [['c', 'a', 'b', 'shell', 'b'], False])
+
     def node(self, expression):
         """The value of a JavaScript expression in which L is the service's logic."""
         # QML's own first line (.pragma library) is taken out; the rest is the file as shipped.

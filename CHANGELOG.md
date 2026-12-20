@@ -68,6 +68,8 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 
 ### Fixed
 
+- When one of several bars goes away, the open command can still reach a panel on a remaining bar
+  even when the shell cannot open it itself.
 - A permission switched off in the panel or through the bar stays off even if an older request to turn it on
   waited in the other queue (F-401). A repeated copy of the same switch-off no longer cancels a later grant.
 - Damaged and future dates in saved searches no longer stop the schedule, block the panel or keep searches

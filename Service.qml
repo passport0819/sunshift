@@ -401,8 +401,7 @@ Item {
 
   function openPanel() {
     if (root.shell && typeof root.shell.summon === "function" && root.shell.summon(root.pluginId, "{}")) return true
-    if (Registry.panel) { Registry.panel.open(); return true }
-    return false
+    return Registry.openPanel()
   }
 
   // ------------------------------------------------------------ update from Sunshift 1.9.x

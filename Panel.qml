@@ -1023,8 +1023,8 @@ Panel {
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
   // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
   function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
-  Component.onCompleted: Registry.panel = root
-  Component.onDestruction: if (Registry.panel === root) Registry.panel = null
+  Component.onCompleted: Registry.addPanel(root)
+  Component.onDestruction: Registry.removePanel(root)
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
   // start without a change of loaded (UX review fix 2, A).
   onSettingsNeededChanged: root.prepareFirstPlace()
