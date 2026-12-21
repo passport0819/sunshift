@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-from common import PYTHON_ENV, ROOT, TempCase
+from common import PYTHON_ENV, ROOT, TempCase, library, run_node
 import keys
 
 SERVICE = (ROOT / 'Service.qml').read_text()
@@ -73,7 +73,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         return json.loads(self.shell.read_text())['bar']['layout']['right'][0]['items']
 
     def keep(self):
-        """What the service does when it starts: the copy goes to the session's runtime folder."""
+        """What the service does when it starts: the copy goes to the plugin's state folder."""
         done = subprocess.run([sys.executable, '-P', str(self.plugin / 'share/removal.py'), '--keep'],
                               env=self.environment, capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -103,6 +103,28 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.keep()
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
         self.assertEqual([p.name for p in self.state.iterdir() if not p.name.startswith('.')], ['removal'])
+
+    def test_old_folders_with_unrelated_contents_are_left_alone(self):
+        old = self.keep().resolve()
+        unrelated = self.state / '.removal-notes'
+        legacy = self.run_dir / 'sunshift/removal'
+        for folder in (old, unrelated, legacy):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / 'notes.txt').write_text('keep this')
+            os.utime(folder, (1, 1))
+        self.keep()
+        for folder in (old, unrelated, legacy):
+            with self.subTest(folder=folder.name):
+                self.assertEqual((folder / 'notes.txt').read_text(), 'keep this')
+
+    def test_a_regular_file_is_not_replaced_by_the_cleanup_link(self):
+        target = self.state / 'removal'
+        target.write_text('keep this')
+        done = subprocess.run([sys.executable, '-P', str(self.plugin / 'share/removal.py'), '--keep'],
+                              env=self.environment, capture_output=True, timeout=30)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue(target.is_file())
+        self.assertEqual(target.read_text(), 'keep this')
 
     def test_a_whole_copy_is_there_at_every_moment(self):
         # Codex re-audit (GPT-6.3 Astra) 15.12., F-017: replacing the copy moved the old one away before the new one
@@ -135,7 +157,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
 
     def test_the_copy_lives_in_sunshifts_state_folder(self):
-        # Codex re-audit 15.12., F-017 (rest): in the session's runtime folder the copy was gone after every restart
+        # Codex re-audit 15.12., F-017 (rest): in the plugin's state folder the copy was gone after every restart
         # of the computer until the service kept it again. In Sunshift's own state folder it stays; it is missing
         # only before the very first start, when Sunshift has changed nothing to tidy up. A copy of 2.1's first kind
         # in the runtime folder goes once it is older than a minute (a command at the end may still run from it).
@@ -151,7 +173,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertTrue(copy.is_symlink())
         self.assertFalse(legacy.exists())
         self.assertTrue(young.exists())
-        self.assertIn('Quickshell.execDetached(["/usr/bin/python3", "-P", root.stateDir + "/removal/share/removal.py", "--after"])', SERVICE)
+        self.assertIn('readonly property var removalCommand: Logic.removalCommand(root.stateDir, root.here)', SERVICE)
 
     def helper(self, copy, **env):
         """The command at the end, started from the copy; it notes in a file of the test what it has done (final
@@ -253,14 +275,63 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(self.main.read_text(), MAIN)
         self.assertFalse((self.tmp / 'hyprctl-calls').exists())
 
-    def test_without_a_copy_nothing_happens(self):
-        # The copy is kept by every start of the service; without one (a runtime folder emptied meanwhile) the
-        # command at the end fails quietly, as Python does for a missing file, and changes nothing.
+    def launch(self, on_wait=':'):
+        if not shutil.which('node'):
+            self.skipTest('node is needed for the service command')
+        args = json.dumps([str(self.state), str(self.plugin) + '/'])
+        cmd = run_node(library('ServiceLogic.js', 'Logic') +
+                       f'console.log(JSON.stringify(Logic.removalCommand(...{args})))')
+        pause = self.tmp / 'removal-bin/sleep'
+        pause.write_text('#!/bin/sh\necho wait >> "$HOME/waits"\n' + on_wait + '\n')
+        pause.chmod(0o755)
+        env = dict(self.environment, SUNSHIFT_REMOVAL_WAIT='0', SUNSHIFT_REMOVAL_SURE='0')
+        done = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_the_first_copy_can_arrive_after_the_service_ends(self):
         self.with_keys()
-        done = subprocess.run([sys.executable, '-P', str(self.state / 'removal/share/removal.py'), '--after'],
-                              env=self.environment, capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(done.returncode, 0)
+        self.keep().rename(self.state / 'ready')
+        self.plugin.rename(self.tmp / 'removed')
+        self.launch('mv "$XDG_STATE_HOME/sunshift/ready" "$XDG_STATE_HOME/sunshift/removal"')
+        self.assertEqual((self.tmp / 'waits').read_text().splitlines(), ['wait'])
+        self.assertFalse(self.keys.exists())
+        self.assertEqual(self.main.read_text(), MAIN)
+
+    def test_without_a_copy_nothing_happens(self):
+        self.with_keys()
+        self.launch()
+        self.assertEqual(len((self.tmp / 'waits').read_text().splitlines()), 20)
         self.assertIn(keys.LINE, self.main.read_text())
+
+    def test_the_service_does_not_run_an_unrelated_helper(self):
+        elsewhere = self.tmp / 'elsewhere'
+        (elsewhere / 'share').mkdir(parents=True)
+        (elsewhere / 'plugin').write_text(str(self.plugin) + '\n')
+        (elsewhere / 'share/removal.py').write_text('raise SystemExit(43)')
+        (self.state / 'removal').symlink_to(elsewhere)
+        self.launch()
+        self.assertEqual((self.state / 'removal').resolve(), elsewhere)
+
+    def test_the_previous_copy_cannot_act_for_a_new_service(self):
+        self.with_keys()
+        previous = self.keep().resolve()
+        self.keep()
+        self.plugin.rename(self.tmp / 'removed')
+        subprocess.run([sys.executable, '-P', str(previous / 'share/removal.py'), '--after'],
+                       env=dict(self.environment, SUNSHIFT_REMOVAL_SURE='0'), check=True, timeout=10)
+        self.assertIn(keys.LINE, self.main.read_text())
+        self.assertTrue(self.keys.exists())
+
+    def test_cleanup_never_descends_into_a_linked_directory(self):
+        old = self.keep().resolve()
+        elsewhere = self.tmp / 'elsewhere'
+        (old / 'migration').rename(elsewhere)
+        (old / 'migration').symlink_to(elsewhere)
+        os.utime(old, (1, 1))
+        self.keep()
+        self.assertTrue((elsewhere / 'menu.py').exists())
+        self.assertTrue((old / 'migration').is_symlink())
+        self.assertFalse((old / 'share/removal.py').exists())
 
     def test_switched_off_or_restarted_nothing_changes(self):
         self.with_keys()
@@ -316,7 +387,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         end = SERVICE[SERVICE.index('Component.onDestruction'):]
         # Before the early return when no process runs: a plugin switched off while paused is removed as well. From
         # the copy, which knows the plugin's folder: nothing of that folder is used at the end.
-        tidy = end.index('Quickshell.execDetached(["/usr/bin/python3", "-P", root.stateDir + "/removal/share/removal.py", "--after"])')
+        tidy = end.index('Quickshell.execDetached(root.removalCommand)')
         self.assertLess(tidy, end.index('if (!daemon.running && !root.coloursLeft) return'))
 
 

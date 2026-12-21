@@ -418,9 +418,24 @@ function withoutGrants(jobs, keys) {
 var FALLBACK_TICKS = 15
 function readDue(statusText, tick) { return String(statusText || "") === "" || tick % FALLBACK_TICKS === 0 }
 
+// The first --keep may still be publishing its link. Wait only in the detached process,
+// then use that exact copy even if another service starts. Paths are positional arguments.
+function removalCommand(stateDir, pluginDir) {
+  return ["/bin/sh", "-c",
+    'n=0; while [ ! -L "$1/removal" ] && [ "$n" -lt 20 ]; do sleep 0.05; n=$((n + 1)); done; ' +
+    'copy=$(readlink -- "$1/removal") || exit 0; ' +
+    'case "$copy" in .removal-????????) ;; *) exit 0 ;; esac; ' +
+    'case "${copy#.removal-}" in *[!a-z0-9_]*) exit 0 ;; esac; ' +
+    'dir="$1/$copy"; [ ! -L "$dir" ] && [ ! -L "$dir/share" ] && [ ! -L "$dir/share/removal.py" ] || exit 0; ' +
+    '[ -f "$dir/plugin" ] && [ ! -L "$dir/plugin" ] && [ -f "$dir/share/removal.py" ] || exit 0; ' +
+    'IFS= read -r place < "$dir/plugin" && [ "$place" = "${2%/}" ] || exit 0; ' +
+    'exec /usr/bin/python3 -P "$dir/share/removal.py" --after',
+    "sunshift-removal", stateDir, pluginDir]
+}
+
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { apart: apart, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
+  module.exports = { removalCommand: removalCommand, apart: apart, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, newerVersion: newerVersion, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, updatePlan: updatePlan, canPreview: canPreview, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }

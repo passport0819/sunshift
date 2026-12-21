@@ -320,7 +320,8 @@ def keep_schedule(child):
                 # Reassert every few minutes (REASSERT_EVERY), and at once after a screen came or a `refresh`. The
                 # monotonic clock, so a wall clock stepped back does not pause it (Fable R-013).
                 # hyprsunset's own profile times set its colour behind Sunshift's back (07:00 in Omarchy's file).
-                due = tick - last_sent >= REASSERT_EVERY or after_profile_time(profiles, now)
+                # The display may have lost its filter while the monotonic clock stood still.
+                due = woke or tick - last_sent >= REASSERT_EVERY or after_profile_time(profiles, now)
                 percent = round(next_gamma)
                 if due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition):
                     if sent_value is not None and not quick_transition:

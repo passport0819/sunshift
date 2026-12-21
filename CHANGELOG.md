@@ -68,6 +68,11 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 
 ### Fixed
 
+- A display that lost its colour filter during suspend gets it back on detected resume even at the same scheduled
+  temperature (F-407).
+- Clearing old removal helpers leaves unrelated files alone, including files added to a copy (F-408).
+- Removing Sunshift just after its first start briefly waits for a pending helper. A superseded helper cannot
+  take the new service's shortcuts away (F-409).
 - When one of several bars goes away, the open command can still reach a panel on a remaining bar
   even when the shell cannot open it itself.
 - A permission switched off in the panel or through the bar stays off even if an older request to turn it on

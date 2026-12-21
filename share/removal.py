@@ -11,9 +11,11 @@ the service ends, it starts that copy (`--after`, Service.qml), which waits a fe
 goes, is still gone two seconds later, and no new service has kept a copy since, the plugin was removed and it tidies
 up. When the folder stays (the plugin was switched off or updated, or the bar restarted), it changes nothing (Codex
 re-audit 15.12., F-016). Removed while switched off, nothing runs: the README says what to do then."""
+import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -47,12 +49,66 @@ def stale(path):
         return False
 
 
+def copy_name(name):
+    """The relative name made by mkdtemp in keep(), never a path elsewhere."""
+    return re.fullmatch(r'\.removal-[a-z0-9_]{8}', name) is not None
+
+
+def prune_files(fd, prefix=''):
+    """Only descend into the directories the helper uses. Never follow links, even during a rename."""
+    for name in os.listdir(fd):
+        rel = prefix + name
+        if rel in ('share', 'migration', 'share/__pycache__', 'migration/__pycache__'):
+            with contextlib.suppress(OSError):
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    prune_files(child, rel + '/')
+                finally:
+                    os.close(child)
+                os.rmdir(name, dir_fd=fd)  # succeeds only if no other files remain
+        elif rel in FILES or rel == 'plugin' or (prefix.endswith('__pycache__/') and
+                re.fullmatch(r'(keys|indicator|menu|removal)\.cpython-[0-9]+\.pyc', name)):
+            os.unlink(name, dir_fd=fd)
+
+
+def discard(old):
+    """A similar name is no reason to remove somebody else's folder."""
+    try:
+        if not stale(old):
+            return
+        if old.is_symlink():
+            if (old.name == 'removal' or re.fullmatch(r'\.removal-link-[0-9]+-[0-9]+', old.name)) and copy_name(os.readlink(old)):
+                old.unlink(missing_ok=True)
+            return
+        if old.name != 'removal' and not copy_name(old.name):
+            return
+        fd = os.open(old, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            # First-generation runtime copies did not yet have a plugin marker.
+            if old.name != 'removal' and 'plugin' not in os.listdir(fd):
+                return
+            share = os.open('share', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                if 'removal.py' not in os.listdir(share):
+                    return
+            finally:
+                os.close(share)
+            prune_files(fd)
+        finally:
+            os.close(fd)
+        old.rmdir()
+    except OSError:
+        pass  # old copies are best effort, never a reason to block the new service
+
+
 def keep(plugin, target):
     """Copy the files into a folder of their own beside target and point target at it, a link replaced in one step:
     a whole copy is there at every moment, also while another start replaces it (Codex re-audit 15.12., F-017).
     Copies older than a minute go; a command at the end that runs from one has read all it needs by then."""
     folder = target.parent
     folder.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(target) and not (target.is_symlink() and copy_name(os.readlink(target))):
+        raise FileExistsError('The removal helper path is already in use.')
     fresh = Path(tempfile.mkdtemp(dir=folder, prefix='.removal-'))
     try:
         for name in FILES:
@@ -66,19 +122,12 @@ def keep(plugin, target):
         shutil.rmtree(fresh, ignore_errors=True)
         raise
     for old in folder.glob('.removal-*'):
-        if old != fresh and stale(old):
-            if old.is_symlink():
-                old.unlink(missing_ok=True)  # a link left by a start that ended before it was put in place
-            else:
-                shutil.rmtree(old, ignore_errors=True)
+        if old != fresh:
+            discard(old)
     first = runtime()
-    if first and first != folder:  # 2.1's first copies, in the runtime folder
+    if first and first != folder and not first.is_symlink():
         for old in [first / 'removal', *first.glob('.removal-*')]:
-            if stale(old):
-                if old.is_symlink():
-                    old.unlink(missing_ok=True)
-                else:
-                    shutil.rmtree(old, ignore_errors=True)
+            discard(old)
 
 
 def trace(event):
@@ -165,6 +214,9 @@ def main(argv):
         mine = os.readlink(state() / 'removal')
     except OSError:
         mine = None
+    # The service starts the specific copy it selected. A restart may already have replaced the link.
+    if mine is None or (copy_name(HERE.parent.name) and mine != HERE.parent.name):
+        return 0
     trace(f'read {mine}')
     if removed(plugin, wait, mine, number('SUNSHIFT_REMOVAL_SURE', SURE)):
         print(json.dumps(tidy(plugin, mine)))

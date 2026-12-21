@@ -31,6 +31,8 @@ Item {
   // -P keeps the current folder out of Python's search path; run.py adds the program's own.
   readonly property var program: ["/usr/bin/python3", "-P", root.here + "share/run.py"]
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sunshift"
+  // Keep the command ready even if the plugin folder disappears before teardown.
+  readonly property var removalCommand: Logic.removalCommand(root.stateDir, root.here)
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir
 
   // The bar's own night-light indicator reads `enabled` from whoever took the night light over. Sunshift's icon
@@ -559,7 +561,7 @@ Item {
     if (Registry.service === root) Registry.service = null
     // Removed rather than switched off: the copy kept at the start takes Sunshift's keys out and shows Omarchy's
     // night-light icon again if Sunshift hid it; it waits for the folder to go and otherwise changes nothing.
-    Quickshell.execDetached(["/usr/bin/python3", "-P", root.stateDir + "/removal/share/removal.py", "--after"])
+    Quickshell.execDetached(root.removalCommand)
     if (!daemon.running && !root.coloursLeft) return
     Quickshell.execDetached(["sh", "-c",
       'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +

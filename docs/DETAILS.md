@@ -32,11 +32,11 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 Single screens were tested only in their logic, with a stand-in for the screens: the Wayland part that needs
 `python-pywayland` was not run, and no second screen was used.
 
-Sunshift 2.2 is based on the 2.1 development build. That build ran on a desktop on 15 December 2026 as it was before its last review; what that review changed
-afterwards was checked with the tests only, see [Tests](#tests). The tidying when the plugin is removed was never
-tried on a desktop: a real `omarchy plugin remove` was not run. `tests/test_removal.py` runs it with a stand-in for
-the bar and starts the helper itself, so no test shows that the real bar starts it when the plugin goes, or that it
-is given the time it needs.
+A Sunshift 2.2 development build ran on one physical display. The panel and colour changes were checked by eye.
+In a separate test, the installed Omarchy removal command ran against a temporary installation in a private Wayland
+session with a small Quickshell bar. The service started its helper, which removed the optional keys and restored
+the icon. The test used stand-ins for desktop services. Removal from a full everyday desktop is still untested.
+See also `tests/test_removal.py` for the individual steps and [Tests](#tests) for the automated checks.
 
 ## How it runs
 
@@ -55,7 +55,8 @@ your home folder, and no change to hyprsunset's settings. Hyprland's settings ch
 | What Sunshift remembers | `~/.local/state/sunshift/` (a running pause or hold, online searches, calendars, the place of Omarchy's night-light icon while it is out of the bar) and `~/.cache/sunshift/` (the index of the place list) |
 
 Sunshift sleeps until something is due (the next step of a fade, the end of a pause, the next morning or evening) and
-wakes at once for a click, a key, a screen plugged in or a resume from suspend. It sets its colour again every 5
+wakes at once for a click, a key, a screen plugged in or a resume from suspend. After a detected resume it sends the colour
+again even when the schedule has not changed. It also sets its colour every 5
 minutes, so a colour set by another program without telling Sunshift is put right within 5 minutes.
 
 After `omarchy plugin update passport0819.sunshift` the background process notices the new version on disk and the
@@ -470,7 +471,8 @@ place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-l
 An icon you hid in Omarchy's own settings stays hidden. As the plugin's folder is gone at once, this runs from a copy
 of the few files it needs, kept in Sunshift's state folder (`~/.local/state/sunshift/removal`) whenever the bar
 starts Sunshift, from 2.2 on; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes
-none of it.
+none of it. A new copy supersedes the old one. When clearing old copies Sunshift leaves unrelated files in place
+and does not follow links to other folders.
 
 After an update, two things come first:
 
@@ -596,9 +598,9 @@ Like any web request, these services see your IP address. Their own privacy poli
 - Sunshift takes its plugin folder gone for more than 2 seconds as removed, while it was switched on: a folder moved
   or deleted by hand counts like `omarchy plugin remove`, and the `Super` + brightness keys go and Omarchy's
   night-light icon comes back (see [Removing](#removing)). An update does not: it changes files inside the folder.
-- At the very first start of 2.2 the copy that tidies up after a removal takes a moment to be written (about 50
-  milliseconds when measured). A removal in that moment leaves the keys and the icon as they are; take them out by
-  hand then, as [Removing](#removing) says.
+- At the very first start of 2.2 the copy that tidies up after removal may still be on its way. The helper waits
+  up to about a second for it. If the plugin disappears before the files can be copied, the copy is late or the
+  path is occupied by another file, the keys and icon can stay as they are. See [Removing](#removing) for manual steps.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
 - Sunshift cannot tell who made a laptop's screen brighter. A screen that comes back from a dip to at most where it
   stood, within half an hour, counts as an idle dimmer's or a light sensor's doing, also when you did it by hand;

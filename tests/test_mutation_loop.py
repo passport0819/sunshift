@@ -494,6 +494,39 @@ class Waits(LoopCase):
         again = sunshift.REASSERT_EVERY
         self.assertEqual([r.seconds for r in rounds], [again, again - 1, again - 2, again - 102, again - 103])
 
+    def test_sleep_past_a_pause_and_then_set_the_clock_back(self):
+        self.at(22)
+        started = self.now
+        pause = sunshift.STATE / 'pause.json'
+        self.patch(sunshift, 'asleep_so_far', lambda: 3600 if self.now != started else 0)
+
+        def wake():
+            self.now += 3600  # one hour on the wall clock, no time passed on the monotonic clock
+
+        def correct_clock():
+            self.now = started + 30
+            self.mono += 1
+
+        rounds = self.drive([wake, correct_clock], prepare=lambda: sunshift.atomic_json(pause, dict(until=started + 60)))
+        self.assertEqual([r.status['paused'] for r in rounds], [True, False, False])
+        self.assertTrue(json.loads(pause.read_text())['ended'])
+        self.assertLess(rounds[-1].status['temperature'], 6500)
+
+    def test_resume_reapplies_the_colour_even_if_the_schedule_has_not_changed(self):
+        self.at(22)
+        self.screen['temperature'] = '4000'
+        slept = [0]
+        self.patch(sunshift, 'asleep_so_far', lambda: slept[0])
+
+        def wake():
+            self.now += 600
+            slept[0] = 600
+            self.screen['temperature'] = '6500'  # the compositor lost the filter during sleep
+
+        self.drive([wake, self.advance], config=dict(night=4000))
+        self.assertEqual(self.sets('temperature'), [4000, 4000])
+        self.assertEqual(self.waits()[-1], sunshift.REASSERT_EVERY - 1)
+
     def test_a_pause_without_an_end_has_nothing_that_wakes_the_daemon_but_the_reassertion(self):
         # In the middle of the evening's fade: the schedule has a step due every few seconds, a pause has no schedule.
         self.at(20, 15)

@@ -126,15 +126,15 @@ class Details(unittest.TestCase):
 
     def test_tested_with_says_what_was_run_of_this_version(self):
         # doku-4: the section named only 2.0, three days before the tidying on removal was written. It names this
-        # version and says that a real removal was never run, only the tests with a stand-in for the bar.
+        # version and distinguishes the isolated installation from a full desktop.
         details = read(DETAILS_PATH)
         part = details[details.index('## Tested with'):]
         part = ' '.join(part[:part.index('\n## ', 1)].split())
         version = json.loads((ROOT / 'manifest.json').read_text())['version']
         self.assertIn('Sunshift ' + '.'.join(version.split('.')[:2]), part)
-        self.assertIn('`omarchy plugin remove` was not run', part)
-        self.assertIn('stand-in for the bar', part)
-        # What the tests cannot show is named: they start the helper themselves.
+        self.assertIn('Omarchy removal command', part)
+        self.assertIn('temporary installation', part)
+        self.assertIn('Removal from a full everyday desktop is still untested', part)
         self.assertIn('tests/test_removal.py', part)
 
     def test_the_key_line_by_hand_keeps_a_linked_file(self):

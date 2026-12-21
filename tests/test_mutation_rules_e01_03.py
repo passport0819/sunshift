@@ -132,8 +132,8 @@ class WhenAnotherProcessWasQuicker(TempCase):
 
     def old_link(self, folder):
         folder.mkdir(parents=True, exist_ok=True)
-        link = folder / '.removal-old'
-        link.symlink_to('gone-already')
+        link = folder / '.removal-link-12-34'
+        link.symlink_to('.removal-abcdefgh')
         aged = time.time() - 3600
         os.utime(link, (aged, aged), follow_symlinks=False)
         return link
@@ -141,7 +141,7 @@ class WhenAnotherProcessWasQuicker(TempCase):
     def test_the_copy_for_the_removal_is_kept_when_another_start_took_an_old_link_away_first(self):
         state = self.tmp / 'state-of-removal'
         link = self.old_link(state)
-        self.race('.removal-old')
+        self.race('.removal-link-12-34')
         removal.keep(self.plugin(), state / 'removal')
         self.assertFalse(os.path.lexists(link))
         self.assertTrue((state / 'removal' / 'share' / 'removal.py').is_file())
@@ -149,7 +149,7 @@ class WhenAnotherProcessWasQuicker(TempCase):
     def test_the_copy_for_the_removal_is_kept_when_another_start_took_an_old_link_of_the_runtime_folder_away_first(self):
         self.env(XDG_RUNTIME_DIR=str(self.tmp / 'run'))
         link = self.old_link(self.tmp / 'run' / 'sunshift')
-        self.race('.removal-old')
+        self.race('.removal-link-12-34')
         removal.keep(self.plugin(), self.tmp / 'state-of-removal' / 'removal')
         self.assertFalse(os.path.lexists(link))
         self.assertTrue((self.tmp / 'state-of-removal' / 'removal' / 'share' / 'removal.py').is_file())

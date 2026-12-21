@@ -438,12 +438,11 @@ class RemovalSteps(TempCase):
 
     def test_a_kept_copy_is_whole_and_only_stale_copies_beside_it_go(self):
         self.folder.mkdir(parents=True)
-        stale_dir = self.folder / '.removal-old'
-        stale_dir.mkdir()
-        (stale_dir / 'file').write_text('x')
+        removal.keep(self.plugin, self.target)
+        stale_dir = self.target.resolve()
         self.old(stale_dir)
-        stale_link = self.folder / '.removal-oldlink'
-        stale_link.symlink_to('nowhere')
+        stale_link = self.folder / '.removal-link-12-34'
+        stale_link.symlink_to(stale_dir.name)
         self.old(stale_link)
         recent = self.folder / '.removal-recent'
         recent.mkdir()
@@ -461,27 +460,28 @@ class RemovalSteps(TempCase):
 
     def test_a_stale_copy_that_cannot_be_removed_does_not_stop_the_start(self):
         self.folder.mkdir(parents=True)
-        stuck = self.folder / '.removal-stuck'
-        stuck.mkdir()
-        (stuck / 'file').write_text('x')
-        self.old(stuck)
-        stuck.chmod(stat.S_IRUSR | stat.S_IXUSR)
-        self.addCleanup(stuck.chmod, stat.S_IRWXU)
         removal.keep(self.plugin, self.target)
-        self.assertTrue((stuck / 'file').exists())
+        stuck = self.target.resolve()
+        self.old(stuck)
+        with mock.patch.object(removal, 'prune_files', side_effect=PermissionError) as prune:
+            removal.keep(self.plugin, self.target)
+            prune.assert_called_once()
+        self.assertTrue((stuck / 'share/keys.py').exists())
+        self.assertNotEqual(self.target.resolve(), stuck)
         self.assertTrue(self.target.is_symlink())
 
     def test_the_first_copies_in_the_runtime_folder_go_when_stale_and_stay_when_recent(self):
         run = self.tmp / 'run/sunshift'
         run.mkdir(parents=True)
         gone = run / 'removal'
-        gone.mkdir()
+        shutil.copytree(self.plugin, gone)
         self.old(gone)
-        gone_link = run / '.removal-link'
-        gone_link.symlink_to('nowhere')
+        gone_link = run / '.removal-link-12-34'
+        gone_link.symlink_to('.removal-abcdefgh')
         self.old(gone_link)
-        stale_dir = run / '.removal-dir'
-        stale_dir.mkdir()
+        stale_dir = run / '.removal-abcdefgh'
+        shutil.copytree(self.plugin, stale_dir)
+        (stale_dir / 'plugin').write_text(str(self.plugin))
         self.old(stale_dir)
         recent = run / '.removal-recent'
         recent.mkdir()
@@ -942,7 +942,7 @@ class RemovalMain(TempCase):
             self.assertEqual(seen, [(self.tmp / 'plugin', 3.5, '.removal-abc', 0.25)])
             self.assertEqual(out.getvalue(), json.dumps(printed) + '\n' if answer else '')
 
-    def test_without_a_kept_copy_the_name_it_points_at_is_none(self):
+    def test_without_a_kept_copy_the_helper_stops_before_waiting(self):
         here = self.tmp / 'copy/share'
         here.mkdir(parents=True)
         (self.tmp / 'copy/plugin').write_text(f'{self.tmp}/plugin\n')
@@ -950,7 +950,7 @@ class RemovalMain(TempCase):
         with mock.patch.object(removal, 'HERE', here), mock.patch.object(keys, 'lua', lambda: 'tools'), \
                 mock.patch.object(removal, 'removed', lambda *a: seen.append(a) or False):
             removal.main(['--after'])
-        self.assertEqual(seen, [(self.tmp / 'plugin', removal.WAIT, None, removal.SURE)])
+        self.assertEqual(seen, [])
 
     def test_the_state_folder_defaults_to_the_users_local_state_and_a_wrong_number_to_the_default(self):
         with mock.patch.dict(os.environ, HOME=str(self.tmp / 'home')):
