@@ -115,6 +115,27 @@ class MenuLines(TempCase):
         self.menu.write(str(self.tmp / 'gone.lua'), 'b\n', '')
         self.assertEqual((self.tmp / 'gone.lua').read_text(), 'b\n')
 
+    def test_a_row_of_the_users_own_between_the_marks_is_told_from_the_rows_of_1_9(self):
+        with mock.patch.dict(os.environ, HOME="/home/it's me", XDG_DATA_HOME='/data'):
+            command = """'/home/it'\"'\"'s me/.local/bin/sunshift'"""
+            status = '/data/sunshift/omarchy-bin/omarchy-toggle-nightlight'
+            # As the menu.py of 1.3 to 1.9.4 wrote them, for an Omarchy with one row and for one with two.
+            old = f'''  "trigger.toggle.nightlight": {{"icon": "\\udb81\\udda8", "label": "Sunshift pause / resume", "action": {json.dumps(command + " toggle")}}},\n'''
+            new = ''.join(f'''  "trigger.toggle.nightlight-{key}": {{"icon": "{icon}", "label": "{label} Sunshift", "when": ''' +
+                          json.dumps(f"""[[ $({status} --status) {test} *'"enabled":true'* ]]""") + f', "action": {json.dumps(command + " toggle")}}},\n'
+                          for key, icon, label, test in (('on', r'\udb81\udd94', 'Resume', '!='), ('off', r'\udb81\udda8', 'Pause', '==')))
+            begin, end = '{\n  // sunshift:begin (removed by Sunshift uninstall.sh)\n', '  // sunshift:end'
+            for rows in (old, new, new.splitlines(True)[1], '\n' + new.replace('\n', '\r\n')):
+                for closing in (end + '\n}\n', end + ' (and this line break)\n "x": 1}\n'):
+                    with self.subTest(rows=rows, closing=closing):
+                        self.assertEqual(self.menu.own_rows(self.file(begin + rows + closing)), 1)
+            for text in (begin + new + '  "mine": {"label":"Mine"},\n' + end + '\n}\n', begin + new.replace('Pause', 'Stop') + end + '\n}\n',
+                         begin + new + '  // mine\n' + end + '\n}\n', begin + new + end + ' mine\n}\n',
+                         begin.replace('(removed', 'mine (removed') + new + end + '\n}\n'):
+                with self.subTest(text=text):
+                    self.assertEqual(self.menu.own_rows(self.file(text)), 0)
+            self.assertEqual(self.menu.own_rows(self.file('{\n}\n')), 1)
+
     def test_line_ends_of_windows_stay_as_they_are(self):
         # Last audit of 2.2, migration-9: the whole file came back with other line ends.
         require = 'require("hypr.sunshift")'

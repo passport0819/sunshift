@@ -7,6 +7,7 @@ menu.py removable FILE                          exit 0: the file holds no Sunshi
 menu.py remove FILE                             take that block out (exit 1, file unchanged, when it is not whole)
 menu.py removed FILE                            print the file as it would be after "remove", and write nothing (the
                                                 preview of the update; the same rules, the same exit codes)
+menu.py own-rows FILE                           exit 0: that block holds a line 1.9 did not write
 menu.py required HYPRLAND-LUA                   exit 0: it requires hypr.sunshift (a line in a comment or a long
                                                 string does not count), else 1
 menu.py unrequire HYPRLAND-LUA                  take that line out again
@@ -17,6 +18,7 @@ remove and unrequire exit with 3 when the file was saved by something else meanw
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 
@@ -240,13 +242,40 @@ COMMENTS_OF_1_9 = {
 }
 
 
+def folders_of_1_9():
+    """The home folder, and the program folder 1.9 used."""
+    home = os.environ.get('HOME', '')
+    return home, (os.environ.get('XDG_DATA_HOME') or home + '/.local/share') + '/sunshift'
+
+
+def rows_of_1_9():
+    """The lines of its block in the menu file, exactly as the install.sh of 1.3 to 1.9.4 wrote them on this computer:
+    the marks, and one row or two, depending on the rows Omarchy itself had."""
+    home, data = folders_of_1_9()
+    command, status = shlex.quote(home + '/.local/bin/sunshift') + ' toggle', shlex.quote(data + '/omarchy-bin/omarchy-toggle-nightlight')
+
+    def check(test):
+        return f"[[ $({status} --status) {test} *'\"enabled\":true'* ]]"
+    rows = {'': dict(icon='\U000f05a8', label='Sunshift pause / resume', action=command),
+            '-on': dict(icon='\U000f0594', label='Resume Sunshift', when=check('!='), action=command),
+            '-off': dict(icon='\U000f05a8', label='Pause Sunshift', when=check('=='), action=command)}
+    return {'// sunshift:begin (removed by Sunshift uninstall.sh)', '// sunshift:end', '// sunshift:end (and this line break)',
+            *(f'"trigger.toggle.nightlight{name}": {json.dumps(row)},' for name, row in rows.items())}
+
+
+def own_rows(path):
+    """Exit 0 when a line of Sunshift's block is not one of 1.9's: a row or note the user added or changed there. The
+    block goes as a whole, so finish-update.sh keeps the file as it was first."""
+    block, ours = BLOCK.search(lua_text(path)), rows_of_1_9()
+    return 0 if block and any(line.strip() and line.strip() not in ours for line in block[0].splitlines()) else 1
+
+
 def filled_of_1_9():
     """The lines it filled in, exactly as its install.sh wrote them on this computer: its four shortcuts, each with
     the installed command's path (quoted for the shell by jq's @sh, then for Lua by @json), and the folder of its
     night-light command. Exactly: a line with another path in it, also one that ends the same, was changed by the
     user (Codex re-audits 15.12., F-001)."""
-    home = os.environ.get('HOME', '')
-    data = (os.environ.get('XDG_DATA_HOME') or home + '/.local/share') + '/sunshift'
+    home, data = folders_of_1_9()
 
     def lua(text):
         return json.dumps(text, ensure_ascii=False)
@@ -284,7 +313,8 @@ def own_lines(path):
 
 if __name__ == '__main__':
     try:
-        sys.exit(dict(removable=removable, remove=remove, removed=removed, required=required, unrequire=unrequire, own_lines=own_lines)[sys.argv[1].replace('-', '_')](*sys.argv[2:]))
+        sys.exit(dict(removable=removable, remove=remove, removed=removed, required=required, unrequire=unrequire, own_lines=own_lines,
+                      own_rows=own_rows)[sys.argv[1].replace('-', '_')](*sys.argv[2:]))
     except Changed as changed:
         print(f'Error: {changed}', file=sys.stderr)
         sys.exit(3)

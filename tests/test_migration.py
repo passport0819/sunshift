@@ -1453,6 +1453,71 @@ class MenuPutBack(MigrationCase):
         self.killed_while_put_back('/usr/bin/cp "$@"')
 
 
+class OwnRowsInTheMenu(MigrationCase):
+    """Last audit of 2.2, migration-4: a row the user added or changed between Sunshift's marks in the menu file went
+    with the block, and with the file when 1.9 had made it. The whole file is now kept beside it first."""
+
+    def own_row(self, link=False):
+        if link:
+            self.menu.symlink_to(self.tmp / 'my-menu.jsonc')
+            (self.tmp / 'my-menu.jsonc').write_text('{\n  "x": {"label":"X"},\n}\n')
+        self.install_1_9()
+        self.update()
+        text = self.menu.read_text().replace('  // sunshift:end', '  "mine": {"label":"Mine"},\n  // sunshift:end')
+        self.assertIn('"mine"', text)
+        self.menu.write_text(text)
+        return text
+
+    def test_the_whole_file_is_kept_and_named(self):
+        for link in (False, True):
+            with self.subTest(link=link):
+                self.setUp()
+                text = self.own_row(link)
+                real = self.menu.resolve()
+                kept = real.with_name(real.name + '.before-sunshift-2')
+                preview = self.finish('--preview').stdout
+                self.assertIn(f'Would: Keep your changed version of {real} as {kept}\n', preview)
+                self.assertFalse(kept.exists())
+                done = self.finished()
+                self.assertEqual(kept.read_text(), text)
+                self.assertIn(f"Note: lines between Sunshift's marks in {self.menu} were your own, and they go with Sunshift's rows. "
+                              f'The file as it was is kept as {kept}.', done)
+                self.assertEqual(self.menu.exists(), link)
+                if link:
+                    self.assertTrue(self.menu.is_symlink())
+                    self.assertEqual(real.read_text(), '{\n  "x": {"label":"X"},\n}\n')
+                self.assertEqual(self.check(), '')
+
+    def test_a_run_cut_off_is_finished_with_one_copy(self):
+        text = self.own_row()
+        stub = self.tmp / 'tools/python3'
+        stub.write_text('#!/bin/bash\n[[ $2 == remove ]] && { kill -9 $PPID; exit 1; }\nexec /usr/bin/python3 "$@"\n')
+        stub.chmod(0o755)
+        self.assertEqual(self.finish().returncode, 137)
+        stub.unlink()
+        self.assertEqual(self.menu.read_text(), text)
+        self.finished()
+        self.assertEqual([(p.name, p.read_text()) for p in self.menu.parent.iterdir()], [('omarchy-menu.jsonc.before-sunshift-2', text)])
+        self.assertEqual(self.check(), '')
+
+    def test_a_copy_that_cannot_be_made_changes_nothing(self):
+        self.own_row()
+        self.menu.parent.chmod(0o555)
+        self.addCleanup(self.menu.parent.chmod, 0o755)
+        before = snapshot(self.home, NOISE + ('service-active',))
+        done = self.finish()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(f'Error: your changes to {self.menu} could not be kept as {self.menu}.before-sunshift-2, so nothing was changed.', done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE + ('service-active',)), before)
+        self.assertEqual(self.log('systemctl.log')[-1], '--user start sunshift.service')
+
+    def test_the_rows_as_1_9_wrote_them_leave_no_copy(self):
+        self.install_1_9()
+        self.update()
+        self.assertNotIn('Note:', self.finished())
+        self.assertEqual(list(self.menu.parent.iterdir()), [])
+
+
 class MenuEncoding(MigrationCase):
     """Independent grading of 2.1: a menu file with a byte that is not UTF-8 (a comment saved as Latin-1, say) made
     menu.py stop with a traceback, and "Finish the update" then said Sunshift's rows had no end mark, which was not

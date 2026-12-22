@@ -312,9 +312,24 @@ if $changed_service; then
   keep_aside "$UNITS/sunshift.service" "$UNITS/sunshift.service.before-sunshift-2"
   kept_service=$aside
 fi
+# Only the answer "no line of the user's own" (exit 1) lets the block go without a copy of the file.
+own=1
+if [[ $rows -eq 0 ]]; then
+  own=0
+  python3 "$SRC/menu.py" own-rows "$MENU" || own=$?
+fi
+if [[ $own -ne 1 ]]; then
+  # Beside the file itself, where the menu file is a link to it.
+  real=$(readlink -f -- "$MENU")
+  keep_aside "$real" "$real.before-sunshift-2"
+  kept_menu=$aside
+fi
 (( ${#notes[@]} == 0 )) || printf '%s\n' "${notes[@]}"
 if $changed_service; then
   echo "Note: $UNITS/sunshift.service was changed since Sunshift 1.9 wrote it. Its program goes, so the service ends, and your version is kept as $kept_service."
+fi
+if [[ $own -ne 1 ]]; then
+  echo "Note: lines between Sunshift's marks in $MENU were your own, and they go with Sunshift's rows. The file as it was is kept as $kept_menu."
 fi
 # The mark for a next run, before the first service file goes (see had_units above). It lies in the install backup
 # and goes with it; without a backup the folder is made for it, which the mark then says, so that the folder goes
