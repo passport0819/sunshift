@@ -119,6 +119,26 @@ class Follows(LoopCase):
         self.at(23)
         self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [3, 70, 70])
 
+    def test_a_level_set_in_the_moment_it_goes_down_is_the_users(self):
+        # Device test: 20 % set as the screen reached 0 was taken for the driver's lowest, and gave way to the old level.
+        real = laptop.put
+
+        def meanwhile(device, count):
+            done = real(device, count)
+            if count == 0:
+                self.backlight(20)
+            return done
+        self.patch(laptop, 'put', meanwhile)
+        self.at(23)
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [20, 20, 20, 20])
+
+    def test_a_screen_of_few_levels_with_a_lowest_of_its_own(self):
+        (self.tmp / 'lowest').write_text('1')
+        self.backlight(7)
+        (self.device / 'max_brightness').write_text('10')
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [1, 7, 7])
+
     def test_what_cannot_be_set_changes_nothing(self):
         self.at(23)
         (self.tmp / 'refuse').touch()
