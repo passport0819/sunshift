@@ -494,6 +494,7 @@
   "daylight": "Tageslicht",
   "dimmer.json is damaged and is ignored. Sunshift writes it anew the next time the screen gets darker; until then it does not know the level from before a dip.": "dimmer.json ist beschädigt und wird nicht beachtet. Sunshift schreibt sie neu, sobald der Bildschirm das nächste Mal dunkler wird; bis dahin kennt es die Helligkeit vor einem Abdunkeln nicht.",
   "evening fade": "Übergang am Abend",
+  "files of the program of Sunshift 1.9 that you changed are in %1. Nothing uses them any more.": "Dateien des Programms von Sunshift 1.9, die du geändert hast, liegen in %1. Nichts benutzt sie mehr.",
   "from dawn %1 · sunrise %2 · %3": "Dämmerung %1 · Aufgang %2 · %3",
   "hyprsunset is not installed, so Sunshift cannot colour the screen. Install it with: omarchy pkg add hyprsunset": "hyprsunset ist nicht installiert, also kann Sunshift den Bildschirm nicht färben. Installiere es mit: omarchy pkg add hyprsunset",
   "hyprsunset is not running, so Sunshift cannot colour the screen. Sunshift keeps trying to start it.": "hyprsunset läuft nicht, also kann Sunshift den Bildschirm nicht färben. Sunshift versucht weiter, es zu starten.",

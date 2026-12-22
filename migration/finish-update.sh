@@ -9,7 +9,8 @@
 # enabled once more, which lets it take the place of Omarchy's own night light.
 #
 # It can be run again: what is already undone is left alone. Only what 1.9 wrote is changed or removed, judged by what
-# it holds (migration/common.sh); a file or folder of the user's own at the same place stays. What would fail later
+# it holds (migration/common.sh); a file or folder of the user's own at the same place stays, and what the user changed
+# in 1.9's own stays too, or is kept under another name where it cannot stay in use. What would fail later
 # (a menu block without its end mark, a hyprland.lua that cannot be written) is found before anything changes, and a
 # step that fails stops the update with an error the panel shows: the install backup stays, and running it again once
 # the cause is mended finishes it (release audit 14.12., A01, A02).
@@ -324,12 +325,25 @@ if [[ $own -ne 1 ]]; then
   keep_aside "$real" "$real.before-sunshift-2"
   kept_menu=$aside
 fi
+# Files of the old program the user changed: into a folder of their own beside it, where no clean-up in the docs comes by.
+kept_files=$DATA-changed-files number=0
+while [[ -L $kept_files || ( -e $kept_files && ! -d $kept_files ) ]]; do kept_files=$DATA-changed-files.$((++number)); done
+programs=()
+for folder in "$DATA" "$DATA.new"; do
+  if program_of_1_9 "$folder" || program_being_removed "$folder"; then programs+=("$folder"); fi
+done
+if (( ${#programs[@]} > 0 )) && ! python3 -I "$SRC/changed.py" ${PREVIEW:+--preview} "$SRC/program-of-1-9.sha256" "$kept_files" "${programs[@]}"; then
+  not_kept "$DATA" "$kept_files"
+fi
 (( ${#notes[@]} == 0 )) || printf '%s\n' "${notes[@]}"
 if $changed_service; then
   echo "Note: $UNITS/sunshift.service was changed since Sunshift 1.9 wrote it. Its program goes, so the service ends, and your version is kept as $kept_service."
 fi
 if [[ $own -ne 1 ]]; then
   echo "Note: lines between Sunshift's marks in $MENU were your own, and they go with Sunshift's rows. The file as it was is kept as $kept_menu."
+fi
+if [[ -d $kept_files ]]; then
+  echo "Note: files of the program of Sunshift 1.9 that you changed are in $kept_files. Nothing uses them any more."
 fi
 # The mark for a next run, before the first service file goes (see had_units above). It lies in the install backup
 # and goes with it; without a backup the folder is made for it, which the mark then says, so that the folder goes

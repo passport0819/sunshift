@@ -148,6 +148,7 @@ class MigrationCase(unittest.TestCase):
         self.data = self.home / '.local/share/sunshift'
         self.units = self.config / 'systemd/user'
         self.plugin = self.config / 'omarchy/plugins/passport0819.sunshift'
+        self.stand_ins = ''
         self.environment = dict(PATH=f'{tools}:/usr/bin:/bin', HOME=str(self.home), WAYLAND_DISPLAY='test',
                                 OMARCHY_PATH=str(self.omarchy), LC_ALL='C.UTF-8',
                                 XDG_RUNTIME_DIR=str(self.tmp / 'run'))  # never the desktop's own status
@@ -176,12 +177,22 @@ class MigrationCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue((self.units / 'sunshift.service').exists())
         (self.home / 'service-active').write_text('')  # it runs
+        self.as_released()
+
+    def as_released(self):
+        """The program of the made-up install is partly today's (legacy_source), so its files are not on the list of 1.9's
+        releases; update() adds them as they are now, as if a release had held them. The list itself is tested on
+        its own (ChangedProgramFiles)."""
+        self.stand_ins = ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(self.data)}\n'
+                                 for p in self.data.rglob('*') if p.is_file() and p.suffix != '.pyc')
 
     def update(self):
         """`omarchy plugin add` or `omarchy plugin update`: the plugin's folder holds this version."""
         if self.plugin.exists():
             shutil.rmtree(self.plugin)
         shutil.copytree(ROOT, self.plugin, ignore=SHIPPED)
+        with open(self.plugin / 'migration/program-of-1-9.sha256', 'a') as known:
+            known.write(self.stand_ins)
         layout = json.loads(self.shell.read_text())
         if not any(entry.get('id') == 'passport0819.sunshift' for entry in layout['bar']['center']):
             layout['bar']['center'].append(dict(id='passport0819.sunshift'))
@@ -666,7 +677,8 @@ class Finish(MigrationCase):
     def test_the_scripts_ship_with_the_plugin_and_nothing_of_the_installer_does(self):
         self.update()
         names = sorted(p.name for p in (self.plugin / 'migration').iterdir())
-        self.assertEqual(names, ['check.sh', 'cleanup.py', 'common.sh', 'finish-update.sh', 'menu.py', 'panels-of-1-9.sha256', 'take-over.sh'])
+        self.assertEqual(names, ['changed.py', 'check.sh', 'cleanup.py', 'common.sh', 'finish-update.sh', 'menu.py', 'panels-of-1-9.sha256', 'program-of-1-9.sha256',
+                                 'take-over.sh'])
         for gone in ('install.sh', 'uninstall.sh', 'installer', 'systemd', 'bin'):
             self.assertFalse((self.plugin / gone).exists(), gone)
 
@@ -833,6 +845,7 @@ class Ownership(MigrationCase):
         self.install_1_9()
         for name in ('__main__.py', 'geocoder.py', 'location.py', 'moon.py', 'sidereal.py', 'table4.py'):
             (self.data / 'vendor/astral' / name).write_text('# astral\n')
+        self.as_released()
         self.update()
         text = self.finished()
         self.assertFalse(self.data.exists())
@@ -1993,6 +2006,135 @@ class ChangedFilesOf1_9(MigrationCase):
             self.assertEqual(len(re.findall(rf'^[0-9a-f]{{64}}  {re.escape(name)}$', known, re.M)), count)
         panel = hashlib.sha256((LEGACY / 'Panel.qml').read_bytes()).hexdigest()
         self.assertIn(f'{panel}  Panel.qml', known)
+
+
+class ChangedProgramFiles(MigrationCase):
+    """Last audit of 2.2, migration-3 and promises-1: a file of the old program the user had changed was deleted with it,
+    without a word. It is kept now, in a folder of its own beside the program folder, and the output says so."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_1_9()
+        self.kept = self.data.with_name('sunshift-changed-files')
+        self.changed = {}
+        for name in ('sunshift.py', 'omarchy-bin/omarchy-toggle-nightlight', 'vendor/astral/sun.py'):
+            path = self.data / name
+            path.write_text(path.read_text() + '# mine\n')
+            self.changed[name] = path.read_text()
+        self.update()
+
+    def held(self, folder=None):
+        folder = folder or self.kept
+        return {str(p.relative_to(folder)): p.read_text() for p in folder.rglob('*') if not p.is_dir()}
+
+    NOTE = 'Note: files of the program of Sunshift 1.9 that you changed are in {}. Nothing uses them any more.'
+
+    def test_changed_files_are_kept_and_named(self):
+        index = self.data / 'places/index-0123456789ab.sqlite'
+        index.write_text('made by the program')
+        (self.data / '__pycache__').mkdir(exist_ok=True)
+        (self.data / '__pycache__/solar.cpython-314.pyc').write_text('compiled')
+        before = snapshot(self.tmp, skip=('a home/systemctl.log', 'a home/omarchy.log'))
+        preview = self.finish('--preview')
+        self.assertEqual((preview.returncode, preview.stderr), (0, ''))
+        self.assertEqual({line for line in preview.stdout.splitlines() if 'Keep' in line},
+                         {f'Would: Keep your changed version of {self.data}/{name} as {self.kept}/{name}' for name in self.changed})
+        self.assertEqual(snapshot(self.tmp, skip=('a home/systemctl.log', 'a home/omarchy.log')), before)
+        text = self.finished()
+        self.assertEqual(self.held(), self.changed)
+        self.assertTrue(os.access(self.kept / 'omarchy-bin/omarchy-toggle-nightlight', os.X_OK))
+        self.assertIn(self.NOTE.format(self.kept), text)
+        self.assertFalse(self.data.exists())
+        self.assertEqual(self.check(), '')
+
+    def test_a_link_in_place_of_a_file_is_kept_as_a_link_that_still_leads_there(self):
+        for number, target in enumerate((self.tmp / 'mine.py', Path('../../../mine.py'))):
+            with self.subTest(target=target):
+                if number:
+                    self.setUp()
+                own = self.tmp / 'mine.py' if target.is_absolute() else self.home / 'mine.py'
+                own.write_text('mine\n')
+                (self.data / 'solar.py').unlink()
+                (self.data / 'solar.py').symlink_to(target)
+                self.finished()
+                self.assertTrue((self.kept / 'solar.py').is_symlink())
+                self.assertEqual((self.kept / 'solar.py').resolve(), own)
+                self.assertEqual(self.held(), self.changed | {'solar.py': 'mine\n'})
+
+    def test_names_that_are_taken_stay_and_the_staged_program_is_looked_at_too(self):
+        (self.kept / 'vendor').mkdir(parents=True)
+        (self.kept / 'sunshift.py').write_text('of my own\n')
+        staged = self.data.with_name('sunshift.new')
+        shutil.copytree(self.data, staged)
+        (staged / 'sunshift.py').write_text('# hyprsunset, staged\n')
+        preview = self.finish('--preview').stdout
+        for name, place in ((self.data, 'sunshift.py.1'), (staged, 'sunshift.py.2')):
+            self.assertIn(f'Would: Keep your changed version of {name}/sunshift.py as {self.kept}/{place}\n', preview)
+        self.finished()
+        self.assertEqual(self.held(), self.changed | {'sunshift.py': 'of my own\n', 'sunshift.py.1': self.changed['sunshift.py'],
+                                                      'sunshift.py.2': '# hyprsunset, staged\n'})
+        self.assertFalse(staged.exists())
+
+    def test_a_file_in_place_of_the_folder_leads_to_another_name(self):
+        self.kept.write_text('mine\n')
+        self.assertIn(self.NOTE.format(f'{self.kept}.1'), self.finished())
+        self.assertEqual(self.kept.read_text(), 'mine\n')
+        self.assertEqual(self.held(self.kept.with_name('sunshift-changed-files.1')), self.changed)
+
+    def test_a_file_that_cannot_be_kept_stops_the_run_before_anything_is_removed(self):
+        (self.kept / 'vendor').mkdir(parents=True)  # the first two files find their place, the third does not
+        (self.kept / 'vendor/astral').write_text('in the way\n')
+        before = snapshot(self.home, NOISE + ('service-active',))
+        done = self.finish()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(f'Error: your changes to {self.data} could not be kept as {self.kept}, so nothing was changed.', done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE + ('service-active',)), before)
+        self.assertEqual(self.log('systemctl.log')[-1], '--user start sunshift.service')
+        shutil.rmtree(self.kept)
+        self.finished()
+        self.assertEqual(self.held(), self.changed)
+        self.assertEqual(self.check(), '')
+
+    def test_a_run_cut_off_while_the_program_goes_is_finished_with_every_file_kept_once(self):
+        # The first run ends before the program's files go, and the second as they do.
+        stub = self.tmp / 'tools/python3'
+        for number in range(2):
+            stub.write_text(f'#!/bin/bash\nif [[ $* == */cleanup.py* && $* == *"{self.data} "* ]]; then\n'
+                            f'  (( {number} )) && rm "{self.data}/VERSION" "{self.data}/omarchy-bin/omarchy-toggle-nightlight"\n'
+                            '  kill -9 $PPID; exit 1\nfi\nexec /usr/bin/python3 "$@"\n')
+            stub.chmod(0o755)
+            self.assertEqual(self.finish().returncode, 137)
+            self.assertTrue((self.data / 'sunshift.py').exists())
+            self.assertEqual(self.check(), 'leftovers')
+        stub.unlink()
+        self.assertIn(self.NOTE.format(self.kept), self.finished())
+        self.assertEqual(self.held(), self.changed)
+        self.assertFalse(self.data.exists())
+        self.assertEqual(self.check(), '')
+
+    def test_the_list_names_every_file_that_is_removed_and_knows_the_ones_of_1_9_3(self):
+        listed = re.findall(r'^([0-9a-f]{64})  (\S+)$', (ROOT / 'migration/program-of-1-9.sha256').read_text(), re.M)
+        names = subprocess.run(['bash', '-c', '. migration/common.sh; printf "%s\\n" "${PROGRAM_FILES[@]}"'], cwd=ROOT, env=self.environment,
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual({name for _, name in listed}, {n for n in names if '*' not in n and n != '.sunshift-1.9-removing'})
+        self.assertEqual(len([1 for _, name in listed if name == 'VERSION']), 21)  # one for each release
+        # What of 1.9.3 is in this repository, as its installer put it in place.
+        legacy = {'omarchy-bin/omarchy-toggle-nightlight': LEGACY / 'bin/omarchy-toggle-nightlight', 'installer/common.sh': LEGACY / 'installer/common.sh',
+                  'installer/menu.py': LEGACY / 'installer/menu.py', 'places/places.tsv.gz': ROOT / 'share/places/places.tsv.gz',
+                  'vendor/astral/sun.py': ROOT / 'share/vendor/astral/sun.py'}
+        for name, path in legacy.items():
+            self.assertIn((hashlib.sha256(path.read_bytes()).hexdigest(), name), listed)
+        self.assertIn((hashlib.sha256(b'1.9.3\n').hexdigest(), 'VERSION'), listed)
+
+    def test_the_list_is_what_its_own_command_makes(self):
+        text = (ROOT / 'migration/program-of-1-9.sha256').read_text()
+        tags = subprocess.run(['git', 'tag', '-l', 'v1.*'], cwd=ROOT, capture_output=True, text=True).stdout.split()
+        if len(tags) != 21:
+            self.skipTest('the tags of 1.3.0 to 1.9.4 are not in this copy of the repository')
+        command = '\n'.join(line[4:] for line in text.splitlines() if line.startswith('#   '))
+        made = subprocess.run(['bash', '-c', command], cwd=ROOT, capture_output=True, text=True, check=True, timeout=60).stdout
+        self.assertEqual(made, ''.join(line + '\n' for line in text.splitlines() if not line.startswith('#')))
 
 
 class Preview(MigrationCase):

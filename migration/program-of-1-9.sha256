@@ -1,0 +1,92 @@
+# The program folder that the install.sh of Sunshift 1.3.0 to 1.9.4 put in place (~/.local/share/sunshift): the SHA-256
+# of each file in it in each of those releases, by its place in that folder. A file that is not one of these was
+# changed since: finish-update.sh keeps it before it takes the program away (migration/changed.py). What the program
+# made there itself (the index of the place list, compiled copies) is not listed and not kept.
+# Made from the tags v1.3.0 to v1.9.4 with:
+#   for tag in $(git tag -l 'v1.*'); do
+#     files="$(git ls-tree -r --name-only $tag share) bin/omarchy-toggle-nightlight"
+#     if git show $tag:install.sh | grep -q 'DATA.new/uninstall.sh'; then files="$files uninstall.sh installer/common.sh installer/menu.py"; fi
+#     for file in $files; do
+#       name=${file#share/}; echo "$(git show $tag:$file | sha256sum | cut -d' ' -f1)  ${name/#bin/omarchy-bin}"
+#     done
+#   done | LC_ALL=C sort -u -k2,2 -k1,1
+0ab4fa190ca1b1d1f630ac87cf34672bfbaf1395d0148c7568d38e58335b8d68  VERSION
+249182a01164b81a5f7af87e5c5cdbd3344a80a7a66dfca624cecfb1501b2420  VERSION
+25cec9739d3218e48acc5d8c3d4333e1d624121c5b7ab3bcddc71d0fa0134b83  VERSION
+272bc91e0090267f931e4afb8cbf47facd446b6556710cfe5f70621caeb8bb19  VERSION
+30f4611383aa30a15753789f40effde81332f2f8714e6d3b2940bf0fc4592377  VERSION
+3eb1ef94b5890ca727158b106142685c8733b0ace5bcb4cf3f0ac14f9f0643f4  VERSION
+480cd12f350fce3715b7c72943078185291f7cb645990d054c5c9bd7d7a9f3c9  VERSION
+64d23f858ef51b0f996e4966d4e27c0371b437e2d2787890b1f7ad22d4ec5663  VERSION
+6dae4a52aa1ca494be63ccdb77116679f48dd13867b9a825c23c8a197064fe4a  VERSION
+6fa53c88aa961145d6a5e470dc2bf4e56f5e9b893e29e3c24a203c4c5759e7ee  VERSION
+86d19675747db39b3d18a2ce6972ae1be294424b8ad8d967a7731a5b948fe41b  VERSION
+8a5cf1a45d21627c616df70c6eb4cc774b5b6c050fc272a98c3ce793e5e33b85  VERSION
+aa20308e2605d94642206c3c7fddc34f87b0c62ac67184fe341dfd489ae08d41  VERSION
+acb57a7135b2d7d6e665f67f056e21353023b93835f54def1ae523bf76f1bfb3  VERSION
+b60eb1aee608b0e18ce0ee958536003246bf2618862ab401797f7e001a1b5604  VERSION
+bb59919018ee76482c23f1ce44219ce4c9c6393c65ef0ddae40d32d79d413bb5  VERSION
+bb7320d831e7a151aa901c35e7326c752fa2ef5024f30768c42319b8bed171ed  VERSION
+cb1d9a30bc4ab8a397f39b7d786bb82aca0b816077eefc35d7c822017d75f6a5  VERSION
+db99cdaafbc939f297091cf6577ce73a1f8e041792b32d86e04eb07c9563726b  VERSION
+e6b7255e251fae180891178dc54e93117e0e522c67cd10145600f71c36216ee9  VERSION
+e7066ea517cbc9e563967997e5cf2e3a899250403dac6fbaa25bb6b1815d16ca  VERSION
+690945257deed173db7d7cb087c1b9e4b0d298ae817a440a2ff8b62c16196565  installer/common.sh
+7ba36fa90885c3725c1869cd7f9ea39ad5fbe403b6922898ade37e9c741b561b  installer/common.sh
+9915060a6613979a6dbef8313637808779870faebd513cecb46971ec0c8b721a  installer/common.sh
+b6d622b66c97d44dc89ea6a15c1c38f6dcd56c6f82d0f151dffeab03a6ac57fb  installer/menu.py
+e510df8b0a2dd4bdcfacf4c098f28bb3f3e83f045342f9beddf27eeca6cbce5c  installer/menu.py
+9e72a042d5433def979e6f752cfe473c16671e4d7737f869d5335d0cd21daad1  omarchy-bin/omarchy-toggle-nightlight
+18736910b3eb784fc07cb20ad75201e551d71a24b9601a42dce6d4a662f7f524  places.py
+35b73a2946086db8fda79dd47fde8b01f8416a1e08be8d9773e48e8bcfcaa2e2  places.py
+5b8fabb1ba60db9297d397e263c377432777b9512ed74bba5c7502a99a929a91  places.py
+90b5f6f8ac929e0727a5b0c7371d96b7747d33d627a0db594296d1af561de86b  places.py
+949bbe7ad21cecad94118b81d62ca3b74fb2219f6349a42756edbe0d05c2df82  places/SOURCE.json
+9c816ab7c2e1dc34a50c7f79e4c7c90622a0bcb925a3867273f0d2d8cb8fc9a1  places/SOURCE.json
+4f5c1d88b032a76adf6f8f77595a0e1ce049454c3452fce6a81db1a10f7970f9  places/areas.tsv.gz
+66da620e4c56c301b2e61c18ecc6149e97f8cfe1ac1a788caf0e882c8f10e12e  places/countries.tsv
+0ded24877a9682686ca2c508d49162184da9db503cc07cea2b784d55735c91a3  places/places.tsv.gz
+05f85e24289b710cd8f889623e4649853d63f3fa138f7fa26749a1aa6f5735d8  places/postcodes.tsv.gz
+10b8cccbc400844ea9f688415b246f91235f314dccd235c5fbc3ddb623996816  solar.py
+177cdfd3d6ec96f407e8344b2e17846a908b13bc7145b1817728817fe9ee099f  solar.py
+1b51162ec72f85f67534adcab551a5dfed47f6dc2c302e83def533fa37a42d15  solar.py
+3e1e36b805f8e7c89126e214edf2f12746ed6f506519f815e12a88bd7487e5dc  solar.py
+6ab7f4933087e4f4f8faf32137ef3385acc45b8cbe92cba1bf01032638dfc142  solar.py
+9edd453b387ac8a0da91770743df3a649b59c6b91d487d5d6ee3bc44995c8456  solar.py
+a33652014b24f0159d3b6ec9bc4daa2b200b4496fa89f801008ddf21f1b63126  solar.py
+a53825af90f037eca896d564272daeef985d398cedb0b3ab006701da817f5388  solar.py
+ac6ea0a6ef4cc283e84a43a3623694c27719ae636c2a82710adac4713a5d6d5e  solar.py
+ea5a9ade6793953d28b5d334512d17ed89fde8584dcf36d5121fcae1509a8966  solar.py
+f4cd366e3dd113cfaad9d9a0db2e6786eef1f60ec0b49337bc40a951decccbd2  solar.py
+fb01e82275f46ae0e57f288ef97a36f1e83e90e1b83078844041655c41990bca  solar.py
+0afdeef6e560f327cfafa1a101a002784d1dfe5117317b75e50918cf0568c565  sunshift.py
+1593ecda8c2b3b756d348eea6032a45c3dd3db59f4b89c5ab96b443ebf242aea  sunshift.py
+19592563da5ca4b8bf2d57a75f5520fad050acebe39b61e1c2e9d5f673c32fde  sunshift.py
+2a7666a001e456caaf83dab2ac99c3ec559a104da0e384430ac89fa5ce089c08  sunshift.py
+37ed1ca7ce02b0a592f61eaf21785b58d1808d783e171b9bacd7eb8a78c515ac  sunshift.py
+39a0afe24df69d3fed037aece7e2d7aa8ebd081e44b373b2b4c0cfcf6d99165a  sunshift.py
+3af3a546e3b2d2eabf806569ea05d61210a5e07c7466f7b811961b4cdf1cae4c  sunshift.py
+64b628cac3fb6f92166612c58535dee176779efb3e5fa17ecb9d0b46f2fffdac  sunshift.py
+813434ed4b012d71d44951918b96d3dbb04c0ec18c686203e638bb2740ae526d  sunshift.py
+8b3de14c034ed1c2f2b1c2a2e59416fc47bb138fa1786e16d4a0992f7eac5723  sunshift.py
+b29d005c924280093ad23280ce97016c2b526e1f14a3cdedae32ea11bb19abd1  sunshift.py
+ccfdf9895cf3c518c224641def505714cffdaf57b109804a1769486c770a6871  sunshift.py
+f3826e7de14f06907cf45c77959cdc68a2e17d8308f80f7ea174473259391d08  sunshift.py
+578d143f827435054ee5ff68190146060b34806c5893a1bef9afea0ad4e7f9b5  uninstall.sh
+8a02b70249af98f75c35fb6145b327138b5c0fc91bb473a959776d326aad1000  uninstall.sh
+c154bd637c9bbf160996e4ad0f10c837b6f5e91930419015655beadf54b7a50c  uninstall.sh
+c294bf0eed52fea3e15661ddec3c0fd5df00331f5f8fb2c3a1b4b54b9f2f0933  uninstall.sh
+ca7b9c1a7c3288ed8348929b5430dc81a57dbd0762b6a72c582818b56ebe3f50  uninstall.sh
+cda25c7c180673fe60be4a77eaa017dba0d5bf5efc12618ee5872d1af8e44428  uninstall.sh
+cc4aaf1eeb14e24e2e4b806aa9fdbfdc112e2c65ddeac9ef444c62c337a33dfa  vendor/SOURCE.json
+f34d425ad4bd9966e86e0990912372fdc3085c8fc35736bb548f417e4eb63b82  vendor/SOURCE.json
+c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  vendor/astral-3.2.dist-info/LICENSE
+8dbda412809355cbce32e92722eadd206e0daaa17ad2d21545bd9c11a989ef47  vendor/astral/__init__.py
+c196504ce2bef0f9b4c21eddb97ed9ef99155ff5278257f60e17e212ff77556b  vendor/astral/__main__.py
+16cabc45e5209d762f64ceff5e57386f252a753fa188cb6df08dfa6a4d63b255  vendor/astral/geocoder.py
+e714776bda473c7e0990d0e984b5a899a4d02c486fc74a571c6b5751a745a61b  vendor/astral/julian.py
+b9dc6c9bd32f69ce5558e99150ce305459381070a1f01a0c23fe89c5c251bca5  vendor/astral/location.py
+cf7d0b3c2aae20e016a23d32b904d7a2b1d0ec740e5dd52473ec0caf186cc19a  vendor/astral/moon.py
+7dc5a39438283f74b6638908bdf05bcf80ea88692d7c413c29529899d99d0a52  vendor/astral/sidereal.py
+7d06eded37ac53062b70a2c764248132dbf44f97aca5095edeefc05e0d302e23  vendor/astral/sun.py
+a5046a9fb5251021480d540592c72ef39a160a69c0be905bbcbc8cf0911e6bef  vendor/astral/table4.py
