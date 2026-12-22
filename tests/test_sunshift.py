@@ -1251,6 +1251,64 @@ class LocateCommand(TempCase):
             sunshift.main()
         return json.loads(out.getvalue())
 
+    def piped(self, text, *words, held=False):
+        """The command line with this text on its standard input (held: which nobody closes): its JSON answer."""
+        reader, writer = os.pipe()
+        self.addCleanup(lambda: held and os.close(writer))
+        os.write(writer, text.encode())
+        if not held:
+            os.close(writer)
+        out = io.StringIO()
+        with open(reader) as stdin, mock.patch.object(sys, 'stdin', stdin), mock.patch.object(sys, 'argv', ['sunshift', *words]), \
+                contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
+            sunshift.main()
+        return json.loads(out.getvalue())
+
+    def test_the_place_the_settings_and_the_app_come_over_stdin(self):
+        # network-1: as arguments, every account on the computer could read them while the command ran.
+        with mock.patch.object(solar, 'find_locations', return_value=([], False)) as search, \
+                mock.patch.object(solar, 'suggest_locations', return_value=[]) as suggest:
+            self.assertIs(self.piped('Example Street 12, Zürich', 'locate', '--offline', '--stdin')['ok'], True)
+            self.piped('--online\n', 'locate', '--live', '--offline', '--stdin')  # as echo ends it
+        self.assertEqual((search.call_args.args[0], suggest.call_args.args[0]), ('Example Street 12, Zürich', '--online'))
+        place = dict(name='Bern', latitude=46.95, longitude=7.45, timezone='Europe/Zurich')
+        self.assertIs(self.piped(json.dumps(dict(location=place, pause_apps=['mpv', 'gimp'])), 'set', '--stdin', '--asked', '5')['ok'], True)
+        saved = sunshift.load_config()
+        self.assertEqual((saved['location']['name'], saved['location']['latitude']), ('Bern', 46.95))
+        self.assertEqual(self.piped('mpv', 'app', 'remove', '--stdin')['removed'], 'mpv')
+        self.assertEqual(sunshift.load_config()['pause_apps'], ['gimp'])
+
+    def test_an_input_that_is_empty_closed_too_long_or_never_ends_is_said(self):
+        def error(*args, **options):
+            answer = self.piped(*args, **options)
+            self.assertIs(answer['ok'], False)
+            return answer['error']
+        self.assertEqual(error('', 'set', '--stdin'), 'No settings came in on standard input.')
+        self.assertEqual(error('', 'locate', '--offline', '--stdin'), 'Enter a city, district or postal code (at least 2 characters).')
+        self.assertEqual(error('', 'app', 'remove', '--stdin'), 'Name the app to remove.')
+        with mock.patch.object(sunshift, 'STDIN_LIMIT', 20):
+            self.assertIs(self.piped('{"night": 3000}     ', 'set', '--stdin')['ok'], True)  # 20 bytes
+            self.assertEqual(error('{"night": 3100}      ', 'set', '--stdin'), 'The text on standard input is too long.')
+        with mock.patch.object(sunshift, 'STDIN_PATIENCE', .05), \
+                mock.patch.object(select, 'select', side_effect=select.select) as waits:
+            self.assertEqual(error('{"night": 3200}', 'set', '--stdin', held=True), 'The text on standard input did not end in time.')
+        left = [call.args[3] for call in waits.call_args_list]
+        self.assertTrue(.05 >= left[0] > left[1], left)  # the limit is for the whole text, not for each part of it
+        self.assertEqual(sunshift.load_config()['night'], 3000)
+        out = io.StringIO()
+        with mock.patch.object(sys, 'stdin', None), mock.patch.object(sys, 'argv', ['sunshift', 'locate', '--live', '--stdin']), \
+                contextlib.redirect_stdout(out), self.assertRaises(SystemExit):  # Python's stdin when it was closed before the start
+            sunshift.main()
+        self.assertEqual(json.loads(out.getvalue())['error'], 'Standard input is closed.')
+
+    def test_stdin_is_refused_where_nothing_is_read_from_it(self):
+        for words in (('set', '{}'), ('locate', 'Bern'), ('app', 'remove', 'mpv'), ('app', 'list'), ('pause',), ('hold', '3000')):
+            with self.subTest(words=words), mock.patch.object(sys, 'argv', ['sunshift', *words, '--stdin']), \
+                    contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as refused:
+                sunshift.main()
+            self.assertEqual(refused.exception.code, 2)
+            self.assertIn('--stdin goes with set, locate or app remove', said.getvalue())
+
     def test_preparing_an_incomplete_place_list_fails(self):
         # Codex on 2.0, F-005: with a file of the shipped place list missing, --prepare said ok, the panel unlocked
         # Use, and the suggestion fell back to the nearest main city's time zone, an hour off near a zone border.

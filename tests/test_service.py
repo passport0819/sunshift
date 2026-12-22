@@ -470,6 +470,20 @@ return [sent, said]""")
         self.assertEqual(sent[1][:5], ['ok'] * 5)
         self.assertIn('Use:', sent[1][5])
 
+    def test_what_a_person_typed_or_chose_is_no_argument(self):
+        # network-1: a process's arguments can be read by every account on the computer while it runs.
+        private = ('set', 'appRemove', 'locate', 'locateOnline')
+        split = self.node(f'{json.dumps([args for _, _, args in COMMANDS])}.map(L.overStdin)')
+        for (name, given, args), over in zip(COMMANDS, split, strict=True):
+            with self.subTest(name=name, given=given):
+                if name in private:
+                    self.assertEqual(over['input'], given[0])
+                    self.assertEqual(over['args'], [word for word in args if word not in ('--', given[0])] + ['--stdin'])
+                else:
+                    self.assertEqual(over, dict(args=args, input=''))
+        self.assertEqual(self.node('[L.overStdin(["set", "{}", "--asked", "2"]), L.overStdin(["set"])]'),
+                         [dict(args=['set', '--stdin', '--asked', '2'], input='{}'), dict(args=['set'], input='')])
+
     def test_a_revoke_leaves_the_other_settings_of_a_waiting_command(self):
         jobs = [dict(name='set', args=['set', json.dumps(dict(auto_locate=True, night=3500)), '--asked', '5']),
                 dict(name='set', args=['set', json.dumps(dict(auto_locate=True))]),
@@ -559,8 +573,10 @@ class Program(TempCase):
         class Reached(Exception):
             pass
         self.patch(sunshift, 'answer', mock.Mock(side_effect=Reached))
-        for name, given, args in COMMANDS:
-            with self.subTest(name=name, given=given), mock.patch.object(sys, 'argv', ['sunshift', *args]), \
+        over = [(name, given, [word for word in args if word not in ('--', given[0])] + ['--stdin'])
+                for name, given, args in COMMANDS if name in ('set', 'appRemove', 'locate', 'locateOnline')]  # as overStdin splits them
+        for name, _, args in COMMANDS + over:
+            with self.subTest(name=name, args=args), mock.patch.object(sys, 'argv', ['sunshift', *args]), \
                     contextlib.redirect_stderr(io.StringIO()) as said, contextlib.redirect_stdout(io.StringIO()):
                 try:
                     sunshift.main()
@@ -985,7 +1001,7 @@ const jobLimit = { restart() {}, stop() {} }
 const limit = []
 const withdrawLimit = { restart() { limit.push("restart") }, stop() { limit.push("stop") } }
 const runner = { createObject: (parent, o) => { const job = { name: o.name, done: o.done, set running(v) {
-  started.push(job.command.slice(3).join(" ")); waiting.push(job) } }; return job } }
+  started.push(job.command.slice(3).map(word => word === "--stdin" ? job.input : word).join(" ")); waiting.push(job) } }; return job } }
 const root = { jobs: [], withdrawing: 0, withdrawRound: 0, jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
 FUNCTIONS
 Object.assign(root, { run, withdraw, nextJob, launch })
@@ -1080,6 +1096,13 @@ console.log(JSON.stringify([queue, revoke, hangs, mixed, overtaken]))
         self.assertEqual((overtaken['held'], overtaken['withdrawing'], overtaken['stopped']), (offs, 1, 0))
         self.assertEqual(overtaken['after'], offs + ['set {"osm_search":true} --asked 41'])
         self.assertEqual(overtaken['end'], [0, 1])
+
+    def test_a_command_gets_its_input_once_and_then_the_end_of_it(self):
+        # network-1. Each command here is a process of its own, so stdin never has to be opened again.
+        runner = SERVICE[SERVICE.index('    id: runner\n'):SERVICE.index('  // Runs the program with these arguments')]
+        self.assertIn('property string input: ""\n', runner)
+        self.assertIn('stdinEnabled: true\n      onStarted: { job.write(job.input); job.stdinEnabled = false }\n', runner)
+        self.assertEqual(len(re.findall(r'\bwrite\(', SERVICE)), 1)
 
     def test_the_status_is_watched_and_the_tick_reads_it_only_when_due(self):
         # A17 idle: watched (made, replaced, removed and made again are seen within milliseconds); the 2-second tick

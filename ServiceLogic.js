@@ -377,6 +377,16 @@ function dequeue(q) {
 // A command of the program that runs beside the queue of Service.run: a location search may wait for the network.
 function apart(args) { return !!args && args[0] === "locate" }
 
+// What a person typed or chose (a place and its coordinates, settings, an app) goes to the program over stdin: every
+// account on the computer can read the arguments of a process while it runs. The queues of the panel and the bar hold
+// the arguments whole; only the start of the process takes them apart. args: what is left of them; input: the text.
+function overStdin(args) {
+  if (args[0] === "set" && args.length > 1) return { args: ["set", "--stdin"].concat(args.slice(2)), input: args[1] }
+  var end = args.indexOf("--")
+  if (end < 0) return { args: args, input: "" }
+  return { args: args.slice(0, end).concat(["--stdin"]), input: args[end + 1] }
+}
+
 // The switches whose "off" takes back a consent to send something (sunshift.py, CONSENTS; a test holds the two
 // together), and what the program answers to a switching-on that came before the last "off".
 var CONSENTS = ["auto_locate", "osm_search"]
@@ -432,7 +442,7 @@ function removalCommand(stateDir) {
 
 // For the tests, which load this file with node; QML ignores it.
 if (typeof module !== "undefined") {
-  module.exports = { removalCommand: removalCommand, apart: apart, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
+  module.exports = { removalCommand: removalCommand, apart: apart, overStdin: overStdin, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
     mayStart: mayStart, updateState: updateState, newerVersion: newerVersion, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, updatePlan: updatePlan, canPreview: canPreview, command: command, result: result, lastError: lastError,
     wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }

@@ -92,13 +92,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(said[4], dict(minimum=1000, maximum=4000, ceiling=4000, value=2700))
 
     def test_a_search_text_that_starts_with_a_dash_is_text_and_no_option(self):
-        said = self.js('[Rules.searchCommand(["run"], "-x", false, false), Rules.searchCommand(["run"], "Bern", true, false), '
-                       'Rules.searchCommand(["run"], "Bern", true, true), Rules.searchCommand(["run"], undefined, false, true)]')
-        self.assertEqual(said, [['run', 'locate', '--offline', '--', '-x'], ['run', 'locate', '--online', '--no-osm', '--', 'Bern'],
-                                ['run', 'locate', '--online', '--', 'Bern'], ['run', 'locate', '--offline', '--', '']])
+        said = self.js('[Rules.searchArgs("-x", false, false), Rules.searchArgs("Bern", true, false), '
+                       'Rules.searchArgs("Bern", true, true), Rules.searchArgs(undefined, false, true)]')
+        self.assertEqual(said, [['locate', '--offline', '--', '-x'], ['locate', '--online', '--no-osm', '--', 'Bern'],
+                                ['locate', '--online', '--', 'Bern'], ['locate', '--offline', '--', '']])
 
     def test_the_search_while_typing_never_goes_online(self):
-        self.assertEqual(self.js('Rules.liveCommand(["run"], "-b")'), ['run', 'locate', '--live', '--offline', '--', '-b'])
+        self.assertEqual(self.js('Rules.liveArgs("-b")'), ['locate', '--live', '--offline', '--', '-b'])
 
     def test_the_switches_that_send_something_wait_for_what_the_file_says(self):
         # (loaded, consentUnknown, locating) for OpenStreetMap (both buttons), Wi-Fi Off and Wi-Fi On.

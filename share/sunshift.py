@@ -1565,6 +1565,27 @@ from loop import (
 )  # noqa: E402,F401
 
 
+STDIN_LIMIT = 64 * 1024  # bytes: many times the longest settings the panel saves
+STDIN_PATIENCE = 10  # seconds: the panel sends its text as the program starts
+
+
+def read_stdin():
+    """The text on standard input, up to its end. The panel and the bar hand over what a person typed or chose this way:
+    every account on the computer can read the arguments of a process while it runs."""
+    import select  # not at the start: the panel's read and the status never need it
+    if sys.stdin is None:  # closed before the program started
+        raise ValueError('Standard input is closed.')
+    data, end = b'', time.monotonic() + STDIN_PATIENCE
+    while select.select([sys.stdin], [], [], max(0, end - time.monotonic()))[0]:
+        part = os.read(sys.stdin.fileno(), STDIN_LIMIT + 1)
+        if not part:
+            return data.decode(errors='replace').removesuffix('\n')
+        data += part
+        if len(data) > STDIN_LIMIT:
+            raise ValueError('The text on standard input is too long.')
+    raise ValueError('The text on standard input did not end in time.')
+
+
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens', 'repair'])
@@ -1582,11 +1603,25 @@ def main():
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
     parser.add_argument('--parent', type=int, help='relocate: the process that asks (the daemon); once it is gone, nothing is sent or saved')
     parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it · set: when it was asked for; a permission taken back after that stays off')
+    parser.add_argument('--stdin', action='store_true', help='set, locate, app remove: read the settings, the place or the app from standard input, as the panel does; an argument is visible to every account on this computer while the command runs')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
 
     def refuse(text):
         parser.error(localize(text))
+
+    if args.stdin and not (args.value is None and args.command in ('set', 'locate') or
+                           args.name is None and (args.command, args.value) == ('app', 'remove')):
+        refuse('--stdin goes with set, locate or app remove, and without the settings, the place or the app as an argument.')
+
+    def text():
+        return read_stdin() if args.stdin else args.value or ''
+
+    def settings():
+        given = text()
+        if args.stdin and not given.strip():
+            raise ValueError('No settings came in on standard input.')
+        return json.loads(given or 'null')
 
     timed = args.command in ('pause', 'extend')
     if args.command in PAUSE_COMMANDS and args.value is not None:
@@ -1597,7 +1632,7 @@ def main():
     if args.command == 'panel':
         answer(panel_data)
     elif args.command == 'set':
-        answer(lambda: set_answer(json.loads(args.value or 'null'), asked=args.asked))
+        answer(lambda: set_answer(settings(), asked=args.asked))
     elif args.command == 'locate':
         if args.offline and args.online:
             refuse('Use --online or --offline, not both.')
@@ -1616,10 +1651,10 @@ def main():
                 return {}
             answer(prepare)
         elif args.live:
-            answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
+            answer(lambda: dict(results=solar.suggest_locations(text()), live=True))
         else:
             def search():
-                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=not args.no_osm and osm_search(),
+                results, online = solar.find_locations(text(), STATE, online=args.online, osm=not args.no_osm and osm_search(),
                                                         osm_allowed=osm_search)
                 return dict(results=results, online=online)
             answer(search)
@@ -1670,8 +1705,8 @@ def main():
     elif args.command == 'app':
         if args.value == 'add' and args.name is None:
             answer(add_front_app)
-        elif args.value == 'remove' and args.name is not None:
-            answer(lambda: remove_app(args.name))
+        elif args.value == 'remove' and (args.stdin or args.name is not None):
+            answer(lambda: remove_app(read_stdin() if args.stdin else args.name))
         elif args.value == 'list' and args.name is None:
             try:
                 list_apps()

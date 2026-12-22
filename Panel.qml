@@ -395,6 +395,15 @@ Panel {
   }
 
   // ------------------------------------------------------------ changing
+  // A process that is given a text over stdin (Logic.overStdin), then the end of it. stdinEnabled goes back to true
+  // before each start; what a process that ends early did not read is lost with it.
+  component InputProcess: Process {
+    property string input: ""
+    stdinEnabled: true
+    onStarted: { write(input); stdinEnabled = false }
+  }
+  function launch(proc, args) { var over = Logic.overStdin(args); proc.command = root.cmd.concat(over.args); proc.input = over.input; proc.stdinEnabled = true; proc.running = true }
+
   // One sunshift command at a time; the panel reads everything again after each.
   function run(args, okText, locates, changes) {
     // A preview still waiting in the service would bring the colour back after the command ended it (F-005). An older
@@ -412,8 +421,7 @@ Panel {
     actionProc.locates = job.locates
     actionProc.changes = job.changes
     actionProc.parts = ({})
-    actionProc.command = root.cmd.concat(job.args)
-    actionProc.running = true
+    root.launch(actionProc, job.args)
   }
 
   // Shows the change at once; a rejected change comes back with the next read.
@@ -434,7 +442,7 @@ Panel {
       root.queue = root.queue.filter(function (job) { return !root.grants(job.changes, back) })
       root.revoking++
       revokeLimit.restart()
-      revoker.createObject(root, { panel: root, round: root.revokeRound, command: root.cmd.concat(["set", JSON.stringify(back)], stamp) }).running = true
+      root.launch(revoker.createObject(root, { panel: root, round: root.revokeRound }), ["set", JSON.stringify(back)].concat(stamp))
     }
     root.run(["set", JSON.stringify(changes)].concat(stamp), okText, locates, changes)
   }
@@ -444,7 +452,7 @@ Panel {
   // One that never reports back (its process could not start) must not hold the queue up for good, nor, should it end
   // after all, count down a newer revoke the queue waits for (as withdrawRound in Service.qml).
   Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revokeRound++; root.revoking = 0; root.next() } }
-  Component { id: revoker; Process { property var panel: null; property int round: 0; onRunningChanged: if (!running && panel) { panel.revoked(round); destroy() } } }
+  Component { id: revoker; InputProcess { property var panel: null; property int round: 0; onRunningChanged: if (!running && panel) { panel.revoked(round); destroy() } } }
   function takenBack(changes) { var back = {}; ["auto_locate", "osm_search"].forEach(function (key) { if (changes[key] === false) back[key] = false }); return Object.keys(back).length ? back : null }
   function grants(changes, back) { return !!changes && Object.keys(back).some(function (key) { return changes[key] === true }) }
   // Changes still waiting in the queue, or being saved, stay on top of what a read in between brings (review of
@@ -526,8 +534,7 @@ Panel {
     var query = root.clean(text)
     if (!root.live || root.searching || query.length < root.shortest(query) || liveProc.running) return
     root.liveQuery = query
-    liveProc.command = Rules.liveCommand(root.cmd, query)
-    liveProc.running = true
+    root.launch(liveProc, Rules.liveArgs(query))
   }
 
   // Arrow keys in the location field: down from the text picks the first result, up from the first goes back.
@@ -605,9 +612,8 @@ Panel {
     root.results = []
     root.say(prepareProc.running ? root.preparing : online ? root.tr("Searching online …") : root.tr("Searching …"), false)
     searchProc.query = root.clean(text)
-    searchProc.command = Rules.searchCommand(root.cmd, text, !!online, !!root.cfg.osm_search)
     searchProc.seq = ++root.searchSeq
-    searchProc.running = true
+    root.launch(searchProc, Rules.searchArgs(text, !!online, !!root.cfg.osm_search))
     searchLimit.restart()
   }
 
@@ -729,7 +735,7 @@ Panel {
   // After each read: the one that brings the saved first place moves the view a last time, once the panel settled.
   function placeSettled() { if (root.landing === "saved" && root.cfg.location) { root.landing = ""; Qt.callLater(root.landAtSchedule) } }
 
-  Process {
+  InputProcess {
     id: actionProc
     property var okText: ""  // shown on success, unless the command's answer brings its own "note"; or a function making it
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
@@ -777,7 +783,7 @@ Panel {
     }
   }
 
-  Process {
+  InputProcess {
     id: searchProc
     property int seq: 0  // the search this run answers; closing the search counts on, so a late answer is dropped
     property string query: ""  // the text it searched for: an answer to other text is not shown (F-007)
@@ -823,7 +829,7 @@ Panel {
   function liveSaid(d) { if (d.ok) root.results = d.results || []; else if (d.ok === false) { root.results = []; root.say(root.loc(d.error), true) } }
   function prepareSaid(d) { if (d && d.ok === false && root.opened) root.say(root.tr("The place list on this computer could not be prepared: %1", root.loc(d.error)), true) }
 
-  Process {
+  InputProcess {
     id: liveProc
     stdout: StdioCollector {
       waitForEnd: true

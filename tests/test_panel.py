@@ -32,6 +32,7 @@ def head_value(title):
 
 
 RULES = library('PanelRules.js', 'Rules')
+LOGIC = library('ServiceLogic.js', 'Logic')
 
 # A stand-in panel whose state words are worked out by the panel's own expressions: canStart, notRunning and
 # holding as bindings, the heads of PAUSE and PROFILE as values; state() sets the rest and reads them all.
@@ -332,16 +333,16 @@ console.log(JSON.stringify(out))
         for name in ('run', 'next', 'change'):
             found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
             functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
-        script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked')) + '''
+        script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked', 'launch')) + '\n' + LOGIC + '''
 let tick = 1000
 const Date = { now: () => tick++ }
 const started = [], beside = []
 function proc(label) { let on = false; return { parts: { done: true }, command: [], get running() { return on },
-  set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
+  set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).map(word => word === "--stdin" ? this.input : word).join(" ")) } } }
 const actionProc = proc("queue")
 const revokeLimit = { restart() {}, stop() {} }
-const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.command = o.command; p.round = o.round; beside.push(p); return p } }
-const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked }
+const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.round = o.round; beside.push(p); return p } }
+const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch }
 function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
 root.run(["pause"], "")                       // under way, holding up the queue
 root.change({ osm_search: true }, "")         // waits; the "off" below takes it out
@@ -362,8 +363,8 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
         self.assertEqual(while_revoking, at_click, 'the queue waits for all of them')
         self.assertEqual(started, at_click + [f'queue {wifi}', f'queue {off}', f'queue {on}'])
         self.assertEqual((queued, revoking), (0, 0))
-        self.assertIn('Component { id: revoker; Process { property var panel: null; property int round: 0; onRunningChanged: if (!running && panel) { panel.revoked(round); destroy() } } }', QML)
-        self.assertIn('revoker.createObject(root, { panel: root, round: root.revokeRound, command: ', QML)
+        self.assertIn('Component { id: revoker; InputProcess { property var panel: null; property int round: 0; onRunningChanged: if (!running && panel) { panel.revoked(round); destroy() } } }', QML)
+        self.assertIn('root.launch(revoker.createObject(root, { panel: root, round: root.revokeRound }), ["set", JSON.stringify(back)].concat(stamp))', QML)
         self.assertIn('Timer { id: revokeLimit; interval: 30000; onTriggered: { root.revokeRound++; root.revoking = 0; root.next() } }', QML)
         self.assertIn("CONSENTS = ('auto_locate', 'osm_search')", program_text())
 
@@ -376,16 +377,16 @@ console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, 
             found = re.search(rf'\n  function {name}\(([^)]*)\) \{{\n(.*?)\n  \}}\n', QML, re.S)
             functions.append(f'function {name}({found[1]}) {{\n{found[2]}\n}}')
         limit = re.search(r'Timer \{ id: revokeLimit; interval: 30000; onTriggered: \{ (.*?) \} \}', QML)[1]
-        script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked')) + '''
+        script = '\n'.join(functions) + '\n' + '\n'.join(function(name) for name in ('takenBack', 'grants', 'revoked', 'launch')) + '\n' + LOGIC + '''
 let tick = 1000
 const Date = { now: () => tick++ }
 const started = [], beside = []
 function proc(label) { let on = false; return { parts: { done: true }, command: [], get running() { return on },
-  set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).join(" ")) } } }
+  set running(v) { on = v; if (v) started.push(label + " " + this.command.slice(1).map(word => word === "--stdin" ? this.input : word).join(" ")) } } }
 const actionProc = proc("queue")
 const revokeLimit = { restart() {}, stop() {} }
-const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.command = o.command; p.round = o.round; beside.push(p); return p } }
-const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked }
+const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.round = o.round; beside.push(p); return p } }
+const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch }
 function limitPassed() { LIMIT }
 function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
 root.change({ osm_search: false }, "")   // revoke A hangs
@@ -912,7 +913,7 @@ console.log(JSON.stringify([root.landing, root.settingsOpen, log]))
         script = '''
 const searchProc = { running: false }, prepareProc = { running: false }
 const liveTimer = { stop() {}, restart() {} }, searchLimit = { stop() {}, restart() {} }
-Object.assign(root, { clean: t => String(t || "").trim(), shortest: () => 2, searchSaid: () => false, say() {}, cmd: [],
+Object.assign(root, { clean: t => String(t || "").trim(), shortest: () => 2, searchSaid: () => false, say() {}, launch(p) { p.running = true },
                       searchFlags: () => [], live: false, searching: false, results: [], note: "" })
 locationField.text = ""
 const out = []
@@ -2568,11 +2569,35 @@ console.log(JSON.stringify(new Set(keys).size))"""
 
     def test_search_text_cannot_be_read_as_an_option(self):
         # A text starting with "-" must reach `locate` as text (Antigravity F-005).
-        self.assertIn('Rules.liveCommand(root.cmd, query)', QML)
-        self.assertEqual(self.node('console.log(JSON.stringify(Rules.liveCommand(["run"], "--help")))'), ['run', 'locate', '--live', '--offline', '--', '--help'])
-        self.assertIn('Rules.searchCommand(root.cmd, text, !!online, !!root.cfg.osm_search)', QML)
-        self.assertEqual(self.node('console.log(JSON.stringify([Rules.searchCommand(["run"], "-x", false, false), Rules.searchCommand(["run"], undefined, true, true)]))'),
-                         [['run', 'locate', '--offline', '--', '-x'], ['run', 'locate', '--online', '--', '']])
+        self.assertIn('root.launch(liveProc, Rules.liveArgs(query))', QML)
+        self.assertEqual(self.node('console.log(JSON.stringify(Rules.liveArgs("--help")))'), ['locate', '--live', '--offline', '--', '--help'])
+        self.assertEqual(self.node('console.log(JSON.stringify([Rules.searchArgs("-x", false, false), Rules.searchArgs(undefined, true, true)]))'),
+                         [['locate', '--offline', '--', '-x'], ['locate', '--online', '--', '']])
+
+    def test_what_a_person_typed_or_chose_goes_in_over_stdin(self):
+        # network-1: the place looked for and the home coordinates stood in the arguments, which every account on the
+        # computer can read while the process runs.
+        script = LOGIC + function('launch') + """
+const started = []
+function proc() { return { stdinEnabled: false, input: "old", set running(v) { started.push([this.command, this.input, this.stdinEnabled, v]) } } }
+const root = { cmd: ["py", "run.py"] }, used = proc()
+launch(used, Rules.liveArgs("Bern"))
+used.stdinEnabled = false  // closed once the text was written
+launch(used, Rules.searchArgs("Example Street 12", true, false))
+used.stdinEnabled = false
+launch(used, ["pause"])
+console.log(JSON.stringify(started))
+"""
+        self.assertEqual(self.node(script), [[['py', 'run.py', 'locate', '--live', '--offline', '--stdin'], 'Bern', True, True],
+                                             [['py', 'run.py', 'locate', '--online', '--no-osm', '--stdin'], 'Example Street 12', True, True],
+                                             [['py', 'run.py', 'pause'], '', True, True]])
+        # The text goes in once for each start, and the end of the input right after it.
+        self.assertIn('property string input: ""\n    stdinEnabled: true\n    onStarted: { write(input); stdinEnabled = false }\n', QML)
+        self.assertEqual(len(re.findall(r'\bwrite\(', QML)), 1)
+        for name in ('actionProc', 'searchProc', 'liveProc'):
+            self.assertRegex(QML, rf'\n  InputProcess \{{\n    id: {name}\n')
+            self.assertNotIn(f'{name}.command', QML)
+            self.assertNotIn(f'{name}.running = true', QML)
 
     def test_start_button_also_for_a_service_that_is_not_running(self):
         # A dead service leaves status.json without "stopped": the panel still offers the start (Antigravity F-013).
@@ -2594,7 +2619,7 @@ console.log(JSON.stringify(new Set(keys).size))"""
         # Closed and opened again at once: the aborted command's empty answer belongs to the search before, and is
         # not "Location search failed." (Antigravity F-004, 29.11.). Each search and each closing counts on.
         self.assertIn('root.searchSeq++', QML.split('onEditingLocationChanged:')[1].split('\n')[0])
-        self.assertRegex(QML, r'(?s)function search\(text, online\) \{.*?searchProc\.seq = \+\+root\.searchSeq.*?searchProc\.running = true')
+        self.assertRegex(QML, r'(?s)function search\(text, online\) \{.*?searchProc\.seq = \+\+root\.searchSeq\s*root\.launch\(searchProc, ')
 
     def test_a_slow_search_does_not_cover_newer_typing(self):
         # 1.7.3: typing while an Enter search runs makes its answer stale: drop it, suggest for the new text instead.
@@ -2773,7 +2798,7 @@ console.log(JSON.stringify(seen))
 
     def test_enter_says_whether_the_search_may_go_online(self):
         # Marketplace review of 1.9.0 (#16856): Enter asks the place list only; the flag is always said out loud.
-        self.assertIn('searchProc.command = Rules.searchCommand(root.cmd, text, !!online, !!root.cfg.osm_search)', QML)
+        self.assertIn('root.launch(searchProc, Rules.searchArgs(text, !!online, !!root.cfg.osm_search))', QML)
 
     def test_a_search_right_after_switching_openstreetmap_off_says_so(self):
         # Neon on 1.9.2 (F-001): the switch shows "Off" at once, but is saved by a command in the queue; a search
@@ -2987,7 +3012,7 @@ console.log(JSON.stringify(seen))
 
     def test_suggestions_never_go_online(self):
         # Review of 1.9.2 (F-001): suggestions while typing say --offline, like Enter.
-        self.assertIn('liveProc.command = Rules.liveCommand(root.cmd, query)', QML)
+        self.assertIn('root.launch(liveProc, Rules.liveArgs(query))', QML)
 
     def test_online_search_openstreetmap_and_forgetting_are_offered(self):
         # 1.8.2: the place list answers first; the network only on "Search online", OpenStreetMap only when on.

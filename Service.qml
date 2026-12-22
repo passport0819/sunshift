@@ -159,6 +159,9 @@ Item {
       property string name: ""
       property var parts: ({})
       property var done: null
+      property string input: ""
+      stdinEnabled: true
+      onStarted: { job.write(job.input); job.stdinEnabled = false }
       function arrived(part, value) {
         job.parts[part] = value
         if (!("out" in job.parts && "err" in job.parts && "code" in job.parts)) return
@@ -245,7 +248,9 @@ Item {
   Timer { id: withdrawLimit; interval: 30000; onTriggered: { root.withdrawRound++; root.withdrawing = 0; root.nextJob() } }
   function launch(name, args, done) {
     var job = runner.createObject(root, { name: name, done: done })
-    job.command = root.program.concat(args)
+    var over = Logic.overStdin(args)
+    job.command = root.program.concat(over.args)
+    job.input = over.input
     job.running = true
   }
 

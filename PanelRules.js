@@ -103,12 +103,12 @@ function bedtimeColour(cfg) {
 // How a search for a place may look: online (OpenStreetMap too only when the user allowed it) or on this computer.
 function searchFlags(online, osm) { return online ? (osm ? ["--online"] : ["--online", "--no-osm"]) : ["--offline"] }
 
-// What to run for it: the program's command with the text after "--", so a text that starts with a dash is a text and
+// What to run for it: the program's arguments with the text after "--", so a text that starts with a dash is a text and
 // no option.
-function searchCommand(cmd, text, online, osm) { return cmd.concat(["locate"], searchFlags(online, osm), ["--", String(text || "")]) }
+function searchArgs(text, online, osm) { return ["locate"].concat(searchFlags(online, osm), ["--", String(text || "")]) }
 
 // What to run while typing: the offline search only, and never online.
-function liveCommand(cmd, query) { return cmd.concat(["locate", "--live", "--offline", "--", query]) }
+function liveArgs(query) { return ["locate", "--live", "--offline", "--", query] }
 
 // The switches that send something: the answer is in and what the file says about them is known. OpenStreetMap's two
 // buttons and Wi-Fi's Off button wait for that; Wi-Fi's On is also locked while a lookup runs, Off stays to cancel it.
