@@ -231,8 +231,9 @@ class Loop(TempCase):
     """The helper's own loop (ctm.main) with a stand-in for the Wayland binding: what it hands to the screens when
     the settings file changes under it. No waiting: the stand-in drives the steps and the clock."""
 
-    def run_loop(self, contents, same_time=False):
-        """The plans the loop applies while the settings file takes each of `contents` in turn, one per pass."""
+    def run_loop(self, contents, same_time=False, code=0, **state):
+        """The plans the loop applies while the settings file takes each of `contents` in turn, one per pass.
+        state: attributes of the stand-in; code: how the helper ends."""
         import signal
         import types
         test, config, plans = self, self.tmp / 'config.json', []
@@ -273,11 +274,13 @@ class Loop(TempCase):
 
             def read(self):
                 os.read(wake, 1)
-                return True
 
             def close(self):
                 test.closed = True
 
+        for name, value in state.items():
+            setattr(Wayland, name, value)
+        self.closed = False
         ticks = iter(range(1, 10**6))
         self.patch(ctm, 'time', types.SimpleNamespace(monotonic=lambda: float(next(ticks))))  # every pass looks at the file
         self.patch(ctm, 'load_protocol', lambda cache: object)
@@ -288,9 +291,34 @@ class Loop(TempCase):
         for number in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
         save(json.dumps(dict(neutral_screens=['DP-1'])))
-        self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache')]), 0)
-        self.assertTrue(self.closed)
+        self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache')]), code)
+        self.assertTrue(self.closed, 'python-pywayland crashes at the end of the process with a connection left open')
         return plans
+
+    def test_colours_held_by_another_program_are_let_go_of_before_the_end(self):
+        # Seen with a real Hyprland on 22.12. (F-421): the connection was left open, python-pywayland crashed as the
+        # process ended (signal 11), and the daemon took that for an accident: it tried three times, ending hyprsunset
+        # each time, and then named the wrong reason.
+        self.assertEqual(self.run_loop([], code=ctm.EXIT_BLOCKED, blocked=True), [])
+        self.assertEqual(self.run_loop([], code=ctm.EXIT_UNAVAILABLE, manager=None), [])
+
+    def test_the_end_of_hyprland_ends_the_helper_without_a_traceback(self):
+        def gone(wayland):
+            raise ConnectionError('Hyprland is gone')
+        for name in ('read', 'pending'):
+            with self.subTest(name):
+                self.run_loop(['{}'], code=1, **{name: gone})
+
+    def test_the_binding_reports_a_lost_connection_as_one(self):
+        # python-pywayland raises RuntimeError for it (F-421).
+        class Display:
+            def dispatch(self, block):
+                raise RuntimeError('Failed with error: 32')
+        binding = object.__new__(ctm.Wayland)
+        binding.display = Display()
+        for look in (binding.read, binding.pending):
+            with self.assertRaises(ConnectionError):
+                look()
 
     def test_a_damaged_list_keeps_the_neutral_screen_until_it_is_repaired(self):
         # F-305: the loop hands the last choice on. Without that, a screen that was to stay neutral was coloured

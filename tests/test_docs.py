@@ -122,7 +122,9 @@ class Details(unittest.TestCase):
         # Review of U22: the Tests section says no test runs the Wayland part that needs python-pywayland; this
         # section said single screens were tested "with python-pywayland". It says what was run and what was not.
         self.assertNotIn('(with `python-pywayland`) were tested', part)
-        self.assertIn('the Wayland part that needs `python-pywayland` was not run', ' '.join(part.split()))
+        # Since 22.12. it did run, with virtual screens: the section says so, and what is still missing.
+        self.assertIn('with virtual screens', ' '.join(part.split()))
+        self.assertIn('No second physical screen was used', ' '.join(part.split()))
 
     def test_tested_with_says_what_was_run_of_this_version(self):
         # doku-4: the section named only 2.0, three days before the tidying on removal was written. It names this

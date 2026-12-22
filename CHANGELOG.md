@@ -85,6 +85,9 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   later (F-419).
 - By day the screen no longer turns a trace warmer (2 % less blue) for half a second every five minutes and after a
   resume, when Sunshift says neutral again (F-420).
+- Screens of their own: when another program already holds the screen colours, Sunshift says so at once. The helper
+  crashed instead, was started three times, and the panel then named the wrong reason. It also ends without an error
+  trace when Hyprland ends (F-421).
 - Clearing old removal helpers leaves unrelated files alone: a copy with any other file, folder or link in it stays as it is (F-408, F-417).
   A link that leads out of Sunshift's state folder starts nothing (F-418).
 - Removing Sunshift just after its first start briefly waits for a pending helper. A superseded helper cannot

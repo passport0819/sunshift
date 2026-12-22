@@ -423,7 +423,7 @@ class Keeper:
         return self.until is None or now >= self.until
 
 
-# ------------------------------------------------------------------ Wayland (needs python-pywayland; untested here)
+# ------------------------------------------------------------------ Wayland (needs python-pywayland; no test runs it)
 
 def load_protocol(cache):
     """The Python classes of hyprland-ctm-control-v1, written by pywayland's own scanner from the shipped XML into
@@ -488,12 +488,18 @@ class Wayland:
 
     def pending(self):
         """Handle what was read already (by a round trip), and send what waits, before the next wait."""
-        self.display.dispatch(block=False)
+        self._dispatch(block=False)
         self.display.flush()
 
     def read(self):
-        """Take what Hyprland sent. False once it is gone."""
-        return self.display.dispatch(block=True) != -1
+        """Take what Hyprland sent."""
+        self._dispatch(block=True)
+
+    def _dispatch(self, block):
+        try:
+            self.display.dispatch(block=block)
+        except RuntimeError as error:  # how python-pywayland reports a lost connection
+            raise ConnectionError(f'Hyprland is gone: {error}') from error
 
     def close(self):
         if self.manager:
@@ -504,8 +510,6 @@ class Wayland:
 
 def main(argv=None):
     import argparse
-    import select
-    import signal
     parser = argparse.ArgumentParser(prog='sunshift-ctm', description=__doc__.split('\n\n')[0])
     parser.add_argument('--config', required=True, help="Sunshift's settings file, for neutral_screens")
     parser.add_argument('--cache', default=str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'sunshift'))
@@ -528,12 +532,27 @@ def main(argv=None):
     except Exception as error:  # noqa: BLE001 - no Wayland display, or not Hyprland
         print(f'sunshift-ctm: {error}', file=sys.stderr)
         return EXIT_UNAVAILABLE
-    if wayland.manager is None:
-        print('sunshift-ctm: this compositor has no hyprland-ctm-control-v1', file=sys.stderr)
-        return EXIT_UNAVAILABLE
-    if wayland.blocked:
-        print('sunshift-ctm: another program holds the colour matrices', file=sys.stderr)
-        return EXIT_BLOCKED
+    # From here on the connection is closed on every way out: python-pywayland crashes as the process ends when it is
+    # left open (signal 11), and the daemon would not learn why the helper ended (F-421).
+    try:
+        if wayland.manager is None:
+            print('sunshift-ctm: this compositor has no hyprland-ctm-control-v1', file=sys.stderr)
+            return EXIT_UNAVAILABLE
+        if wayland.blocked:
+            print('sunshift-ctm: another program holds the colour matrices', file=sys.stderr)
+            return EXIT_BLOCKED
+        return hold(wayland, outputs, sunset, dirty, args, path)
+    except ConnectionError as error:
+        print(f'sunshift-ctm: {error}', file=sys.stderr)
+        return 1
+    finally:
+        wayland.close()  # Hyprland sets every screen neutral
+
+
+def hold(wayland, outputs, sunset, dirty, args, path):
+    """Hold the screens' colours and answer the socket, until the helper is asked to end. The exit code."""
+    import select
+    import signal
     running = [True]
     signal.signal(signal.SIGTERM, lambda *_: running.__setitem__(0, False))
     signal.signal(signal.SIGINT, lambda *_: running.__setitem__(0, False))
@@ -551,8 +570,7 @@ def main(argv=None):
                 continue
             for item in ready:
                 if item is wayland:
-                    if not wayland.read():
-                        return 1
+                    wayland.read()
                 elif item is listener.sock:
                     conn, _ = listener.sock.accept()
                     clients.append(conn)
@@ -579,7 +597,6 @@ def main(argv=None):
         for conn in clients:
             conn.close()
         listener.close()
-        wayland.close()  # Hyprland sets every screen neutral
     return 0
 
 

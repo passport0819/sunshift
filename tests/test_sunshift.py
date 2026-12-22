@@ -3157,6 +3157,34 @@ class Sleeping(TempCase):
                 self.assertEqual(sleeper.wait(None, 30, sunshift.Watch(), children=(fd,))[2], role)
 
 
+def tied(*command):
+    """The command, ended by the kernel should the test run be killed (a time limit): seen on 22.12., a daemon of its
+    own process group stayed behind, held the checker's pipe open and would have run on for good."""
+    setpriv = shutil.which('setpriv')
+    return [*([setpriv, '--pdeathsig', 'KILL'] if setpriv else []), *command]
+
+
+class Tied(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('setpriv'), 'setpriv is not installed')
+    def test_what_a_test_started_ends_when_the_run_is_killed(self):
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        run = subprocess.Popen([sys.executable, '-P', '-c', f"""import sys, time, subprocess
+sys.path.insert(0, {str(ROOT / 'tests')!r})
+from test_sunshift import tied
+subprocess.Popen(tied('sh', '-c', 'echo up; exec sleep 40'), stdout={write}, pass_fds=({write},), process_group=0)
+time.sleep(40)"""], pass_fds=(write,))
+        os.close(write)
+        try:
+            self.assertTrue(select.select([read], [], [], 60)[0])
+            self.assertEqual(os.read(read, 9), b'up\n')
+        finally:
+            run.kill()
+            run.wait()
+        self.assertTrue(select.select([read], [], [], 15)[0], 'it goes on after the run was killed')
+        self.assertEqual(os.read(read, 9), b'')
+
+
 class Daemon(TempCase):
     """The real daemon process, started as the bar starts it (share/run.py), with stand-ins for hyprctl, nmcli and
     the programs that look for, end and start hyprsunset."""
@@ -3205,7 +3233,7 @@ exit 0''',
         self.daemon_env = env
         # A group of its own: at the end the stand-ins it started go with it, so none of them writes into the test's
         # folder while that is removed (seen under the load of a parallel run).
-        process = subprocess.Popen([sys.executable, '-P', str(ROOT / 'share/run.py'), 'daemon', *arguments], env=env,
+        process = subprocess.Popen(tied(sys.executable, '-P', str(ROOT / 'share/run.py'), 'daemon', *arguments), env=env,
                                    process_group=0)
         self.addCleanup(process.wait)
         self.addCleanup(self.end_group, process)
@@ -6059,7 +6087,7 @@ class DaemonPreview(TempCase):
 
         def ipc(*args):
             self.sent.append(args)
-            if starting[0] and len(args) == 2:
+            if starting[0] and (len(args) == 2 or args == ('identity',)):
                 starting[0] = False
                 raise RuntimeError('Cannot reach the color service.')
             return '6500' if args == ('temperature',) else ''
@@ -6071,7 +6099,8 @@ class DaemonPreview(TempCase):
             clock.__setitem__(0, clock[0] + 11), mono.__setitem__(0, mono[0] + 11)), *[second] * 8], prepare=prepare)
         self.assertEqual(self.sent.count(('restart',)), 1)
         after = self.sent[self.sent.index(('restart',)):]
-        self.assertIn(('temperature', 6500), after[after.index(('restart',)) + 2:])  # again once it answers
+        self.assertEqual(after.pop(), ('identity',))  # the end of the daemon
+        self.assertEqual(after.count(('identity',)), 2)  # refused by the one still starting, and again once it answers
 
     def test_a_reassert_does_not_make_a_held_wheel_colour_jump(self):
         # Review F-003: the reassert's reading of the screen overwrote the variable that tracks the hold's start, so

@@ -29,8 +29,10 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 - hyprsunset 0.4.0
 - Python 3.14
 
-Single screens were tested only in their logic, with a stand-in for the screens: the Wayland part that needs
-`python-pywayland` was not run, and no second screen was used.
+Single screens were tested then only in their logic, with a stand-in for the screens. On 22 December 2026 the Wayland
+part that needs `python-pywayland` (0.4.19) ran against a real Hyprland 0.57.2 in a window of its own, with virtual
+screens: one warm and one neutral, changed over, a third plugged in and out, a second program refused, and the end of
+Hyprland. What was checked is the colour sent for each screen. No second physical screen was used.
 
 A Sunshift 2.2 development build ran on one physical display. The panel and colour changes were checked by eye.
 In a separate test, the installed Omarchy removal command ran against a temporary installation in a private Wayland
@@ -668,7 +670,7 @@ change shows up as a survivor. The tool is for development only (`tools/mutation
 it needs `coverage` and `pytest`); the plugin never runs it.
 
 The Wayland part of the helper for single screens (`Wayland` and `load_protocol` in `share/ctm.py`) needs
-`python-pywayland` and a running Hyprland, so no test runs it. With the package installed, check by hand: choose
+`python-pywayland` and a running Hyprland, so no automated test runs it. With the package installed, check by hand: choose
 **Stays neutral** for one screen and see it turn neutral while the others stay warm; plug that screen out and in
 again; press `Super + Alt + N` and the `Super` + brightness keys; run `hyprctl hyprsunset temperature`; end the helper
 (`pkill -f share/ctm.py`) and see it come back; choose **Follows schedule** again and see hyprsunset back
