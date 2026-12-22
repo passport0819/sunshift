@@ -53,7 +53,9 @@ def changed(folder, known):
 
 def target(link):
     """Where a link leads, said so that it holds from another folder too, and once this one is gone."""
-    return os.path.normpath(os.path.join(os.path.realpath(os.path.dirname(link)), os.readlink(link)))
+    folder, name = os.path.split(os.path.join(os.path.realpath(os.path.dirname(link)), os.readlink(link)))
+    # Only the folder is resolved: `..` after a link is the folder above the link's target.
+    return os.path.join(os.path.realpath(folder), name) if name not in ('', '.', '..') else os.path.realpath(link)
 
 
 def same(one, two):

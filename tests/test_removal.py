@@ -286,7 +286,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertIn(keys.LINE, self.main.read_text())
         self.assertIn('NightLight', self.items())  # the other step was done
         said = (self.tmp / 'notified').read_text()
-        self.assertIn(f'the line with hypr.sunshift_keys out of {self.main}', said)
+        self.assertIn(f"Take Sunshift's lines out of {self.keys}. If none of your own are left in it, delete it, and the line with hypr.sunshift_keys in {self.main}", said)
         self.assertIn(str(self.keys), said)
         self.assertNotIn('NightLight', said)
 

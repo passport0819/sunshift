@@ -1379,6 +1379,8 @@ def relocate(parent=None):
                     return False  # fixed times chosen or the switch turned off meanwhile: not taken over, so not found
                 if c['location'] != location:
                     with checked_settings(c | dict(location=location)) as c:
+                        if gone():  # the sun times took a moment
+                            return False
                         atomic_json(CONFIG / 'config.json', c, read)
                     profile_follows_morning(time.time(), c, before)
                     pause_follows_schedule(time.time(), c, before)

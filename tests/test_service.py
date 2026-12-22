@@ -895,9 +895,8 @@ class Teardown(unittest.TestCase):
         self.quickly()
         left = self.tmp / 'left'
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >> {left}\n')
+        self.addCleanup(lambda: [os.kill(int(number), signal.SIGKILL) for number in (left.read_text().split() if left.exists() else [])])
         self.run_it()
-        for number in left.read_text().split():
-            self.addCleanup(os.kill, int(number), signal.SIGKILL)
         self.assertEqual(len(left.read_text().split()), 3)
         with open(self.lock, 'w') as free:
             fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)

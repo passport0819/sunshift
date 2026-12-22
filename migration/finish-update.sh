@@ -374,6 +374,7 @@ if [[ -z $PREVIEW ]] && $had_units && [[ ! -L $BACKUP && ! -e $units_removed ]];
     echo made > "$units_removed" || true
   fi
 fi 2>/dev/null
+if $changed_service && [[ -z $PREVIEW ]] && ! same_as_saved "$UNITS/sunshift.service" "$kept_service"; then changed_meanwhile "$UNITS/sunshift.service"; fi
 if unit_of_1_9 || $changed_service; then
   [[ -n $PREVIEW ]] || systemctl --user disable sunshift.service 2>/dev/null || true
   drop "$UNITS/sunshift.service"

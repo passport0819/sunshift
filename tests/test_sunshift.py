@@ -3960,7 +3960,13 @@ until [[ -e {self.tmp}/go ]]; do sleep .05; done
         process.wait()
         self.assertTrue(lookup.exists())
         (self.tmp / 'go').touch()  # no networks listed: a lookup that failed, noted as one while the daemon runs
-        self.until(lambda: not lookup.exists() or lookup.joinpath('stat').read_text().rpartition(')')[2].split()[0] == 'Z')
+
+        def ended():
+            try:
+                return lookup.joinpath('stat').read_text().rpartition(')')[2].split()[0] == 'Z'
+            except (FileNotFoundError, ProcessLookupError):
+                return True
+        self.until(ended)
         self.assertFalse((self.tmp / 'st/sunshift/locate.json').exists())
 
     def test_fixed_times_end_a_running_lookup_and_sun_times_start_one_again(self):

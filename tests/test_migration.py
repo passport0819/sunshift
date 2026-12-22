@@ -1934,6 +1934,8 @@ class ChangedFilesOf1_9(MigrationCase):
                          ('ExecStart=.*', 'ExecStart=/usr/bin/nice -n 10 %h/.local/bin/sunshift daemon'),
                          ('ExecStart=.*', 'ExecStart=/bin/sh -c "sleep 5; exec %h/.local/bin/sunshift daemon"'),
                          ('ExecStart=.*', 'ExecStart=-%h/.local/bin/sunshift daemon'),
+                         # systemd's escape for a letter of the path
+                         ('ExecStart=.*', lambda _: 'ExecStart=/usr/bin/python3 "%h/.local/share/sun\\x73hift/sunshift.py" daemon'),
                          ('ExecStart=.*', 'ExecStart=/usr/bin/python3 ${HOME}/.local/share/sunshift/sunshift.py daemon'),
                          ('ExecStart=.*', lambda _: 'ExecStart=/usr/bin/python3 \\\n  %h/.local/share/sunshift/sunshift.py daemon')):
             with self.subTest(old=old, new=new):
@@ -1974,6 +1976,19 @@ class ChangedFilesOf1_9(MigrationCase):
         self.assertEqual(taken.read_text(), 'mine\n')
         self.assertEqual(len(list(self.units.glob('sunshift.service*'))), 2)
 
+    def test_a_service_saved_anew_after_it_was_kept_is_not_removed(self):
+        self.unit.write_text(self.unit.read_text() + 'Nice=5\n')
+        newer = self.unit.read_text() + '# saved by an editor just now\n'
+        (self.tmp / 'newer').write_text(newer)
+        stub = self.tmp / 'tools/python3'
+        # changed.py runs after the service was kept and before it goes.
+        stub.write_text(f'#!/bin/bash\n[[ "$*" == *changed.py* ]] && mv "{self.tmp}/newer" "{self.unit}"\nexec /usr/bin/python3 "$@"\n')
+        stub.chmod(0o755)
+        done = self.finish()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(f'{self.unit} was changed by something else just now', done.stderr)
+        self.assertEqual(self.unit.read_text(), newer)
+
     def test_a_run_after_one_that_was_cut_off_still_says_where_the_service_is(self):
         # Second look, update-5: the note was only in the first run, whose words the user may never have seen.
         self.unit.write_text(self.unit.read_text() + 'Nice=5\n')
@@ -2005,7 +2020,8 @@ class ChangedFilesOf1_9(MigrationCase):
 
     def test_a_service_that_starts_something_else_is_the_users_and_stays(self):
         # Also one that starts a program of the user's own in the folder 1.9 used.
-        for command in ('/usr/bin/python3 %h/src/sunshift/share/sunshift.py daemon', '/usr/bin/true', '/usr/bin/python3 %h/.local/share/sunshift/sunshift.py.old'):
+        # Or one that only reads the old program.
+        for command in ('/usr/bin/python3 %h/src/sunshift/share/sunshift.py daemon', '/usr/bin/true', '/usr/bin/sha256sum %h/.local/share/sunshift/sunshift.py', '/usr/bin/python3 %h/.local/share/sunshift/sunshift.py.old'):
             with self.subTest(command=command):
                 self.setUp()
                 changed = re.sub('ExecStart=.*', f'ExecStart={command}', self.unit.read_text())
@@ -2137,6 +2153,16 @@ class ChangedProgramFiles(MigrationCase):
                 self.assertTrue((self.kept / 'solar.py').is_symlink())
                 self.assertEqual((self.kept / 'solar.py').resolve(), own)
                 self.assertEqual(self.held(), self.changed | {'solar.py': 'mine\n'})
+
+    def test_a_link_through_another_link_and_back_leads_to_the_same_file(self):
+        # `..` after a link is the folder above what that link leads to, not the one the name stands in.
+        (self.tmp / 'deep/in').mkdir(parents=True)
+        (self.tmp / 'alias').symlink_to(self.tmp / 'deep/in')
+        (self.tmp / 'deep/mine.py').write_text('mine\n')
+        (self.data / 'solar.py').unlink()
+        (self.data / 'solar.py').symlink_to(f'{self.tmp}/alias/../mine.py')
+        self.finished()
+        self.assertEqual((self.kept / 'solar.py').read_text(), 'mine\n')
 
     def test_names_that_are_taken_stay_and_the_staged_program_is_looked_at_too(self):
         (self.kept / 'vendor').mkdir(parents=True)

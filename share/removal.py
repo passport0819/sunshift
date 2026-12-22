@@ -157,7 +157,9 @@ def tidy(plugin, mine, memory):
     except (OSError, ValueError) as error:
         done['keys'] = dict(error=str(error))
     try:
-        memory = indicator.remembered() or memory
+        # Only while the whole folder is gone (deleted along with the plugin): a memory gone alone was cleared, as the icon
+        # came back meanwhile, and what the user did since counts.
+        memory = indicator.remembered() or (None if state().is_dir() else memory)
         if still(plugin, mine) and memory:
             done['indicator'] = indicator.show(memory)
     except (OSError, ValueError) as error:
@@ -174,8 +176,8 @@ def tell(done):
     folder = keys.hypr()
     left = []
     if 'error' in done.get('keys', {}):
-        left.append(f"The Super + brightness keys could not be taken out. Take the line with hypr.sunshift_keys out of "
-                    f"{folder / 'hyprland.lua'} and Sunshift's lines out of {folder / keys.FILE}.")
+        left.append(f"The Super + brightness keys could not be taken out. Take Sunshift's lines out of {folder / keys.FILE}. "
+                    f"If none of your own are left in it, delete it, and the line with hypr.sunshift_keys in {folder / 'hyprland.lua'}.")
     if 'error' in done.get('indicator', {}):
         left.append("Omarchy's night-light icon could not be brought back. If it is not in the bar, add \"NightLight\" to the "
                     f"items of omarchy.indicators in {indicator.bar_file()}.")
