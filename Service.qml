@@ -573,7 +573,7 @@ Item {
       '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(hyprctl hyprsunset temperature 2>/dev/null); ' +
       'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; fi; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
-      'printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$2.tmp" && mv -f "$2.tmp" "$2"; }; ' +
+      't=$(mktemp "$2.XXXXXX") && printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$t" && mv -f "$t" "$2" || rm -f "$t"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',
       "sunshift-teardown", daemon.running ? String(daemon.processId) : "", root.runtimeDir + "/status.json", root.stateDir + "/daemon.lock", Logic.NOT_NEUTRAL, root.program[2]])
   }

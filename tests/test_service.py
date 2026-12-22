@@ -842,6 +842,26 @@ class Teardown(unittest.TestCase):
         self.run_it()
         self.assertEqual(json.loads(self.status.read_text())['error'], sunshift.NOT_NEUTRAL)
 
+    def test_the_status_is_never_written_through_a_link(self):
+        # files-1: the text went to status.json.tmp first, a name anyone can know. A link put there was followed: the
+        # file it named was overwritten, and status.json became the link.
+        self.quickly()
+        notes = self.tmp / 'notes.txt'
+        notes.write_text('keep')
+        (self.tmp / 'status.json.tmp').symlink_to(notes)
+        self.run_it()
+        self.assertEqual(notes.read_text(), 'keep')
+        self.assertFalse(self.status.is_symlink())
+        self.assertTrue(json.loads(self.status.read_text())['stopped'])
+        self.assertEqual(sorted(p.name for p in self.tmp.glob('status.json*')), ['status.json', 'status.json.tmp'])
+
+    def test_a_status_that_cannot_be_put_in_place_leaves_no_file_behind(self):
+        self.quickly()
+        (self.fake / 'mv').write_text('#!/bin/sh\nexit 1\n')
+        (self.fake / 'mv').chmod(0o755)
+        self.run_it()
+        self.assertEqual([p.name for p in self.tmp.glob('status.json*')], ['status.json'])
+
     def test_a_failed_reset_with_nothing_holding_the_colours_is_no_error(self):
         # Review of 13.12., Antigravity F-005: with a screen kept neutral the helper answers hyprsunset's socket. When
         # the plugin goes, the helper waits for a next process that never comes, ends, and the screens go neutral;
