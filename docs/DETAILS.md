@@ -38,6 +38,13 @@ A Sunshift 2.2 development build ran on one physical display. The panel and colo
 In a separate test, the installed Omarchy removal command ran against a temporary installation in a private Wayland
 session with a small Quickshell bar. The service started its helper, which removed the optional keys and restored
 the icon. The test used stand-ins for desktop services. Removal from a full everyday desktop is still untested.
+
+Two development builds of 2.2 ran on the same laptop on 22 December 2026 with Hyprland 0.57.2, and the colour was read
+from the graphics driver. After three suspends to memory (44, 18 and 8 seconds) the first reading of the lit screen,
+0.7 seconds after the wake, was right: neutral by day, 2300 K at 60 % in Candlelight, neutral in a pause. A pause of a minute
+ended within 0.1 seconds of its time, a restart of the bar kept the colour, and one that found no filter brought it
+back in 10 seconds. A pause that ends during a suspend and hibernation were not tested on a real computer.
+
 See also `tests/test_removal.py` for the individual steps and [Tests](#tests) for the automated checks.
 
 ## How it runs
