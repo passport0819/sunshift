@@ -282,7 +282,13 @@ for earlier in "$BACKUP"/hyprsunset.conf.earlier.*; do
   [[ -e $earlier || -L $earlier ]] || continue
   put_beside "$earlier" "Note: a $conf saved by an earlier update is in " "."
 done
-if ! holds_note && [[ -e $saved || -L $saved ]] && ! same_as_saved "$conf" "$saved"; then
+written_through=
+if [[ -L $conf && -e $saved && ! -L $saved ]] && cmp -s -- "$conf" <(hyprsunset_note); then
+  # Up to 1.9.1 the installer wrote its note through a link of the user's: only they can say where the file belongs.
+  put_beside "$saved" "" ""
+  written_through=${notes[-1]}
+  unset 'notes[-1]'
+elif ! holds_note && [[ -e $saved || -L $saved ]] && ! same_as_saved "$conf" "$saved"; then
   put_beside "$saved" "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in " "."
 fi
 # keep_aside <file> <name>: the user's version of a file that goes below is kept beside it, under that name or the next
@@ -336,6 +342,9 @@ if (( ${#programs[@]} > 0 )) && ! python3 -I "$SRC/changed.py" ${PREVIEW:+--prev
   not_kept "$DATA" "$kept_files"
 fi
 (( ${#notes[@]} == 0 )) || printf '%s\n' "${notes[@]}"
+if [[ -n $written_through ]]; then
+  echo "Note: $conf is a link, and an older Sunshift wrote its two lines into the file it leads to, so that file stays as it is. Your settings from before are in $written_through: copy them back into it."
+fi
 if $changed_service; then
   echo "Note: $UNITS/sunshift.service was changed since Sunshift 1.9 wrote it. Its program goes, so the service ends, and your version is kept as $kept_service."
 fi

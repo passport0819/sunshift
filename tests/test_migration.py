@@ -656,6 +656,25 @@ class Finish(MigrationCase):
         self.finished()
         self.assertEqual(self.sunset.read_text(), 'profile { time = 6:00 }\n')
 
+    def test_a_linked_hyprsunset_conf_that_an_older_1_9_wrote_through_is_explained(self):
+        # Last audit of 2.2, migration-8: up to 1.9.1 the installer wrote its two lines through a link, and the update
+        # then said that the file had been changed after Sunshift was installed.
+        self.install_1_9()
+        target = self.tmp / 'my-hyprsunset.conf'
+        self.sunset.rename(target)
+        self.sunset.symlink_to(target)
+        note = target.read_text()
+        self.assertIn('Temperature is managed by Sunshift', note)
+        self.update()
+        kept = self.sunset.with_name('hyprsunset.conf.before-sunshift')
+        said = (f'Note: {self.sunset} is a link, and an older Sunshift wrote its two lines into the file it leads to, so that file stays as '
+                f'it is. Your settings from before are in {kept}: copy them back into it.')
+        for text in (self.finish('--preview').stdout, self.finished()):
+            self.assertIn(said, text)
+            self.assertNotIn('was changed after Sunshift was installed', text)
+        self.assertEqual((target.read_text(), kept.read_text()), (note, 'profile { time = 7:00 }\n'))
+        self.assertTrue(self.sunset.is_symlink())
+
     def test_the_shortcuts_of_this_version_stay(self):
         # Added with the panel's button before the update was finished: not Sunshift 1.9's line, so it stays.
         self.install_1_9()

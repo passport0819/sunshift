@@ -23,6 +23,7 @@
     "one": "%1 Stunde",
     "other": "%1 Stunden"
   },
+  "%1 is a link, and an older Sunshift wrote its two lines into the file it leads to, so that file stays as it is. Your settings from before are in %2: copy them back into it.": "%1 ist ein Link, und ein älteres Sunshift hat seine zwei Zeilen in die verlinkte Datei geschrieben; sie bleibt deshalb, wie sie ist. Deine Einstellungen von vorher liegen in %2: Kopier sie dorthin zurück.",
   "%1 is already on the list": "%1 steht schon auf der Liste",
   "%1 is not Sunshift's own file, so Sunshift does not replace it. Move or rename it, then try again. Sunshift changed nothing.": "%1 stammt nicht von Sunshift, also ersetzt Sunshift die Datei nicht. Verschiebe oder benenne sie um und versuche es dann noch einmal. Sunshift hat nichts geändert.",
   "%1 is not a panel Sunshift 1.9 staged, so it stays.": "%1 ist kein Panel, das Sunshift 1.9 bereitgelegt hat, und bleibt deshalb.",
