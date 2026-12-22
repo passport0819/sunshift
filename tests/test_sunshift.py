@@ -238,6 +238,86 @@ class Locking(TempCase):
         with (sunshift.STATE / 'config.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if someone holds it
 
+    def edited(self, *edits):
+        """While Sunshift is between reading and replacing config.json, an editor saves it: each edit once, at the next
+        flush of a file to the disk (config.lock keeps only Sunshift's own processes apart; files-3)."""
+        path, real, left = sunshift.CONFIG / 'config.json', os.fsync, list(edits)
+
+        def fsync(fd):
+            real(fd)
+            if left:
+                change = left.pop(0)
+                (path.parent / 'editor').write_text(json.dumps((json.loads(path.read_text()) if path.exists() else {}) | change))
+                os.replace(path.parent / 'editor', path)
+        return mock.patch.object(os, 'fsync', fsync)
+
+    def test_a_hand_edit_between_reading_and_replacing_the_settings_stays(self):
+        self.patch(sunshift, 'front_info', lambda: ('gimp', 0))
+        bern = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: bern)
+        solar_times = dict(mode='solar', location=ZURICH, auto_locate=True)
+        for name, before, write, saved in (
+                ('set', {}, lambda: sunshift.set_config(dict(night=3000)), dict(night=3000)),
+                ('a place', {}, lambda: sunshift.set_config(dict(mode='solar', location=ZURICH)), dict(location=ZURICH)),
+                ('a consent taken back', dict(osm_search=True), lambda: sunshift.set_config(dict(osm_search=False)), dict(osm_search=False)),
+                ('the brightness keys', {}, lambda: sunshift.step_brightness('down'), dict(brightness=95)),
+                ('the screen turned up', dict(brightness=70), sunshift.undim, dict(brightness=100)),
+                ('a screen', {}, lambda: sunshift.set_screen('DP-1', 'neutral'), dict(neutral_screens=['DP-1'])),
+                ('an app added', dict(pause_apps=['mpv']), sunshift.add_front_app, dict(pause_apps=['mpv', 'gimp'])),
+                ('an app removed', dict(pause_apps=['mpv', 'gimp']), lambda: sunshift.remove_app('mpv'), dict(pause_apps=['gimp'])),
+                ('the Wi-Fi refresh', solar_times, sunshift.relocate, dict(location=bern))):
+            with self.subTest(name):
+                sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(**before))
+                with self.edited(dict(evening='21:15')):
+                    write()
+                now = sunshift.load_config()
+                self.assertEqual(now['evening'], '21:15')
+                self.assertEqual({key: now[key] for key in saved}, saved)
+                self.assertEqual([p.name for p in sunshift.CONFIG.iterdir()], ['config.json'])
+
+    def test_settings_edited_again_at_the_second_try_stay_and_the_change_is_refused(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        with self.edited(dict(evening='21:15'), dict(evening='21:30')), \
+                self.assertRaisesRegex(ValueError, 'changed by another program meanwhile, so nothing was saved. Try again'):
+            sunshift.set_config(dict(night=3000))
+        now = sunshift.load_config()
+        self.assertEqual((now['evening'], now['night']), ('21:30', sunshift.DEFAULT['night']))
+        self.assertEqual([p.name for p in sunshift.CONFIG.iterdir()], ['config.json'])
+        # The daemon turning the slider up is no click that could be answered: it leaves the file as it is.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=70))
+        with self.edited(dict(brightness=60), dict(brightness=65)):
+            sunshift.undim()
+        self.assertEqual(sunshift.load_config()['brightness'], 65)
+
+    def test_a_first_settings_file_that_appears_meanwhile_is_kept_too(self):
+        sunshift.CONFIG.mkdir(parents=True)
+        with self.edited(dict(evening='21:15')):
+            sunshift.set_config(dict(night=3000))
+        self.assertEqual((sunshift.load_config()['evening'], sunshift.load_config()['night']), ('21:15', 3000))
+
+    def test_a_slider_moved_while_the_brightness_key_is_carried_out_wins(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(brightness=70))
+        sunshift.atomic_json(sunshift.RUNTIME / sunshift.UNDIM_REQUEST, dict(config=sunshift.config_stamp()))
+        with self.edited(dict(brightness=60)):
+            self.assertIs(sunshift.undim_on_request(), False)
+        self.assertEqual(sunshift.load_config()['brightness'], 60)
+
+    def test_wifi_location_is_not_switched_on_against_a_hand_edit_at_the_last_moment(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config())
+        self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: ZURICH)
+        with self.edited(dict(evening='21:15')), self.assertRaisesRegex(ValueError, 'Wi-Fi location stays off'):
+            sunshift.set_config(dict(auto_locate=True))
+        now = sunshift.load_config()
+        self.assertEqual((now['evening'], now['auto_locate'], now['location']), ('21:15', False, None))
+
+    def test_a_repair_leaves_settings_that_were_mended_by_hand_meanwhile(self):
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(night=3000) | dict(evening='25:99'))
+        with self.edited(dict(evening='21:15')), self.assertRaisesRegex(ValueError, 'The settings file is fine'):
+            sunshift.repair_config()
+        now = sunshift.load_config()
+        self.assertEqual((now['evening'], now['night']), ('21:15', 3000))
+        self.assertEqual([p.name for p in sunshift.CONFIG.iterdir()], ['config.json'])
+
     def test_wifi_refresh_keeps_a_change_made_meanwhile(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
         slow, go = threading.Event(), threading.Event()
@@ -594,7 +674,7 @@ class Consent(TempCase):
                 sunshift.set_config(changes)
 
     def test_a_save_that_fails_reports_no_success(self):
-        def broken(path, data):
+        def broken(path, data, *read):
             raise OSError('disk full')
         self.patch(sunshift, 'atomic_json', broken)
         with self.assertRaises(OSError):
@@ -1037,10 +1117,10 @@ class RejectedPlace(TempCase):
         self.patch(solar, 'locate_wifi', lambda build=False, allowed=None, **more: self.REJECTED)
         real = sunshift.atomic_json
 
-        def full(path, data):
+        def full(path, data, *read):
             if path.name == 'config.json':
                 raise OSError('full')
-            real(path, data)
+            real(path, data, *read)
         with mock.patch.object(sunshift, 'atomic_json', full), self.assertRaises(SystemExit):
             sunshift.relocate()
         self.assertEqual(self.calendars(), before)
@@ -2331,7 +2411,7 @@ class Profiles(TempCase):
         # Else the daemon could show the slider's old 90 % for a moment between 60 % and 55 % (CodeRabbit, 27.11.).
         sunshift.profile_action('candlelight', time.time())
         written, real = [], sunshift.atomic_json
-        with mock.patch.object(sunshift, 'atomic_json', lambda path, data: (written.append(path.name), real(path, data))):
+        with mock.patch.object(sunshift, 'atomic_json', lambda path, data, *read: (written.append(path.name), real(path, data, *read))):
             sunshift.step_brightness('down')
         self.assertEqual(written, ['config.json', 'profile.json'])
         self.assertEqual(sunshift.load_config()['brightness'], 55)
@@ -2341,8 +2421,8 @@ class Profiles(TempCase):
         sunshift.profile_action('candlelight', time.time())
         real = sunshift.atomic_json
 
-        def meanwhile(path, data):
-            real(path, data)
+        def meanwhile(path, data, *read):
+            real(path, data, *read)
             if path.name == 'config.json':  # chosen meanwhile (written directly: the key holds the lock here)
                 real(sunshift.STATE / 'profile.json', dict(key='late-night', until=sunshift.next_morning(time.time())))
         with mock.patch.object(sunshift, 'atomic_json', meanwhile):
@@ -2355,8 +2435,8 @@ class Profiles(TempCase):
         sunshift.profile_action('candlelight', time.time())
         real = sunshift.atomic_json
 
-        def meanwhile(path, data):
-            real(path, data)
+        def meanwhile(path, data, *read):
+            real(path, data, *read)
             if path.name == 'config.json':
                 real(sunshift.STATE / 'profile.json', dict(key='late-night', until=sunshift.next_morning(time.time()),
                                                            started=time.time() + 1))
@@ -4339,10 +4419,10 @@ class DaemonRound(TempCase):
         # not as the failed write.
         real = sunshift.atomic_json
 
-        def full(path, data):
+        def full(path, data, *read):
             if 'stopped' in data or 'unexpectedly' in str(data.get('error')):
                 raise OSError(28, 'No space left on device')
-            return real(path, data)
+            return real(path, data, *read)
 
         def wait(n):
             signal.raise_signal(signal.SIGTERM)
@@ -4625,8 +4705,8 @@ class DaemonRound(TempCase):
         written, real = [], sunshift.atomic_json
         self.patch(sunshift, 'time', types.SimpleNamespace(time=lambda: clock[0], monotonic=time.monotonic, sleep=time.sleep,
                                                             tzset=time.tzset))
-        self.patch(sunshift, 'atomic_json', lambda path, data: (written.append((path.name, dict(data), clock[0])),
-                                                                real(path, data)))
+        self.patch(sunshift, 'atomic_json', lambda path, data, *read: (written.append((path.name, dict(data), clock[0])),
+                                                                real(path, data, *read)))
         start = clock[0]
         self.round(hyprctl, brightness=70)
         status, at_write = next((data, when) for name, data, when in written if name == 'status.json')
@@ -4703,8 +4783,8 @@ class Asleep(TempCase):
         self.patch(subprocess, 'run', lambda args, **_: (record.programs.append((now() - start, args)),
                                                          subprocess.CompletedProcess(args, 1, '', ''))[1])
         real = sunshift.atomic_json
-        self.patch(sunshift, 'atomic_json', lambda path, data: (record.stopped or record.writes.append((now() - start, path.name)),
-                                                                real(path, data))[1])
+        self.patch(sunshift, 'atomic_json', lambda path, data, *read: (record.stopped or record.writes.append((now() - start, path.name)),
+                                                                real(path, data, *read))[1])
         coming = sorted(happen, key=lambda item: item[0])
         test = self
 
@@ -4986,10 +5066,10 @@ class Robustness(TempCase):
         # ended them with a traceback; profile and hold said one line.
         real = sunshift.atomic_json
 
-        def full(path, data):
+        def full(path, data, *read):
             if path.name == 'pause.json':
                 raise OSError(28, 'No space left on device')
-            real(path, data)
+            real(path, data, *read)
         self.patch(sunshift, 'atomic_json', full)
         for words in (('pause', '10'), ('resume',), ('toggle',), ('evening',), ('tomorrow',)):
             with self.subTest(words=words):
@@ -7556,8 +7636,8 @@ class ReleaseAuditPause(TempCase):
         """A pause that overtakes a wheel step: it lands between the step's save and its preview."""
         write = sunshift.atomic_json
 
-        def interleave(path, data):
-            write(path, data)
+        def interleave(path, data, *read):
+            write(path, data, *read)
             if path.name == 'config.json':
                 sunshift.pause_action('pause')
         return mock.patch.object(sunshift, 'atomic_json', interleave)
@@ -7856,7 +7936,7 @@ class Repair(TempCase):
         self.settings().parent.mkdir(parents=True)
         self.settings().write_text('{')
 
-        def full(path, data):
+        def full(path, data, *read):
             raise OSError(28, 'No space left on device')
         self.patch(sunshift, 'atomic_json', full)
         with self.assertRaisesRegex(ValueError, r'No space left on device\). Nothing was changed'):

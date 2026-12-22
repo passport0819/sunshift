@@ -132,7 +132,13 @@ def fade_speed():
     return min(100., max(1., value)) if math.isfinite(value) else 1.
 
 
-def atomic_json(path, data):
+class Outdated(Exception):
+    """The file on the disk is no longer the one the new content was made from."""
+
+
+def atomic_json(path, data, read=False):
+    """Replace a file in one step. read: the file_stamp() taken before it was read; when an editor or another program
+    has saved it since, nothing is written (Outdated)."""
     import tempfile
     path = Path(os.path.realpath(path))  # a linked file (dotfiles) stays a link, as the menu file does (DeepSeek R-004)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,6 +150,8 @@ def atomic_json(path, data):
             stream.flush()
             os.fsync(stream.fileno())  # on the disk before the old file is replaced, not an empty one after a power cut
         solar.set_mode(name, path)
+        if read is not False and file_stamp(path) != read:
+            raise Outdated
         os.replace(name, path)
         solar.sync_folder(path.parent)
     finally:
@@ -195,6 +203,21 @@ def config_lock():
     with open_lock(STATE / 'config.lock') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+CHANGED_BY_OTHERS = 'The settings were changed by another program meanwhile, so nothing was saved. Try again.'
+
+
+def change_config(change):
+    """Run change(read) under the settings lock: it reads config.json, puts its change in and saves the file with
+    atomic_json(..., read). The lock keeps only Sunshift's own processes apart, so when an editor saved the file in
+    between, change runs once more on what is there now, and its edit stays; the second time it is given up. Left is
+    the moment between the last look and the replacement."""
+    with config_lock():
+        for _ in range(2):
+            with contextlib.suppress(Outdated):
+                return change(config_stamp())
+    raise ValueError(CHANGED_BY_OTHERS)
 
 
 def minutes(value):
@@ -528,7 +551,8 @@ def step_brightness(direction):
     # after the new slider value is saved, so the screen never shows the old slider value in between.
     profile = active_profile(time.time())
     ended = profile and profile['brightness']
-    with config_lock():
+
+    def step(read):
         saved = read_config()
         level = saved.get('brightness', 100)
         if type(level) is not int or not 40 <= level <= 100:
@@ -545,10 +569,12 @@ def step_brightness(direction):
         except ValueError:
             # Another value is broken: keep it as it is, for the panel to report, and change only this one.
             c = saved | dict(brightness=level)
-        atomic_json(CONFIG / 'config.json', c)
+        atomic_json(CONFIG / 'config.json', c, read)
         if ended is None and not profile:
             with contextlib.suppress(ValueError, KeyError, TypeError):
                 note_late_brightness(validate(c), time.time())  # the key's brightness counts until the morning
+        return c, level
+    c, level = change_config(step)
     if ended is not None:
         end_profile_brightness(time.time(), seen=profile)
     osd = shutil.which('omarchy-osd')
@@ -668,11 +694,11 @@ def save_dips(dips, now, wall):
 
 def undim():
     """Turning the screen up past half sets the slider back to 100 %, until the user moves it again."""
-    with config_lock():
-        slider_full()
+    with contextlib.suppress(ValueError):  # another program keeps saving the settings: what it saved counts
+        change_config(slider_full)
 
 
-def slider_full():
+def slider_full(read):
     """The slider back to 100 %. Under the settings lock. Settings that cannot be read are left alone: the slider
     cannot be set in them, and the round reports them as broken right after, with a pause still kept (external
     review of 2.1, F-005)."""
@@ -681,7 +707,7 @@ def slider_full():
     except (ValueError, TypeError, ArithmeticError):
         return
     if c['brightness'] != 100:
-        atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
+        atomic_json(CONFIG / 'config.json', c | dict(brightness=100), read)
 
 
 UNDIM_REQUEST = 'undim'
@@ -749,7 +775,10 @@ def undim_on_request():
             return False
         if 'config' not in request or request['config'] != config_stamp():
             return False
-        slider_full()
+        try:
+            slider_full(request['config'])
+        except Outdated:
+            return False  # changed at this very moment
         return True
 
 
@@ -980,13 +1009,14 @@ def revoke(changes, asked=None):
         RUNTIME.mkdir(parents=True, exist_ok=True)
         for key in asking:
             (RUNTIME / f'{key}.off').touch()
-    with config_lock():
+
+    def save(read):
         saved = read_config()  # a dict, or it raises
         # A panel click runs immediately and again in its regular queue for the reply.
         # Once the first copy was saved, replaying it must not cancel a newer grant from the bar.
         pending = {key: False for key in asking if not grant_expired(key, asked)}
         if pending:
-            atomic_json(CONFIG / 'config.json', saved | pending)
+            atomic_json(CONFIG / 'config.json', saved | pending, read)
         # Saved as off: the settings say it now. Only here: a switching-on that saves at this moment must not take
         # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010). What stays is when
         # it was asked for, so a switching-on asked for before it, and run after it, is refused (F-302).
@@ -995,10 +1025,12 @@ def revoke(changes, asked=None):
                 note_revoked(key, when)
             with contextlib.suppress(OSError):
                 (RUNTIME / f'{key}.off').unlink(missing_ok=True)
+        return saved | pending
+    saved = change_config(save)
     try:
         return load_config()
     except (ValueError, TypeError):
-        return DEFAULT | saved | pending
+        return DEFAULT | saved
 
 
 CHANGED_MEANWHILE = 'Settings changed meanwhile, so Wi-Fi location stays off. Try again.'
@@ -1045,12 +1077,14 @@ def set_config(changes, now=None, asked=None):
                 with contextlib.suppress(OSError):
                     atomic_json(STATE / 'locate.json', dict(time=time.time(), error=CHANGED_MEANWHILE))
             raise ValueError(CHANGED_MEANWHILE) from None
-    with config_lock():
+
+    def save(read):
+        nonlocal changes
         saved = read_config()
         guard_grants()
         # The bar takes a consent back at once and runs the whole `set` in its turn: what is switched on since stays (F-415).
         changes = {key: value for key, value in changes.items() if key not in revokes or not grant_expired(key, asked)}
-        if looked_up and config_stamp() != stamp:
+        if looked_up and read != stamp:
             # Settings saved during the Wi-Fi lookup (another window or terminal): a place chosen or Wi-Fi location
             # switched off then is newer and stays; Wi-Fi location is never switched on against it (Codex on 1.9.2, F-003).
             raise ValueError(CHANGED_MEANWHILE)
@@ -1060,7 +1094,7 @@ def set_config(changes, now=None, asked=None):
             before = None
         seen = active_profile(time.time())  # the profile the slider moved in: only that one lets go
         with checked_settings(saved | changes) as c:
-            atomic_json(CONFIG / 'config.json', c)
+            atomic_json(CONFIG / 'config.json', c, read)
         profile_follows_morning(time.time() if now is None else now, c, before)
         pause_follows_schedule(time.time() if now is None else now, c, before)
         if 'brightness' in changes:
@@ -1072,6 +1106,8 @@ def set_config(changes, now=None, asked=None):
             # A newer choice for the late stage counts again over a brightness set earlier this night; else a late
             # brightness saved, or a bedtime moved later, did nothing until the next evening (Antigravity on 2.0, F-003).
             (STATE / LATE_BRIGHTNESS).unlink(missing_ok=True)
+        return c, saved, seen
+    c, saved, seen = change_config(save)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
         end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
@@ -1191,7 +1227,7 @@ def repair_config(now=None):
     alone, and whatever goes wrong changes nothing."""
     path = CONFIG / 'config.json'
     try:
-        with config_lock():
+        def repair(read):
             try:
                 validate(read_config())
             except (ValueError, TypeError, ArithmeticError):
@@ -1223,11 +1259,13 @@ def repair_config(now=None):
                     stream.flush()
                     os.fsync(stream.fileno())
                 solar.sync_folder(CONFIG)
-                atomic_json(path, repaired)
+                atomic_json(path, repaired, read)
             except BaseException:
                 with contextlib.suppress(OSError):
                     backup.unlink()  # the file is as it was, so no copy of it is left lying about
                 raise
+            return backup, reset, kept
+        backup, reset, kept = change_config(repair)
     except OSError as error:
         raise ValueError(f'Cannot repair the settings file ({getattr(error, "strerror", None) or error}). '
                          'Nothing was changed.') from None
@@ -1335,15 +1373,18 @@ def relocate(parent=None):
         location = wifi_location(build=True, allowed=lambda: not gone() and relocate_allowed(),
                                  found=False, resting=wifi_allowed, gone=gone)
         try:
-            with config_lock():
+            def take_over(read):
                 before = c = load_config()
                 if gone() or not wifi_wanted(c):
-                    return  # fixed times chosen or the switch turned off meanwhile: not taken over, so not found
+                    return False  # fixed times chosen or the switch turned off meanwhile: not taken over, so not found
                 if c['location'] != location:
                     with checked_settings(c | dict(location=location)) as c:
-                        atomic_json(CONFIG / 'config.json', c)
+                        atomic_json(CONFIG / 'config.json', c, read)
                     profile_follows_morning(time.time(), c, before)
                     pause_follows_schedule(time.time(), c, before)
+                return True
+            if not change_config(take_over):
+                return
             if STATE.is_dir():
                 atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
         except (ValueError, TypeError, OSError) as error:

@@ -397,6 +397,7 @@
   "The settings file cannot be read, so nothing goes to BeaconDB or OpenStreetMap. Once it is fixed, what it says counts again: check these switches then.": "Die Einstellungsdatei lässt sich nicht lesen, deshalb geht nichts an BeaconDB und OpenStreetMap. Ist sie repariert, gilt wieder, was darin steht: Schau dann noch mal auf diese Schalter.",
   "The settings file is fine, so nothing was changed.": "Die Einstellungsdatei ist in Ordnung, also wurde nichts geändert.",
   "The settings file that could not be used is kept as %1 in the settings folder.": "Die Einstellungsdatei, die sich nicht verwenden ließ, liegt als %1 im Einstellungsordner.",
+  "The settings were changed by another program meanwhile, so nothing was saved. Try again.": "Ein anderes Programm hat die Einstellungen inzwischen geändert, also wurde nichts gespeichert. Versuch es noch mal.",
   "The suggested place needs the place list on this computer, which could not be prepared. Search for your place instead.": "Der vorgeschlagene Ort braucht die Ortsliste auf diesem Rechner, und die ließ sich nicht vorbereiten. Suche stattdessen nach deinem Ort.",
   "The update did not finish.": "Das Update wurde nicht fertig.",
   "The update did not finish: %1": "Das Update wurde nicht fertig: %1",

@@ -262,13 +262,16 @@ def set_screen(name, choice):
         raise ValueError('Use follow or neutral.')
     if not isinstance(name, str) or not ctm.SCREEN_NAME.fullmatch(name):
         raise ValueError('Name the screen as Hyprland does, e.g. DP-1 (see: sunshift screens).')
-    with S.config_lock():
+
+    def save(read):
         saved = S.read_config()
         before = saved.get('neutral_screens') if isinstance(saved.get('neutral_screens'), list) else []
         chosen = [n for n in before if n != name] + ([name] if choice == 'neutral' else [])
         c = solar_settings(saved | dict(neutral_screens=chosen))
         if chosen != before:
-            S.atomic_json(S.CONFIG / 'config.json', c)
+            S.atomic_json(S.CONFIG / 'config.json', c, read)
+        return c
+    c = S.change_config(save)
     if choice == 'follow':
         note = f'{name} follows the schedule'
     else:

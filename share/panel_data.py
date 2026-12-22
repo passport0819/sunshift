@@ -223,12 +223,15 @@ def add_front_app():
     window = (S.front_info()[0] or '').strip()
     if not window:
         raise ValueError('No app is in front.')
-    with S.config_lock():
+
+    def save(read):
         saved = S.read_config()
         apps = saved.get('pause_apps') if isinstance(saved.get('pause_apps'), list) else []
         known = any(isinstance(a, str) and a.strip().lower() == window.lower() for a in apps)  # keeps the order
         c = solar_settings(saved | dict(pause_apps=apps if known else [*apps, window]))
-        S.atomic_json(S.CONFIG / 'config.json', c)
+        S.atomic_json(S.CONFIG / 'config.json', c, read)
+        return c, known
+    c, known = S.change_config(save)
     note = f'{window} is already on the list' if known else f'{window} added · true colours while it is in front'
     return dict(config=c, added=window, known=known, note=note)
 
@@ -237,14 +240,16 @@ def remove_app(name):
     """Take one app off the list that pauses Sunshift, under the settings lock, so an app added meanwhile stays."""
     if not isinstance(name, str) or not name.strip():
         raise ValueError('Name the app to remove.')
-    with S.config_lock():
+
+    def save(read):
         saved = S.read_config()
         apps = saved.get('pause_apps') if isinstance(saved.get('pause_apps'), list) else []
         kept = [a for a in apps if not (isinstance(a, str) and a.strip().lower() == name.strip().lower())]
         c = solar_settings(saved | dict(pause_apps=kept))
         if kept != apps:
-            S.atomic_json(S.CONFIG / 'config.json', c)
-    return dict(config=c, removed=name.strip())
+            S.atomic_json(S.CONFIG / 'config.json', c, read)
+        return c
+    return dict(config=S.change_config(save), removed=name.strip())
 
 
 def list_apps():

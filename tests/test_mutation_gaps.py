@@ -2529,10 +2529,10 @@ class ProgramGaps(TempCase):
     def test_the_slider_is_set_back_only_when_it_is_not_at_full_already(self):
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(sunshift.DEFAULT, brightness=100))
         with mock.patch.object(sunshift, 'atomic_json') as write:
-            sunshift.slider_full()
+            sunshift.slider_full(sunshift.config_stamp())
         write.assert_not_called()
         sunshift.atomic_json(sunshift.CONFIG / 'config.json', dict(sunshift.DEFAULT, brightness=60))
-        sunshift.slider_full()
+        sunshift.slider_full(sunshift.config_stamp())
         self.assertEqual(sunshift.load_config()['brightness'], 100)
 
     def test_the_brightness_key_at_full_brightness_asks_the_daemon_to_end_the_dimming_from_99_and_a_half(self):
