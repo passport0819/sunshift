@@ -1,0 +1,130 @@
+"""The laptop's own brightness while Sunshift dims: at its lowest as long as a quick profile or the bedtime dims the
+screen, and back where it stood afterwards (the setting laptop_low, off until the user switches it on).
+
+It is set once when the dimming begins. Whoever changes it after that has the last word: it is not pulled down again
+before the next dimming begins, and it is not put back at the end. A file in the state folder holds where it stood, so a
+restart, a crash or the plugin's end (Service.qml, onDestruction) finds the way back."""
+import contextlib
+from pathlib import Path
+import re
+import sunshift as S
+
+LAPTOP = 'laptop.json'
+
+
+def level(device):
+    """The backlight's own count, not a percentage: only that says whether somebody changed it."""
+    try:
+        return int((S.BACKLIGHT / device / 'brightness').read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def put(device, count):
+    """Through brightnessctl, as Omarchy does: the kernel's file belongs to root. Whether it went through."""
+    import subprocess
+    try:
+        return subprocess.run(['brightnessctl', '-q', '-d', device, 'set', str(count)], capture_output=True, timeout=3).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def remembered():
+    """What the file says: the device, where it stood, and what Sunshift set; None when there is nothing to put back."""
+    saved = S.read_json(S.STATE / LAPTOP, {})
+    if not isinstance(saved, dict) or not isinstance(saved.get('device'), str) or not re.fullmatch(r'\w[\w.:-]*', saved['device']):
+        return None
+    return saved if all(type(saved.get(key)) is int and saved[key] >= 0 for key in ('before', 'low')) else None
+
+
+def lower():
+    """Remember where the laptop's screen stands and set it to its lowest. Nothing when it is there already, or when
+    Omarchy names no screen of the laptop's own."""
+    device = S.panel_device()
+    before = level(device) if device else None
+    if not before:
+        return
+    # First, and also kept when the call fails: a run cut off right after finds it, and so does the end when the change
+    # arrives after brightnessctl was given up on.
+    S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=0))
+    if put(device, 0):
+        low = level(device)
+        # A driver that goes no lower than this. More than a few percent is the user's, set in this very moment.
+        if low and (low == 1 or S.backlight().get(device, 100) < 5):
+            S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=low))
+
+
+def restore(keep=False):
+    """Back where it stood, unless somebody changed it meanwhile: then what the file said, with that level as `held`.
+    What did not go through leaves the file for the next try. keep: leave it too when somebody changed the level, for
+    the process that starts after this one in the same dimming."""
+    saved, path = remembered(), S.STATE / LAPTOP
+    now = level(saved['device']) if saved else None
+    if saved and now == saved['low']:
+        if not put(saved['device'], saved['before']):
+            return None
+        now = saved['before']
+    changed = now is not None and now != saved['before']
+    if not (keep and changed):
+        with contextlib.suppress(OSError):  # left where it is, it is looked at again
+            Path(path).unlink(missing_ok=True)
+    return dict(saved, held=now) if changed else None
+
+
+def allowed(c):
+    """Whether the user wants it, and does not keep the laptop's own screen out of all of Sunshift's changes."""
+    return c['laptop_low'] and not any(S.INTERNAL_SCREEN.match(name) for name in c['neutral_screens'])
+
+
+def wanted(percent, why):
+    """Whether Sunshift's own dimming rules the screen now: a quick profile's, or the bedtime's (brightness_rule)."""
+    return why in ('profile', 'late') and round(percent) < 100
+
+
+class Laptop:
+    """Follows the dimming from round to round."""
+
+    def __init__(self):
+        self.low = None  # not known: the first round finds what a run before left; also while putting it back fails
+        self.shown = 100  # the dimming's own brightness, as last seen
+        self.held = None  # the dimming ended with a level that was not Sunshift's: an idle dimmer may be holding it
+        self.tries, self.again = 0, 0.
+
+    def step(self, want, percent=100, within=False):
+        """True when the screen's brightness was set, so the caller does not take the change for the user's.
+        within: a profile still runs, or the night's bedtime, whoever rules the brightness. When the user makes it
+        darker still, Brightness takes over from them, and the laptop stays down until they end or it gets brighter."""
+        if want or self.low and within and round(percent) < 100 and percent <= self.shown:
+            want, self.shown = True, percent
+        if want == self.low:
+            return self.after_a_dimmer() if self.held else False
+        if want:
+            fresh = self.low is not None or not remembered()
+            self.low, self.held, self.tries = True, None, 0
+            if fresh:  # else still in the dimming a run before began; what the user did since then counts
+                lower()
+            return fresh
+        if not (S.STATE / LAPTOP).exists():
+            self.low = False
+            return False
+        if S.time.monotonic() < self.again:
+            return False
+        self.held = restore()
+        failed = (S.STATE / LAPTOP).exists()
+        self.tries = self.tries + 1 if failed else 0
+        self.again = S.time.monotonic() + min(60, 2 ** self.tries) if failed else 0.
+        self.low = None if failed else False
+        return True
+
+    def after_a_dimmer(self):
+        """hypridle saved the 0 % and set a little more, the dimming ended, and now it puts the 0 % back: in one go from
+        the level it held to exactly that. Any other change is the user's."""
+        now = level(self.held['device'])
+        if now == self.held['held']:
+            return False
+        saved, self.held = self.held, None
+        if now != saved['low']:
+            return False
+        S.atomic_json(S.STATE / LAPTOP, {key: saved[key] for key in ('device', 'before', 'low')})
+        self.low = None  # as at the end of the dimming, and tried again in the same way
+        return self.step(False)

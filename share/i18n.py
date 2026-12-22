@@ -47,7 +47,7 @@ def _read(name):
     if name not in _cache or _cache[name][0] != stamp:
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply
             data = {}
         _cache[name] = (stamp, data if isinstance(data, dict) else {})
     return _cache[name][1]
@@ -88,19 +88,14 @@ def format_text(text, args=()):
     return re.sub(r'%(\d)', fill, str(text))
 
 
-def translate(cat, key, args=(), count=None):
-    value = pick(cat.get(key), (args[0] if args else 0) if count is None else count)
+def translate(cat, key, args=()):
+    value = pick(cat.get(key), args[0] if args else 0)
     return format_text(value if isinstance(value, str) and value else key, args)
 
 
 def tr(key, *args, lang=None):
     """The text for key in the desktop's language, %1 … filled with args; a plural entry is chosen by args[0]."""
     return translate(catalogue(lang), key, args)
-
-
-def tn(key, count, *args, lang=None):
-    """Like tr, the plural form chosen by count."""
-    return translate(catalogue(lang), key, args, count)
 
 
 def _forms(key, eng):

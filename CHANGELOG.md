@@ -1,5 +1,493 @@
 # Changelog
 
+## 2.2.0 (2026-12-22)
+
+Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a last
+review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a name
+like migration-1), from a final check before the release (the points marked "final review"), and from an external
+review of 2.1 (10 findings, the points marked "external review of 2.1"), and from an independent grading after it (the
+points marked "independent grading of 2.1"). The fixes do not change how Sunshift is used, except that Wi-Fi location
+rests while fixed times are chosen and leaves out addresses that a device made up itself, such as a phone's hotspot.
+New things to try are listed under New: a preview of the day on today's curve, fixed times without a place, a repair
+button for a settings file that cannot be used, a look at what "Finish the update" would change, the colour each
+screen gets, and a note when a new version of the plugin is waiting for the bar.
+
+- Tests that came out of mutation testing (`tests/test_mutation_*.py`, `tools/mutation.py`): the program's decisions,
+  files, colours and the removal's safety are pinned by tests that fail when one place of the program is changed
+  slightly (independent grading of 2.1). Nothing changes for the user.
+
+### New
+
+- On a laptop, **Laptop screen at 0 % while dimmed** in the settings takes the screen's own brightness to 0 % as long as
+  a quick profile or the bedtime dims, and puts it back afterwards. It is off until you switch it on. A brightness you
+  set meanwhile stays.
+- Today's curve in the panel previews the day: the pointer over it names the time and its colour, and held and
+  dragged along it the screen shows the colour of each time for a moment (10 seconds after the last move, as the
+  colour sliders do). With the keyboard the cursor stops on the curve: Left and Right walk the day by a quarter of an
+  hour (Shift: an hour), Enter shows the time under the cursor, at first now. Only the colour is previewed, not the
+  brightness. Before the curve is read it does nothing, and while Sunshift is not running it names the time and its
+  colour but says that the screen cannot show them.
+- Removing the plugin tidies up after itself: it takes the `Super` + brightness keys out (your own lines in their
+  file stay) and brings Omarchy's night-light icon back if Sunshift took it out of the bar. Before, both had to be
+  done in the panel first. It needs Sunshift switched on while it is removed, and after an update from 2.0 a bar
+  that was restarted once since (`omarchy restart shell`).
+- Fixed times need no place: the first-start line has a third button, **Keep fixed times**, which folds the open
+  place settings for good (kept in the settings file, so it stays after a restart). A place can still be chosen under
+  **Show settings**, and **Sun times** without a place still asks for one instead of switching on (user's choice after the
+  final review of 2.1).
+- For newcomers: a word under the big Kelvin number says how warm the colour is (neutral, almost neutral, slightly
+  warm, warm, very warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
+  ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows this panel.
+- A settings file that cannot be used (no JSON, or a value that does not pass) shows a **Repair settings file** button
+  right under the top line of the panel (so it is in sight without opening the settings), and `repairSettings` from a terminal does the same. One click keeps the damaged file as
+  `config.json.broken-<date>-<time>` beside it (a copy, never over an older one) and saves its settings in its place:
+  every value that passes the checks on its own stays (the place, the pause list, the times; only the two consents are never
+  carried over), and only the ones that do
+  not pass go back to the default, so one bad time no longer costs everything; a file that is no JSON gets the default
+  settings. The note names the copy and the settings it reset in the panel's own words ("Evening starts", "Late colour", in German
+  "Abend beginnt", "Spätfarbe"), never the keys of the file, and a line under the location keeps naming them, from the copy,
+  after the note has gone, until you have set them again (a setting that no longer holds the default drops off the line, and the line goes with the last one). A file whose good values merely equal the defaults is not said to start over: only a file in which
+  nothing passes, or that is no JSON, is. Wi-Fi location and OpenStreetMap are off after it,
+  whatever the old file said.
+  Nothing happens without the click; a file that is fine is left alone, and a folder that cannot be written changes
+  nothing and says so (user's choice after the final review of 2.1).
+- **Show what will change** under the update from 1.9 opens a list of what **Finish the update** would do, before you
+  click it: each file it would remove (a folder with everything in it counts as one line), each file it would put
+  back or take lines out of, the service it would stop, and what stays as it is and why. It is the same script with
+  `--preview` (`migration/finish-update.sh --preview`, also from a terminal), which goes through the same rules and
+  writes, stops and starts nothing; where the preview stops with an error, the list says so and
+  shows the steps planned before it. The list is
+  made again at each opening and is in German too. Nothing happens without the click (user's choice after the final
+  review of 2.1).
+- The note under the Wi-Fi location switch says when the next lookup comes at the earliest ("Next at the earliest
+  21:40"), worked out from the last one; nothing more is looked up or kept for it.
+- After `omarchy plugin update`, the panel says that a new version was installed and the bar must restart: it names both
+  versions and offers **Restart the bar** (`omarchy restart shell`). Before, the old panel stayed until the bar was
+  restarted, without a word (independent grading of 2.1).
+- Under **Screens** each screen now says which colour it gets right now ("3800 K now"), or "Neutral · left out" for a
+  screen held neutral. A screen chosen to stay neutral that is not held yet says "not neutral yet", and one the helper
+  failed to hold says in bold "Not neutral, gets 3800 K", so it can be told from one that works. The numbers come
+  from what the service sent last (the same ones `sunshift screens` prints as `state` and `kelvin`), not from a second
+  calculation in the panel (user's choice after the final review of 2.1).
+
+### Fixed
+
+- A display that lost its colour filter during suspend gets it back on resume even at the same scheduled temperature
+  (F-407). The colour is set at once and again 2, 5, 15 and 30 seconds later, as a screen often comes back after the
+  computer; a send that fails is tried again a second later, and any sleep of more than half a second counts. Before,
+  one failed or early send left the screen neutral for up to five minutes (F-410).
+- A resume or a clock set while Sunshift was busy, or reported together with another event, no longer ends the
+  background process, which set the screens neutral until the bar had started it again (F-411).
+- A brightness above 100 % that another program set (hyprsunset's `max-gamma`) no longer makes the panel and the bar
+  drop the whole status; during a pause the night-light key had paused again instead of resuming (F-412).
+- With a settings file that cannot be read, a screen plugged in or an ended helper no longer keeps a processor core busy
+  until the file is repaired (F-413, F-414).
+- A `set` of several settings in the bar's queue that switches a consent off no longer cancels the same consent given
+  again since (F-415). The second copy of a switch-off in the panel no longer stops a search started after it (F-416).
+- A brightness that hyprsunset refuses right after it took the colour is tried again a second later, not five minutes
+  later (F-419).
+- By day the screen no longer turns a trace warmer (2 % less blue) for half a second every five minutes and after a
+  resume, when Sunshift says neutral again (F-420).
+- Screens of their own: when another program already holds the screen colours, Sunshift says so at once. The helper
+  crashed instead, was started three times, and the panel then named the wrong reason. It also ends without an error
+  trace when Hyprland ends (F-421).
+- Clearing old removal helpers leaves unrelated files alone: a copy with any other file, folder or link in it stays as it is (F-408, F-417).
+  A link that leads out of Sunshift's state folder starts nothing (F-418).
+- Removing Sunshift just after its first start briefly waits for a pending helper. A superseded helper cannot
+  take the new service's shortcuts away (F-409).
+- When one of several bars goes away, the open command can still reach a panel on a remaining bar
+  even when the shell cannot open it itself.
+- A permission switched off in the panel or through the bar stays off even if an older request to turn it on
+  waited in the other queue (F-401). A repeated copy of the same switch-off no longer cancels a later grant.
+- Damaged and future dates in saved searches no longer stop the schedule, block the panel or keep searches
+  beyond their normal lifetime (F-402).
+- A wheel turn waiting behind another bar command is dropped on pause too. Explicit commands are kept (F-403).
+- Repair keeps valid times together, including a day that starts at night (F-404). A link or unrelated file
+  cannot take the place of the newest repair copy in the panel.
+- The update checks both old program folders for a blocked removal marker before stopping the service.
+  The preview explains that it has made no changes itself (F-405).
+- The panel and the bar ignore invalid status numbers and keep showing the current colour during a preview.
+- A status file of valid JSON with a number that cannot be shown (`1e999`, which reads as infinity, `NaN` written by
+  hand, a colour no screen has, a brightness above 200 or a time thousands of years ahead) is treated like one that
+  cannot be read: nothing of it is used and the panel keeps working. It shows Sunshift as not running when the service
+  does not run, and no colour until the service writes a new status when it does. Before, such a number went out in
+  a form the panel cannot read, and the whole panel stayed empty (checked: `temperature`, `sent`, `target`, `held`,
+  `night`, `day`, `brightness`, `until`, `updated` and `preview`).
+- A settings, state, calendar or bar-memory file that Sunshift replaces keeps its file mode: before, the temporary copy's
+  private mode (`0600`) replaced it, so a settings file you had made `0644` lost its mode. A new file stays private (`0600`), so the
+  home coordinates, the Wi-Fi lookup result and the calendars are not readable by other accounts, and the umask of the
+  process is never changed (not even for a moment: the menu file writer reads it from `/proc/self/status`, and a new
+  Hyprland menu file, the one file that follows the umask, gets the mode a plain file would get).
+- Putting the remembered bar layout back after a refused or cancelled hide (the bar memory file) now goes through the
+  same flushed temporary copy, mode-keeping replace as every other file Sunshift writes: before, the file was
+  rewritten in place, so a crash or a full disk in the middle left it truncated.
+- An idle dimmer or a light sensor holding the screen down while Sunshift starts (after a crash, an update or a bar
+  restart) no longer sets Brightness to 100 % when the screen comes back: the level from before each dip is saved
+  (`dimmer.json`, state folder) and read again at the start. A damaged file is ignored and named in the panel (user's
+  choice after the final review of 2.1).
+- The Brightness slider's header names what really rules the screen's brightness, not only a dimming profile as
+  before: the late stage ("now 60 % · bedtime" beside the slider's 100 %), a pause ("now 100 % · paused") or a
+  pause for an app ("now 100 % · paused (mpv in front)"), a profile's own brightness or a held colour. Nothing is
+  added while the screen shows what the slider says. The service says which one rules, from the same rule that sets
+  the brightness (`brightness_by` in its status), so the panel does not work the order out a second time
+  (independent grading of 2.1).
+- After "Remove Super + brightness keys" with lines of your own in the key file, its first line is a whole sentence
+  instead of the first half of Sunshift's old note.
+- In the late stage, under a held colour or a profile without its own brightness (Reading, Movie), the `Super` +
+  brightness keys step from the brightness the screen shows, the slider's. Before, one press could take the slider
+  from 100 % to 55 %.
+- Until "Finish the update" after an update from 1.9, the curve and the colour sliders no longer send a preview the
+  old service cannot show, and the curve's tooltip says so.
+- The note under the `Super` + brightness keys in the panel says that removing Sunshift takes them out, instead of
+  asking to remove them first.
+- A status file that is gone is written again in the daemon's next round, and a saved profile or held colour with
+  unusable values (also an end no clock can show) is reported as damaged in the panel instead of ending without a
+  word or keeping the panel from loading.
+- A damaged profile file that is replaced (by choosing a profile or a held colour) is kept as
+  `profile.json.broken-<date>-<time>` beside it, each one under a name of its own: a second damaged file no longer
+  takes the place of the first copy. On a file system without hard links the copy is a new file
+  created under a free name, so a file that appears under that name meanwhile is never replaced.
+- The update from 1.9 and "Let Sunshift take over" touch only what 1.9 wrote: files of your own at the same places,
+  your own lines in the key file and another program's service stay. A step that fails is reported in the panel,
+  and a second run after the cause is gone finishes the update.
+- "Finish the update" removes the old program of 1.9 file by file, never a whole folder and never through a link.
+  Before, a link inside `~/.local/share/sunshift` was followed and files outside that folder could be removed, as
+  could files of your own inside the old library folder or a folder of yours with the name of a program file. Such
+  files now stay, and the output names the folder they keep. A file of 1.9 that cannot be removed (a folder that is
+  not writable) stops the update with a sentence the panel shows, and the next run finishes it (F-301).
+- "Finish the update" says so when a folder inside the old program folder cannot be opened at all (no permission to
+  read it). Such a folder may be your own or one of 1.9, so it stays as it is and does not stop the update; the
+  output names it and says that files of 1.9 in it are not removed. Before, the output called whatever it held
+  files of your own.
+- A "Finish the update" that failed right after it removed the service files of 1.9 is followed by a run that
+  still tells systemd to read its files anew and lets hyprsunset run as it did before 1.9. Before, that waited for
+  the next login (migration-2).
+- A "Finish the update" that is run again after a failure no longer puts the same earlier `hyprsunset.conf` beside
+  the file a second time under a new name (migration-3).
+- Switching the Wi-Fi location or OpenStreetMap off takes effect also when other settings are broken, and also in the
+  middle of a lookup; a place that is refused leaves no calendars behind, and the wait after a failed lookup survives
+  a restart.
+- A pause sets the screens neutral also with broken settings, and an older colour preview can no longer undo it.
+  Rapid opposite commands from the keys, the menu or the command line now run in the order they came.
+- A pause, a profile or a held colour that has ended stays ended when the clock is set back.
+- Switching the plugin off in the seconds of an update no longer leaves a warm screen behind, and the late reset
+  leaves Omarchy's own night light alone if it was switched on meanwhile.
+- Switching the plugin off or removing it during the evening or morning fade sets the screens neutral. Before, in
+  about every second moment of a fade, the screen stayed slightly warm and no error was said: a slow fade sends a
+  colour only every 4 K, the status named the step between, and the reset took the screen's colour for another
+  program's. The status now names the colour sent (`sent`), and the reset compares with that (bildschirme-1,
+  leiste-1).
+- A laptop screen that an idle dimmer or a light sensor darkens and brings back no longer sets Brightness to 100 %.
+  Coming back to at most where the screen stood, within half an hour, is no turning up, and neither is a return to
+  exactly that level in one go later on, as after a long time away; further up still ends the dimming at once
+  (bildschirme-2).
+- `quit` waits 24 seconds instead of 12 for the screens to be reset, which a hyprsunset that hangs can take. Before,
+  it could say "it stays on" about a Sunshift that then went off. Should even that not be enough, Sunshift is
+  started again, as the message says (leiste-2).
+- When Sunshift's program ends by an error, the panel names the error and then says NOT RUNNING. Before, it said
+  "Off · all screens neutral", as after Quit, and said no reason when the program failed before its first round
+  (robustheit-1).
+- Without hyprsunset the panel says so in a sentence: that it is not installed and how to install it, or that it
+  is not running and Sunshift keeps trying to start it. Before, it showed "Couldn't connect to hyprsunset socket".
+  One that is not installed is no longer started every 10 seconds, and one that does not come up is tried once a
+  minute after the first minute (robustheit-4).
+- Omarchy's night-light icon in the bar pauses and resumes Sunshift; a screen kept neutral keeps its choice when the
+  settings file is damaged, and the panel tells the chosen and the working choice apart.
+- A brightness set by another program is shown as it is; a brightness raised in the late stage counts for that
+  night only; a damaged profile file no longer blocks the schedule.
+- A place index that opens but is unusable (empty tables, other columns) is built again once; a place list that
+  cannot be read is said as such instead of "no places".
+- Hiding Omarchy's night-light icon reads the list back and keeps an indicator another program added meanwhile.
+- A key or a note of your own in Sunshift's key file stays also when it calls or names Sunshift: "Remove Super +
+  brightness keys" takes out only the lines Sunshift wrote, exactly as it wrote them, and the update from 1.9 counts
+  only those lines as its own: a shortcut file of 1.9 with any other line in it stays whole, with the line in
+  `hyprland.lua` that loads it. With a key of your own left in the file, the panel offers "Add Super + brightness
+  keys" again.
+- Wi-Fi location or OpenStreetMap switched off while a request still waits for its connection: the request does not
+  leave. A search under way then goes on with Open-Meteo alone. The panel saves such a switch at once, also while
+  another of its commands is still running.
+- A menu file that the update from 1.9 puts back as it was is replaced in one step; a run cut off there is finished
+  by the next one instead of losing the saved copy.
+- Two quick clicks on Omarchy's night-light icon pause and resume, instead of pausing twice.
+- A hyprland.lua that holds text in another encoding no longer keeps the update from 1.9 from finding Sunshift's
+  line in it, and one that cannot be read stops the update before anything changes. The same holds for a
+  hyprland.lua that is a link whose target is gone for the moment, and the shortcut file of 1.9 goes only once a last
+  look has found Sunshift's line gone, not when that look could not read the file.
+- A missing file of the place list is said as such when searching, not as "not in the place list".
+- A place found via Wi-Fi that could not be taken over is looked up again after 15 minutes also when the bar was
+  restarted meanwhile, not after 12 hours.
+- A pause with broken settings sets the screens neutral again when another program coloured them behind it.
+- Wi-Fi location switched off again while its very first lookup is still listing the networks or connecting: the
+  access points no longer go to BeaconDB. Before, only the lookups in the background asked again before they sent
+  (F-302).
+- Switching Wi-Fi location or OpenStreetMap off with the `set` command of the bar no longer waits behind the
+  commands before it, also when it comes with other settings; a switching-on that was still waiting is dropped, and
+  one sent after the "off" counts. A switching-off that hangs holds the next commands up for 30 seconds at most
+  (F-302).
+- A switching-off that hung for more than those 30 seconds and answers after all no longer lets the commands
+  waiting behind a newer switching-off start early (review of F-302).
+- Another setting saved during that first lookup (the wheel over the icon, say) stops it with "Settings changed
+  meanwhile", not with a note that Wi-Fi location was switched off.
+- A pause, a profile or a hold right after turning the wheel over the icon: the evening colour no longer shows again
+  over it for 10 seconds, and notches that had not run yet are dropped instead of changing the evening colour by day.
+  The number beside the icon then shows the colour that was saved (F-303).
+- A longer pause ("+5 min", "+1 hour", `extend`) and the `Super` + brightness keys also drop a colour preview and
+  wheel notches still waiting in the bar, as the other commands that can end a preview do (wartbarkeit-2).
+- With one broken value in the settings file (an evening colour of 7000 K, say) the panel shows Wi-Fi location and
+  OpenStreetMap as they are saved, so they can be switched off. Before, it showed both as off, "Off" did nothing, and
+  mending the value brought them back unasked (F-304).
+- Switching Wi-Fi location on while another saved value is broken sends nothing: the settings are checked before
+  the lookup, not after it. A broken saved place does not stand in the way, since the lookup replaces it (F-304).
+- While the settings file cannot be read at all, both switches are locked and marked neither on nor off, and their
+  notes say that nothing goes to BeaconDB or OpenStreetMap and that the file counts again once it is fixed
+  (F-304).
+- A pause file with an end no clock can show (milliseconds, infinity, a text, a negative number) is ignored and named
+  in the panel, and the schedule goes on; a new pause or the `resume` command replaces the file. Before, such a pause
+  kept the screens neutral for good, the panel did not load, and a very large number ended the service (F-306).
+- A new place whose settings could not be written (a full disk, a folder that is not writable) leaves no calendars
+  with its name and coordinates behind, and the calendars of the saved place stay. That also holds for a place found
+  via Wi-Fi (F-307).
+- Calendars that cannot be tidied after a place was saved no longer make the save look failed, and a trial folder
+  left by a run that was killed goes with the next save, with fixed times as well (F-307).
+- The pause commands (pause, resume, toggle, extend, evening, tomorrow) answer a full disk or a folder that is not
+  writable with one line instead of a traceback, and a pause that was saved is not reported as failed when only the
+  colour preview could not be ended (robustheit-2).
+- A file nested too deeply to be read as JSON counts as damaged, like any other broken file: the settings are named
+  with their path, in German too, a state file is ignored, a bar file is left alone. Before, the panel answered
+  "Unexpected answer (RecursionError)" without naming the file (robustheit-3).
+- A list of neutral screens with a damaged entry or more than 16 entries (edited by hand) no longer colours a screen
+  that was to stay neutral: the helper for single screens keeps the last choice it could read until the list is
+  repaired, as the settings refuse such a list as a whole, and the panel names the error. Two saves of the settings
+  that carry the same time are both seen by the helper (F-305).
+- In the hour that comes twice when the clocks go back, today's curve and the preview started from "now" follow the
+  pass that is running. Before, the second pass drew that hour as the first (F-308).
+- The panel and DETAILS.md say when Wi-Fi lookups really run: right when switched on, then at most once every 12
+  hours while Sunshift runs, and every 15 minutes while a lookup fails. They said "when you log in" (F-309).
+- With fixed times, a quick profile's morning and the evening a colour is held until follow a new time zone of the
+  computer (a trip) while Sunshift runs, as a pause until the evening did. Before, a profile chosen at 21:00 in New
+  York lasted until 13:00 in Berlin. The profile keeps the day its morning was chosen for: late in the evening in
+  Berlin, it lasts until the next morning in Los Angeles too (zeitplan-1).
+- A right-click on the icon, `toggle` or the night-light key while a listed app or a full-screen window pauses
+  Sunshift no longer starts an hour's pause of its own. Before, the screen stayed neutral for up to an hour after
+  the app had gone, though the icon had offered "resume" (zustand-1).
+- In the late stage, a notch of the wheel over the icon no longer shows the evening colour for 10 seconds, which
+  made "warmer" a cooler screen: the screen shows what the schedule gives with the new evening colour. The
+  icon's tooltip then adds "preview on screen" only when the screen shows the evening colour it names (zustand-2).
+- A place found with **Search online** is kept to two decimals of a degree, about 1 km, as one found via Wi-Fi
+  already was: in the results, the settings, the sun calendars and the saved answers. Before, a street address
+  that was searched for left its coordinates to the centimetre in all four. The name of the place stays as the
+  service gave it, and an answer saved by 2.0 is shown rounded (datenschutz-1).
+- An error in the state line at the top of the panel keeps its own spelling. Before, the whole line was set in
+  capitals, also the path of a settings file that cannot be read and the command `omarchy-restart-hyprsunset`,
+  neither of which exists in capitals. What is no error stays in capitals (bedienung-1).
+- Every button and slider of the panel tells screen readers what it is: a button or one half of a choice with its
+  label, its tooltip and a way to press it, the − and + beside a time with the name of their row, a slider with its
+  title, its value and a step up or down. Before, only the curve and the search results did; a choice said whether
+  it was chosen, but not that it was a button, and could not be pressed. Whether a screen reader reaches the panel
+  at all is Omarchy's to decide and was not tried (bedienung-2).
+- When a screen that is to stay neutral could not be set three times in ten minutes, the panel says "A screen could
+  not be set on its own, so all screens show the same colour for now", and how to try again: click that screen's
+  button, wait until its text changes, then click it again. Before, it said "Screens of their own stopped working"
+  and "Choose again to retry" (bedienung-3).
+- The message about a pause file with an unusable end names the command that is there,
+  `omarchy-shell passport0819.sunshift resume`. It named "sunshift resume", the command of 1.9 that 2.0 took away.
+- In the panel, too, a switching-off of Wi-Fi location or OpenStreetMap that hung for more than 30 seconds and ends
+  after all no longer lets the commands waiting behind a newer switching-off start early, so a switch turned on
+  again right after it stays on (final review, leiste-1).
+- With fixed times Wi-Fi location sends nothing, since the place plays no part then. Before, the routers nearby
+  still went to BeaconDB every 12 hours. The switch stays on, the lookup runs again once sun times are chosen, and
+  the message on the change and the note under the switch say so (final review, datenschutz-1).
+- After **Finish the update** from the panel, the panel shows what the run noted: where an earlier
+  `hyprsunset.conf` was put, what stays and why, and a step left to do by hand. Before, only a run from a terminal
+  showed it. When systemd did not answer, a run that stops before its last step asks it again the next time;
+  otherwise the panel's note asks you to run `systemctl --user daemon-reload` (final review, update-1).
+- **Finish the update** no longer says that your newer `hyprsunset.conf` is put back when that file was changed
+  since and stays as it is (final review, update-2).
+- A run of **Finish the update** cut off (a power cut, say) as it put `hyprsunset.conf` or the menu file back, or
+  began a copy beside `hyprsunset.conf`, no longer leaves an empty or temporary file next to it for good: the next
+  run takes it away (final review, update-3).
+- With Wi-Fi location on and fixed times chosen, Sunshift sleeps between its rounds as it does without Wi-Fi
+  location. Before, the resting lookup woke it 20 times a second, about 72,000 times an hour, which cost a laptop
+  battery for as long as that setting stayed (external review of 2.1, F-001).
+- Turning the laptop screen up during a pause while the settings file cannot be read keeps the pause in the status
+  and ends a profile's own dimming (Candlelight, Late night). Before, the status lost "paused" for a second, and the
+  turn-up was lost: once the file was repaired, the profile dimmed the screen again (external review of 2.1, F-005).
+- A coordinate in the settings file that is a number of hundreds of digits counts as a broken setting, which the
+  panel names and with which a pause still sets the screens neutral, and such a number in a saved sun calendar makes
+  it built anew. Before, the panel showed only "Unexpected answer", Sunshift's program ended in every round, and the
+  calendar was not built again (external review of 2.1, F-005b).
+- A note of the last Wi-Fi lookup with a time no clock can show (a damaged restore, say) is left out, and the panel
+  loads. Before, such a time went out in a form the panel cannot read, and the whole panel stayed empty on every
+  open (external review of 2.1, F-012). The same goes for a time before 1970 or thousands of years ahead, with which
+  the note read "Last found ." without a time (independent grading of 2.1).
+- A file of saved online searches that is damaged (cut off, say) is deleted as soon as Sunshift reads it. Before, it
+  stayed with the typed text in it, and the panel hid **Forget searches** because it found no searches. Searches
+  older than 30 days now also leave while the settings file is broken (external review of 2.1, F-011).
+- The note under the Wi-Fi location switch, while it is on with fixed times, says in its longer part what goes to
+  BeaconDB when the place is looked up, instead of beginning "They are sent" after a short part that did not name
+  them. With a value in the settings file that does not pass, the note says that nothing goes to BeaconDB until the
+  file is fixed. Before, it said that fixed times were chosen, which the file may not say, and advised choosing sun
+  times, which such a file refuses (external review of 2.1, F-004).
+- When the place list on this computer cannot be read (a file of it missing after an update that was cut off, say),
+  a search with Enter offers **Search online**, as its message advises. Before, the button was hidden, and only a
+  reinstall was left to set a place (external review of 2.1, F-010).
+- A place index that is damaged deeper than its first rows (the check on opening reads one row per table) is removed
+  when a search runs into it, and the next search builds it again, as for a missing index. The message says that the
+  index was damaged and removed and to search again or search online; before, a search failed with a database error
+  and the message advised reinstalling Sunshift, which does not help, because the shipped files are fine.
+- The service of Sunshift 1.9 is found also when the folder it was installed in has a double quote in its name.
+  Before, it was taken for a service of your own: it kept running beside the bar's Sunshift, **Finish the update**
+  left it enabled while removing its program, and it failed at every login (external review of 2.1, F-008).
+- A run of **Finish the update** cut off (a power cut, say) while it removed the old program of 1.9 is finished by
+  the next run, and the panel still offers it. Before, the files left in `~/.local/share/sunshift` were no longer
+  known as 1.9's: they stayed for good, the output called the folder yours, and the panel stopped offering the
+  update (external review of 2.1, F-006).
+- **Finish the update** stops before anything changes when the menu file cannot be read, or is a link to a file that
+  cannot be reached right now (a drive that is not mounted), and says so. Before, it took that for no menu file,
+  removed the install backup and the old command and said it was done; once the file was back, the menu showed the
+  rows of 1.9 again instead of Omarchy's own night-light entries (external review of 2.1, F-007).
+- **Finish the update** takes Sunshift's rows out of a menu file that holds a character that is not UTF-8 (a comment
+  saved as Latin-1, say), and leaves that character as it was. Before, it stopped with the message that the rows had
+  no end mark, which was not true, and editing them did not help (independent grading of 2.1).
+- In German, the button under the notes of **Finish the update** says "Update-Notizen ausblenden". Before, it said
+  "Hinweise ausblenden", as the button that hides the grey hints does (independent grading of 2.1).
+- Wi-Fi location no longer sends addresses that a device made up itself, such as a phone's hotspot (second hex digit
+  of the address 2, 6, A or E): they say nothing about the place and change. If too few networks remain, the message
+  says that phone hotspots and networks with changing addresses are not used (user's choice after the final review
+  of 2.1).
+- Wi-Fi location asks NetworkManager for the list it already has (`--rescan no`) and starts no new scan of the radio
+  (user's choice after the final review of 2.1).
+- Every file Sunshift replaces by a copy (settings, state, calendars, the bar memory, `hyprland.lua`, the key file and
+  the menu file) is written to the disk before it takes the old file's place, and its folder after, so a power cut
+  does not leave an empty file (user's choice after the final review of 2.1).
+- **Finish the update** no longer loses a file of 1.9 that you changed since. Before, it took the service file, the
+  addition for hyprsunset's service, the old panel folder and the old program by their names alone. Now each is judged
+  by what it holds: an addition you changed stays, and a panel folder whose `Panel.qml` or `manifest.json` you changed
+  stays whole. A changed service that still starts the program of 1.9 is stopped and disabled, as its program goes, and
+  its file is kept as `sunshift.service.before-sunshift-2`; one that starts anything else is not touched. Changed files
+  of the program are kept in `~/.local/share/sunshift-changed-files`. The output and the preview name each of them, and
+  the panel does not offer the update again because of them (marketplace review of 2.0).
+- **Finish the update** keeps the whole menu file beside it as `omarchy-menu.jsonc.before-sunshift-2` when a line
+  between Sunshift's marks is not one 1.9 wrote. Before, a row or note of your own there went with Sunshift's rows.
+- `hyprland.lua`, the menu file, `hyprsunset.conf` and Sunshift's key file are compared once more with what was read
+  right before they are replaced. When something else saved one meanwhile, it stays as it is and Sunshift asks you to
+  try again. Before, the newer version was overwritten.
+- Taking Sunshift's line or rows out of a file with Windows line ends leaves those line ends as they are. Before, the
+  whole file came back with other line ends.
+- **Remove Super + brightness keys** also knows its line in `hyprland.lua` when you rewrote it as a plain `require`.
+  Before, the line stayed and the file it loads was deleted, which stops Hyprland's settings at that line.
+- **Finish the update** knows the unchanged panel folder of 1.3.0 to 1.7.3 and removes it. Before, it stayed, with a
+  note that it had been changed.
+- **Finish the update** says when keys in a shortcut file that stays run the removed command of 1.9, and explains a
+  linked `hyprsunset.conf` that Sunshift 1.9.1 or older wrote its two lines into: it stays, and the note says where
+  your earlier settings are.
+- The command in the details that takes the line for the `Super` + brightness keys out by hand leaves a line alone
+  that you joined another statement to.
+- An edit of `config.json` saved by an editor or another program while Sunshift was changing the file is kept: the
+  change is made once more on the newly saved file, and refused with a message if the file changes again. Before, the
+  edit was silently put back.
+- The place list's index and its stamp are written through newly created files with names nobody can guess, never
+  through a link that lay at a temporary name.
+- Omarchy's night-light icon that you put back yourself is no longer remembered as hidden by Sunshift, so hiding it
+  later in Omarchy's own settings lasts when the plugin is removed.
+- When the bar answers a hide too late, Sunshift looks once more before it reports a failure, and it keeps the icon's
+  entry remembered while the bar may still carry the request out.
+- Deleting `~/.local/state/sunshift` while the tidying after `omarchy plugin remove` is waiting no longer stops it:
+  the keys go and the icon comes back.
+- When the tidying after a removal fails, a desktop notification says what is left to do by hand and in which file.
+  Before, the error went where nobody could see it.
+- Screens of their own: a reload of the bar no longer sets every screen neutral for some seconds. Quickshell ends the
+  background process before it can ask the helper to wait, so the helper now waits by itself, up to 20 seconds, for
+  the next process.
+- A Wi-Fi lookup that runs in the background while the plugin is switched off or removed no longer sends the access
+  points nearby, and saves nothing. Before, it went on after Sunshift was gone.
+- Switching the plugin off with a hyprsunset that hangs no longer keeps Sunshift from starting again: each call has 3
+  seconds, and the status says that the colours were not reset.
+- What the service leaves behind when it goes signals a process only after checking that it is Sunshift's own
+  background process, and it writes the status through a new file of its own instead of a name known beforehand, so a
+  link put there is not followed.
+- A helper for single screens that was taken over from the process before is never mistaken for another process that
+  got its number, and a helper that cannot be ended no longer holds the background process up for good.
+- The place you search for, the place you choose with its coordinates, the settings the panel saves and the name of an app you
+  take off the list no longer stand in the arguments of the processes the panel and the bar's service start, where
+  every account on the computer could read them while they ran. They go to the program over standard input.
+- `set`, `locate` and `app remove` accept `--stdin` and then read the settings, the place or the app from standard
+  input, at most 64 KiB and for at most 10 seconds. The argument form works as before.
+- The message about a missing hyprsunset names the package to install and no longer a command.
+
+### Changed
+
+- The chosen half of a pair (Off or On, Fixed or Sun times, the two fades) and a chosen profile no longer show a
+  check mark: they are shaded with a bold label, the way Omarchy's own panels mark a choice, and they follow the
+  theme (a theme that gives choices a border gives them one in Sunshift too).
+- Building the place index needs about 33 MB of memory instead of 240 MB (and is a little faster), with the same
+  content.
+- The bar reads Sunshift's status file only when it changes: about 2 reads a minute instead of 60 while nothing
+  happens. The panel uses the service's copy instead of reading the file again.
+- For those who work on Sunshift's code: one test failed in the evening and at night because it read the real
+  clock, and one failed on a computer whose clock is four or five hours from Zurich's; both now set their own
+  time, as does a third that shared the second's assumption without failing (wartbarkeit-1).
+- The tests try every limit of the panel's sliders on the program itself, also the daytime colour's, which no test
+  held; the half hour of the late fade in the panel's words is tied to the program's, and the panel takes the 12
+  seconds after which a status is too old from the bar instead of a number of its own (wartbarkeit-3).
+- Code that nothing used is gone: `solar.search_locations`, which only the tests called, `i18n.tn` with the separate
+  count that only it passed to `translate` (in the program and in the panel), and a check in `revoke` that could
+  never apply (wartbarkeit-4).
+- The details describe the late stage's brightness keys, the moment the place index is built, the screens during an
+  update and the order of the steps to remove Sunshift correctly; the place data's description names its real
+  selection (GeoNames' cities1000, which also holds smaller seats and places without a known population).
+- The README and the details say what comes first when Sunshift is removed after an update from 1.9: **Finish the
+  update**. Removing the plugin does not end Sunshift 1.9, whose service, keys and command then stay; the way out
+  is to install Sunshift again and finish the update; the uninstaller of 1.9 is named too, with what it can overwrite. The command that deletes what Sunshift remembers now warns that after
+  such an update the folder holds the only copy of the files from before 1.9 (migration-1).
+- The README and the details say that after an update from 2.0 the bar is restarted once before Sunshift is
+  removed: a bar that still runs the 2.0 it loaded keeps no copy for the tidying and tidies nothing (doku-2).
+- The command in the details that takes the line for the `Super` + brightness keys out of `hyprland.lua` by hand is
+  `sed -i --follow-symlinks`. Without that option a `hyprland.lua` that is a link (into a folder of dotfiles) became
+  a file of its own, and the linked file kept the line (migration-4, doku-3).
+- "Tested with" in the details names 2.1 and says what did not run on a desktop: a real `omarchy plugin remove`.
+  The tidying on removal ran only in the tests, with a stand-in for the bar (doku-4).
+- "Known limits" in the details names two things the reviews of 2.1 found and that stay as they are: a plugin
+  folder moved or deleted by hand counts as a removal after 2 seconds, and a removal in the moment of the very
+  first start of 2.1 tidies nothing.
+- The details no longer name lua among the tools the tests use: no test calls it.
+- In this entry "Fixed" is one list without a gap in the middle, and the introduction names the last review
+  (doku-5).
+- `docs/PICTURES.md` is about 2.1 and lists the card for the plugin marketplace (`preview.png`), whose panel is
+  still that of 1.9.2; a new picture is wanted.
+- The details and the tooltip of **Let Sunshift take over** name the script it runs, `migration/take-over.sh`,
+  which only enables the plugin once more. They named `migration/finish-update.sh`, which does nothing on a first
+  install without 1.9 (final review, doku-1).
+- The details say all that ends a colour preview, also a longer pause and `Super` + brightness down during a timed
+  pause, and that the `Super` + brightness keys drop wheel notches still waiting in the bar. They said the
+  brightness keys end no preview (final review, doku-2, leiste-2).
+- The note under the `Super` + brightness keys in the panel sends you to `docs/DETAILS.md` for the way by hand; it
+  named the README, which does not hold it (final review, doku-3).
+- For those who work on Sunshift's code: two tests hold that OpenStreetMap switched off while its request connects
+  sends nothing, and that a switching-on overtaken at the settings lock by a later switching-off is refused (final
+  review, datenschutz-2).
+- For those who work on Sunshift's code: the two tests of the tidying on removal that slept half a second and hoped
+  the helper had started by then wait for what it notes it has done (`SUNSHIFT_REMOVAL_TRACE`, for tests only), so
+  a slow start under load no longer turns them red (final review, update-4).
+- "Known limits" in the details say that Sunshift started while an idle dimmer holds the laptop's screen down
+  takes the screen's way back as turning it up, as it never saw the dip (final review, dienst-2).
+- For those who work on Sunshift's code: the program is no longer one file of 3600 lines. `share/sunshift.py` keeps the
+  settings, the schedule and the colour and brightness to show; holds, previews, profiles and pauses are in
+  `share/holds.py`, hyprsunset, Hyprland's events and the daemon's sleep in `share/desktop.py`, the colour for each
+  screen in `share/screens.py`, the daemon's loop in `share/loop.py` and what the panel reads in `share/panel_data.py`.
+  Nothing changes for anyone using Sunshift; every name stays reachable as `sunshift.name`, and a test checks that no
+  file of the program or the panel grows beyond 2000 lines (independent grading of 2.1).
+- The same for the panel: `Panel.qml` was one file of 2950 lines and is now 1850; eight parts of what it shows (the big
+  Kelvin number, pause, hold, schedule, bedtime, screens, location and the Wi-Fi switch) and the five pieces they are
+  made of (section head, note, button, time row, slider) are files beside it. The panel looks and works as before, and
+  the tests read it as one text again (independent grading of 2.1).
+- For those who work on Sunshift's code: eighteen decisions of the panel that were conditions inside its text (whether
+  Start is offered, what the bar icon takes from the status, how far a sun time may be moved, the late colour's slider,
+  the command of a search, which switches may be clicked, and the like) are functions in `PanelRules.js`, and the tests
+  run them with node instead of reading their text. A new test runs the rules that the program applies as well (the
+  hold's range, the steps of the wheel, the late colour, the limit of a sun time, when a status is too old) on both
+  sides and holds them to one answer (independent grading of 2.1).
+
 ## 2.0.0 (2026-12-14)
 
 Sunshift is a plugin of the bar and nothing else. `omarchy plugin add https://github.com/passport0819/sunshift.git

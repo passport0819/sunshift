@@ -146,19 +146,203 @@ class Settings(TempCase):
         path = self.tmp / 'config.json'
         self.assertEqual(ctm.neutral_screens(path), frozenset())
         for content, found in ((dict(neutral_screens=['DP-1', 'HDMI-A-1']), {'DP-1', 'HDMI-A-1'}),
-                               (dict(neutral_screens='DP-1'), set()), (dict(neutral_screens=['DP-1', 5, '../x']), {'DP-1'}),
+                               (dict(neutral_screens='DP-1'), set()), (dict(neutral_screens=['DP-1', 5, '../x']), set()),
                                ([], set()), (dict(night=3000), set())):
             with self.subTest(content=content):
                 path.write_text(json.dumps(content))
                 self.assertEqual(ctm.neutral_screens(path), found)
         path.write_text('{broken')
-        self.assertEqual(ctm.neutral_screens(path), frozenset())
+        self.assertEqual(ctm.neutral_screens(path), frozenset())  # nothing read before: none
+        self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), {'DP-1'})  # the last choice stays (A06)
+
+    def test_settings_nested_too_deeply_keep_the_last_neutral_screen(self):
+        # robustheit-3: RecursionError is no ValueError; it ended the helper that holds the screens' colours.
+        path = self.tmp / 'config.json'
+        path.write_text('[' * 200000)
+        self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), {'DP-1'})
+
+    def test_a_broken_settings_file_keeps_the_last_neutral_screen(self):
+        # Astra's probe D3 (release audit 14.12., A06): the real choice of screens and the real colour matrix.
+        path = self.tmp / 'config.json'
+        outputs = ctm.Outputs()
+        outputs.add(1, 'dp1')
+        outputs.named(1, 'DP-1')
+        outputs.add(2, 'hdmi')
+        outputs.named(2, 'HDMI-A-1')
+        warm = ctm.Sunset(kelvin=4000)
+
+        def shown(neutral):
+            return {proxy: matrix == ctm.IDENTITY for proxy, matrix in outputs.plan(warm, neutral)}
+        path.write_text(json.dumps(dict(neutral_screens=['DP-1'])))
+        neutral = ctm.neutral_screens(path)
+        self.assertEqual(shown(neutral), dict(dp1=True, hdmi=False))
+        # F-305: a list with a damaged entry, or longer than the settings take, counts as a whole or not at all.
+        for broken in ('{"neutral_screens":[null]}', '{"neutral_screens":["HDMI-A-1",3]}',
+                       json.dumps(dict(neutral_screens=['HDMI-A-1'] * 17)), '{"neutral_screens":[["DP-1"]]}',
+                       '{"neutral_screens":[""]}', '{"neutral_screens":["DP-1\\n"]}', '{"neutral_screens":null}',
+                       '{', '{"neutral_screens": ["DP-1"', '[]', '"DP-1"', '{"neutral_screens": "DP-1"}', b'\xff'):
+            with self.subTest(broken=broken):
+                path.write_bytes(broken) if isinstance(broken, bytes) else path.write_text(broken)
+                self.assertEqual(shown(ctm.neutral_screens(path, neutral)), dict(dp1=True, hdmi=False))
+        path.write_text(json.dumps(dict(neutral_screens=['HDMI-A-1'])))  # a new choice, complete
+        neutral = ctm.neutral_screens(path, neutral)
+        self.assertEqual(shown(neutral), dict(dp1=False, hdmi=True))
+        path.write_text(json.dumps(dict(neutral_screens=[])))  # emptied on purpose: every screen follows the plan
+        neutral = ctm.neutral_screens(path, neutral)
+        self.assertEqual(shown(neutral), dict(dp1=False, hdmi=False))
+        path.write_text(json.dumps(dict(neutral_screens=['DP-1'])))
+        path.unlink()  # settings removed: the defaults, none neutral
+        self.assertEqual(ctm.neutral_screens(path, frozenset({'DP-1'})), frozenset())
+
+    def test_sixteen_screens_are_taken_and_seventeen_keep_the_last_choice(self):
+        path = self.tmp / 'config.json'
+        last = frozenset({'DP-1'})
+        names = [f'HDMI-A-{n}' for n in range(1, 18)]
+        path.write_text(json.dumps(dict(neutral_screens=names[:16])))
+        self.assertEqual(ctm.neutral_screens(path, last), frozenset(names[:16]))
+        path.write_text(json.dumps(dict(neutral_screens=names)))
+        self.assertEqual(ctm.neutral_screens(path, last), last)
+
+    def test_the_settings_and_the_helper_refuse_the_same_lists(self):
+        # F-305: two rules let the daemon call a file broken while the helper took half of its list.
+        import sunshift
+        names = [f'HDMI-A-{n}' for n in range(1, 18)]
+        for screens, valid in (([], True), (['DP-1'], True), (['DP-1', 'DP-1'], True), (names[:16], True),
+                               (['DP-1'] * 16, True), (names, False), (['DP-1'] * 17, False), ([None], False),
+                               (['DP-1', 5], False), ([['DP-1']], False), ([''], False), (['DP-1\n'], False),
+                               ('DP-1', False), (None, False), (dict.fromkeys(['DP-1'], 1), False)):
+            with self.subTest(screens=screens):
+                self.assertIs(bool(ctm.valid_screens(screens)), valid)
+                try:
+                    sunshift.validate(sunshift.DEFAULT | dict(neutral_screens=screens))
+                    taken = True
+                except ValueError:
+                    taken = False
+                self.assertIs(taken, valid)
 
     def test_the_socket_is_where_hyprsunset_has_it(self):
         self.assertEqual(ctm.socket_path(dict(XDG_RUNTIME_DIR='/run/user/7', HYPRLAND_INSTANCE_SIGNATURE='abc')),
                          Path('/run/user/7/hypr/abc/.hyprsunset.sock'))
         self.assertEqual(ctm.socket_path(dict(XDG_RUNTIME_DIR='/run/user/7')), Path('/run/user/7/hypr/.hyprsunset.sock'))
         self.assertEqual(ctm.socket_path({}), Path(f'/run/user/{os.getuid()}/hypr/.hyprsunset.sock'))
+
+
+class Loop(TempCase):
+    """The helper's own loop (ctm.main) with a stand-in for the Wayland binding: what it hands to the screens when
+    the settings file changes under it. No waiting: the stand-in drives the steps and the clock."""
+
+    def run_loop(self, contents, same_time=False, code=0, arguments=(), **state):
+        """The plans the loop applies while the settings file takes each of `contents` in turn, one per pass.
+        state: attributes of the stand-in; code: how the helper ends; arguments: more for its command line."""
+        import signal
+        import types
+        test, config, plans = self, self.tmp / 'config.json', []
+        wake, poke = os.pipe()
+        self.addCleanup(os.close, wake)
+        self.addCleanup(os.close, poke)
+        steps = iter(contents)
+
+        def save(content):
+            fresh = self.tmp / 'config.json.new'
+            fresh.write_text(content)
+            if same_time:  # a coarse clock, or one set back: two saves that carry the same time
+                os.utime(fresh, ns=(10**18, 10**18))
+            os.replace(fresh, config)
+
+        class Wayland:
+            manager, blocked = object(), False
+
+            def __init__(self, manager_class, outputs, on_change):
+                outputs.add(1, 'dp1')
+                outputs.named(1, 'DP-1')
+                outputs.add(2, 'hdmi')
+                outputs.named(2, 'HDMI-A-1')
+
+            def apply(self, plan):
+                plans.append({proxy: matrix == ctm.IDENTITY for proxy, matrix in plan})
+
+            def fileno(self):
+                return wake
+
+            def pending(self):  # once per pass, after the plan of that pass: the next step of the test
+                content = next(steps, None)
+                if content is None:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                else:
+                    save(content)
+                os.write(poke, b'x')  # the loop does not wait for the screens
+
+            def read(self):
+                os.read(wake, 1)
+
+            def close(self):
+                test.closed = True
+
+        for name, value in state.items():
+            setattr(Wayland, name, value)
+        self.closed = False
+        ticks = iter(range(1, 10**6))
+        self.patch(ctm, 'time', types.SimpleNamespace(monotonic=lambda: float(next(ticks))))  # every pass looks at the file
+        self.patch(ctm, 'load_protocol', lambda cache: object)
+        self.patch(ctm, 'state_of', lambda ask: ctm.Sunset(kelvin=4000))
+        self.patch(ctm, 'stop_hyprsunset', lambda: True)
+        self.patch(ctm, 'Wayland', Wayland)
+        self.env(XDG_RUNTIME_DIR=str(self.tmp / 'run'), HYPRLAND_INSTANCE_SIGNATURE='test')
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        save(json.dumps(dict(neutral_screens=['DP-1'])))
+        self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache'), *arguments]), code)
+        self.assertTrue(self.closed, 'python-pywayland crashes at the end of the process with a connection left open')
+        return plans
+
+    def test_colours_held_by_another_program_are_let_go_of_before_the_end(self):
+        # Seen with a real Hyprland on 22.12. (F-421): the connection was left open, python-pywayland crashed as the
+        # process ended (signal 11), and the daemon took that for an accident: it tried three times, ending hyprsunset
+        # each time, and then named the wrong reason.
+        self.assertEqual(self.run_loop([], code=ctm.EXIT_BLOCKED, blocked=True), [])
+        self.assertEqual(self.run_loop([], code=ctm.EXIT_UNAVAILABLE, manager=None), [])
+
+    def test_the_end_of_hyprland_ends_the_helper_without_a_traceback(self):
+        def gone(wayland):
+            raise ConnectionError('Hyprland is gone')
+        for name in ('read', 'pending'):
+            with self.subTest(name):
+                self.run_loop(['{}'], code=1, **{name: gone})
+
+    def test_the_binding_reports_a_lost_connection_as_one(self):
+        # python-pywayland raises RuntimeError for it (F-421).
+        class Display:
+            def dispatch(self, block):
+                raise RuntimeError('Failed with error: 32')
+        binding = object.__new__(ctm.Wayland)
+        binding.display = Display()
+        for look in (binding.read, binding.pending):
+            with self.assertRaises(ConnectionError):
+                look()
+
+    def test_a_damaged_list_keeps_the_neutral_screen_until_it_is_repaired(self):
+        # F-305: the loop hands the last choice on. Without that, a screen that was to stay neutral was coloured
+        # half a second after a list with a damaged entry was saved, and no test noticed.
+        dp1, hdmi = dict(dp1=True, hdmi=False), dict(dp1=False, hdmi=True)
+        for broken in ('{"neutral_screens":[null]}', '{"neutral_screens":["HDMI-A-1",3]}', '{'):
+            with self.subTest(broken=broken):
+                plans = self.run_loop([broken, broken, json.dumps(dict(neutral_screens=['HDMI-A-1'])), '{}'])
+                self.assertEqual(plans, [dp1, hdmi, dict(dp1=False, hdmi=False)])
+
+    def test_a_helper_whose_daemon_is_gone_waits_for_the_next_one_and_then_ends(self):
+        # processes-2. The clock of this loop moves on by a second or two with each pass.
+        steps = iter(['{}'] * 200)
+        self.run_loop(steps, arguments=['--parent', str(os.getpid())])  # never the parent of the helper, which runs here
+        passes = 200 - len(list(steps))
+        self.assertGreater(passes, ctm.HANDOVER / 4)
+        self.assertLess(passes, ctm.HANDOVER * 2)
+
+    def test_two_saves_at_the_same_time_are_both_seen(self):
+        # The file's time alone misses a save where the clock is coarse or was set back; the daemon reads by time
+        # and file number for the same reason.
+        plans = self.run_loop([json.dumps(dict(neutral_screens=['HDMI-A-1'])), json.dumps(dict(neutral_screens=[]))],
+                              same_time=True)
+        self.assertEqual(plans, [dict(dp1=True, hdmi=False), dict(dp1=False, hdmi=True), dict(dp1=False, hdmi=False)])
 
 
 class TakeOver(TempCase):
@@ -247,19 +431,33 @@ class Connections(unittest.TestCase):
 
 
 class Keeper(unittest.TestCase):
-    """Whose helper it is (Codex on 2.0, F-002): it ends with its daemon, except across a reload of the bar, where the
-    old daemon asks it to keep the colours for the next one."""
+    """Whose helper it is (Codex on 2.0, F-002): once its daemon is gone, it keeps the colours for the next one for a
+    while, and then ends."""
 
     def keeper(self, parent=100):
         self.parent, self.ended = parent, set()
         return ctm.Keeper(parent, ppid=lambda: self.parent, ended=lambda pid: pid in self.ended)
 
-    def test_it_ends_with_its_daemon(self):
+    def test_a_daemon_that_vanished_is_waited_for_as_after_a_handover(self):
+        # processes-2: Quickshell kills the daemon as the bar's service goes, before it can ask for anything. The helper
+        # ended within half a second then, and every screen went neutral until the next daemon had started its own.
         keeper = self.keeper()
         self.assertFalse(keeper.gone(0))
         self.parent = 1  # the daemon is gone: the helper has another parent
-        self.assertTrue(keeper.gone(1))
-        self.assertFalse(ctm.Keeper(None).gone(0))  # started by hand, without a daemon
+        self.assertFalse(keeper.gone(100))
+        self.assertFalse(keeper.gone(100 + ctm.HANDOVER - .1))
+        self.assertTrue(keeper.gone(100 + ctm.HANDOVER))  # none came: it ends, and the screens go neutral
+        self.assertFalse(ctm.Keeper(None).gone(10**6))  # started by hand, without a daemon
+
+    def test_the_next_daemon_takes_a_helper_over_whose_daemon_vanished(self):
+        keeper = self.keeper()
+        self.parent = 1
+        self.assertFalse(keeper.gone(100))
+        self.assertEqual(keeper.handle('sunshift keeper 200', 105), f'ok {os.getpid()}')
+        self.assertFalse(keeper.gone(100 + 10 * ctm.HANDOVER))
+        self.ended.add(200)  # and that one vanishes too: the wait starts anew
+        self.assertFalse(keeper.gone(5000))
+        self.assertTrue(keeper.gone(5000 + ctm.HANDOVER))
 
     def test_asked_to_hand_over_it_waits_for_the_next_daemon(self):
         keeper = self.keeper()
@@ -285,9 +483,7 @@ class Keeper(unittest.TestCase):
         keeper.handle('sunshift handover', 50)
         self.parent = 1
         self.assertEqual(keeper.handle('sunshift keeper 200', 52), f'ok {os.getpid()}')
-        self.assertFalse(keeper.gone(50 + ctm.HANDOVER + 100))  # it now ends with daemon 200, whenever that is
-        self.ended.add(200)
-        self.assertTrue(keeper.gone(50 + ctm.HANDOVER + 101))
+        self.assertFalse(keeper.gone(50 + ctm.HANDOVER + 100))  # it now stays for daemon 200, however long that runs
         # And that daemon can hand it over again.
         keeper = self.keeper()
         keeper.handle('sunshift keeper 200', 1)
@@ -303,8 +499,7 @@ class Keeper(unittest.TestCase):
                         'sunshift keeper 1', 'sunshift keeper -5', 'sunshift handover now', 'identity'):
             with self.subTest(request=request):
                 self.assertIsNone(keeper.handle(request, 0))
-        self.parent = 1
-        self.assertTrue(keeper.gone(1))  # none of them changed whose helper it is
+        self.assertEqual((keeper.parent, keeper.taken, keeper.until), (100, False, None))  # it is still the same daemon's
 
 
 class Guard(unittest.TestCase):
@@ -324,7 +519,17 @@ class Guard(unittest.TestCase):
         for when in (0, 10, 20):
             g.ended(1, when)
         self.assertFalse(g.may_start(10_000))
-        self.assertIn('hyprsunset', g.error)
+        # bedienung-3: "Screens of their own stopped working" read like a broken monitor, and "Choose again" named
+        # nothing to click. The sentence says what is seen and what to do, without a button's name (that changes).
+        # It names the wait between the two clicks: "click twice" read like a double click, which starts nothing
+        # (EachScreen.test_two_clicks_before_the_panel_redraws_start_nothing_so_the_message_says_to_wait).
+        self.assertEqual(g.error, 'A screen could not be set on its own, so all screens show the same colour for now. '
+                                  'To try again, click the button of the screen that is to stay neutral, wait until '
+                                  'its text changes, then click it again.')
+        german = json.loads((ROOT / 'i18n/de.json').read_text())[g.error]
+        self.assertEqual(german, 'Ein Bildschirm ließ sich nicht einzeln einstellen, darum haben gerade alle dieselbe '
+                                 'Farbe. Für einen neuen Versuch klick auf den Knopf des Bildschirms, der neutral '
+                                 'bleiben soll, warte, bis sein Text wechselt, und klick dann noch einmal.')
         g.forgive()  # the user changed the screens' choice: try again
         self.assertTrue(g.may_start(10_000))
         self.assertIsNone(g.error)

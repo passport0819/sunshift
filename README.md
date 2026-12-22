@@ -15,8 +15,10 @@ own panels, and takes the place of Omarchy's own night light.
   itself while a photo editor or a film is in front, or in full screen.
 - **The colour you want, right now**: quick profiles (Reading, Movie, Candlelight, Late night), a colour you hold for
   as long as you like, and the mouse wheel over the icon: by day a warmer screen until the evening, from the evening
-  on a warmer or cooler evening, with a 10-second preview.
-- **Darker than the screen allows**, with a slider or, if you add them, `Super` + the brightness keys.
+  on a warmer or cooler evening, with a 10-second preview. Drag along today's curve in the panel to see the colour
+  of any time of day on your screen.
+- **Darker than the screen allows**, with a slider or, if you add them, `Super` + the brightness keys. On a laptop, a
+  profile or the bedtime can take the screen's own brightness to 0 % as well, and back afterwards.
 - **One key for everything**: `Super + Alt + N` and the menu's night-light entries pause and resume Sunshift; every
   screen follows, also ones plugged in later, and single screens can stay neutral if you like.
 - **Private and offline**: sun times and the place search run on your computer; nothing is sent unless you ask.
@@ -46,7 +48,7 @@ the panel is new as well.
 ### From Sunshift 1.9.x
 
 1. Update as above (or run the install command if you installed 1.9 with its `install.sh`), then restart the bar: `omarchy restart shell`, or **Restart the bar** when the panel offers it.
-2. Open the panel and click **Finish the update**: it removes the old service, command and changes to the menu, the shortcuts and hyprsunset's settings, and puts your earlier files back.
+2. Open the panel, look at **Show what will change** if you like, and click **Finish the update**: it removes the old service, command and changes to the menu, the shortcuts and hyprsunset's settings, and puts your earlier files back. A file of 1.9 that you changed yourself stays, or is kept under another name when it cannot stay in use; the panel then says where.
 3. Your settings, a running pause and your saved searches stay; `sunshift …` is now `omarchy-shell passport0819.sunshift …`. [More](docs/DETAILS.md#updating-from-sunshift-19)
 
 ## Remove
@@ -55,11 +57,15 @@ the panel is new as well.
 omarchy plugin remove passport0819.sunshift
 ```
 
-This ends Sunshift, sets every screen back to neutral, and gives the night-light key back to Omarchy. First, in the
-panel: remove the `Super` + brightness keys if you added them, and if the button in the settings says **Show Omarchy's
-night-light icon**, click it (after an update from 1.9 the icon is out of the bar even if you never took it out).
-Your settings and the place index (about 51 MB in `~/.cache/sunshift`) stay for a later install;
-[DETAILS](docs/DETAILS.md#removing) says how to remove them too.
+This ends Sunshift, sets every screen back to neutral, and gives the night-light key back to Omarchy. It also takes
+out the `Super` + brightness keys if you added them (lines of your own in their file stay), and brings Omarchy's
+night-light icon back if Sunshift took it out of the bar (by its button, or the update from 1.9 did). That needs
+Sunshift switched on while you remove it; [DETAILS](docs/DETAILS.md#removing) says what to do otherwise, and how to
+remove your settings and the place index (about 51 MB in `~/.cache/sunshift`), which stay for a later install.
+
+Two things come first after an update. After an update from 1.9, click **Finish the update** first: removing the
+plugin does not end Sunshift 1.9, whose service, keys and command stay until then. After an update from 2.0, restart
+the bar once (`omarchy restart shell`) before you remove Sunshift, so that the bar runs the version that tidies up.
 
 ## Commands
 

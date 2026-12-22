@@ -7,8 +7,8 @@ is to stay neutral (`neutral_screens` in Sunshift's settings). It takes over the
 shows, ends that hyprsunset, and answers hyprsunset's socket as hyprsunset 0.4.0 does: `hyprctl hyprsunset ...`,
 Omarchy's night-light key and Sunshift's daemon work as before. Every screen gets hyprsunset's matrix, except the
 neutral ones, which get none. When the helper ends, Hyprland sets every screen back to neutral. So across a reload of
-the bar, where one daemon ends and the next starts, the helper stays: the old daemon asks it to wait (`sunshift
-handover` on the socket), and the new one takes it over (`sunshift keeper <pid>`).
+the bar, where one daemon ends and the next starts, the helper stays: it waits once the old daemon is gone or said so
+(`sunshift handover` on the socket), and the new one takes it over (`sunshift keeper <pid>`).
 
 Everything but the Wayland binding at the end is plain Python, tested without a desktop (tests/test_ctm.py)."""
 import importlib.util
@@ -31,10 +31,10 @@ EXIT_BUSY = 6          # the user's hyprsunset did not end
 IDENTITY = (1., 0., 0., 0., 1., 0., 0., 0., 1.)
 SCREEN_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,62}')  # how Hyprland names outputs: eDP-1, DP-2, HDMI-A-1
 NO_PROFILE = 'No profile is currently loaded'
-# Seconds the helper waits for the next daemon once its own asked it to hand the colours over. Longer than the bar's
-# leftover command waits (3 seconds for the daemon to end, then 15 for a next one; Service.qml) before it resets the
-# colours: that reset still reaches the helper, and a next daemon that comes late still finds it (review of 13.12.,
-# Antigravity F-005).
+# Seconds the helper waits for the next daemon once its own is gone or asked it to hand the colours over. Longer than
+# the bar's leftover command waits (3 seconds for the daemon to end, then 15 for a next one; Service.qml) before it
+# resets the colours: that reset still reaches the helper, and a next daemon that comes late still finds it (review of
+# 13.12., Antigravity F-005).
 HANDOVER = 20
 
 
@@ -250,15 +250,29 @@ class Listener:
 
 # ------------------------------------------------------------------ screens
 
-def neutral_screens(config):
-    """The screens that stay neutral, from Sunshift's settings file; none when it cannot be read."""
+def valid_screens(names):
+    """Whether this is a list the settings take: up to 16 names as Hyprland gives them. The one rule for the
+    settings (sunshift.validate) and the helper, so both refuse the same lists."""
+    return isinstance(names, list) and len(names) <= 16 and all(
+        isinstance(name, str) and SCREEN_NAME.fullmatch(name) for name in names)
+
+
+def neutral_screens(config, last=frozenset()):
+    """The screens that stay neutral, from Sunshift's settings file. No file, or none named, is none. A file that
+    cannot be read or is half written (not JSON, no object, no list, an entry that is no screen name, more than 16)
+    keeps the last choice that could be read: a broken file is no choice to make every screen warm (release audit
+    14.12., A06). A list counts as a whole or not at all: the daemon refuses a list with one damaged entry, and
+    the helper that took the rest of it coloured a screen that was to stay neutral (F-305)."""
     try:
-        found = json.loads(Path(config).read_text()).get('neutral_screens')
-    except (OSError, ValueError, AttributeError, UnicodeError):
+        settings = json.loads(Path(config).read_text())
+    except FileNotFoundError:
         return frozenset()
-    if not isinstance(found, list):
-        return frozenset()
-    return frozenset(name for name in found if isinstance(name, str) and SCREEN_NAME.fullmatch(name))
+    except (OSError, ValueError, UnicodeError, RecursionError):  # RecursionError: nested too deeply
+        return last
+    if not isinstance(settings, dict):
+        return last
+    found = settings.get('neutral_screens', [])
+    return frozenset(found) if valid_screens(found) else last
 
 
 class Outputs:
@@ -365,8 +379,13 @@ class Guard:
             return
         self.failures = [when for when in self.failures if now - when < self.WINDOW] + [now]
         if len(self.failures) >= self.TRIES:
-            self.error = ('Screens of their own stopped working, so every screen follows the schedule through '
-                          'hyprsunset. Choose again to retry.')
+            # What is seen and what to do, without a button's name: the button reads "Neutral · not yet" by then
+            # (bedienung-3). The same choice alone starts nothing; off and on again does (EachScreen.step). The wait
+            # is part of it: the panel takes the command from what the button shows, so two clicks before it has
+            # redrawn both switch the screen off.
+            self.error = ('A screen could not be set on its own, so all screens show the same colour for now. To try '
+                          'again, click the button of the screen that is to stay neutral, wait until its text '
+                          'changes, then click it again.')
         self.next_start = now + self.DELAYS[min(len(self.failures), len(self.DELAYS)) - 1]
 
     def may_start(self, now):
@@ -374,11 +393,12 @@ class Guard:
 
 
 class Keeper:
-    """Whose helper this is. It ends when its daemon is gone, so none is left holding the screens. Not across a reload
-    of the bar: ending sets every screen neutral, and the next daemon would start a helper only seconds later (Codex
-    on 2.0, F-002). The daemon that ends for a reload says `sunshift handover` first: the helper then waits HANDOVER
-    seconds for the next daemon, which says `sunshift keeper <its pid>` and is the one it ends with from then on.
-    When none comes, it ends, and the screens go neutral as they do without the helper."""
+    """Whose helper this is. It does not outlive its daemon for long, so none is left holding the screens. Nor does it
+    end at once: that sets every screen neutral, and across a reload of the bar the next daemon would start a helper
+    only seconds later (Codex on 2.0, F-002). It waits HANDOVER seconds for the next daemon, which says `sunshift
+    keeper <its pid>` and is the one it belongs to from then on. A daemon that ends for a reload can say `sunshift
+    handover` first; Quickshell usually kills it before that, so a daemon that vanished is waited for in the same way.
+    When none comes, the helper ends, and the screens go neutral as they do without it."""
 
     def __init__(self, parent, ppid=os.getppid, ended=None):
         self.parent, self.taken, self.until = parent, False, None
@@ -401,10 +421,12 @@ class Keeper:
             return False
         if not (self.ended(self.parent) if self.taken else self.ppid() != self.parent):
             return False
-        return self.until is None or now >= self.until
+        if self.until is None:
+            self.until = now + HANDOVER
+        return now >= self.until
 
 
-# ------------------------------------------------------------------ Wayland (needs python-pywayland; untested here)
+# ------------------------------------------------------------------ Wayland (needs python-pywayland; no test runs it)
 
 def load_protocol(cache):
     """The Python classes of hyprland-ctm-control-v1, written by pywayland's own scanner from the shipped XML into
@@ -469,12 +491,18 @@ class Wayland:
 
     def pending(self):
         """Handle what was read already (by a round trip), and send what waits, before the next wait."""
-        self.display.dispatch(block=False)
+        self._dispatch(block=False)
         self.display.flush()
 
     def read(self):
-        """Take what Hyprland sent. False once it is gone."""
-        return self.display.dispatch(block=True) != -1
+        """Take what Hyprland sent."""
+        self._dispatch(block=True)
+
+    def _dispatch(self, block):
+        try:
+            self.display.dispatch(block=block)
+        except RuntimeError as error:  # how python-pywayland reports a lost connection
+            raise ConnectionError(f'Hyprland is gone: {error}') from error
 
     def close(self):
         if self.manager:
@@ -485,8 +513,6 @@ class Wayland:
 
 def main(argv=None):
     import argparse
-    import select
-    import signal
     parser = argparse.ArgumentParser(prog='sunshift-ctm', description=__doc__.split('\n\n')[0])
     parser.add_argument('--config', required=True, help="Sunshift's settings file, for neutral_screens")
     parser.add_argument('--cache', default=str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'sunshift'))
@@ -509,12 +535,27 @@ def main(argv=None):
     except Exception as error:  # noqa: BLE001 - no Wayland display, or not Hyprland
         print(f'sunshift-ctm: {error}', file=sys.stderr)
         return EXIT_UNAVAILABLE
-    if wayland.manager is None:
-        print('sunshift-ctm: this compositor has no hyprland-ctm-control-v1', file=sys.stderr)
-        return EXIT_UNAVAILABLE
-    if wayland.blocked:
-        print('sunshift-ctm: another program holds the colour matrices', file=sys.stderr)
-        return EXIT_BLOCKED
+    # From here on the connection is closed on every way out: python-pywayland crashes as the process ends when it is
+    # left open (signal 11), and the daemon would not learn why the helper ended (F-421).
+    try:
+        if wayland.manager is None:
+            print('sunshift-ctm: this compositor has no hyprland-ctm-control-v1', file=sys.stderr)
+            return EXIT_UNAVAILABLE
+        if wayland.blocked:
+            print('sunshift-ctm: another program holds the colour matrices', file=sys.stderr)
+            return EXIT_BLOCKED
+        return hold(wayland, outputs, sunset, dirty, args, path)
+    except ConnectionError as error:
+        print(f'sunshift-ctm: {error}', file=sys.stderr)
+        return 1
+    finally:
+        wayland.close()  # Hyprland sets every screen neutral
+
+
+def hold(wayland, outputs, sunset, dirty, args, path):
+    """Hold the screens' colours and answer the socket, until the helper is asked to end. The exit code."""
+    import select
+    import signal
     running = [True]
     signal.signal(signal.SIGTERM, lambda *_: running.__setitem__(0, False))
     signal.signal(signal.SIGINT, lambda *_: running.__setitem__(0, False))
@@ -532,8 +573,7 @@ def main(argv=None):
                 continue
             for item in ready:
                 if item is wayland:
-                    if not wayland.read():
-                        return 1
+                    wayland.read()
                 elif item is listener.sock:
                     conn, _ = listener.sock.accept()
                     clients.append(conn)
@@ -548,18 +588,18 @@ def main(argv=None):
                     break
                 listener.reclaim()
                 try:
-                    found = os.stat(args.config).st_mtime_ns
+                    info = os.stat(args.config)
+                    found = (info.st_mtime_ns, info.st_ino)  # as the daemon: a coarse clock, or one set back
                 except OSError:
                     found = None
                 if found != stamp:
                     stamp, before = found, neutral
-                    neutral = neutral_screens(args.config)
+                    neutral = neutral_screens(args.config, neutral)
                     dirty[0] = dirty[0] or neutral != before
     finally:
         for conn in clients:
             conn.close()
         listener.close()
-        wayland.close()  # Hyprland sets every screen neutral
     return 0
 
 

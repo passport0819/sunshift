@@ -4,8 +4,8 @@ Hyprland reads shortcuts only from its settings, so this is the one place where 
 settings, and only when asked: a file of its own (hypr/sunshift_keys.lua) and one line in hyprland.lua that loads it.
 (The other change outside its own folders, also only when asked, is Omarchy's night-light icon: share/indicator.py.)
 Both are harmless without Sunshift: the line ignores a missing file, and the keys call the bar quietly
-(omarchy-shell -q), which does nothing when the plugin is gone. Removing them by hand is deleting that line and
-that file."""
+(omarchy-shell -q), which does nothing when the plugin is gone. Lines the user adds to that file are theirs and stay
+(docs/DETAILS.md says how to take the keys out by hand)."""
 import importlib.util
 import json
 import os
@@ -14,8 +14,12 @@ import re
 
 FILE = 'sunshift_keys.lua'
 LINE = 'pcall(require, "hypr.sunshift_keys") -- Sunshift: Super + brightness keys'
-# That line, however it was edited: spacing, quotes, a semicolon, another comment.
-LOADS = re.compile(r"""^\s*pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)\s*(?:;\s*)?(?P<note>--.*)?$""")
+# That line, however it was edited: spacing, quotes, a semicolon, another comment, or as a plain require like the other
+# lines of hyprland.lua (with or without brackets; LOADS). A plain require for a file of the user's own is theirs too, so
+# there only the form Sunshift writes counts (WRITTEN).
+WRITTEN = re.compile(r"""^\s*pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)\s*(?:;\s*)?(?P<note>--.*)?$""")
+LOADS = re.compile(r"""^\s*(?:pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)|"""
+                   r"""require\s*(?:\(\s*(["'])hypr\.sunshift_keys\2\s*\)|(["'])hypr\.sunshift_keys\3))\s*(?:;\s*)?(?P<note>--.*)?$""")
 COMMAND = 'omarchy-shell -q passport0819.sunshift brightness'
 KEYS = f'''-- Written by Sunshift (the button "Add Super + brightness keys" in its panel). Take it away with the same
 -- button, or by hand: delete this file and the line in hyprland.lua that loads it.
@@ -86,29 +90,89 @@ def reload():
         pass
 
 
+HEADER = KEYS.split(' (')[0]  # '-- Written by Sunshift'
+SHORTCUTS = [line for line in KEYS.splitlines() if line.startswith('o.bind(')]
+# The first line of the file once Sunshift's keys are gone and the user's own lines stay: a whole sentence (the first
+# line of KEYS alone stops mid-sentence), beginning with HEADER so the file is still known as Sunshift's. A line of
+# the file, not a message for the panel, so it is not translated (it ends with its newline, as KEYS does).
+KEPT_HEADER = HEADER + '; its keys are removed, the lines below are your own and stay.\n'
+
+
 def foreign(file):
-    """Whether the file is one of the user's own: a regular file that does not begin with Sunshift's header line. A link
-    is not (add() replaces it). A file that cannot be read or is not UTF-8 is not Sunshift's either, so it stays
-    (release re-audit 13.12., F-006)."""
-    if file.is_symlink() or not file.is_file():
+    """Whether the file is one of the user's own: a link (Sunshift never writes one, so it is neither replaced nor
+    removed; release audit 14.12., A15), or a file that does not begin with Sunshift's header line. A file that cannot
+    be read or is not UTF-8 is not Sunshift's either, so it stays (release re-audit 13.12., F-006)."""
+    if file.is_symlink():
+        return True
+    if not file.is_file():
         return False
     try:
-        return not file.read_text(encoding='utf-8').startswith(KEYS.split(' (')[0])  # '-- Written by Sunshift'
+        return not file.read_text(encoding='utf-8').startswith(HEADER)
     except (OSError, UnicodeError):
         return True
 
 
-def loaded(main):
+def own_lines(text):
+    """The lines of Sunshift's file that Sunshift did not write: comments and shortcuts the user added below its
+    header. Sunshift's own are exactly the lines it wrote (KEYS, the same since the shortcuts came with 2.0; a line
+    that changes in a later version is added here as written before) and its header line. Any other line is the
+    user's, also one that calls or names Sunshift: a key of their own for a Sunshift command (Codex release review
+    15.12., F-001)."""
+    ours = set(KEYS.splitlines())
+    # The header is the file's first line, in any version's wording; a note further down that begins like it is the
+    # user's (Codex re-audit 15.12.).
+    return [line for number, line in enumerate(text.splitlines())
+            if line.strip() and line not in ours and not (number == 0 and line.startswith(HEADER))]
+
+
+def current(file):
+    """The text of Sunshift's file, or '' when there is none."""
     try:
-        return lua().required(main, LOADS) == 0
+        if not file.is_file() or file.is_symlink():
+            return ''
+        with file.open(encoding='utf-8', newline='') as stream:  # its line ends as they are
+            return stream.read()
     except (OSError, UnicodeError):
+        return ''
+
+
+def change(tools, step, file, *how):
+    """A change of one file (tools: lua()), which is left as it is when something else saved it meanwhile."""
+    try:
+        step(file, *how)
+    except tools.Changed:
+        raise ValueError(f'{file} was changed meanwhile, so Sunshift left it as it is. Try again.') from None
+
+
+def like(text, new):
+    """The new text with the line ends of the old one."""
+    return new.replace('\n', '\r\n') if '\r\n' in text else new
+
+
+def line_for(file):
+    """What to look for in hyprland.lua as Sunshift's line, by whose file it loads."""
+    return WRITTEN if foreign(file) else LOADS
+
+
+def loaded(main, line=LOADS):
+    try:
+        return lua().required(main, line) == 0
+    except (OSError, UnicodeError):  # required() says 2 for a file it cannot read: not loaded either
         return False
 
 
 def installed():
-    """Whether the shortcuts are set up: the file is there and hyprland.lua loads it."""
+    """Whether the shortcuts are set up: the file holds Sunshift's own three, as it wrote them, and hyprland.lua loads
+    it. A key of the user's that calls the same command is not them: after Remove it stays, and the panel offers Add
+    again (Codex re-audit 15.12., F-009)."""
     folder = hypr()
-    return (folder / FILE).is_file() and loaded(folder / 'hyprland.lua')
+    lines = current(folder / FILE).splitlines()
+    return all(shortcut in lines for shortcut in SHORTCUTS) and loaded(folder / 'hyprland.lua')
+
+
+def load(tools, main):
+    text = tools.lua_text(main)
+    change(tools, tools.write, main, text + like(text, '\n' + LINE + '\n'), text)
 
 
 def add():
@@ -124,11 +188,12 @@ def add():
         raise ValueError(TAKEN)
     before = config_errors()
     tools = lua()
-    # Sunshift's own file takes the place of a link put there, instead of writing into its target.
-    (folder / FILE).unlink(missing_ok=True)
-    tools.write(folder / FILE, KEYS)
+    # Lines the user added to Sunshift's file stay, below Sunshift's own (release audit 14.12., A15).
+    text = current(folder / FILE)
+    mine = own_lines(text)
+    change(tools, tools.write, folder / FILE, like(text, KEYS + ''.join(line + '\n' for line in mine)), text)
     if not loaded(main):
-        tools.write(main, main.read_text() + '\n' + LINE + '\n')
+        load(tools, main)
     reload()
     errors = config_errors()
     if errors and errors != before:
@@ -142,11 +207,28 @@ def add():
 
 
 def remove():
+    """Takes Sunshift's shortcuts out. Its file goes with the line that loads it, unless the user added lines of their
+    own to it: then only Sunshift's lines go, and the file and the line stay for the user's (release audit 14.12.,
+    A15). A file or link of the user's own is never touched; only the line that would load it goes."""
     folder = hypr()
     main = folder / 'hyprland.lua'
-    if main.is_file() and loaded(main):
-        lua().unrequire(main, LOADS)
-    if not foreign(folder / FILE):
-        (folder / FILE).unlink(missing_ok=True)
+    file = folder / FILE
+    text = '' if foreign(file) else current(file)
+    mine = own_lines(text)
+    tools = lua()
+    if mine:
+        change(tools, tools.write, file, like(text, KEPT_HEADER + ''.join(line + '\n' for line in mine)), text)
+        reload()
+        return dict(shortcuts=False, note=f'Super + brightness keys removed · your own lines stay in {file}')
+    line = line_for(file)
+    was_loaded = main.is_file() and loaded(main, line)
+    if was_loaded:
+        change(tools, tools.unrequire, main, line)
+    if not foreign(file):
+        if current(file) != text:  # a line of the user's saved just now: it stays, and stays loaded
+            if was_loaded:
+                load(tools, main)
+            raise ValueError(f'{file} was changed meanwhile, so Sunshift left it as it is. Try again.')
+        file.unlink(missing_ok=True)
     reload()
     return dict(shortcuts=False, note='Super + brightness keys removed')

@@ -1,9 +1,11 @@
-"""Offline place search: GeoNames places of 1,000 people or more and postal codes of about 120 countries,
-shipped with Sunshift (share/places, CC BY 4.0). Nothing here goes online.
+"""Offline place search: the places of GeoNames' cities1000 list (more than 1,000 people, and seats of administrative
+divisions) and postal codes of about 120 countries, shipped with Sunshift (share/places, CC BY 4.0). Nothing here
+goes online.
 
 The shipped lists are packed text. The first search unpacks them into an SQLite index in the user's cache folder
-(about half a minute, once per version of the lists: an update that ships the same lists keeps it); every later
+(a few seconds, once per version of the lists: an update that ships the same lists keeps it); every later
 search reads only the rows it needs."""
+import contextlib
 import fcntl
 import gzip
 import hashlib
@@ -19,6 +21,7 @@ DATA = Path(__file__).resolve().parent / 'places'
 FILES = ('places.tsv.gz', 'postcodes.tsv.gz', 'countries.tsv', 'areas.tsv.gz')
 SCHEMA = 8  # raise when the index layout changes
 LIMIT = 6
+BATCH = 5000  # places written at a time while the index is built
 
 
 _NON_WORD = re.compile(r'[\W_]+')
@@ -66,13 +69,18 @@ def _digest():
         hashed.update(f'{name}:'.encode())
         hashed.update((DATA / name).read_bytes())
     digest = hashed.hexdigest()[:12]
+    import tempfile  # loaded only here and in build(): a suggestion while typing runs without it
+    temp = None
     try:
         saved.parent.mkdir(parents=True, exist_ok=True)
-        temp = saved.with_name(f'.stamp.{os.getpid()}')
-        temp.write_text(f'{stamp}\n{digest}\n', encoding='utf-8')
-        os.replace(temp, saved)
-    except OSError:
-        pass  # a read-only cache only costs the hash next time
+        fd, temp = tempfile.mkstemp(dir=saved.parent, prefix='.stamp-')  # a new file, never a link at its name
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(f'{stamp}\n{digest}\n')
+        os.replace(temp, saved)  # no fsync: a stamp that is made anew when it is lost
+    except OSError:  # a read-only cache only costs the hash next time
+        if temp:
+            with contextlib.suppress(OSError):
+                os.unlink(temp)
     return digest
 
 
@@ -97,9 +105,11 @@ def _rows(name):
 
 def build(path):
     """Write the index to a temporary file and move it into place, so a reader never sees half of it."""
+    import tempfile
     path = Path(path)
-    temp = path.with_name(f'.{path.name}.{os.getpid()}')
-    temp.unlink(missing_ok=True)
+    # A new, empty file under a name nobody can guess, never a link that lay there: sqlite fills it.
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
+    os.close(fd)
     db = sqlite3.connect(temp)
     done = False
     try:
@@ -113,15 +123,24 @@ def build(path):
             CREATE TABLE countries(cc TEXT PRIMARY KEY, name TEXT);
             CREATE TABLE areas(key TEXT, cc TEXT, region TEXT, PRIMARY KEY(key, cc, region)) WITHOUT ROWID;
         ''')
-        places, names = [], {}
+        # A batch of places at a time, inside the one transaction: all 170,000 places with their 420,000 names held at
+        # once made the build's peak 240 MB (Astra on 2.0). A name counts once per place, so the names seen are kept
+        # for one place only; its first spelling stays.
+        batch, names = [], []
         for number, (name, others, lat, lon, cc, region, tz, pop) in enumerate(_rows('places.tsv.gz'), 1):
-            places.append((number, name, float(lat), float(lon), cc, region, tz, int(pop)))
+            batch.append((number, name, float(lat), float(lon), cc, region, tz, int(pop)))
+            seen = set()
             for label in [name, *filter(None, others.split('|'))]:
                 key = norm(label)
-                if key and (key, number) not in names:
-                    names[key, number] = ('' if label == name else label, int(pop))
-        db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', places)
-        db.executemany('INSERT INTO names VALUES (?,?,?,?)', ((k, i, label, size) for (k, i), (label, size) in names.items()))
+                if key and key not in seen:
+                    seen.add(key)
+                    names.append((key, number, '' if label == name else label, int(pop)))
+            if len(batch) == BATCH:
+                db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', batch)
+                db.executemany('INSERT INTO names VALUES (?,?,?,?)', names)
+                batch, names = [], []
+        db.executemany('INSERT INTO places VALUES (?,?,?,?,?,?,?,?)', batch)
+        db.executemany('INSERT INTO names VALUES (?,?,?,?)', names)
         db.executemany('INSERT OR IGNORE INTO postcodes VALUES (?,?,?,?,?)',
                        ((code, cc, float(lat), float(lon), int(mark == '*'))
                         for cc, code, lat, lon, mark in _rows('postcodes.tsv.gz')))
@@ -142,8 +161,8 @@ def build(path):
     finally:
         db.close()
         if not done:
-            temp.unlink(missing_ok=True)  # a full disk or a broken row leaves no half index
-    os.replace(temp, path)
+            os.unlink(temp)  # a full disk or a broken row leaves no half index
+    os.replace(temp, path)  # no fsync of the folder: sqlite committed the file, and a lost index is built again
 
 
 def connect(wait=True, retry=True):
@@ -158,11 +177,12 @@ def connect(wait=True, retry=True):
             except BlockingIOError:
                 return None
             if not path.exists():
-                # Halves left by a build that was stopped, and indexes of older lists. The newest other one stays:
+                # Halves left by a build that was stopped, also under the names up to 2.1 (a stamp another process is
+                # writing just now is only made again), and indexes of older lists. The newest other one stays:
                 # two versions side by side (an installed one and a test copy) must not delete each other's index
                 # on every switch (review F-011).
                 others = sorted(path.parent.glob('index-*.sqlite'), key=lambda p: p.stat().st_mtime_ns)
-                for old in [*others[:-1], *path.parent.glob('.index-*.sqlite.*')]:
+                for old in [*others[:-1], *path.parent.glob('.index-*.sqlite.*'), *path.parent.glob('.stamp[.-]*')]:
                     old.unlink(missing_ok=True)
                 # Up to 1.8.3 the index lay next to the lists, in the program folder.
                 if path.parent != DATA:
@@ -194,20 +214,46 @@ def connect(wait=True, retry=True):
     return connect(wait, retry=False)
 
 
-PROBES = ('SELECT 1 FROM places LIMIT 1', 'SELECT 1 FROM names LIMIT 1', 'SELECT 1 FROM postcodes LIMIT 1',
-          'SELECT 1 FROM countries LIMIT 1', 'SELECT 1 FROM areas LIMIT 1', 'SELECT 1 FROM lengths LIMIT 1')
+# Each table with exactly the columns the search reads, and one row at least: a file with the right table names but
+# empty tables or other columns opened fine, and every search then failed or found nothing (Astra on 2.0, A17).
+# One row per table: an intact index is never read whole on a keystroke.
+PROBES = {'places': 'id, name, lat, lon, cc, region, tz, pop', 'names': 'key, id, label, pop',
+          'postcodes': 'code, cc, lat, lon, merged', 'countries': 'cc, name', 'areas': 'key, cc, region',
+          'lengths': 'cc, n, count'}
 
 
 def probe(db):
-    """Raises sqlite3.DatabaseError if the index is not whole: each table the search reads must answer (a file that
-    lost a table still opened, and every search then found nothing; release re-audit 13.12., F-002)."""
-    for query in PROBES:
-        db.execute(query).fetchone()
+    """Raises sqlite3.DatabaseError if the index is not whole: each table the search reads must answer with the
+    columns it reads (a file that lost a table still opened, and every search then found nothing; release re-audit
+    13.12., F-002) and hold a row (A17)."""
+    for table, columns in PROBES.items():
+        if db.execute(f'SELECT {columns} FROM {table} LIMIT 1').fetchone() is None:  # noqa: S608 - PROBES' own names
+            raise sqlite3.DatabaseError(f'the place index has no {table}')
 
 
-def _discard(path, wait):
+class IndexDamaged(sqlite3.DatabaseError):
+    """A search met a damaged page that the probe's one row per table does not reach. The index has been removed, so
+    the next search builds it again."""
+
+
+@contextlib.contextmanager
+def guarded(db, wait=True):
+    """Around the reads of a search: a DatabaseError means the index is damaged somewhere the probe did not look.
+    The index is closed and removed (as connect does for a missing or unusable one), and IndexDamaged says so."""
+    try:
+        yield
+    except IndexDamaged:
+        raise
+    except sqlite3.DatabaseError as error:
+        db.close()
+        _discard(index_path(), wait, deep=True)
+        raise IndexDamaged(str(error)) from error
+
+
+def _discard(path, wait, deep=False):
     """Removes a damaged index under the lock of the build, unless another process has mended it meanwhile.
-    False if the lock is held and wait is off: typing never waits for a build."""
+    False if the lock is held and wait is off: typing never waits for a build. deep: the whole file is checked, as
+    the damage may lie where the probe does not look."""
     with _open_lock(path.with_name('.index.lock')) as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
@@ -217,6 +263,8 @@ def _discard(path, wait):
             check = sqlite3.connect(path)
             try:
                 probe(check)
+                if deep and check.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                    raise sqlite3.DatabaseError('the place index is damaged')
                 return True
             finally:
                 check.close()
@@ -430,11 +478,12 @@ def search(query, country=None, postal=False, wait=True):
     if db is None:
         return []
     try:
-        if postal:
-            return search_postal(db, query, country)
-        # Codes with a part of letters only ("VLT 1117", "D02 TYKP", "HM 11") look like names; when no name fits,
-        # they are tried as postal codes (review F-004). Names come first, so a name never turns into a code.
-        return search_names(db, query, country) or (search_postal(db, query, country) if _code_like(query) else [])
+        with guarded(db, wait):
+            if postal:
+                return search_postal(db, query, country)
+            # Codes with a part of letters only ("VLT 1117", "D02 TYKP", "HM 11") look like names; when no name fits,
+            # they are tried as postal codes (review F-004). Names come first, so a name never turns into a code.
+            return search_names(db, query, country) or (search_postal(db, query, country) if _code_like(query) else [])
     finally:
         db.close()
 
@@ -442,6 +491,6 @@ def search(query, country=None, postal=False, wait=True):
 if __name__ == '__main__':
     import sys
     if sys.argv[1:] == ['build']:
-        connect()
+        connect().close()  # A19: closed here too, not left to the end of the process
     else:
         raise SystemExit('usage: places.py build')

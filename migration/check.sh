@@ -11,25 +11,26 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=migration/common.sh
 . "$SRC/common.sh"
 
-if [[ -e $UNITS/sunshift.service || -L $UNITS/sunshift.service ]]; then
+if unit_of_1_9 || unit_changed_1_9; then
   echo service
   exit 0
 fi
-# A service whose file is gone can still run until the next login.
-if command -v systemctl >/dev/null 2>&1; then
+# A service whose file is gone can still run until the next login. A file of that name that starts something else is a
+# service of the user's own: it is neither looked at nor stopped (release audit 14.12., A01).
+if [[ ! -e $UNITS/sunshift.service && ! -L $UNITS/sunshift.service ]] && command -v systemctl >/dev/null 2>&1; then
   case $(systemctl --user is-active sunshift.service 2>/dev/null) in
     active|activating|reloading|refreshing) echo service; exit 0 ;;
   esac
 fi
-for left in "$UNITS/hyprsunset.service.d/sunshift.conf" "$PLUGIN" "$BACKUP" "$STATE_ROOT/installed"; do
-  if [[ -e $left || -L $left ]]; then
-    echo leftovers
-    exit 0
-  fi
-done
-# The command, the program folder and the shortcut file only by their content: one of the user's own with that name
+if dropin_of_1_9 || panel_unchanged_1_9 "$PLUGIN" || panel_unchanged_1_9 "$CONFIG_HOME/omarchy/.sunshift.panel.new" ||
+  backup_of_1_9 "$BACKUP" || backup_of_1_9 "$BACKUP.old" || [[ -f $STATE_ROOT/installed ]]; then
+  echo leftovers
+  exit 0
+fi
+# Also the command, the program folder and the shortcut file only by their content: one of the user's own with that name
 # is no leftover (review of 13.12., Codex F-001, and the same for the two others).
-if launcher_of_1_9 || program_of_1_9 "$DATA" || program_of_1_9 "$DATA.new" || shortcuts_of_1_9; then
+if launcher_of_1_9 || program_of_1_9 "$DATA" || program_of_1_9 "$DATA.new" || program_being_removed "$DATA" ||
+  program_being_removed "$DATA.new" || shortcuts_of_1_9; then
   echo leftovers
   exit 0
 fi

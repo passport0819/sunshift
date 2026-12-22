@@ -3,12 +3,22 @@
 
 The bar runs this program from the plugin's own folder: `daemon` as a child of the bar's Sunshift service
 (Service.qml), everything else for a click in the panel or a command sent through the bar
-(omarchy-shell passport0819.sunshift ...)."""
+(omarchy-shell passport0819.sunshift ...).
+
+The program is split by task. This file holds the settings, the schedule and what the screen's colour and brightness
+should be; the other parts are imported at its end, give their names out again, and are written the same way:
+holds.py        holds, previews, profiles and pauses
+desktop.py      hyprsunset, Hyprland's events, the watched files and the loop's sleep
+screens.py      a colour for each screen, or a screen left out
+loop.py         the daemon: one round after the other
+panel_data.py   what the panel and the bar icon read
+Callers and tests reach every name as `sunshift.name`; a part looks a name that may be replaced up in this module."""
 import argparse
 from contextlib import contextmanager
 import contextlib
 import datetime as dt
 import fcntl
+import itertools
 import json
 import math
 import os
@@ -22,6 +32,9 @@ import time as _clock  # the real clocks, also where a test stands in for time
 from zoneinfo import ZoneInfo
 from i18n import localize, tr
 import solar
+
+if __name__ == '__main__':  # run as a script: the parts import `sunshift`, which must be this very module
+    sys.modules['sunshift'] = sys.modules['__main__']
 
 # Imported where they are used: Python starts anew for every key press and every look of the panel, and these are
 # needed only by the service, a search online, a pause or a write (Neon review I-002). Callers and tests still
@@ -60,9 +73,13 @@ RUNTIME = runtime_dir(os.environ)
 DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transition=60,
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False,
-               neutral_screens=[], bedtime=False, bedtime_start='23:00', bedtime_night=2700, bedtime_brightness=100)
+               neutral_screens=[], bedtime=False, bedtime_start='23:00', bedtime_night=2700, bedtime_brightness=100,
+               preview_tried=False, place_later=False, laptop_low=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
+NO_HYPRSUNSET = 'hyprsunset is not installed, so Sunshift cannot colour the screen. Install the package hyprsunset.'
+HYPRSUNSET_SILENT = 'hyprsunset is not running, so Sunshift cannot colour the screen. Sunshift keeps trying to start it.'
+REVIVE_QUICKLY = 6  # starts of hyprsunset tried 10 seconds apart; after that one a minute
 NOT_NEUTRAL = 'colours not reset; run: omarchy-restart-hyprsunset'  # kept while off (review of 1.9.2, F-009)
 # Marks and requests in the runtime folder, which is emptied at logout. QUIT: the user quit Sunshift, and it stays off
 # until started again or the next login, also when the bar restarts. TOGGLE_REQUEST: Omarchy's night-light key or menu
@@ -95,6 +112,7 @@ HOLD = dict(minimum=1000, maximum=6500, step=100)
 # A colour shown for a moment while a colour slider moves or the wheel turns over the bar icon, in the runtime folder:
 # a restart of the bar or the session never leaves it on the screen.
 PREVIEW = 'preview.json'
+PREVIEW_ENDED = 'preview-ended.json'  # when a preview was last ended: one asked for before that comes too late
 PREVIEW_SECONDS = 10
 MAX_NIGHT_STEPS = (HOLD['maximum'] - HOLD['minimum']) // HOLD['step']
 # The late stage of the evening ("bedtime"): from the bedtime on, the screen fades over this many seconds to the late
@@ -114,7 +132,13 @@ def fade_speed():
     return min(100., max(1., value)) if math.isfinite(value) else 1.
 
 
-def atomic_json(path, data):
+class Outdated(Exception):
+    """The file on the disk is no longer the one the new content was made from."""
+
+
+def atomic_json(path, data, read=False):
+    """Replace a file in one step. read: the file_stamp() taken before it was read; when an editor or another program
+    has saved it since, nothing is written (Outdated)."""
     import tempfile
     path = Path(os.path.realpath(path))  # a linked file (dotfiles) stays a link, as the menu file does (DeepSeek R-004)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -123,17 +147,25 @@ def atomic_json(path, data):
         with os.fdopen(fd, 'w') as stream:
             json.dump(data, stream, indent=2)
             stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())  # on the disk before the old file is replaced, not an empty one after a power cut
+        solar.set_mode(name, path)
+        if read is not False and file_stamp(path) != read:
+            raise Outdated
         os.replace(name, path)
+        solar.sync_folder(path.parent)
     finally:
         if os.path.exists(name):
             os.unlink(name)
 
 
 def read_json(path, default):
+    """A state file, or the default when it is not there or damaged. RecursionError: JSON nested too deeply, which
+    is no ValueError and passed every reader as an "unexpected answer" (robustheit-3)."""
     try:
         value = json.loads(path.read_text())
         return value if isinstance(value, dict) else default.copy()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return default.copy()
 
 
@@ -149,6 +181,8 @@ def read_config():
         raise ValueError(f'Cannot read {path} ({getattr(error, "strerror", None) or error}). Fix or remove it first.') from None
     try:
         value = json.loads(text)
+    except RecursionError:  # no ValueError (robustheit-3). A message of its own, so its reason is translated too.
+        raise ValueError(f'{path.name} is not valid JSON (nested too deeply). Fix or remove {path} first.') from None
     except ValueError as error:
         raise ValueError(f'{path.name} is not valid JSON ({error}). Fix or remove {path} first.') from None
     if not isinstance(value, dict):
@@ -169,6 +203,21 @@ def config_lock():
     with open_lock(STATE / 'config.lock') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+CHANGED_BY_OTHERS = 'The settings were changed by another program meanwhile, so nothing was saved. Try again.'
+
+
+def change_config(change):
+    """Run change(read) under the settings lock: it reads config.json, puts its change in and saves the file with
+    atomic_json(..., read). The lock keeps only Sunshift's own processes apart, so when an editor saved the file in
+    between, change runs once more on what is there now, and its edit stays; the second time it is given up. Left is
+    the moment between the last look and the replacement."""
+    with config_lock():
+        for _ in range(2):
+            with contextlib.suppress(Outdated):
+                return change(config_stamp())
+    raise ValueError(CHANGED_BY_OTHERS)
 
 
 def minutes(value):
@@ -192,7 +241,9 @@ def validate(config):
     if not isinstance(apps, list) or len(apps) > 50 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 120 for a in apps):
         raise ValueError('pause_apps: List up to 50 window classes, e.g. ["gimp", "mpv"].')
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
-    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight', 'bedtime'):  # hints: the panel's grey notes
+    # hints: the panel's grey notes; preview_tried: the panel's one-time line on the day preview goes for good;
+    # place_later: "Keep fixed times" folded the first-start place box for good (sun times still need a place)
+    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight', 'bedtime', 'preview_tried', 'place_later', 'laptop_low'):
         if type(c[key]) is not bool:
             raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:
@@ -212,7 +263,7 @@ def validate(config):
             raise ValueError('Offsets must be in 30-minute steps, between −6 and +6 hours.')
     import ctm
     screens = c['neutral_screens']
-    if not isinstance(screens, list) or len(screens) > 16 or not all(isinstance(s, str) and ctm.SCREEN_NAME.fullmatch(s) for s in screens):
+    if not ctm.valid_screens(screens):
         raise ValueError('neutral_screens: List up to 16 screens by the names Hyprland gives them, e.g. ["DP-1"].')
     c['neutral_screens'] = list(dict.fromkeys(screens))
     return {key: c[key] for key in DEFAULT}
@@ -224,7 +275,9 @@ def load_config():
 
 def paused(state, now):
     until = state.get('until', 0)
-    return isinstance(until, (int, float)) and (until == -1 or until > now)
+    if state.get('ended') is True:
+        return False  # written down as over by end_expired: a clock set back does not bring it back
+    return end_stamp(until) and (until == -1 or until > now)  # an end no clock can show is no pause (F-306)
 
 
 def schedule_zone(c):
@@ -353,11 +406,22 @@ def night_morning(now, events):
     return min(mornings) if mornings else None
 
 
-def late_brightness_set(now):
+def late_brightness_set(now, c=None, events=None):
     """Whether the user set the brightness during this night's late stage: then it counts, also when brighter than the
-    late brightness, through the morning fade (the user's choice, 10.12.)."""
-    until = read_json(STATE / LATE_BRIGHTNESS, {}).get('until')
-    return isinstance(until, (int, float)) and now < until
+    late brightness, through the morning fade (the user's choice, 10.12.). Only for that night: once an evening of the
+    schedule in use now has begun since it was set, it is over, also when the evening, the place or the time zone
+    moved meanwhile and the end saved then still lies ahead (release audit 14.12., A11)."""
+    saved = read_json(STATE / LATE_BRIGHTNESS, {})
+    until, since = saved.get('until'), saved.get('since')
+    if not isinstance(until, (int, float)) or now >= until:
+        return False
+    if c is None or type(since) not in (int, float) or since > now:
+        return True  # a note from before 2.1 has its end only; a clock set back keeps it to its end
+    try:
+        events = events or schedule_events(c, now)
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return True
+    return not any(kind == 'sunset' and since < stamp <= now for stamp, kind, _ in events)
 
 
 def late_gamma(saved, now):
@@ -367,7 +431,7 @@ def late_gamma(saved, now):
         c = validate(saved)
     except (ValueError, KeyError, TypeError):
         return None
-    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now) or late_share(c, now) <= 0:
+    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now, c) or late_share(c, now) <= 0:
         return None
     return round(schedule_gamma(c, now) / 5) * 5
 
@@ -381,7 +445,7 @@ def note_late_brightness(c, now, events=None):
         return False
     morning = night_morning(now, events)
     evenings = [stamp for stamp, kind, _ in events if kind == 'sunset' and stamp > morning]
-    atomic_json(STATE / LATE_BRIGHTNESS, dict(until=min(evenings) if evenings else morning))
+    atomic_json(STATE / LATE_BRIGHTNESS, dict(until=min(evenings) if evenings else morning, since=now))
     return True
 
 
@@ -406,7 +470,7 @@ def schedule_gamma(c, now, events=None):
     """Brightness in percent by the schedule: the slider's, and in the late stage the darker of it and the late
     brightness, which fades in with the late colour (the user's slider is never made brighter). Set by the user
     during the late stage, the slider's counts alone until the morning."""
-    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now):
+    if not c.get('bedtime') or c['bedtime_brightness'] >= 100 or late_brightness_set(now, c, events):
         return c['brightness']
     return min(c['brightness'], 100 + (c['bedtime_brightness'] - 100) * late_share(c, now, events))
 
@@ -449,14 +513,26 @@ def target_temperature(c, is_paused, now, profile=None, events=None):
     return profile['temperature'] if profile else schedule_temperature(c, now, events)
 
 
+def brightness_rule(c, is_paused, now, profile=None, events=None, app=None):
+    """What rules the screen's brightness now: (percent, why). The one rule of the service (target_gamma is its
+    percent) and of the panel's words, so the panel does not work the order out a second time. why is 'pause' (a
+    timed pause or pause until you resume), 'app' (a pause for an app), 'profile' (a quick profile's own brightness),
+    'hold' (a held colour, which keeps the slider's brightness and so is not dimmed by the late stage), 'late' (the
+    late stage is darker than the slider), or None when the slider rules."""
+    if is_paused:
+        return 100, 'app' if app else 'pause'
+    if profile:
+        if profile['brightness'] is not None:
+            return profile['brightness'], 'profile'
+        return c['brightness'], 'hold' if profile['key'] == 'hold' else None
+    percent = schedule_gamma(c, now, events)
+    return percent, 'late' if percent < c['brightness'] else None
+
+
 def target_gamma(c, is_paused, now, profile=None, events=None):
     """Brightness in percent: the chosen one day and night (in the late stage the darker of it and the late
     brightness), full while paused, or the profile's own; a profile or hold without one keeps the slider's."""
-    if is_paused:
-        return 100
-    if profile:
-        return profile['brightness'] if profile['brightness'] is not None else c['brightness']
-    return schedule_gamma(c, now, events)
+    return brightness_rule(c, is_paused, now, profile, events)[0]
 
 
 def step_brightness(direction):
@@ -475,12 +551,15 @@ def step_brightness(direction):
     # after the new slider value is saved, so the screen never shows the old slider value in between.
     profile = active_profile(time.time())
     ended = profile and profile['brightness']
-    with config_lock():
+
+    def step(read):
         saved = read_config()
         level = saved.get('brightness', 100)
         if type(level) is not int or not 40 <= level <= 100:
             level = 100  # a broken value counts as full brightness, the default
-        shown = ended if ended is not None else late_gamma(saved, time.time())
+        # Under a held colour or a profile without its own brightness the screen shows the slider's, also in the late
+        # stage (target_gamma): the late brightness is then not what a step starts from (opencode review 15.12., F-201).
+        shown = ended if ended is not None else None if profile else late_gamma(saved, time.time())
         if shown is not None:
             # From what the screen shows: brighter never gets darker, darker never brighter.
             level = max(level, shown) if direction == 'up' else min(level, shown)
@@ -490,10 +569,12 @@ def step_brightness(direction):
         except ValueError:
             # Another value is broken: keep it as it is, for the panel to report, and change only this one.
             c = saved | dict(brightness=level)
-        atomic_json(CONFIG / 'config.json', c)
+        atomic_json(CONFIG / 'config.json', c, read)
         if ended is None and not profile:
             with contextlib.suppress(ValueError, KeyError, TypeError):
                 note_late_brightness(validate(c), time.time())  # the key's brightness counts until the morning
+        return c, level
+    c, level = change_config(step)
     if ended is not None:
         end_profile_brightness(time.time(), seen=profile)
     osd = shutil.which('omarchy-osd')
@@ -524,22 +605,109 @@ def backlight():
     return levels
 
 
-def turned_up(before, after):
-    """Whether the user turned a screen up to more than half its brightness."""
-    return any(level > 50 and name in before and level > before[name] for name, level in after.items())
+RESTORE_WITHIN = 30 * 60  # seconds after a screen got darker in which coming back to where it stood is no turning up
+
+
+def turned_up(before, after, dips=None, now=0.):
+    """Whether the user turned a screen up to more than half its brightness.
+    dips: for each screen that got darker, the level it stood at before and when it fell last (on the clock of now),
+    kept by the caller from round to round. A screen that comes back to at most that level within RESTORE_WITHIN was
+    not turned up: an idle dimmer (hypridle: `brightnessctl -s set 10`, then `-r`) or a light sensor brought it back,
+    and that set the slider to 100 % for good each time the computer was left alone (bildschirme-2). Later, only a
+    return to just that level in one go is the dimmer's: it puts back what it saved, however long the computer was
+    left alone, while keys go in steps. Past that level it counts as before. Without dips every rise counts."""
+    dips = {} if dips is None else dips
+    for name in [name for name in dips if name not in after]:
+        del dips[name]  # the screen is gone
+    up = False
+    for name, level in after.items():
+        if name not in before:
+            continue
+        stood, fell = dips.get(name, (None, 0.))
+        late = stood is not None and now - fell > RESTORE_WITHIN
+        if level < before[name]:
+            dips[name] = (before[name] if stood is None or late else max(stood, before[name]), now)
+        elif level > before[name]:
+            if stood is not None and level <= stood + .5 and (not late or level >= stood - .5):
+                continue  # on its way back; the dip stays for the steps that follow
+            dips.pop(name, None)
+            up = up or level > 50
+    return up
+
+
+DIMMER = 'dimmer.json'  # in the state folder: for each screen that got darker, the level it stood at and when it fell
+DIMMER_DAMAGED = ('dimmer.json is damaged and is ignored. Sunshift writes it anew the next time the screen gets darker; '
+                  'until then it does not know the level from before a dip.')
+
+
+def read_dimmer():
+    """The saved dips as {screen: (level it stood at, wall-clock time it fell)}, or None when the file is damaged: not a
+    JSON object, or an entry that is not two finite numbers with a level from 0 to 100. No file is no dips."""
+    path = STATE / DIMMER
+    try:
+        raw = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    found = {}
+    for name, entry in raw.items():
+        if not (isinstance(entry, list) and len(entry) == 2 and all(type(x) in (int, float) for x in entry)):
+            return None
+        try:
+            if not (math.isfinite(entry[0]) and math.isfinite(entry[1]) and 0 <= entry[0] <= 100):
+                return None
+        except OverflowError:
+            return None
+        found[name] = tuple(entry)
+    return found
+
+
+def dimmer_problem():
+    """DIMMER_DAMAGED when the saved dips cannot be used, else None (no file is fine)."""
+    return DIMMER_DAMAGED if read_dimmer() is None else None
+
+
+def load_dips(levels, now, wall):
+    """The dips saved by an earlier run that still hold: the screen is there and still darker than it stood (dienst-2).
+    Started while an idle dimmer or a light sensor holds the screen down, Sunshift did not know the level from before,
+    and the way back past half counted as turning up. now: the monotonic clock of the dips, wall: the wall clock."""
+    dips = {}
+    for name, (stood, fell) in (read_dimmer() or {}).items():
+        if name in levels and levels[name] < stood - .5:
+            dips[name] = (stood, now - max(0., wall - fell))
+    return dips
+
+
+def save_dips(dips, now, wall):
+    """Writes the dips down (atomically), so a start while they hold knows them. An error is no reason to stop: the
+    next change tries again."""
+    try:
+        atomic_json(STATE / DIMMER, {name: [round(stood, 1), round(wall - (now - fell), 1)]
+                                     for name, (stood, fell) in dips.items()})
+    except OSError:
+        return False
+    return True
 
 
 def undim():
     """Turning the screen up past half sets the slider back to 100 %, until the user moves it again."""
-    with config_lock():
-        slider_full()
+    with contextlib.suppress(ValueError):  # another program keeps saving the settings: what it saved counts
+        change_config(slider_full)
 
 
-def slider_full():
-    """The slider back to 100 %. Under the settings lock."""
-    c = load_config()
+def slider_full(read):
+    """The slider back to 100 %. Under the settings lock. Settings that cannot be read are left alone: the slider
+    cannot be set in them, and the round reports them as broken right after, with a pause still kept (external
+    review of 2.1, F-005)."""
+    try:
+        c = load_config()
+    except (ValueError, TypeError, ArithmeticError):
+        return
     if c['brightness'] != 100:
-        atomic_json(CONFIG / 'config.json', c | dict(brightness=100))
+        atomic_json(CONFIG / 'config.json', c | dict(brightness=100), read)
 
 
 UNDIM_REQUEST = 'undim'
@@ -607,7 +775,10 @@ def undim_on_request():
             return False
         if 'config' not in request or request['config'] != config_stamp():
             return False
-        slider_full()
+        try:
+            slider_full(request['config'])
+        except Outdated:
+            return False  # changed at this very moment
         return True
 
 
@@ -632,14 +803,27 @@ def watched_files():
             file_stamp(RUNTIME / PREVIEW), file_stamp(STATE / LATE_BRIGHTNESS))
 
 
-def solar_settings(c):
-    """Validate a user change across two complete years before committing it."""
+@contextmanager
+def checked_settings(c):
+    """Validate a user change across two complete years, around the save: the caller writes config.json inside the
+    `with`. The calendars of a new place move in only after that write, so a write that fails leaves nothing of a
+    place that was never saved (F-307). What a killed run left of such a place goes with any save, with fixed times
+    too: the first place may have been tried while the schedule still had them."""
     c = validate(c)
+    solar.drop_candidates(STATE)
     if c['mode'] == 'solar':
         year = dt.datetime.now(schedule_zone(c)).year
-        solar.prepare(STATE, c['location'], year)
-        solar.check_offsets(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight'])
-    return c
+        with solar.prepare_checked(STATE, c['location'], year, c['sunrise_offset'], c['sunset_offset'], c['twilight']):
+            yield c
+    else:
+        yield c
+
+
+def solar_settings(c):
+    """checked_settings() for edits that never change the place (a screen, an app). The place is the saved one, so
+    its calendars may move in before the caller writes."""
+    with checked_settings(c) as checked:
+        return checked
 
 
 # Full screen by design: pausing for them would light the screen up at night.
@@ -658,11 +842,21 @@ def pausing_app(c, window):
     return window if window and window.lower() in {a.lower() for a in c['pause_apps']} else None
 
 
+class BrokenSettings(ValueError):
+    """The saved settings cannot be used: the daemon says why, and a pause still sets the screens neutral."""
+
+
 def read_round(now):
     """What one round of the daemon goes by: the files' stamps first (a change after them wakes the next round),
     then the profile, then the settings. The keys and the slider save the settings before a profile lets go of its
     brightness, so in this order the daemon never pairs the old slider with a released profile."""
-    return watched_files(), active_profile(now), load_config()
+    stamp, profile = watched_files(), active_profile(now)
+    try:
+        return stamp, profile, load_config()
+    # ArithmeticError: a number in the file that a check could not work with, as any other broken setting (external
+    # review of 2.1, F-005b).
+    except (ValueError, TypeError, ArithmeticError) as error:
+        raise BrokenSettings(str(error)) from None
 
 
 def transition_state(is_paused, profile):
@@ -682,7 +876,10 @@ def asleep_so_far():
     return _clock.clock_gettime(_clock.CLOCK_BOOTTIME) - _clock.clock_gettime(_clock.CLOCK_MONOTONIC)
 
 
-WOKE_AFTER = 5  # seconds asleep between two rounds that count as a suspend
+WOKE_AFTER = .5  # seconds asleep between two rounds that count as a suspend: the two clocks part only then
+# Seconds after a wake at which the colour is set again, besides at once: a screen comes back a moment after the
+# computer (Omarchy switches it on a second later, an external one can take several), and may lose its filter then.
+WAKE_SENDS = (2, 5, 15, 30)
 
 
 def ramp(current, goal, elapsed, rate=150):
@@ -699,8 +896,40 @@ def ipc(*args):
     return result.stdout.strip()
 
 
+# The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.
+LAST_CLOCK_TIME = 8.64e12
+
+# What the panel reads of a status, as each number may be at most: a colour in Kelvin is up to hyprsunset's own limit, a
+# brightness what screen_gamma() takes (someone else may have set more than 100 %, F-412). ServiceLogic.js has the same.
+STATUS_NUMBERS = dict(temperature=(1, 20000), sent=(1, 20000), target=(1, 20000), held=(1, 20000), night=(1, 20000),
+                      day=(1, 20000), brightness=(0, 200), until=(-1, LAST_CLOCK_TIME), updated=(0, LAST_CLOCK_TIME))
+
+
+def status_readable(state):
+    """Whether every number a status holds is one the panel can be sent: a real number inside its range. A file of
+    valid JSON with 1e999 (infinity) or NaN written by hand, or with a colour that no screen has, is as damaged as
+    one that does not parse: before, it went out as Infinity or NaN, which the panel cannot read, and it stayed
+    empty until the daemon wrote a new status. None is no number (a colour not set yet); a whole number too big for
+    a float is compared as it is."""
+    for key, (low, high) in STATUS_NUMBERS.items():
+        value = state.get(key)
+        if value is not None and not (type(value) in (int, float) and low <= value <= high):
+            return False
+    # The daemon writes the entire active preview, not just its end time.
+    preview = state.get('preview')
+    if preview is None:
+        return True
+    if not isinstance(preview, dict):
+        return False
+    colour, end = preview.get('temperature'), preview.get('until')
+    return (type(colour) in (int, float) and 1 <= colour <= 20000
+            and type(end) in (int, float) and 0 <= end <= LAST_CLOCK_TIME)
+
+
 def snapshot():
     state = read_json(RUNTIME / 'status.json', {})
+    if not status_readable(state):
+        state = {}  # as an unreadable one: the daemon is not reporting
     if state.get('stopped'):
         error = state.get('error')
         return dict(stopped=True, error=error if isinstance(error, str) and error else None)
@@ -712,1819 +941,115 @@ def snapshot():
     return state
 
 
-def _next_turn(now, config, key, kind):
-    """Next start of the user's evening or morning transition, in the system's local timezone."""
-    c = load_config() if config is None else config
-    if c.get('mode') == 'solar':
-        return min(stamp for stamp, found, _ in schedule_events(c, now) if found == kind and stamp > now)
-    hour, minute = map(int, c[key].split(':'))
-    today = dt.datetime.fromtimestamp(now).date()
-    for offset in (0, 1, 2):
-        when = wall_stamp(today + dt.timedelta(days=offset), hour, minute)  # the same moment the ramp starts
-        if when > now:
-            return when
-    raise ValueError(f'Could not determine the next {key} transition.')
+# Switches whose "off" takes back a consent to send something: saved at once, whatever else the file holds.
+CONSENTS = ('auto_locate', 'osm_search')
 
 
-def next_evening(now, config=None):
-    """Next start of the user's warm transition."""
-    return _next_turn(now, config, 'evening', 'sunset')
-
-
-def tomorrow_evening(now, config=None):
-    """Start of the warm transition on the next calendar day, not just the next one."""
-    c = load_config() if config is None else config
-    zone = schedule_zone(c)
-    date = dt.datetime.fromtimestamp(now, zone).date()
-    # By date, not by the clock: in summer a sunset in Iceland falls after midnight, and so does a fixed evening
-    # at 01:00 (Neon on 1.9.2, F-006). Just before such an evening, the one still to come belongs to yesterday.
-    if next_evening(now, c) == dated_schedule(c, date - dt.timedelta(days=1))['sunset']:
-        return dated_schedule(c, date)['sunset']
-    return dated_schedule(c, date + dt.timedelta(days=1))['sunset']
-
-
-def next_morning(now, config=None):
-    """Next start of the user's morning transition."""
-    return _next_turn(now, config, 'morning', 'sunrise')
-
-
-def hold_kelvin(value):
-    """A held colour as the slider gives it: whole hundreds of Kelvin within its range."""
-    if type(value) is not int or not HOLD['minimum'] <= value <= HOLD['maximum'] or value % HOLD['step']:
-        raise ValueError(f"Hold a colour between {HOLD['minimum']} and {HOLD['maximum']} K, in steps of {HOLD['step']}.")
-    return value
-
-
-def active_hold(state, now):
-    """The held colour in use now, or None; -1 is until the user lets go. The end is the one saved: a hold until an
-    evening follows a schedule saved in Sunshift (hold_follows_schedule), never a file changed by hand, which could
-    bring an ended hold back (reaudit 05.12., F-006)."""
+def consent_off(key):
+    """Whether this consent is being taken back right now: revoke() is on its way to saving it. Its note counts for
+    two minutes, far longer than the settings' lock is ever held: one left behind by a revoke that was ended must not
+    keep a switch that shows "on" from working until the next login."""
     try:
-        temperature = hold_kelvin(state.get('temperature'))
-    except ValueError:
-        return None
-    until, mode, started = state.get('until'), state.get('mode'), state.get('started')
-    if type(until) not in (int, float) or mode not in (None, 'evening', 'tomorrow'):
-        return None
-    if mode and type(started) not in (int, float):
-        return None
-    if until != -1 and until <= now:
-        return None
-    return dict(key='hold', name=f'Hold {temperature} K', temperature=temperature, brightness=None, until=until,
-                started=started if type(started) in (int, float) else None, mode=mode,
-                day=state.get('day') if mode and isinstance(state.get('day'), str) else None,
-                wheel=state.get('wheel') is True)
-
-
-def evening_day(c, stamp):
-    """The day of the schedule whose evening starts at stamp: in Iceland a June evening can start after midnight."""
-    date = dt.datetime.fromtimestamp(stamp, schedule_zone(c)).date()
-    for day in (date, date - dt.timedelta(days=1)):
-        try:
-            if dated_schedule(c, day)['sunset'] == stamp:
-                return day.isoformat()
-        except (KeyError, ValueError, TypeError, OverflowError, OSError):
-            pass
-    return None
-
-
-def morning_day(c, stamp):
-    """The day of the schedule whose morning starts at stamp: with sun times an early offset can put a June morning
-    before midnight, on the date before its day (Carbon on 1.9.2, F-003)."""
-    date = dt.datetime.fromtimestamp(stamp, schedule_zone(c)).date()
-    for day in (date, date + dt.timedelta(days=1)):
-        try:
-            if dated_schedule(c, day)['sunrise'] == stamp:
-                return day
-        except (KeyError, ValueError, TypeError, OverflowError, OSError):
-            pass
-    return None
-
-
-def planned_evening(c, day, saved, before=None):
-    """When an evening a pause or hold was set for starts now: that of the day saved when it began, wherever it now
-    falls (CodeRabbit 05.12.). Without a day (saved by 1.9.0 or older) the day is found with the settings it was saved
-    under (before, if they just changed): an evening at 00:10 belongs to the day before (review 05.12., F-007; CodeRabbit
-    05.12.). Failing that, the first evening of the day the saved end falls on. None if the saved end is no time."""
-    valid = type(saved) in (int, float) and saved > 0
-    if not isinstance(day, str) and valid:
-        day = evening_day(c if before is None else before, saved)
-    if isinstance(day, str):
-        return dated_schedule(c, dt.date.fromisoformat(day))['sunset']
-    if not valid:
-        return None
-    zone = schedule_zone(c)
-    date = dt.datetime.fromtimestamp(saved, zone).date()
-    return next_evening(dt.datetime.combine(date, dt.time(), tzinfo=zone).timestamp() - 1, c)
-
-
-def _with_day(state, saved, before, config):
-    """The state with its evening's day, found once under the settings it was saved with (CodeRabbit 05.12.)."""
-    if isinstance(state.get('day'), str):
-        return state
-    day = evening_day(config if before is None else before, saved)
-    return state | dict(day=day) if day else state
-
-
-def hold_follows_schedule(state, now, config, before=None):
-    """Under the settings lock, after the schedule changed: a colour held until an evening lasts until the evening of
-    the day it was to end, at its new time, or ends now if that has passed; like a profile's morning (reaudit 05.12.,
-    F-014: from the hold's start an evening moved before it meant the next day). One that has ended stays over (F-006)."""
-    if state.get('mode') not in ('evening', 'tomorrow') or type(state.get('started')) not in (int, float):
-        return
-    saved = state.get('until')
-    if type(saved) not in (int, float) or saved <= now:
-        atomic_json(STATE / 'profile.json', {})
-        return
-    try:
-        state = _with_day(state, saved, before, config)
-        until = planned_evening(config, state.get('day'), saved)
-    except (KeyError, ValueError, TypeError, OverflowError, OSError):
-        return
-    if until <= now:
-        atomic_json(STATE / 'profile.json', {})
-    elif until != saved or state != read_json(STATE / 'profile.json', {}):
-        atomic_json(STATE / 'profile.json', state | dict(until=until))
-
-
-def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
-    """Hold a colour for some minutes (0: until the user lets go), until the evening starts or until tomorrow's
-    evening, the lengths of a pause. None lets go. A held colour takes the place of a quick profile and the other
-    way round. wheel: started by the wheel over the bar icon, so the screen shows it at once instead of fading."""
-    now = time.time() if now is None else now
-    if kelvin is not None:
-        hold_kelvin(kelvin)
-        if type(minutes) is not int or not 0 <= minutes <= MAX_PAUSE_MINUTES:
-            raise ValueError(f'Hold a colour for 0 to {MAX_PAUSE_MINUTES} minutes; 0 holds it until you let go.')
-        if until not in (None, 'evening', 'tomorrow'):
-            raise ValueError('Hold until evening or tomorrow.')
-    with config_lock():
-        if kelvin is None:
-            # Only a hold lets go: a profile chosen meanwhile, while this waited in the panel's queue, stays (F-012).
-            if read_json(STATE / 'profile.json', {}).get('key') == 'hold':
-                atomic_json(STATE / 'profile.json', {})
-                end_preview()
-            return {}
-        if until:
-            end = (next_evening if until == 'evening' else tomorrow_evening)(now)
-            state = dict(key='hold', temperature=kelvin, mode=until, started=now, until=end)
-            try:
-                day = evening_day(load_config(), end)
-            except (ValueError, TypeError, OSError):
-                day = None
-            if day:
-                state['day'] = day
-        else:
-            state = dict(key='hold', temperature=kelvin, started=now, until=-1 if minutes == 0 else now + minutes * 60)
-        if wheel:
-            state['wheel'] = True
-        atomic_json(STATE / 'profile.json', state)
-        end_preview()
-    return state
-
-
-def _change_hold(now, change):
-    with config_lock():
-        hold = active_profile(now)
-        if not hold or hold['key'] != 'hold':
-            raise ValueError('Hold a colour first.')
-        state = dict(key='hold', temperature=hold['temperature'], until=hold['until'], started=hold['started'] or now)
-        if hold['mode']:
-            state['mode'] = hold['mode']
-            if isinstance(hold.get('day'), str):
-                state['day'] = hold['day']
-        if hold.get('wheel'):
-            state['wheel'] = True
-        state = change(state)
-        atomic_json(STATE / 'profile.json', state)
-        end_preview()
-        return state
-
-
-def hold_extend(minutes, now=None):
-    """Like extending a pause: a held colour with an end lasts some minutes longer, from then on to a fixed time."""
-    now = time.time() if now is None else now
-    if type(minutes) is not int or minutes <= 0:
-        raise ValueError('Extension must be positive.')
-
-    def extend(state):
-        if state['until'] == -1:
-            raise ValueError('This colour is held until you let go; there is nothing to extend.')
-        state.pop('mode', None)
-        state.pop('day', None)
-        state['until'] += minutes * 60
-        if state['until'] - now > MAX_PAUSE_MINUTES * 60:
-            raise ValueError(f'A colour can be held for at most {MAX_PAUSE_MINUTES // 1440} days, or until you let go.')
-        return state
-    return _change_hold(now, extend)
-
-
-def hold_colour(kelvin, now=None):
-    """Another colour for the hold in use, which ends when it would have ended."""
-    hold_kelvin(kelvin)
-    return _change_hold(time.time() if now is None else now, lambda state: state | dict(temperature=kelvin))
-
-
-def preview_kelvin(value):
-    """A colour to preview: any whole Kelvin within the sliders' range."""
-    if type(value) is not int or not HOLD['minimum'] <= value <= HOLD['maximum']:
-        raise ValueError(f"Preview a colour between {HOLD['minimum']} and {HOLD['maximum']} K.")
-    return value
-
-
-def sunshift_runs(state=None):
-    """Whether the daemon runs, as its status says."""
-    state = snapshot() if state is None else state
-    return not state.get('stopped') and state.get('error') != NOT_RUNNING
-
-
-def end_preview():
-    """A preview ends at once: the user paused, chose a profile or a hold, quit, or the daemon started anew."""
-    (RUNTIME / PREVIEW).unlink(missing_ok=True)
-
-
-def preview_action(kelvin, now=None):
-    """Show a colour for PREVIEW_SECONDS, then what the schedule says again; each call starts the time anew, so a
-    slider shows its colour until ten seconds after it last moved. 'off' ends it. Over everything that was there
-    before: the schedule, a pause, a profile or a hold. What the user does next (a pause, a profile, a hold, Quit)
-    ends it."""
-    now = time.time() if now is None else now
-    if kelvin == 'off':
-        end_preview()
-        return {}
-    preview_kelvin(kelvin)
-    if not sunshift_runs():
-        raise ValueError('Sunshift is not running, so there is no screen colour to preview.')
-    state = dict(temperature=kelvin, until=now + PREVIEW_SECONDS)
-    atomic_json(RUNTIME / PREVIEW, state)
-    return state
-
-
-def active_preview(now):
-    """The colour previewed now, or None. One that would end later than a fresh preview could (a wall clock set back)
-    counts as over."""
-    state = read_json(RUNTIME / PREVIEW, {})
-    try:
-        temperature = preview_kelvin(state.get('temperature'))
-    except ValueError:
-        return None
-    until = state.get('until')
-    if type(until) not in (int, float) or not now < until <= now + PREVIEW_SECONDS:
-        return None
-    return dict(temperature=temperature, until=until)
-
-
-def night_step(steps, now=None):
-    """The wheel over the bar icon, so many 100 K steps warmer (negative: cooler). By day (wheel_mode) it holds a colour
-    until the evening starts, from the day colour or the colour held now; one back at the day colour or cooler lets
-    go. Otherwise it changes the evening colour, within the slider's range and never cooler than the day, and the
-    screen shows that at once for PREVIEW_SECONDS, also at night: left to the schedule, the screen would fade to it and
-    trail behind the wheel. While Sunshift is off the evening colour is only saved. The answer says which happened
-    (step: hold, day or evening) and the colour (kelvin)."""
-    if type(steps) is not int or not 0 < abs(steps) <= MAX_NIGHT_STEPS:
-        raise ValueError(f'Steps must be a whole number from 1 to {MAX_NIGHT_STEPS}.')
-    now = time.time() if now is None else now
-    state = snapshot()
-    shown = sunshift_runs(state)
-    if shown:
-        c = load_config()  # a broken file is reported, not overwritten
-        app = state.get('app') if isinstance(state.get('app'), str) else None
-        if wheel_mode(c, now, paused(read_pause(c), now), app, active_profile(now)) == 'hold':
-            return wheel_hold(steps, c, now)
-    with config_lock():
-        c = load_config()
-        night = max(HOLD['minimum'], min(c['day'], c['night'] - steps * HOLD['step']))
-        if night != c['night']:
-            c = c | dict(night=night)
-            atomic_json(CONFIG / 'config.json', c)
-    if shown:
-        preview_action(night, now)
-    return dict(step='evening', kelvin=night, night=night, preview=shown, config=c, note=f'Evening colour {night} K')
-
-
-def wheel_step(start, steps):
-    """A held colour so many wheel steps warmer, from start on the hold's 100 K steps (a day colour between them counts
-    as the step above it, so one step is always warmer), within the hold's range."""
-    start = -(-start // HOLD['step']) * HOLD['step']
-    return max(HOLD['minimum'], min(HOLD['maximum'], start - steps * HOLD['step']))
-
-
-def wheel_hold(steps, c, now):
-    """By day: hold the colour the wheel chose until the evening starts, or let go once it is back at the day colour.
-    A hold already running (from the wheel or the panel) only changes its colour; its end stays."""
-    hold = active_profile(now)
-    held = hold['temperature'] if hold and hold['key'] == 'hold' else None
-    kelvin = wheel_step(c['day'] if held is None else held, steps)
-    if kelvin >= c['day']:
-        if held is not None:
-            hold_action(None)
-        return dict(step='day', kelvin=c['day'], night=c['night'], preview=False, config=c, note='Back to your schedule')
-    if held is not None:
-        try:
-            state = hold_colour(kelvin, now)
-        except ValueError:  # let go meanwhile: a new one
-            held, state = None, None
-    if held is None:
-        state = hold_action(kelvin, until='evening', now=now, wheel=True)
-    note = f'Holding {kelvin} K until the evening' if state.get('mode') == 'evening' else f'Holding {kelvin} K'
-    return dict(step='hold', kelvin=kelvin, until=state.get('until'), night=c['night'], preview=False, config=c, note=note)
-
-
-def active_profile(now):
-    """The quick profile or held colour in use now, with its key, or None."""
-    state = read_json(STATE / 'profile.json', {})
-    if state.get('key') == 'hold':
-        return active_hold(state, now)
-    if state.get('key') not in PROFILES:
-        return None
-    until = state.get('until')
-    if type(until) not in (int, float) or until <= now:
-        return None
-    # When it was chosen: tells two choices of the same profile apart. Files from before have none.
-    started = state.get('started') if type(state.get('started')) in (int, float) else None
-    profile = PROFILES[state['key']] | dict(key=state['key'], until=until, started=started)
-    if state.get('slider') is True:
-        profile['brightness'] = None  # the user turned it up: the colour stays, the slider rules the brightness
-    return profile
-
-
-def end_profile_brightness(now, seen=None):
-    """Turning the screen up during a profile with its own brightness (Candlelight, Late night) ends only that
-    brightness: the colour stays until the morning, the slider rules the brightness again. With seen, only that
-    profile lets go: one chosen meanwhile keeps its own. Under the settings lock, like choosing a profile.
-    Returns the brightness that ended, or None."""
-    with config_lock():
-        profile = active_profile(now)
-        if not profile or profile['brightness'] is None:
-            return None
-        # One choice: the same profile and start. Its end may have moved with the morning meanwhile.
-        same = ('key', 'started') if seen and seen['started'] is not None else ('key', 'until', 'started')
-        if seen and [seen[k] for k in same] != [profile[k] for k in same]:
-            return None
-        atomic_json(STATE / 'profile.json', dict(key=profile['key'], until=profile['until'], started=profile['started'],
-                                                  slider=True))
-        return profile['brightness']
-
-
-def pause_follows_schedule(now, config, before=None):
-    """Under the settings lock, after the schedule changed: a pause until an evening keeps the new time of that evening,
-    so it does not end at the old one; one that has ended stays over (review 05.12., F-001)."""
-    STATE.mkdir(parents=True, exist_ok=True)
-    with open_lock(STATE / 'pause.lock') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        state = read_json(STATE / 'pause.json', {})
-        saved = state.get('until')
-        if state.get('mode') not in ('evening', 'tomorrow') or type(saved) not in (int, float) or saved <= now:
-            return
-        try:
-            changed = _with_day(state, saved, before, config)
-            until = planned_evening(config, changed.get('day'), saved)
-        except (KeyError, ValueError, TypeError, OverflowError, OSError):
-            return
-        if until is not None and (until != saved or changed != state):
-            atomic_json(STATE / 'pause.json', changed | dict(until=until))
-
-
-def profile_follows_morning(now, config, before=None):
-    """Under the settings lock, after the schedule changed: a running profile ends at the same morning under the new
-    schedule, or now if that one has passed. A profile already over stays over. The same morning is the first one on
-    the old end's day: a morning moved before the profile's start ends it, not a day later. Where the old schedule
-    names the day the old end is the morning of, it is that day's morning."""
-    state = read_json(STATE / 'profile.json', {})
-    if state.get('key') == 'hold':
-        hold_follows_schedule(state, now, config, before)
-        return
-    profile = active_profile(now)
-    if not profile or profile['started'] is None:
-        return
-    try:
-        zone = schedule_zone(config)  # the place's day with sun times, the computer's with fixed times
-        # The old end's day as the old schedule counted it: a place far west would put it on the evening before
-        # (review of 1.9.2, F-010).
-        day = morning_day(before, profile['until']) if before else None
-        if day is not None:
-            # The morning of the same day of the schedule, also where it falls before midnight (F-003).
-            until = dated_schedule(config, day)['sunrise']
-        else:
-            day = dt.datetime.fromtimestamp(profile['until'], schedule_zone(before) if before else zone).date()
-            until = next_morning(dt.datetime.combine(day, dt.time(), tzinfo=zone).timestamp() - 1, config)
-    except (KeyError, ValueError, TypeError, OverflowError, OSError):
-        return
-    if until == profile['until']:
-        return
-    if until <= now:
-        atomic_json(STATE / 'profile.json', {})
-        return
-    state = dict(key=profile['key'], until=until, started=profile['started'])
-    if profile['brightness'] is None and PROFILES[profile['key']]['brightness'] is not None:
-        state['slider'] = True
-    atomic_json(STATE / 'profile.json', state)
-
-
-def profile_action(key, now=None):
-    """Use a quick profile until the next morning, or end it with 'off'. The schedule is not changed."""
-    if key != 'off' and key not in PROFILES:
-        raise ValueError(f"Use: sunshift profile {'|'.join([*PROFILES, 'off'])}")
-    now = time.time() if now is None else now
-    with config_lock():  # the morning is read under the lock, so one saved meanwhile is not missed
-        state = {} if key == 'off' else dict(key=key, until=next_morning(now), started=now)
-        atomic_json(STATE / 'profile.json', state)
-        end_preview()
-    return state
-
-
-def read_pause(config=None):
-    state = read_json(STATE / 'pause.json', {})
-    if state.get('mode') not in ('evening', 'tomorrow'):
-        return state
-    if type(state.get('until')) not in (int, float) or state['until'] <= time.time():
-        return state  # over is over: a later evening does not bring it back (review 05.12., F-001)
-    try:
-        # Follows schedule changes; the time saved at pause start stays if that fails. The evening of the day it was
-        # for, like a hold: from the pause's start an evening moved before it meant the next day (F-014).
-        until = planned_evening(load_config() if config is None else config, state.get('day'), state['until'])
-        if until is not None:
-            state['until'] = until
-    except (KeyError, ValueError, TypeError, OverflowError, OSError):
-        pass
-    return state
-
-
-PAUSE_COMMANDS = ('pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow')
-
-
-def pause_action(action, duration=60):
-    """The one check of the minutes, for the command line too."""
-    too_long = f'A pause can last at most {MAX_PAUSE_MINUTES // 1440} days. Use 0 minutes for until you resume.'
-    if duration > MAX_PAUSE_MINUTES:
-        raise ValueError(too_long)
-    if duration < 0:
-        raise ValueError('Minutes cannot be negative. Use 0 minutes for until you resume.')
-    STATE.mkdir(parents=True, exist_ok=True)
-    # Serialize panel and shortcut changes so rapid extensions are not lost.
-    with open_lock(STATE / 'pause.lock') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        current = read_pause()
-        now = time.time()
-        active = paused(current, now)
-        if action == 'resume' or (action == 'toggle' and active):
-            until = 0
-        elif action == 'extend':
-            if not active or current.get('until', 0) == -1:
-                raise ValueError('Start a timed pause before extending it.')
-            if duration <= 0:
-                raise ValueError('Extension must be positive.')
-            until = current['until'] + duration * 60
-            if until - now > MAX_PAUSE_MINUTES * 60:
-                raise ValueError(too_long)
-        elif action == 'evening':
-            until = next_evening(now)
-        elif action == 'tomorrow':
-            until = tomorrow_evening(now)
-        else:
-            until = -1 if duration == 0 else now + duration * 60
-        state = {'until': until}
-        if action in ('evening', 'tomorrow'):
-            state.update(mode=action, started=now)
-            try:
-                day = evening_day(load_config(), until)
-            except (ValueError, TypeError, OSError):
-                day = None
-            if day:
-                state['day'] = day
-        atomic_json(STATE / 'pause.json', state)
-        end_preview()
-
-
-def stop_process(process):
-    """End a helper process, forcibly if it does not end within a second. Returns None, the process that is left."""
-    import subprocess
-    process.terminate()
-    try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
-
-
-_started = []  # launchers this daemon started itself, collected once they ended, so none is left as a zombie
-
-
-def hyprsunset_runs():
-    """Whether this user runs a hyprsunset, asked the way Omarchy's own night-light toggle asks (pgrep). None when
-    that cannot be said."""
-    import subprocess
-    # One this daemon started and someone else ended (the helper for screens of their own, Omarchy's restart) is
-    # found by pgrep until it is collected.
-    _started[:] = [process for process in _started if process.poll() is None]
-    try:
-        found = subprocess.run(['pgrep', '-x', '-u', str(os.getuid()), 'hyprsunset'], capture_output=True, timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return found.returncode == 0 if found.returncode in (0, 1) else None
-
-
-def start_hyprsunset():
-    """Start hyprsunset the way Omarchy's own night-light toggle does (uwsm-app -- hyprsunset), in a session of its
-    own, so it outlives this process and the bar. False if it could not be started."""
-    import subprocess
-    _started[:] = [process for process in _started if process.poll() is None]
-    launcher = shutil.which('uwsm-app')
-    try:
-        _started.append(subprocess.Popen([launcher, '--', 'hyprsunset'] if launcher else ['hyprsunset'],
-                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL, start_new_session=True))
+        return abs(time.time() - (RUNTIME / f'{key}.off').stat().st_mtime) < 120
     except OSError:
         return False
-    return True
 
 
-def hyprsunset_answers(seconds=3):
-    """Wait until hyprsunset answers, for a few seconds at most."""
-    import subprocess
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            if ipc('temperature').isdigit():
-                return True
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            pass
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(.1)
-
-
-def ensure_hyprsunset():
-    """Sunshift needs a running hyprsunset, and Omarchy starts none at login: start one when none answers and
-    none runs. True once one answers."""
-    import subprocess
-    try:
-        if ipc('temperature').isdigit():
-            return True
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        pass
-    if hyprsunset_runs():
-        return hyprsunset_answers()  # one is there and may still be starting
-    return start_hyprsunset() and hyprsunset_answers()
-
-
-def restart_colors():
-    """Start hyprsunset afresh. Hyprland keeps the last colour hyprsunset gave each screen for as
-    long as hyprsunset runs, also for a screen hyprsunset no longer reaches (a TV that was plugged
-    in again stayed warm). When it exits, Hyprland sets every screen back to neutral, and the new
-    one binds the screens connected now. True once the new one answers. Without systemd, as Omarchy's own
-    omarchy-restart-hyprsunset does it, but the new one starts only once the old one is gone."""
-    import subprocess
-    try:
-        subprocess.run(['pkill', '-x', '-u', str(os.getuid()), 'hyprsunset'], capture_output=True, timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
+def grant_expired(key, asked):
+    """Whether a switching-on asked for at that time (the bar says when, with --asked) came before this consent was
+    last taken back: it waited behind a revoke that overtook it, and must not switch on again what the user switched
+    off after it (F-302). Without a time (a direct terminal command or a legacy panel) nothing is known
+    of the order. A note from the future is a wall clock set back since: it no longer says what came first."""
+    if type(asked) not in (int, float):
         return False
-    deadline = time.monotonic() + 3
-    while hyprsunset_runs() is not False:
-        for process in _started:
-            process.poll()  # one this daemon started directly is gone only once it is collected
-        if time.monotonic() >= deadline:
-            return False  # it did not end: a second one beside it would not get the screens
-        time.sleep(.05)
-    return start_hyprsunset() and hyprsunset_answers()
-
-
-def hyprland_events():
-    """Hyprland's event socket, where it announces screens being plugged in, or None."""
-    import socket
-    # An empty variable counts as unset, as everywhere else (Neon on 1.9.2, F-009).
-    root = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'hypr'
-    signature = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
     try:
-        path = root / signature / '.socket2.sock' if signature else max(root.glob('*/.socket2.sock'), key=lambda p: p.stat().st_mtime)
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    except (OSError, ValueError):
-        return None
-    try:
-        sock.connect(str(path))
+        revoked = (RUNTIME / f'{key}.revoked').stat().st_mtime
     except OSError:
-        sock.close()
-        return None
-    return sock
-
-
-class Watch:
-    """Reads Hyprland's events: screens plugged in, and the class of the window in front."""
-
-    def __init__(self):
-        self.rest = b''      # start of an event whose end has not arrived yet
-        self.window = None   # None: not known
-        self.follow = True   # whether the window in front matters
-        self.ask = False     # whether its full screen matters: then each change is asked from Hyprland
-        self.mode = 0        # its full-screen mode, when asked
-
-    def feed(self, data):
-        """Take what arrived. Returns whether a screen was added and whether the window changed."""
-        before, added, asked = self.window, False, False
-        *lines, self.rest = (self.rest + data).split(b'\n')
-        if len(self.rest) > 2 ** 16:
-            self.rest = b''
-        for line in lines:
-            name, _, value = line.partition(b'>>')
-            if name in (b'monitoradded', b'monitoraddedv2'):
-                added = True
-            elif name in (b'activewindow', b'fullscreen') and self.ask:  # which window, and how, is asked
-                self.window, asked = None, True
-            elif name == b'activewindow' and self.follow:  # CLASS,TITLE; only the class is kept
-                self.window = value.partition(b',')[0].decode(errors='replace')
-        return added, self.window != before or asked
-
-
-def front_info():
-    """Class and full-screen mode of the window in front, (None, 0) if Hyprland does not say. No title."""
-    import subprocess
-    try:
-        result = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=3)
-        if result.returncode:
-            return None, 0
-        found = json.loads(result.stdout)
-        mode = found.get('fullscreen')
-        return str(found.get('class') or ''), mode if type(mode) is int else 0
-    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        return None, 0
-
-
-
-SHARE = Path(__file__).resolve().parent  # the program's own folder, which `omarchy plugin update` changes in place
-# inotify: what happened to a file in a watched folder (linux/inotify.h).
-IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x8, 0x40, 0x80, 0x100, 0x200
-IN_DELETE_SELF, IN_MOVE_SELF, IN_IGNORED = 0x400, 0x800, 0x8000
-WATCH_MASK = IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF
-POLL_FILES = .5  # seconds: without inotify the files are compared this often instead
-
-
-def watched_names():
-    """The files whose change wakes the daemon at once, by folder: the settings, a pause, a profile, a preview and the
-    brightness the user set in the late stage (the panel, the keys and the commands save them; the late brightness is
-    written just after the settings, so a round that read the settings in between must be woken again), the requests of
-    the night-light key, the brightness key and Quit, hyprsunset's own settings, the system's time zone, and the
-    program's version (an update)."""
-    folders = {}
-    for folder, name in ((CONFIG, 'config.json'), (STATE, 'pause.json'), (STATE, 'profile.json'),
-                         (STATE, LATE_BRIGHTNESS), (RUNTIME, TOGGLE_REQUEST), (RUNTIME, UNDIM_REQUEST), (RUNTIME, QUIT),
-                         (RUNTIME, PREVIEW),
-                         (hyprsunset_conf().parent, hyprsunset_conf().name), (LOCALTIME.parent, LOCALTIME.name),
-                         (SHARE, 'VERSION')):
-        folders.setdefault(str(folder), set()).add(name)
-    return folders
-
-
-def code_version(folder=None):
-    """The version of the program on disk, None while there is none (the plugin is being removed)."""
-    try:
-        return ((folder or SHARE) / 'VERSION').read_text().strip() or None
-    except OSError:
-        return None
-
-
-class Sleeper:
-    """Where the daemon sleeps between rounds. It sleeps until the time it asks for, and wakes before that only when
-    something happened: a file it watches changed (inotify), Hyprland said something (the event socket), a signal
-    arrived, the bar that started it ended, a Wi-Fi lookup ended, the wall clock was set, or the computer woke from a
-    suspend. The timer runs on the wall clock (timerfd, CLOCK_REALTIME): the monotonic clock stands still during a
-    suspend, so a nap of five minutes would otherwise end five minutes after waking up."""
-
-    def __init__(self, folders, parent=None):
-        self.folders = {Path(folder): set(names) for folder, names in folders.items()}
-        self.fd = self.timer = self.parent = self._libc = None
-        self.wds, self.names = {}, {}  # watch number -> folder; folder watched -> names that count there
-        self.version_changed = False
-        try:
-            import ctypes
-            libc = ctypes.CDLL(None, use_errno=True)
-            fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
-            if fd >= 0:
-                self.fd, self._libc = fd, libc
-        except (OSError, AttributeError):
-            pass
-        self.watch_folders()
-        with contextlib.suppress(AttributeError, OSError):
-            self.timer = os.timerfd_create(_clock.CLOCK_REALTIME, flags=os.TFD_NONBLOCK | os.TFD_CLOEXEC)
-        if parent is not None:
-            with contextlib.suppress(AttributeError, OSError):
-                self.parent = os.pidfd_open(parent)
-        # A signal (SIGTERM from the bar) ends the sleep at once: Python writes a byte to this pipe for it.
-        self.wake_r, self.wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
-        try:
-            self.old_wakeup = signal.set_wakeup_fd(self.wake_w, warn_on_full_buffer=False)
-        except ValueError:  # not the main thread
-            self.old_wakeup = None
-
-    @property
-    def watching(self):
-        """Whether every folder that counts is watched itself, not only through a parent that waits for it."""
-        return self.fd is not None and all(folder in self.names and self.names[folder] >= names
-                                           for folder, names in self.folders.items() if folder.is_dir())
-
-    def watch_folders(self):
-        """Watch each folder, or, while it does not exist (no settings saved yet, a folder taken away), the nearest
-        folder above it for the one that leads there."""
-        if self.fd is None:
-            return
-        wanted = {}
-        for folder, names in self.folders.items():
-            below, at = None, folder
-            while not at.is_dir() and at.parent != at:
-                below, at = at.name, at.parent
-            wanted.setdefault(at, set()).update(names if below is None else {below})
-        for wd, folder in list(self.wds.items()):
-            if folder not in wanted:
-                self._libc.inotify_rm_watch(self.fd, wd)
-                del self.wds[wd]
-        self.names = {}
-        for folder, names in wanted.items():
-            wd = self._libc.inotify_add_watch(self.fd, os.fsencode(folder), WATCH_MASK)
-            if wd >= 0:
-                self.wds[wd], self.names[folder] = folder, names
-
-    def file_events(self):
-        """Read what inotify says. Returns whether a file that counts changed."""
-        import struct
-        try:
-            data = os.read(self.fd, 65536)
-        except BlockingIOError:
-            return False
-        counts, offset = False, 0
-        while offset + 16 <= len(data):
-            wd, mask, _, size = struct.unpack_from('iIII', data, offset)
-            name = data[offset + 16:offset + 16 + size].rstrip(b'\0').decode(errors='replace')
-            offset += 16 + size
-            folder = self.wds.get(wd)
-            if mask & IN_IGNORED:
-                self.wds.pop(wd, None)
-            if folder is None:
-                continue
-            if mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF) or name in self.names.get(folder, ()):
-                counts = True
-                if folder == SHARE and (name == 'VERSION' or not name):
-                    self.version_changed = True
-        if counts:
-            self.watch_folders()
-        return counts
-
-    def arm(self, seconds):
-        """The timer on the wall clock: due after this many seconds awake or asleep. Cancelled when the clock is set."""
-        if self.timer is not None:
-            os.timerfd_settime(self.timer, flags=os.TFD_TIMER_ABSTIME | os.TFD_TIMER_CANCEL_ON_SET,
-                               initial=max(_clock.time() + seconds, 1.))
-
-    def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
-        """Sleep for seconds or until something happened. sock: Hyprland's event socket or None; watch: what was
-        read from it; check: asked every POLL_FILES seconds while the files cannot be watched (no inotify), says
-        whether one changed; children: process files (pidfd) of helpers whose end counts; screens: open backlight
-        files whose change the kernel announces. Returns the socket (None once Hyprland closed it), whether a
-        screen was plugged in, and what woke it ('time', 'files', 'version', 'signal', 'parent', 'child', 'clock',
-        'window', 'screen', 'backlight')."""
-        import select
-        deadline = time.monotonic() + seconds
-        polling = check is not None and not self.watching
-        self.arm(seconds)
-        while (left := deadline - time.monotonic()) > 0:
-            if polling and check():
-                return sock, False, 'files'
-            reads = [x for x in (sock, self.fd, self.timer, self.wake_r, self.parent, *children) if x is not None]
-            # Without a timer on the wall clock a suspend is noticed within a minute.
-            slice_ = min(left, POLL_FILES) if polling else left if self.timer is not None else min(left, 60)
-            ready, _, flagged = select.select(reads, [], list(screens), slice_)
-            if flagged:
-                return sock, False, 'backlight'
-            for item in ready:
-                if item == self.wake_r:
-                    with contextlib.suppress(OSError):
-                        os.read(self.wake_r, 4096)
-                    return sock, False, 'signal'
-                if item == self.parent and self.parent is not None:
-                    return sock, False, 'parent'
-                if item in children:
-                    return sock, False, 'child'
-                if item == self.timer and self.timer is not None:
-                    try:
-                        os.read(self.timer, 8)
-                    except BlockingIOError:
-                        continue
-                    except OSError:  # ECANCELED: the wall clock was set
-                        return sock, False, 'clock'
-                    return sock, False, 'time'
-                if item == self.fd and self.fd is not None and self.file_events():
-                    return sock, False, 'version' if self.version_changed else 'files'
-                if item is sock:
-                    try:
-                        data = sock.recv(65536)
-                    except OSError:
-                        data = b''
-                    if not data:
-                        sock.close()
-                        return None, False, 'screen'  # reconnected in the next round
-                    plugged, moved = watch.feed(data)
-                    if plugged or moved:
-                        return sock, plugged, 'screen' if plugged else 'window'
-        return sock, False, 'time'
-
-    def close(self):
-        if self.old_wakeup is not None:
-            with contextlib.suppress(ValueError):
-                signal.set_wakeup_fd(self.old_wakeup)
-        for fd in (self.fd, self.timer, self.parent, self.wake_r, self.wake_w):
-            close_fd(fd)
-
-
-LOOK_AGAIN = 2  # seconds: what has no event of its own is looked at this often while it matters (a dimmed backlight)
-
-
-def next_wait(**waits):
-    """Seconds until the first of these is due (None: not at all): how long the daemon may sleep."""
-    return max(.05, min(wait for wait in waits.values() if wait is not None))
-
-
-def pidfd(pid):
-    """A file that becomes readable when the process ends, None where there is none."""
-    try:
-        return os.pidfd_open(pid)
-    except (AttributeError, OSError):
-        return None
-
-
-def close_fd(fd):
-    """Close a file number, if there is one. Returns None."""
-    if fd is not None:
-        with contextlib.suppress(OSError):
-            os.close(fd)
-
-
-def backlight_files():
-    """The backlights' current level, opened and read: the kernel marks such a file when the level changes (sysfs
-    notifies actual_brightness), which wakes the daemon at once where that works."""
-    files = []
-    try:
-        devices = list(BACKLIGHT.iterdir())
-    except OSError:
-        return files
-    for device in devices:
-        if device.name == 'appletb_backlight' or device.name.startswith('ddcci'):
-            continue
-        try:
-            file = open(device / 'actual_brightness', 'rb', buffering=0)  # noqa: SIM115 - closed after the sleep
-        except OSError:
-            continue
-        try:
-            file.read()
-        except OSError:
-            file.close()
-            continue
-        files.append(file)
-    return files
-
-
-def schedule_wait(c, now, events=None):
-    """Seconds until the scheduled colour has moved by the 4 K the daemon sends at a time while it fades, a minute at
-    most; while it stays, until the next morning or evening starts."""
-    events = events or schedule_events(c, now)
-    here, light, last = schedule_temperature(c, now, events), schedule_gamma(c, now, events), None
-    for step in (1, 2, 4, 8, 15, 30, 60):
-        # The late stage may darken without warming (a late colour the same as the evening's): 1 % counts as well.
-        if abs(schedule_temperature(c, now + step, events) - here) >= 4 or abs(schedule_gamma(c, now + step, events) - light) >= 1:
-            return last or step
-        last = step
-    if schedule_temperature(c, now + 60, events) != here or schedule_gamma(c, now + 60, events) != light:
-        return 60  # the slow start or end of a fade
-    coming = [event[0] for event in events if event[0] > now] + bedtime_starts(c, now, events)
-    return max(1., min(coming, default=now + 3600) - now)
-
-
-def profile_wait(times, now):
-    """Seconds until hyprsunset's next own profile time, after which the colour is set again; one second while in
-    the few seconds after one, so it is set in each of them. None without such times."""
-    if not times:
-        return None
-    if after_profile_time(times, now):
-        return 1.
-    today = dt.datetime.fromtimestamp(now).date()
-    coming = [stamp for days in (0, 1, 2) for minute in times
-              if (stamp := wall_stamp(today + dt.timedelta(days=days), minute // 60, minute % 60)) > now]
-    return min(coming) - now + .5 if coming else None
-
-
-def forget_old_searches():
-    """Online searches older than 30 days leave also for someone who never opens the panel again (review F-008)."""
-    try:
-        solar.has_searches(STATE)
-    except OSError:
-        pass
-
-
-def screen_temperature():
-    """The colour hyprsunset shows now in Kelvin, None if it does not say."""
-    import subprocess
-    try:
-        answer = ipc('temperature')
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        return None
-    return int(answer) if answer.isdigit() else None
-
-
-KEY_WINDOW = 3  # seconds: a colour set by someone else and overwritten this shortly before the request still counts
-
-
-def key_pressed(seen, sent, since_foreign):
-    """Whether a `nightlight refresh` came from Omarchy's night-light key or menu entry. Their script
-    (omarchy-toggle-nightlight) sets 4000 K or 6500 K on hyprsunset itself and only then says `refresh`, so the
-    screen then shows a colour Sunshift did not set: never its own, as the script sets 6500 K only over a warm screen
-    and 4000 K only over a neutral one. seen: the screen's colour now; sent: the one Sunshift set last (None: none
-    yet); since_foreign: seconds since Sunshift last found a foreign colour just before overwriting it with its
-    own, for a key pressed in the moment before a regular send. A refresh that finds Sunshift's own colour and no such
-    moment is someone asking for the state, not a key."""
-    if since_foreign is not None and 0 <= since_foreign <= KEY_WINDOW:
-        return True
-    return seen is not None and sent is not None and seen != sent
-
-
-def hyprsunset_conf():
-    """hyprsunset's own settings, which Sunshift only reads."""
-    return CONFIG.parent / 'hypr' / 'hyprsunset.conf'
-
-
-PROFILE_TIME = re.compile(r'^\s*time\s*=\s*(\d{1,2}):(\d{2})\s*(?:#.*)?$')
-REASSERT_AFTER_PROFILE = 5  # seconds after one of hyprsunset's own profile times in which every round sets the colour
-
-
-def profile_times(text):
-    """The times of day, in minutes, at which hyprsunset applies a profile of its own settings file. Omarchy's
-    file has one that sets the screen neutral at 07:00; Sunshift leaves the file alone and sets its colour again
-    right after each of these times."""
-    found = set()
-    for line in text.splitlines():
-        match = PROFILE_TIME.match(line)
-        if match and int(match[1]) < 24 and int(match[2]) < 60:
-            found.add(int(match[1]) * 60 + int(match[2]))
-    return sorted(found)
-
-
-def read_profile_times():
-    try:
-        return profile_times(hyprsunset_conf().read_text(errors='replace'))
-    except OSError:
-        return []
-
-
-def after_profile_time(times, now, within=REASSERT_AFTER_PROFILE):
-    """Whether now is within a few seconds after one of hyprsunset's profile times, on this computer's clock, which
-    hyprsunset goes by."""
-    if not times:
         return False
-    clock = time.localtime(now)
-    second = clock.tm_hour * 3600 + clock.tm_min * 60 + clock.tm_sec
-    return any(0 <= second - minute * 60 < within for minute in times)
+    return asked <= revoked <= time.time() + 1
 
 
-def quit_marked():
-    return (RUNTIME / QUIT).exists()
-
-
-# The helper for screens of their own (ctm.py); a test puts a stand-in here.
-CTM_HELPER = os.environ.get('SUNSHIFT_CTM_HELPER') or str(Path(__file__).resolve().with_name('ctm.py'))
-SCREENS_HINT = 'To leave one screen without the filter, for example a TV, install the extra package python-pywayland.'
-UNANSWERED = 3  # rounds in a row in which the helper did not answer: then it counts as failed
-
-
-class Adopted:
-    """A helper the daemon before this one started, taken over with the colours it holds (EachScreen). Not a child
-    of this process, so its end shows only by its number, and how it ended is not known: 1, an accident."""
-
-    def __init__(self, pid):
-        self.pid, self.returncode = pid, None
-
-    def poll(self):
-        import ctm
-        if self.returncode is None and ctm._ended(self.pid):
-            self.returncode = 1
-        return self.returncode
-
-    def wait(self, timeout=None):
-        import subprocess
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while self.poll() is None:
-            if deadline is not None and time.monotonic() >= deadline:
-                raise subprocess.TimeoutExpired(['sunshift-ctm'], timeout)
-            time.sleep(.02)
-        return self.returncode
-
-    def _signal(self, number):
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(self.pid, number)
-
-    def terminate(self):
-        self._signal(signal.SIGTERM)
-
-    def kill(self):
-        self._signal(signal.SIGKILL)
-
-
-class EachScreen:
-    """Screens of their own (optional): while at least one screen is to stay neutral and python-pywayland is
-    installed, the helper (ctm.py) holds the screens' colours in hyprsunset's place and answers its socket, so the
-    daemon talks to it as to hyprsunset. Started again when it ends by accident; after repeated failures hyprsunset
-    is in charge again and error says why (ctm.Guard).
-    Across a reload of the bar the helper stays, as ending it sets every screen neutral: the daemon that goes asks it
-    to wait (hand_over), and the next one takes it over instead of starting its own (Codex on 2.0, F-002).
-    ask(request): one of the helper's own requests on hyprsunset's socket, its answer or None. With a stand-in for
-    spawn and none for ask, nothing is asked: a test must not reach the helper of the desktop it runs on."""
-
-    def __init__(self, spawn=None, ask=None):
-        import ctm
-        self.guard, self.process, self.wish, self.missed = ctm.Guard(), None, (), 0
-        self.ask = ask or (self._ask if spawn is None else lambda request: None)
-        self.spawn = spawn or self._spawn
-        self.fd = None  # readable once the helper ended: its end wakes the sleeping daemon
-        self.looked = False  # whether a helper left waiting by the daemon before was looked for
-
-    @staticmethod
-    def _ask(request):
-        import ctm
-        return ctm.ask_socket(ctm.socket_path(os.environ), request)
-
-    def _waiting(self):
-        """The helper the daemon before this one left waiting, now this daemon's; None when there is none."""
-        self.looked = True
-        found = re.fullmatch(r'ok ([1-9]\d*)', self.ask(f'sunshift keeper {os.getpid()}') or '')
-        return Adopted(int(found[1])) if found else None
-
-    def _forget(self):
-        self.process, self.fd = None, close_fd(self.fd)
-
-    def due(self, now):
-        """Seconds until a helper that ended may be started again, None when none is waiting to start."""
-        if not self.wish or self.process or self.guard.error is not None:
-            return None
-        return max(0., self.guard.next_start - now)
-
-    @property
-    def active(self):
-        return self.process is not None
-
-    @property
-    def error(self):
-        return self.guard.error
-
-    @staticmethod
-    def _spawn():
-        import subprocess
-        return subprocess.Popen([sys.executable, '-P', CTM_HELPER, '--config', str(CONFIG / 'config.json'),
-                                 '--parent', str(os.getpid())],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    def step(self, neutral, now):
-        """Start or end the helper as the settings ask. True when the colours changed hands: whoever let go of them
-        left every screen neutral, so the daemon sends its colour again (and starts hyprsunset when it is in charge)."""
-        import ctm
-        wish = tuple(neutral) if neutral and ctm.available() else ()
-        if wish != self.wish:
-            self.wish = wish
-            self.guard.forgive()  # a new choice: worth another try
-        switched = False
-        if self.process and self.process.poll() is not None:
-            self.guard.ended(self.process.returncode, now)
-            self._forget()
-            switched = True
-        waiting = None if self.looked or self.process else self._waiting()
-        if waiting and not wish:
-            # Nobody needs it any more (the settings changed during the reload): ended now, with hyprsunset taking
-            # over at once, instead of on its own seconds later.
-            stop_process(waiting)
-            return True
-        if wish and not self.process and (waiting or self.guard.may_start(now)):
-            try:
-                self.process, self.missed = waiting or self.spawn(), 0
-                pid = getattr(self.process, 'pid', None)
-                self.fd = pidfd(pid) if pid else None
-            except OSError:
-                self.guard.ended(1, now)
-                return switched
-            return True
-        if not wish and self.process:
-            return self.stop()
-        return switched
-
-    def answered(self):
-        self.missed = 0
-
-    def unanswered(self, now):
-        """The helper runs but did not answer. True once it was ended for that, as a failure."""
-        if not self.process:
-            return False
-        self.missed += 1
-        if self.missed < UNANSWERED:
-            return False
-        self.stop()
-        self.guard.ended(1, now)
-        return True
-
-    def hand_over(self):
-        """The daemon ends for a reload of the bar: the helper stays with the colours and waits for the next daemon.
-        One that does not take the request is ended instead. True if it ran."""
-        if not self.process:
-            return False
-        if self.process.poll() is None and self.ask('sunshift handover') == 'ok':
-            self._forget()
-            return True
-        return self.stop()
-
-    def stop(self):
-        """End the helper; Hyprland then sets every screen neutral. True if it ran."""
-        if not self.process:
-            return False
-        stop_process(self.process)
-        self._forget()
-        return True
-
-
-def daemon(resume=False, child=False):
-    """The schedule, kept by one process. Ends with 0 when it was asked to (SIGTERM, Quit; SIGUSR1 leaves the colours
-    on the screens for the next process), with LOCKED when another
-    Sunshift already runs, and with anything else only by accident: the bar's service starts it again then.
-    resume: started by the user (Start, the key, a right-click), so a Quit from before no longer counts.
-    child: started by the bar, and to end with it: when the bar is gone without having stopped it (a crash), this
-    process has another parent, ends and sets the screens neutral, instead of running on beside the next bar's own."""
-    import subprocess
-    STATE.mkdir(parents=True, exist_ok=True)
-    lock = open_lock(STATE / 'daemon.lock')
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        # Also the service of Sunshift 1.9, until "Finish the update" took it away: never two at the screens.
-        lock.close()
-        raise SystemExit(LOCKED) from None
-    if resume:
-        (RUNTIME / QUIT).unlink(missing_ok=True)
-    elif quit_marked():
-        return  # quit by the user, and the bar restarted since: off until started again or the next login
-    running, quitting, handing = True, False, False
-
-    def stop(*_):
-        nonlocal running
-        running = False
-
-    def hand_over(*_):
-        # SIGUSR1 from the bar's service when it goes: perhaps only for a reload of the bar's settings, after which the
-        # next service starts a new process at once. The colours stay for it, so the screen does not go neutral and
-        # fade back for half a minute; should none take over, the service's own command sets them neutral.
-        nonlocal running, handing
-        running, handing = False, True
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    signal.signal(signal.SIGUSR1, hand_over)
-    parent = os.getppid() if child else None
-
-    def orphaned():
-        return parent is not None and os.getppid() != parent
-
-    ensure_hyprsunset()
-    current, previous, last_sent, neutral = 6500., time.monotonic(), float('-inf'), False
-    sent_value = None
-    was_paused, quick_transition, warm_sent = transition_state(False, None), False, False
-    glide = False  # True for the round a hold ended; then the speed of its glide, in K a second
-    gamma, gamma_sent = 100., 100
-    speed = fade_speed()
-    slept = asleep_so_far()
-    screens, chosen, stamp = backlight(), None, None
-    (RUNTIME / UNDIM_REQUEST).unlink(missing_ok=True)  # left from a key press while Sunshift was off
-    end_preview()  # left by the bar before it restarted: the screen goes back to the schedule
-    preview, previewed, returning = None, None, False
-    ruled, seen_hold = None, None  # the hold that ruled the screen last round (its start and colour); the last one seen
-    if RUNTIME != STATE:
-        (STATE / 'status.json').unlink(missing_ok=True)  # where versions up to 1.8.3 wrote it
-    locator, locate_due = None, 0.
-    events, events_due, restart_due, tidy_due = None, 0., 0., 0.
-    foreign_at, revive_due, profiles, profiles_due = None, 0., [], 0.
-    days, days_for = None, None
-    watch = Watch()
-    each = EachScreen()
-    zone, written, written_at, failing, matters = notice_zone_change(None), None, 0., False, True
-    started_version, version_due, updating, why = code_version(), None, False, 'time'
-    child_fd, seconds = None, 1.
-    try:
-        # hyprsunset started with --identity still reports its default 6000 K.
-        response = ipc('temperature')
-        if response.isdigit() and ipc('identity', 'get') != 'true':
-            current = float(response)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        pass
-    try:
-        # Left dimmed by a Sunshift that could not clean up: brought back below.
-        # hyprsunset 0.4 answers '60'; accept '60.000000' as well.
-        found = float(ipc('gamma'))
-        if math.isfinite(found) and 0 <= found <= 200 and round(found) != 100:
-            gamma, gamma_sent, quick_transition = found, None, True
-    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
-        pass
+def note_revoked(key, when):
+    """Note when this consent was taken back, for grant_expired: the moment the user asked for it, and of two revokes
+    the later one, also when they are saved the other way round. The note holds nothing but its time."""
+    path = RUNTIME / f'{key}.revoked'
     with contextlib.suppress(OSError):
-        RUNTIME.mkdir(parents=True, exist_ok=True)  # watched from the start, before the first status is written
-    sleeper = Sleeper(watched_names(), parent)
-    try:
-        while running:
-            # The sleep clock first, then the time: a suspend between the two counts in the next round, whose time
-            # is then after it (review F-010).
-            slept, before = asleep_so_far(), slept
-            woke = slept - before > WOKE_AFTER
-            now = time.time()
-            try:
-                if quit_marked():
-                    running, quitting = False, True
-                    break
-                if orphaned():
-                    break
-                # `omarchy plugin update` changed the program on disk: the bar's service starts the new one, which
-                # goes on from the colour on the screen. Once the files have settled; an update that is rolled back
-                # leaves the old version, and nothing happens.
-                if why == 'version' or sleeper.fd is None and version_due is None and \
-                        code_version() not in (None, started_version):
-                    sleeper.version_changed, version_due = False, time.monotonic() + SETTLE
-                if version_due is not None and time.monotonic() >= version_due:
-                    version_due = None
-                    if code_version() not in (None, started_version):
-                        running, updating = False, True
-                        break
-                if (RUNTIME / TOGGLE_REQUEST).exists():
-                    # Omarchy's night-light key or menu entry: pause for an hour or resume, as `toggle` does, and go
-                    # on from the colour their script left on the screen instead of jumping back first.
-                    (RUNTIME / TOGGLE_REQUEST).unlink(missing_ok=True)
-                    seen = screen_temperature()
-                    if key_pressed(seen, sent_value, None if foreign_at is None else time.monotonic() - foreign_at):
-                        pause_action('toggle')
-                        if seen is not None:
-                            current = float(seen)
-                        last_sent, sent_value, foreign_at, quick_transition = float('-inf'), None, None, True
-                    # Either way the colour is set again now: a `refresh` says someone else may have set one.
-                    last_sent = float('-inf')
-                if now >= profiles_due or why == 'files':
-                    profiles, profiles_due = read_profile_times(), now + 60
-                zone = notice_zone_change(zone)
-                levels = backlight()
-                requested = undim_on_request()
-                undimmed = requested or turned_up(screens, levels)
-                screens = levels
-                if undimmed and not requested:
-                    undim()
-                if undimmed:
-                    end_profile_brightness(now)  # a profile's own dimming ends too; its colour stays
-                stamp, profile, c = read_round(now)
-                if undimmed:
-                    # Turned up, the screen is set to full brightness: in the late stage that counts until the morning
-                    # as choosing Brightness, also when the slider already stood at 100 % and so did not change
-                    # (Antigravity on 2.0, F-001). Noted before the goal below, so it jumps to it at once.
-                    note_late_brightness(c, now)
-                if each.step(c['neutral_screens'], time.monotonic()):
-                    # The helper started or ended: the one now in charge gets the colour anew.
-                    if each.active:
-                        hyprsunset_answers()
-                    else:
-                        ensure_hyprsunset()
-                    last_sent, sent_value, gamma_sent = float('-inf'), None, None
-                if chosen is not None and chosen_values(c) != chosen:
-                    quick_transition = True  # the user moved a slider or pressed a key: follow at once
-                    if c['brightness'] != chosen[0] and c['bedtime'] == chosen[3]:
-                        note_late_brightness(c, now)  # set in the late stage: counts until the morning
-                chosen = chosen_values(c)
-                if now >= tidy_due:
-                    forget_old_searches()
-                    tidy_due = now + 3600
-                if locator and locator.poll() is not None:
-                    locate_due = now + (RELOCATE_EVERY if locator.returncode == 0 else RELOCATE_RETRY)
-                    locator, child_fd = None, close_fd(child_fd)
-                if locator and not c['auto_locate']:
-                    # Switched off while a lookup runs: it stops now instead of sending its request (F-011).
-                    locator, child_fd = stop_process(locator), close_fd(child_fd)
-                if c['auto_locate'] and not locator and now >= locate_due:
-                    locate_due = wifi_due(locate_due, now, read_json(STATE / 'locate.json', {}))
-                if c['auto_locate'] and not locator and now >= locate_due:
-                    # Network lookups run in their own process so the colour ramp never waits.
-                    # Through run.py like every other start: it keeps compiled files out of the plugin's folder (F-008).
-                    locator = subprocess.Popen([sys.executable, '-P', str(Path(__file__).resolve().with_name('run.py')),
-                                                'relocate'],
-                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    child_fd = pidfd(locator.pid)  # its end wakes the daemon
-                elif not c['auto_locate']:
-                    locate_due = 0.
-                pause = read_pause(c)
-                timed = paused(pause, now)
-                watch.follow = bool(c['pause_apps']) or c['pause_fullscreen']
-                if watch.ask != c['pause_fullscreen']:
-                    # The full-screen state known so far may be old: ask again, or forget it.
-                    watch.window, watch.mode = None, 0
-                watch.ask = c['pause_fullscreen']
-                if not watch.follow:
-                    watch.window = None
-                elif watch.window is None and events or not events:
-                    # Without the event socket nothing says when the window changes: ask once a round (DeepSeek R-002,
-                    # Carbon F-016). Else only once after a change, which the events announce.
-                    watch.window, watch.mode = front_info()
-                app = pausing_app(c, watch.window) or fullscreen_app(c, watch.window, watch.mode)
-                is_paused = timed or app is not None
-                if transition_state(is_paused, profile) != was_paused:
-                    # A pause or profile began or ended: a quick fade. A hold that ended glides back to the schedule
-                    # over a minute instead (the user's choice, 10.12.): it ends unasked, at its time.
-                    if was_paused[1] == 'hold' and not profile and not is_paused:
-                        glide = True
-                    else:
-                        quick_transition = True
-                was_paused = transition_state(is_paused, profile)
-                # The same seven days of mornings and evenings every second, three times over, were two thirds of an
-                # idle round: worked out again only when the settings, the date or the time zone changed (Neon I-005,
-                # Carbon I-003).
-                key = (json.dumps(c, sort_keys=True), dt.datetime.fromtimestamp(now, schedule_zone(c)).date(), zone)
-                if key != days_for:
-                    days = schedule_events(c, now)
-                    days_for = key
-                # After the days, so the late stage's share is not worked out from fresh events every round. Without a
-                # laptop's own screen nothing can be turned up: no look every two seconds through the late stage.
-                matters = bool(screens) and dimming_to_end(c, profile, now, days)
-                goal = target_temperature(c, is_paused, now, profile, days)
-                gamma_goal = target_gamma(c, is_paused, now, profile, days)
-                # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
-                preview = active_preview(now)
-                if preview:
-                    goal = preview['temperature']
-                elif previewed is not None:
-                    returning = quick_transition = True
-                previewed = preview and preview['temperature']
-                # A held colour that changed (the wheel turned, the slider was let go) or one the wheel just started
-                # shows at once: a fade, even a quick one, would trail behind the wheel.
-                hold_now = (profile['started'], profile['temperature']) if profile and profile['key'] == 'hold' else None
-                rules = hold_now is not None and not is_paused and not preview
-                jump = rules and (ruled is not None and ruled[0] == hold_now[0] and ruled[1] != hold_now[1]
-                                  or profile['wheel'] and seen_hold != hold_now[0])
-                ruled, seen_hold = hold_now if rules else None, hold_now and hold_now[0]
-                # Opened in the evening after a day closed: the quick fade, not 150 K a second for half a minute
-                # (IMP-07).
-                if woke and abs(goal - current) > 150:
-                    quick_transition = True
-                if glide is True:
-                    glide = max(abs(goal - current) / HOLD_GLIDE, 1.)
-                if quick_transition or preview:
-                    glide = False
-                tick = time.monotonic()
-                next_value = goal if preview or jump else ramp(current, goal, tick - previous,
-                                                       (2500 if returning else 350 if quick_transition else glide or 150) * speed)
-                next_gamma = ramp(gamma, gamma_goal, tick - previous, (14 if quick_transition else 6) * speed)
-                if undimmed:
-                    next_gamma = gamma_goal  # the user wants it bright now, not after a fade
-                previous = tick
-                value = round(next_value)
-                if restart_due and tick >= restart_due:
-                    restart_due = 0.
-                    if not each.active:  # the helper gives a new screen its colour itself
-                        restart_colors()
-                        gamma_sent = 100
-                    last_sent, neutral, sent_value = float('-inf'), False, None
-                # Reassert every few minutes (REASSERT_EVERY), and at once after a screen came or a `refresh`. The
-                # monotonic clock, so a wall clock stepped back does not pause it (Fable R-013).
-                # hyprsunset's own profile times set its colour behind Sunshift's back (07:00 in Omarchy's file).
-                due = tick - last_sent >= REASSERT_EVERY or after_profile_time(profiles, now)
-                percent = round(next_gamma)
-                if due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition):
-                    if sent_value is not None and not quick_transition:
-                        # A colour someone else set is noted before it is overwritten: the night-light key may have
-                        # been pressed a moment ago, and its `refresh` is still on its way (key_pressed).
-                        seen = screen_temperature()
-                        if seen is not None and seen != sent_value:
-                            foreign_at = tick
-                    ipc('temperature', value)
-                    if value == 6500:
-                        ipc('identity')
-                    last_sent, neutral, sent_value = tick, value == 6500, value
-                # Brightness is left alone until the user dims the night.
-                if percent != gamma_sent or due and percent != 100:
-                    ipc('gamma', percent)
-                    gamma_sent = percent
-                current, gamma = next_value, next_gamma
-                warm_sent = warm_sent or value < 6500 or percent < 100
-                if warm_sent and value == 6500 and percent == 100 and app is None:
-                    # Fully neutral now, after a pause or in the morning: make sure every screen is,
-                    # not only the ones hyprsunset still knows. Not halfway (the screen would flash
-                    # bright), and not for a listed app, which comes and goes: the screens are the same.
-                    # The helper sets every screen at each change, also those it holds neutral.
-                    warm_sent = False  # first: a send that fails below must not restart it again next round
-                    if not each.active:
-                        if restart_colors():
-                            # A fresh hyprsunset applies its own profile: neutral again right away, in this round
-                            # (F-001). Not a round later: a night-light key pressed meanwhile would be overwritten
-                            # without being seen.
-                            ipc('temperature', 6500)
-                            ipc('identity')
-                            last_sent = tick
-                        else:
-                            last_sent = float('-inf')  # still starting: neutral once it answers, without a restart
-                if current == goal:
-                    returning = glide = False
-                if current == goal and gamma == gamma_goal:
-                    quick_transition = False
-                status = dict(temperature=value, target=round(goal), paused=is_paused, app=None if timed else app,
-                              profile=profile['name'] if profile else None,
-                              until=pause.get('until', 0), brightness=percent, phase=phase(c, now, days), error=None,
-                              preview=preview, night=c['night'], day=c['day'], each_screen=each.active, screens_error=each.error,
-                              wheel=wheel_mode(c, now, timed, app, profile, days),
-                              late=not is_paused and not profile and late_share(c, now, days) >= .0005,
-                              held=profile['temperature'] if profile and profile['key'] == 'hold' else None)
-                failing = False
-                each.answered()
-                # Asleep until the next thing is due (next_wait); a step of a fade is due soon.
-                if quick_transition:
-                    seconds = .1
-                elif current != goal or gamma != gamma_goal:
-                    seconds = 1.
-                else:
-                    seconds = next_wait(
-                        reassert=REASSERT_EVERY - (time.monotonic() - last_sent),
-                        schedule=None if is_paused or profile else schedule_wait(c, now, days),
-                        pause_end=pause['until'] - now if timed and pause.get('until', 0) != -1 else None,
-                        profile_end=profile['until'] - now if profile and profile['until'] != -1 else None,
-                        hyprsunset_profile=profile_wait(profiles, now),
-                        wifi=(locate_due - now if c['auto_locate'] and not locator else
-                              LOOK_AGAIN if locator and child_fd is None else None),
-                        backlight=LOOK_AGAIN if matters else None,
-                        preview=preview['until'] - now if preview else None,  # back to the schedule on time
-                        helper=each.due(time.monotonic()))  # a screen helper that ended is started again
-            except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-                status = dict(error=str(error))
-                failing, seconds = True, 1.
-                # The helper does not answer: after a few rounds it is ended, and hyprsunset takes over for now.
-                if isinstance(error, RuntimeError) and each.unanswered(time.monotonic()):
-                    ensure_hyprsunset()
-                    last_sent, sent_value, gamma_sent = float('-inf'), None, None
-                # hyprsunset gone (ended by hand, crashed): started again, at most every 10 seconds.
-                elif isinstance(error, RuntimeError) and not each.active and time.monotonic() >= revive_due:
-                    revive_due = time.monotonic() + 10
-                    if hyprsunset_runs() is False and start_hyprsunset():
-                        last_sent, sent_value = float('-inf'), None
-                # Wake again for the next change only: with the old stamps a broken settings file woke every round
-                # at once and kept a core busy (all four reviews of 28.11.).
-                with contextlib.suppress(OSError):
-                    stamp = watched_files()
-            # The time of writing: restarting the colors above can take seconds. A full disk must not end the daemon.
-            # Only when it changed, else as a heartbeat (Neon F-003, Fable R-015).
-            if status_due(written, status, written_at, time.monotonic()):
-                with contextlib.suppress(OSError):
-                    atomic_json(RUNTIME / 'status.json', status | dict(updated=time.time()))
-                    written, written_at = status, time.monotonic()
-            if not events and time.monotonic() >= events_due:
-                events, events_due = hyprland_events(), time.monotonic() + 10
-                # A new socket starts with a new event. What is followed stays: the next round may be minutes away.
-                watch.rest = b''
-            mono = time.monotonic()
-            # Not every tenth of a second while something fails: the next round would only fail again (Fable R-008).
-            others = [w for w in (restart_due - mono if restart_due else None, version_due - mono if version_due else None,
-                                  None if events else LOOK_AGAIN * 5) if w is not None]
-            seconds = max(.05, min([seconds, *others]))
-            screen_files = backlight_files() if matters and not failing else []
-            try:
-                # Without inotify the files are compared instead, as often as POLL_FILES says.
-                events, added, why = sleeper.wait(
-                    events, seconds, watch,
-                    lambda: not running or matters and backlight() != screens  # noqa: B023
-                    or watched_files() != stamp or (RUNTIME / UNDIM_REQUEST).exists()  # noqa: B023
-                    or (RUNTIME / TOGGLE_REQUEST).exists() or quit_marked() or orphaned(),
-                    tuple(fd for fd in (child_fd, each.fd) if fd is not None), screen_files)
-            finally:
-                for file in screen_files:
-                    file.close()
-            if added:
-                # A screen came (back): wait until it has settled, then bind all screens again.
-                restart_due = time.monotonic() + 2
-    finally:
-        sleeper.close()
-        close_fd(child_fd)
-        if events:
-            events.close()
-        if locator:
-            stop_process(locator)
-        # Ending the helper set every screen neutral; a quit then hands them to a new hyprsunset, as without it.
-        # Also before an update: the new version starts it again and sends the colour anew. For a reload of the bar
-        # the helper stays and keeps the colours for the next process.
-        handed = each.hand_over() if handing and not quitting and not updating else each.stop()
-        if not updating and not (handing and not quitting):
-            # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
-            # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar
-            # or the session ends, where a new hyprsunset would only get in the way.
-            reset = restart_colors() if quitting else True
-            for command in [] if handed and not quitting else [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
-                try:
-                    ipc(*command)
-                except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                    reset = False
-            with contextlib.suppress(OSError):
-                atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))
-    if updating:
-        # The colours stay as they are: the new version goes on from them (screens of their own are neutral until it
-        # has started the helper again).
-        raise SystemExit(UPDATED)
+        try:
+            before = path.stat().st_mtime
+        except OSError:
+            before = 0
+        if before > time.time() + 1:
+            before = 0  # from the future: the clock was set back
+        path.touch()
+        when = max(before, when)
+        os.utime(path, (when, when))
 
 
-def notice_zone_change(known):
-    """The running daemon keeps the time zone it started with unless told: call time.tzset() when the system zone
-    (the link or file at /etc/localtime) is another one now. Returns the stamp to pass in next time (Fable R-002)."""
+def revoke_stamp(key):
+    """Which revoke of this consent was noted last (None: none): set_config tells by it whether one came meanwhile."""
     try:
-        found = os.lstat(LOCALTIME)
-        stamp = (found.st_mtime_ns, found.st_ino, os.readlink(LOCALTIME) if LOCALTIME.is_symlink() else None)
+        found = (RUNTIME / f'{key}.revoked').stat()
     except OSError:
-        stamp = None
-    if known is not None and stamp != known:
-        time.tzset()
-    return stamp
-
-
-def status_due(written, status, written_at, now):
-    """Whether status.json needs writing: only when its content (without the time) changed. Whether the daemon
-    runs is told by its lock (daemon_runs) and, in the bar, by its process, not by the age of this file."""
-    return written is None or status != written
-
-
-def send_temperature(sent, value, quick):
-    """Whether to tell hyprsunset this colour. A slow scheduled fade moves about a Kelvin a second, one hyprctl process
-    each: it waits for 4 K, imperceptible. Not for the goal either, which moves with the fade, so the colour reaches it
-    every round; the next reassertion brings the exact value (D-1). Quick changes send every step
-    (Fable R-008)."""
-    return sent is None or value != sent and (quick or abs(value - sent) >= 4)
-
-
-def dimming_to_end(c, profile, now, events=None):
-    """Whether there is dimming that turning the screen up would end: the slider below 100, the late stage's
-    brightness (also with the slider at 100, Antigravity on 2.0, F-001) or a profile's own brightness. Otherwise the
-    backlight need not be read five times a second."""
-    return schedule_gamma(c, now, events) < 100 or bool(profile and profile['brightness'] is not None)
-
-
-WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
-
-
-def until_clock(until, tz=None, now=None):
-    """'18:34' today, 'tomorrow 18:34', or 'Tue 18:34' further ahead (in the desktop's language); on the schedule's
-    clock (tz), like the other times in the panel (review F-004). Seen from now, the moment the panel's other values
-    were taken at, so a reading across midnight does not mix two days (Carbon on 1.9.2, F-008)."""
-    when = dt.datetime.fromtimestamp(until, tz)
-    days = (when.date() - dt.datetime.fromtimestamp(time.time() if now is None else now, tz).date()).days
-    clock = when.strftime('%H:%M')
-    return clock if days <= 0 else tr('tomorrow %1', clock) if days == 1 else tr('%1 %2', tr(WEEKDAYS[when.weekday()]), clock)
-
-
-def status_text(s, tz=None):
-    """The panel's state line, in the desktop's language; the English messages it holds are put into it as well."""
-    if s.get('stopped'):
-        return tr('Off · %1', localize(s['error'])) if s.get('error') else tr('Off · all screens neutral')
-    if s.get('error'):
-        return localize(s['error'])
-    if s.get('paused'):
-        until = s.get('until', -1)
-        return tr('Paused · until you resume') if until == -1 else tr('Paused · until %1', until_clock(until, tz))
-    if s.get('app'):
-        return tr('Paused · %1 is in front', s['app'])
-    if s.get('profile'):
-        return f"{localize(s['profile'])} · {localize(s.get('profile_until')) or tr('until the morning')}"
-    if s.get('late'):
-        return tr('Bedtime · until the morning')
-    return tr('Following your schedule')
-
-
-def zone_hint(c, now):
-    """With sun times the schedule runs on the place's clock, which a traveller's laptop may not show (IMP-05): say
-    so, and by how much. Empty when both clocks agree or the times are fixed ones of this computer."""
-    if c['mode'] != 'solar' or not c['location']:
-        return ''
-    place = dt.datetime.fromtimestamp(now, ZoneInfo(c['location']['timezone'])).utcoffset()
-    here = dt.datetime.fromtimestamp(now).astimezone().utcoffset()
-    minutes = round((place - here).total_seconds() / 60)
-    if not minutes:
-        return ''
-    hours, rest = divmod(abs(minutes), 60)
-    size = tr('%1 hours', hours) if not rest else tr('%1 h %2 min', hours, rest) if hours else tr('%1 min', rest)
-    # The zone, not the place's name: a Wi-Fi place is called "Near … · Wi-Fi" or coordinates (review F-004).
-    zone = c['location']['timezone']
-    return (tr("Times here are on %1 time, %2 ahead of this computer's clock.", zone, size) if minutes > 0 else
-            tr("Times here are on %1 time, %2 behind this computer's clock.", zone, size))
-
-
-def twilight_minutes(c, schedule):
-    """How long today's fades through twilight last, in minutes; None for a fade without twilight that day (white
-    nights), and no answer at all when the fades do not follow twilight (FEAT-001)."""
-    if c['mode'] != 'solar' or not c['twilight']:
         return None
-    return {name: round(schedule[span] / 60) if schedule.get(span) else None
-            for name, span in (('morning', 'rise_span'), ('evening', 'set_span'))}
+    return found.st_mtime_ns, found.st_ctime_ns
 
 
-def panel_data():
-    """Everything the Omarchy bar panel shows, in one JSON object."""
-    now = time.time()
-    s = snapshot()
+def revoke(changes, asked=None):
+    """Switch Wi-Fi location or the online search off without checking the rest of the settings: a schedule that would
+    no longer pass (a hand edit, an older file) must not keep a consent alive (release audit 14.12., A03). Only these
+    keys change; the file is otherwise saved as it is. asked: when the user asked for it, as the bar says it; this
+    process started a little later. Returns the settings as the panel shows them."""
+    began = time.time()
+    when = min(asked, began) if type(asked) in (int, float) and asked == asked else began  # NaN is no time
+    # From this moment, before the wait for the settings' lock, which another command may hold for seconds: a lookup
+    # or search under way asks consent_off() right before it sends (Codex re-audit 15.12., F-010). Not for the second
+    # copy of a click that is saved already (below): it stopped a newer search, or took a newer revoke's note (F-416).
+    asking = [key for key in changes if not grant_expired(key, asked)]
+    with contextlib.suppress(OSError):
+        RUNTIME.mkdir(parents=True, exist_ok=True)
+        for key in asking:
+            (RUNTIME / f'{key}.off').touch()
+
+    def save(read):
+        saved = read_config()  # a dict, or it raises
+        # A panel click runs immediately and again in its regular queue for the reply.
+        # Once the first copy was saved, replaying it must not cancel a newer grant from the bar.
+        pending = {key: False for key in asking if not grant_expired(key, asked)}
+        if pending:
+            atomic_json(CONFIG / 'config.json', saved | pending, read)
+        # Saved as off: the settings say it now. Only here: a switching-on that saves at this moment must not take
+        # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010). What stays is when
+        # it was asked for, so a switching-on asked for before it, and run after it, is refused (F-302).
+        for key in asking:
+            if key in pending:
+                note_revoked(key, when)
+            with contextlib.suppress(OSError):
+                (RUNTIME / f'{key}.off').unlink(missing_ok=True)
+        return saved | pending
+    saved = change_config(save)
     try:
-        c, config_error = load_config(), None
-    except (ValueError, TypeError) as error:
-        c, config_error = DEFAULT.copy(), str(error)
-    pause = read_pause(c)
-    active = paused(pause, now)
-    until = pause.get('until', 0) if active else 0
-    profile = active_profile(now)
-    tz = schedule_zone(c)
-    date = dt.datetime.fromtimestamp(now, tz).date()
-
-    def hm(stamp):
-        return dt.datetime.fromtimestamp(stamp, tz).strftime('%H:%M')
-
-    profile_until = profile_until_text = None
-    if profile and profile['key'] == 'hold':
-        profile_until = profile_until_text = (tr('until you let go') if profile['until'] == -1
-                                              else tr('until %1', until_clock(profile['until'], tz, now)))
-    elif profile:
-        profile_until_text = tr('until %1', hm(profile['until']))
-
-    effective = dated_schedule(c, date)
-    clock = dt.datetime.fromtimestamp(now, tz)  # what the labels under the curve mean, also when the clocks change
-    midnight = dt.datetime.combine(date, dt.time(), tzinfo=tz)
-    # Every 5 minutes, so a 5-minute fade looks like one; the day's events are worked out once, at noon, for all
-    # points (IMP-03: 700 calendar reads per call before).
-    events = schedule_events(c, (midnight + dt.timedelta(hours=12)).timestamp())
-    curve = [round(schedule_temperature(c, (midnight + dt.timedelta(minutes=5 * step)).timestamp(), events))
-             for step in range(289)]
-    sun = None
-    if c['location']:
-        location_tz = ZoneInfo(c['location']['timezone'])
-        local_date = dt.datetime.fromtimestamp(now, location_tz).date()
-        # solar.day() makes a missing calendar itself; the next year's is made when the settings are saved.
-        raw = solar.day(STATE, c['location'], local_date)
-        sun = {key: dt.datetime.fromtimestamp(raw[key], location_tz).strftime('%H:%M') if raw.get(key) is not None else None
-               for key in ('sunrise', 'sunset', 'dawn', 'dusk')}
-    try:
-        evening_next, evening_tomorrow = next_evening(now, c), tomorrow_evening(now, c)
-        sunset_next, sunset_tomorrow = hm(evening_next), hm(evening_tomorrow)
-        next_is_today = evening_next < evening_tomorrow
-    except ValueError:
-        sunset_next, sunset_tomorrow, next_is_today = None, None, False
-    located = read_json(STATE / 'locate.json', {})
-    if isinstance(located, dict) and isinstance(located.get('error'), str):
-        located = located | dict(error=localize(located['error']))
-    # What the panel shows is in the desktop's language; the values it computes with stay as they are.
-    return dict(
-        error=localize(s.get('error') or config_error),
-        stopped=bool(s.get('stopped')),
-        temperature=s.get('temperature'),
-        target=s.get('target'),
-        paused=active,
-        app=s.get('app'),
-        until=until,
-        until_text=('' if not active else tr('until you resume') if until == -1 else tr('until %1', until_clock(until, tz, now))),
-        remaining=(0 if not active else -1 if until == -1 else max(0, math.ceil(until - now))),
-        status=status_text(s | dict(paused=active, until=until, profile=profile and profile['name'],
-                                    profile_until=profile_until), tz),
-        profile=profile and dict(key=profile['key'], name=profile['name'], temperature=profile['temperature'],
-                                 until=profile['until'], until_text=profile_until_text,
-                                 remaining=-1 if profile['until'] == -1 else max(0, math.ceil(profile['until'] - now))),
-        hold=HOLD,
-        twilight=twilight_minutes(c, effective),
-        # The late stage, for the curve's words: its start on the schedule's clock, its colour, the evening colour.
-        bedtime=dict(start=c['bedtime_start'], kelvin=late_kelvin(c), evening=c['night'],
-                     brightness=c['bedtime_brightness']) if c['bedtime'] else None,
-        profiles=[dict(key=key, name=tr(p['name']), temperature=p['temperature'], brightness=p['brightness'])
-                  for key, p in PROFILES.items()],
-        config=c,
-        schedule=dict(morning=hm(effective['sunrise']), evening=hm(effective['sunset']), fallback=effective['fallback']),
-        sun=sun,
-        # A broken settings file is not a first start: no place is suggested over the user's own (UX K1).
-        config_unreadable=config_error is not None,
-        suggestion=None if c['location'] or config_error else solar.suggestion(),
-        located=located,
-        search_history=solar.has_searches(STATE),  # shows "Forget searches" (F-023)
-        curve=curve,
-        now_minute=round(clock.hour * 60 + clock.minute + clock.second / 60, 1),
-        phase=phase(c, now),
-        next_sunset=sunset_next,
-        next_sunset_today=next_is_today,
-        tomorrow_sunset=sunset_tomorrow,
-        zone_hint=zone_hint(c, now),
-        shortcuts=shortcuts_installed(),
-        indicator=indicator_status(),
-        screens=screens_info(c, s),
-    )
+        return load_config()
+    except (ValueError, TypeError):
+        return DEFAULT | saved
 
 
-def monitors():
-    """The screens connected now, as Hyprland names and describes them; none when it does not say."""
-    import ctm
-    import subprocess
-    try:
-        result = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=3)
-        found = json.loads(result.stdout) if result.returncode == 0 else []
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return []
-    if not isinstance(found, list):
-        return []
-    return [dict(name=m['name'], description=m.get('description') if isinstance(m.get('description'), str) else '')
-            for m in found if isinstance(m, dict) and isinstance(m.get('name'), str) and ctm.SCREEN_NAME.fullmatch(m['name'])]
+CHANGED_MEANWHILE = 'Settings changed meanwhile, so Wi-Fi location stays off. Try again.'
 
 
-def screens_info(c, s):
-    """The panel's Screens part: whether screens of their own can be had (python-pywayland), and if so every screen
-    connected now and every one chosen to stay neutral, also while it is unplugged; whether the helper holds the
-    colours now (active), and why not after it failed (error)."""
-    import ctm
-    if not ctm.available():
-        return dict(available=False, hint=tr(SCREENS_HINT), list=[], active=False, error=None)
-    neutral = c['neutral_screens']
-    connected = monitors()
-    names = {m['name'] for m in connected}
-    shown = [m | dict(connected=True, neutral=m['name'] in neutral) for m in connected]
-    shown += [dict(name=name, description='', connected=False, neutral=True) for name in neutral if name not in names]
-    error = s.get('screens_error')
-    return dict(available=True, hint='', list=shown, active=s.get('each_screen') is True,
-                error=localize(error) if isinstance(error, str) and error else None)
-
-
-def set_screen(name, choice):
-    """One screen follows the schedule or stays neutral, kept by its name, so a screen plugged in later keeps its
-    choice. Under the settings lock, so another change made meanwhile stays."""
-    import ctm
-    if choice not in ('follow', 'neutral'):
-        raise ValueError('Use follow or neutral.')
-    if not isinstance(name, str) or not ctm.SCREEN_NAME.fullmatch(name):
-        raise ValueError('Name the screen as Hyprland does, e.g. DP-1 (see: sunshift screens).')
-    with config_lock():
-        saved = read_config()
-        before = saved.get('neutral_screens') if isinstance(saved.get('neutral_screens'), list) else []
-        chosen = [n for n in before if n != name] + ([name] if choice == 'neutral' else [])
-        c = solar_settings(saved | dict(neutral_screens=chosen))
-        if chosen != before:
-            atomic_json(CONFIG / 'config.json', c)
-    if choice == 'follow':
-        note = f'{name} follows the schedule'
-    else:
-        note = f'{name} stays neutral' if ctm.available() else f'{name} stays neutral once python-pywayland is installed'
-    return dict(config=c, note=note)
-
-
-def shortcuts_installed():
-    """Whether the optional Super + brightness shortcuts are set up, for the panel's button."""
-    import keys
-    try:
-        return keys.installed()
-    except OSError:
-        return False
-
-
-def indicator_status():
-    """Omarchy's night-light icon in the bar: shown, hidden or absent (no indicators), for the panel's button."""
-    import indicator
-    try:
-        return indicator.status()
-    except OSError:
-        return 'absent'
-
-
-def add_front_app():
-    """Add the class of the window in front to the apps that pause Sunshift. From the panel, that is the window used
-    last before it opened. Asked only on this click; no title is read."""
-    window = (front_info()[0] or '').strip()
-    if not window:
-        raise ValueError('No app is in front.')
-    with config_lock():
-        saved = read_config()
-        apps = saved.get('pause_apps') if isinstance(saved.get('pause_apps'), list) else []
-        known = any(isinstance(a, str) and a.strip().lower() == window.lower() for a in apps)  # keeps the order
-        c = solar_settings(saved | dict(pause_apps=apps if known else [*apps, window]))
-        atomic_json(CONFIG / 'config.json', c)
-    note = f'{window} is already on the list' if known else f'{window} added · true colours while it is in front'
-    return dict(config=c, added=window, known=known, note=note)
-
-
-def remove_app(name):
-    """Take one app off the list that pauses Sunshift, under the settings lock, so an app added meanwhile stays."""
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError('Name the app to remove.')
-    with config_lock():
-        saved = read_config()
-        apps = saved.get('pause_apps') if isinstance(saved.get('pause_apps'), list) else []
-        kept = [a for a in apps if not (isinstance(a, str) and a.strip().lower() == name.strip().lower())]
-        c = solar_settings(saved | dict(pause_apps=kept))
-        if kept != apps:
-            atomic_json(CONFIG / 'config.json', c)
-    return dict(config=c, removed=name.strip())
-
-
-def list_apps():
-    """Print the apps that pause Sunshift, one window class a line, for the command line."""
-    apps = load_config()['pause_apps']
-    if not apps:
-        print('sunshift: ' + tr('no app pauses Sunshift yet. Add the app in front with: sunshift app add'), file=sys.stderr)
-    for app in apps:
-        print(app)
-
-
-def set_config(changes, now=None):
-    """Merge validated changes into the saved schedule."""
+def set_config(changes, now=None, asked=None):
+    """Merge validated changes into the saved schedule. asked: when the user asked for it (the bar's `set` says so):
+    a consent switched on before it was last taken back stays off."""
     if not isinstance(changes, dict) or not changes or not set(changes) <= set(DEFAULT):
         raise ValueError('Unknown setting.')
+    if set(changes) <= set(CONSENTS) and all(value is False for value in changes.values()):
+        return revoke(changes, asked)
+    grants = [key for key in CONSENTS if changes.get(key) is True]
+    revokes = [key for key in CONSENTS if changes.get(key) is False]
+
+    def guard_grants():
+        if any(grant_expired(key, asked) for key in grants):
+            raise ValueError('This permission was withdrawn. Turn it on again if needed.')
+    guard_grants()  # before a lookup starts, and once more under the lock, before it is saved
     if 'location' in changes and 'auto_locate' not in changes:
         # A chosen city wins over Wi-Fi location, which would overwrite it later.
         changes = changes | dict(auto_locate=False)
@@ -2532,21 +1057,44 @@ def set_config(changes, now=None):
     # (a hand edit, a newer version's file) gets through instead of failing on that same value.
     looked_up, stamp = False, config_stamp()  # before reading: a save in between counts as a change (Codex on 1.9.2)
     if changes.get('auto_locate') is True and read_config().get('auto_locate') is not True:
-        looked_up = True
-        changes = changes | dict(location=wifi_location(), mode='solar')
-    with config_lock():
+        # Nothing is sent for a save that is sure to be refused: the rest of the settings is checked first, without
+        # the place and the mode, which the lookup brings (F-304).
+        validate(read_config() | changes | dict(location=None, mode='manual'))
+        looked_up, noted = True, revoke_stamp('auto_locate')
+
+        def still_granted():
+            # The click allows this one lookup, and only while nothing took it back: no revoke on its way (its note is
+            # there before it waits for the settings), none noted since the click, and the settings still the ones the
+            # click was made on. Asked again when the request connects and right before it sends (F-302).
+            return not consent_off('auto_locate') and not grant_expired('auto_locate', asked) and config_stamp() == stamp
+        try:
+            changes = changes | dict(location=wifi_location(allowed=still_granted), mode='solar')
+        except ValueError as error:
+            if str(error) != solar.WIFI_OFF or consent_off('auto_locate') or revoke_stamp('auto_locate') != noted:
+                raise
+            # Held back because another setting was saved meanwhile: nobody switched Wi-Fi location off.
+            if STATE.is_dir():
+                with contextlib.suppress(OSError):
+                    atomic_json(STATE / 'locate.json', dict(time=time.time(), error=CHANGED_MEANWHILE))
+            raise ValueError(CHANGED_MEANWHILE) from None
+
+    def save(read):
+        nonlocal changes
         saved = read_config()
-        if looked_up and config_stamp() != stamp:
+        guard_grants()
+        # The bar takes a consent back at once and runs the whole `set` in its turn: what is switched on since stays (F-415).
+        changes = {key: value for key, value in changes.items() if key not in revokes or not grant_expired(key, asked)}
+        if looked_up and read != stamp:
             # Settings saved during the Wi-Fi lookup (another window or terminal): a place chosen or Wi-Fi location
             # switched off then is newer and stays; Wi-Fi location is never switched on against it (Codex on 1.9.2, F-003).
-            raise ValueError('Settings changed meanwhile, so Wi-Fi location stays off. Try again.')
-        c = solar_settings(saved | changes)
+            raise ValueError(CHANGED_MEANWHILE)
         try:
             before = load_config()  # the schedule an older pause or hold was saved under
         except (ValueError, TypeError, OSError):
             before = None
         seen = active_profile(time.time())  # the profile the slider moved in: only that one lets go
-        atomic_json(CONFIG / 'config.json', c)
+        with checked_settings(saved | changes) as c:
+            atomic_json(CONFIG / 'config.json', c, read)
         profile_follows_morning(time.time() if now is None else now, c, before)
         pause_follows_schedule(time.time() if now is None else now, c, before)
         if 'brightness' in changes:
@@ -2558,15 +1106,17 @@ def set_config(changes, now=None):
             # A newer choice for the late stage counts again over a brightness set earlier this night; else a late
             # brightness saved, or a bedtime moved later, did nothing until the next evening (Antigravity on 2.0, F-003).
             (STATE / LATE_BRIGHTNESS).unlink(missing_ok=True)
+        return c, saved, seen
+    c, saved, seen = change_config(save)
     if 'brightness' in changes and changes['brightness'] != saved.get('brightness') and seen:
         end_profile_brightness(time.time(), seen=seen)  # the slider moved: it rules the brightness again
     return c
 
 
-def set_answer(changes, now=None):
+def set_answer(changes, now=None, asked=None):
     """The `set` command's answer: the saved settings, and after a place is saved the evening's start today as the
     panel's "Evening starts" shows it, so the panel can name it at once (UX C2)."""
-    c = set_config(changes, now)
+    c = set_config(changes, now, asked=asked)
     done = dict(config=c)
     if 'location' in changes and c['location']:
         try:
@@ -2578,12 +1128,169 @@ def set_answer(changes, now=None):
     return done
 
 
+# The words the panel uses for each setting, for a message that has to name one (the repair's note and the line under
+# the location): never the key of the settings file.
+SETTING_NAMES = dict(
+    morning='Day starts', evening='Evening starts', day='Day colour', night='Evening colour', transition='Fade',
+    mode='Schedule', location='Location', sunrise_offset='Morning offset', sunset_offset='Evening offset',
+    auto_locate='Find location via Wi-Fi', brightness='Brightness', pause_apps='Pause for apps',
+    pause_fullscreen='Pause in full screen', hints='Hints', osm_search='Online search also asks OpenStreetMap',
+    twilight='Fade through twilight', neutral_screens='Neutral screens', bedtime='Bedtime',
+    bedtime_start='Bedtime starts', bedtime_night='Late colour', bedtime_brightness='Late brightness',
+    preview_tried='Day preview hint', place_later='Keep fixed times', laptop_low='Laptop screen at 0 % while dimmed')
+
+
+def setting_names(keys):
+    """The keys of settings as the panel's words, in the desktop's language."""
+    return [tr(SETTING_NAMES[key]) for key in keys]
+
+
+def config_reset():
+    """What the newest repair reset to the default, in the panel's words: the settings of the copy it kept that do not
+    pass, found the way the repair found them. Empty when there is no copy, or the copy was no settings object (the
+    repair then started over with the defaults, and there is nothing to name). A setting that has been set to another value
+    since is not named any more, so the line goes once every one named was changed."""
+    name = newest_config_backup()
+    if name is None:
+        return []
+    try:
+        broken = json.loads((CONFIG / name).read_text())
+    except (OSError, ValueError, RecursionError):  # ValueError: not JSON, or bytes that are not UTF-8
+        return []
+    if not isinstance(broken, dict):
+        return []
+    try:
+        now = read_config()
+    except ValueError:  # the settings file cannot be read now: the panel shows the repair button, not this line
+        return []
+    # Named only while the settings file still holds the default for it: one set again is no longer "reset".
+    return setting_names([k for k in salvage_config(broken)[1]
+                          if k not in now or (now[k] == DEFAULT[k] and type(now[k]) is type(DEFAULT[k]))])
+
+
+def newest_config_backup():
+    """The name of the newest settings file a repair set aside (config.json.broken-<time>), or None."""
+    latest = None
+    try:
+        for path in CONFIG.glob('config.json.broken-*'):
+            match = re.fullmatch(r'config\.json\.broken-([0-9]{8}-[0-9]{6})(?:-([0-9]+))?', path.name)
+            if match and not path.is_symlink() and path.is_file():
+                stamp = (match[1], int(match[2] or 1), path.name)
+                if latest is None or stamp > latest:
+                    latest = stamp
+    except OSError:
+        return None
+    return latest[2] if latest else None
+
+
+def salvage_config(broken):
+    """The settings of a file that does not pass as a whole: every value that passes validation is kept, the others are
+    left out, so they come back as the defaults. Returns (the settings, the names of the values that were reset). A value
+    that fails only beside another one (night above day, a mode that needs a place) is tried again after the others, so
+    the order in the file does not decide. The consents never come over: they are off after a repair."""
+    kept = {}
+    pending = [k for k in DEFAULT if k in broken and k not in CONSENTS]
+    # A night worker may have two valid times that each collide with the opposite default.
+    # Take the largest valid subset together, preferring the times over the fade on a tie.
+    times = [k for k in ('morning', 'evening', 'transition') if k in pending]
+    for size in range(len(times), 0, -1):
+        for group in itertools.combinations(times, size):
+            candidate = {k: broken[k] for k in group}
+            try:
+                validate(candidate)
+            except (ValueError, TypeError):
+                continue
+            kept.update(candidate)
+            pending = [k for k in pending if k not in group]
+            break
+        if kept:
+            break
+    progress = True
+    while pending and progress:
+        progress = False
+        for key in list(pending):
+            try:
+                validate(kept | {key: broken[key]})
+            except (ValueError, TypeError, KeyError, ArithmeticError, RecursionError):
+                continue
+            kept[key] = broken[key]
+            pending.remove(key)
+            progress = True
+    return validate(kept), pending
+
+
+def repair_config(now=None):
+    """The panel's Repair button (FEAT-202): a settings file that cannot be used is kept as a copy beside it
+    (config.json.broken-<time>, never over an older one). In its place go the settings of the file that pass the
+    program's own checks, each on its own, and the defaults for the rest; a file that is no JSON gets the defaults.
+    Both consents (Wi-Fi location, OpenStreetMap) are off then, as in the defaults. A file that is fine is left
+    alone, and whatever goes wrong changes nothing."""
+    path = CONFIG / 'config.json'
+    try:
+        def repair(read):
+            try:
+                validate(read_config())
+            except (ValueError, TypeError, ArithmeticError):
+                pass
+            else:
+                raise ValueError('The settings file is fine, so nothing was changed.')
+            try:
+                old = read_config()
+                repaired, reset = salvage_config(old)
+                # Whether any value of the file came through (a consent never does): kept values that merely equal the
+                # defaults are still the file's own, so the note must not say that Sunshift starts over.
+                kept = any(k in old and k not in reset and k not in CONSENTS for k in DEFAULT)
+            except ValueError:  # no JSON, no object, cannot be read: nothing to keep
+                repaired, reset, kept = DEFAULT, [], False
+            stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(time.time() if now is None else now))
+            data = Path(os.path.realpath(path)).read_bytes()  # a linked file is read through its link, as every save
+            backup = None
+            for number in itertools.count(1):
+                candidate = CONFIG / (f'config.json.broken-{stamp}' + ('' if number == 1 else f'-{number}'))
+                try:
+                    fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                except FileExistsError:
+                    continue  # never over a copy that is there
+                backup = candidate
+                break
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                solar.sync_folder(CONFIG)
+                atomic_json(path, repaired, read)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    backup.unlink()  # the file is as it was, so no copy of it is left lying about
+                raise
+            return backup, reset, kept
+        backup, reset, kept = change_config(repair)
+    except OSError as error:
+        raise ValueError(f'Cannot repair the settings file ({getattr(error, "strerror", None) or error}). '
+                         'Nothing was changed.') from None
+    names = setting_names(reset)
+    if not kept:
+        return dict(backup=backup.name, reset=names, note=f'Your old settings were kept as {backup.name}. Sunshift starts over with the default settings; '
+                                                           'Wi-Fi location and OpenStreetMap are off.')
+    if not reset:  # only a consent was not valid (it is never carried over): everything else came through
+        return dict(backup=backup.name, reset=names, note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays. '
+                                                           'Wi-Fi location and OpenStreetMap are off.')
+    return dict(backup=backup.name, reset=names,
+                note=f'Your old settings were kept as {backup.name}. Every setting that was fine stays; these were '
+                     f'reset to the default: {", ".join(names)}. Wi-Fi location and OpenStreetMap are off.')
+
+
 def next_wifi_lookup(now, located):
-    """When the daemon looks the place up via Wi-Fi next: now, unless a lookup found it within the last 12 hours,
-    as the panel's switch does when it is turned on. Then 12 hours after that one, so the place is asked once."""
-    found = located.get('time') if isinstance(located, dict) and located.get('error') is None else None
-    if type(found) in (int, float) and now - RELOCATE_EVERY < found <= now:
-        return found + RELOCATE_EVERY
+    """When the daemon looks the place up via Wi-Fi next: now, unless the last lookup was within the wait that follows
+    it: 12 hours after one that found the place, as the panel's switch does when it is turned on, and 15 minutes after
+    one that failed, so a restart of the bar or a new login does not ask again at once (release audit 14.12., A16).
+    A lookup that seems to lie in the future (the clock was set back) waits for nothing."""
+    stamp = located.get('time') if isinstance(located, dict) else None
+    if type(stamp) in (int, float) and stamp <= now:
+        wait = RELOCATE_EVERY if located.get('error') is None else RELOCATE_RETRY
+        if now - wait < stamp:
+            return stamp + wait
     return now
 
 
@@ -2596,36 +1303,102 @@ def wifi_due(locate_due, now, located):
 REMOVED = 'Sunshift was removed meanwhile, so nothing was saved.'
 
 
-def wifi_location(build=False):
-    """Look the place up via Wi-Fi and note when, so the panel can say so. The lookup takes up to 20 seconds: when
+def wifi_allowed():
+    """Whether Wi-Fi location is still switched on, as saved: read without the rest of the checks."""
+    try:
+        return not consent_off('auto_locate') and read_config().get('auto_locate') is True
+    except (ValueError, TypeError, OSError, AttributeError):
+        return False
+
+
+def wifi_wanted(c):
+    """Whether the background Wi-Fi lookup runs: switched on, and with sun times, the only schedule the place is used
+    for. With fixed times it rests and the switch stays as saved, so sun times chosen again bring it back (final
+    review of 2.1, datenschutz-1)."""
+    return c.get('auto_locate') is True and c.get('mode') == 'solar'
+
+
+def relocate_allowed():
+    """The background lookup's check right before its request leaves: Wi-Fi location still on, sun times still
+    chosen."""
+    try:
+        return wifi_allowed() and wifi_wanted(read_config())
+    except (ValueError, TypeError, OSError, AttributeError):
+        return False
+
+
+class Resting(Exception):
+    """The background lookup was held back only because fixed times were chosen, or its daemon is gone: nothing failed,
+    nothing is noted."""
+
+
+def wifi_location(build=False, allowed=None, found=True, resting=None, gone=lambda: False):
+    """Look the place up via Wi-Fi and note when, so the panel can say so. found=False: the caller notes a place
+    that was found itself, once it has taken it over (relocate). The lookup takes up to 20 seconds: when
     uninstall.sh took the state folder away meanwhile, nothing is written and the caller saves nothing either, or the
-    place just found would bring the removed folders back (Neon on 1.9.2, F-002)."""
+    place just found would bring the removed folders back (Neon on 1.9.2, F-002). resting: says whether a lookup held
+    back by allowed only rests (Wi-Fi location still on); then Resting is raised and no failure noted. gone: says
+    whether nobody waits for this lookup any more; then the same, whatever failed."""
     STATE.mkdir(parents=True, exist_ok=True)
     try:
-        location = solar.locate_wifi(build=True) if build else solar.locate_wifi()
+        location = solar.locate_wifi(build=build, allowed=allowed)
     except ValueError as error:
+        if gone() or resting is not None and str(error) == solar.WIFI_OFF and resting():
+            raise Resting from None
         if STATE.is_dir():
             atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
         raise
     if not STATE.is_dir():
         raise ValueError(REMOVED)
-    atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
+    if found:
+        atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
     return location
 
 
-def relocate():
-    """Background refresh while Wi-Fi location is on; exits non-zero so the daemon retries sooner."""
+def relocate(parent=None):
+    """Background refresh while Wi-Fi location is on and sun times are chosen; exits non-zero so the daemon retries
+    sooner. parent: the daemon that started it. That one is killed at once when the plugin is switched off or removed,
+    with Wi-Fi location still saved as on: nothing is sent, saved or noted once it is gone."""
+    def gone():
+        return parent is not None and os.getppid() != parent
     try:
-        if not load_config()['auto_locate']:
+        if gone() or not wifi_wanted(load_config()):
             return
-        location = wifi_location(build=True)  # in the background: this one may build the index of the place list
-        with config_lock():
-            before = c = load_config()
-            if c['auto_locate'] and c['location'] != location:
-                c = solar_settings(c | dict(location=location))
-                atomic_json(CONFIG / 'config.json', c)
-                profile_follows_morning(time.time(), c, before)
-                pause_follows_schedule(time.time(), c, before)
+        # In the background: this one may build the index of the place list. The consent is asked again right before
+        # the request leaves, so a switch turned off while the networks are listed stops it (release audit 14.12., A04).
+        # Noted as found only once the place is taken over: ended while it waits for the settings (the bar restarts),
+        # the lookup has not counted, and the next start asks again instead of waiting 12 hours (Codex re-audit 15.12.).
+        # Held back only because fixed times were chosen meanwhile (the switch is still on): it ends quietly, noted
+        # neither as a failure nor as found, so sun times chosen again bring a lookup at once (final review of 2.1).
+        location = wifi_location(build=True, allowed=lambda: not gone() and relocate_allowed(),
+                                 found=False, resting=wifi_allowed, gone=gone)
+        try:
+            def take_over(read):
+                before = c = load_config()
+                if gone() or not wifi_wanted(c):
+                    return False  # fixed times chosen or the switch turned off meanwhile: not taken over, so not found
+                if c['location'] != location:
+                    with checked_settings(c | dict(location=location)) as c:
+                        if gone():  # the sun times took a moment; raised, so that they are dropped too
+                            raise Resting
+                        atomic_json(CONFIG / 'config.json', c, read)
+                    profile_follows_morning(time.time(), c, before)
+                    pause_follows_schedule(time.time(), c, before)
+                return True
+            if not change_config(take_over):
+                return
+            if STATE.is_dir():
+                atomic_json(STATE / 'locate.json', dict(time=time.time(), error=None))
+        except (ValueError, TypeError, OSError) as error:
+            # Found, but not taken over (the sun times there do not fit the settings, the file could not be written):
+            # noted as a lookup that failed, so the next one follows in 15 minutes also after the bar restarted, not
+            # in 12 hours (Codex release review 15.12., F-007).
+            if STATE.is_dir() and not gone():
+                with contextlib.suppress(OSError):
+                    atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
+            raise
+    except Resting:
+        return
     except (ValueError, TypeError, OSError):
         raise SystemExit(1)  # noqa: B904
 
@@ -2642,13 +1415,19 @@ def answer(work):
         done = dict(ok=True) | work()
         if isinstance(done.get('note'), str):
             done['note'] = localize(done['note'])
-        print(json.dumps(done, ensure_ascii=False))
+        try:
+            text = json.dumps(done, ensure_ascii=False, allow_nan=False)
+        except ValueError:  # infinity or NaN, which the panel's JSON.parse refuses (external review of 2.1, F-012)
+            raise ArithmeticError('a number JSON cannot hold') from None
+        print(text)
     except Exception as error:  # noqa: BLE001 - whatever a web service's odd answer raises
         # An odd answer from a web service (a KeyError, a garbled status line) is a message too, not a traceback
         # (Fable R-011). The JSON is what the panel reads; the exit code is for scripts (Carbon F-018).
         message = str(error) if isinstance(error, (ValueError, TypeError, OSError)) and str(error) else \
             f'Unexpected answer ({type(error).__name__}). Try again.'
-        print(json.dumps(dict(ok=False, error=localize(message)), ensure_ascii=False))
+        # unreadable: the place list, whose message advises Search online, which the panel then offers (F-010).
+        said = dict(ok=False, error=localize(message)) | (dict(unreadable=True) if isinstance(error, solar.PlaceListError) else {})
+        print(json.dumps(said, ensure_ascii=False))
         raise SystemExit(1) from None
 
 
@@ -2666,10 +1445,18 @@ def daemon_runs():
         return None
 
 
-def quit_sunshift(patience=12):
+# How long `quit` waits for the daemon to end. With a hyprsunset that hangs, the round it is caught in takes two calls
+# of 3 seconds, and its end up to 15 more: the old hyprsunset ended (3), the new one answering (6), and two calls.
+# Measured 14.6 seconds; 12 were too few, and `quit` said "it stays on" about a Sunshift that then went off
+# (leiste-2). Under the 30 seconds the bar's service gives one command (jobLimit).
+QUIT_PATIENCE = 24
+
+
+def quit_sunshift(patience=QUIT_PATIENCE):
     """Off until started again or the next login, with every screen neutral. The mark is what the daemon ends for
     (within a fifth of a second) and what keeps the bar from starting it again; the daemon sets the screens neutral and
-    says in its last status whether that worked."""
+    says in its last status whether that worked. A daemon that outlasts the patience finds the mark gone at its end
+    and has the bar start it again (QUIT_WITHDRAWN), so "it stays on" holds."""
     import subprocess
     asked = time.time()
     atomic_json(RUNTIME / QUIT, dict(time=asked))
@@ -2681,6 +1468,8 @@ def quit_sunshift(patience=12):
             (RUNTIME / QUIT).unlink(missing_ok=True)
             raise ValueError('Sunshift did not stop in time, so it stays on.')
         time.sleep(.1)
+    import laptop
+    laptop.restore()  # when the daemon was dead already, or could not
     state = read_json(RUNTIME / 'status.json', {})
     updated = state.get('updated')
     if state.get('stopped') and isinstance(updated, (int, float)) and updated >= asked:
@@ -2722,8 +1511,8 @@ def nightlight_refresh():
 def osm_search():
     """The OpenStreetMap switch alone: a broken other setting must not stop the search that fixes the location."""
     try:
-        return read_config().get('osm_search') is True
-    except (ValueError, AttributeError):
+        return not consent_off('osm_search') and read_config().get('osm_search') is True
+    except (ValueError, AttributeError, OSError):
         return False
 
 
@@ -2748,9 +1537,62 @@ def open_panel():
         raise SystemExit(said('could not open the panel: omarchy-shell is missing or does not answer.')) from None
 
 
+# The program's other parts. Each of them needs the names above, so they are imported here, at the end, and give
+# their names out again: callers and tests reach every function as `sunshift.name`, and a test that replaces one
+# there is seen by the parts, which look such names up in this module (`S.name`).
+from holds import (
+    _next_turn, next_evening, tomorrow_evening, next_morning, hold_kelvin, end_stamp, active_hold,
+    evening_day, morning_day, planned_evening, _with_day, hold_follows_schedule, hold_action, _change_hold,
+    hold_extend, hold_colour, preview_kelvin, sunshift_runs, preview_lock, end_preview, preview_action,
+    active_preview, night_step, wheel_step, wheel_hold, active_profile, active_profile_of, PROFILE_DAMAGED,
+    profile_problem, save_profile, set_profile_aside, end_profile_brightness, pause_follows_schedule, profile_follows_morning,
+    profile_state, follow_zone, profile_action, PAUSE_DAMAGED, read_pause, end_expired, PAUSE_COMMANDS, pause_action
+)  # noqa: E402,F401
+from desktop import (
+    stop_process, _started, hyprsunset_runs, start_hyprsunset, hyprsunset_answers,
+    ensure_hyprsunset, restart_colors, hyprland_events, Watch, front_info, SHARE, IN_CLOSE_WRITE, IN_MOVED_FROM,
+    IN_MOVED_TO, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MOVE_SELF, IN_IGNORED, WATCH_MASK, POLL_FILES,
+    watched_names, code_version, Sleeper, LOOK_AGAIN, next_wait, pidfd, close_fd, backlight_files, schedule_wait,
+    profile_wait, forget_old_searches, screen_temperature, KEY_WINDOW, screen_gamma, key_pressed, hyprsunset_conf,
+    PROFILE_TIME, REASSERT_AFTER_PROFILE, profile_times, read_profile_times, after_profile_time, quit_marked
+)  # noqa: E402,F401
+from screens import (
+    CTM_HELPER, SCREENS_HINT, UNANSWERED, Adopted, EachScreen, monitors, screens_info, set_screen
+)  # noqa: E402,F401
+from panel_data import (
+    WEEKDAYS, until_clock, status_text, zone_hint, twilight_minutes, panel_data,
+    shortcuts_installed, indicator_status, add_front_app, remove_app, list_apps
+)  # noqa: E402,F401
+from loop import (
+    daemon, crash_message, QUIT_WITHDRAWN, keep_schedule, notice_zone_change, status_due,
+    send_temperature, dimming_to_end
+)  # noqa: E402,F401
+
+
+STDIN_LIMIT = 64 * 1024  # bytes: many times the longest settings the panel saves
+STDIN_PATIENCE = 10  # seconds: the panel sends its text as the program starts
+
+
+def read_stdin():
+    """The text on standard input, up to its end. The panel and the bar hand over what a person typed or chose this way:
+    every account on the computer can read the arguments of a process while it runs."""
+    import select  # not at the start: the panel's read and the status never need it
+    if sys.stdin is None:  # closed before the program started
+        raise ValueError('Standard input is closed.')
+    data, end = b'', time.monotonic() + STDIN_PATIENCE
+    while select.select([sys.stdin], [], [], max(0, end - time.monotonic()))[0]:
+        part = os.read(sys.stdin.fileno(), STDIN_LIMIT + 1)
+        if not part:
+            return data.decode(errors='replace').removesuffix('\n')
+        data += part
+        if len(data) > STDIN_LIMIT:
+            raise ValueError('The text on standard input is too long.')
+    raise ValueError('The text on standard input did not end in time.')
+
+
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
-    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens'])
+    parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens', 'repair'])
     parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1000-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1000-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps, 1 if not given (by day for a colour held until the evening, else for the evening colour)')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin · screen: follow or neutral')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
@@ -2763,11 +1605,27 @@ def main():
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
     parser.add_argument('--resume', action='store_true', help='daemon: started by the user, so a Quit from before no longer counts')
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
+    parser.add_argument('--parent', type=int, help='relocate: the process that asks (the daemon); once it is gone, nothing is sent or saved')
+    parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it · set: when it was asked for; a permission taken back after that stays off')
+    parser.add_argument('--stdin', action='store_true', help='set, locate, app remove: read the settings, the place or the app from standard input, as the panel does; an argument is visible to every account on this computer while the command runs')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
 
     def refuse(text):
         parser.error(localize(text))
+
+    if args.stdin and not (args.value is None and args.command in ('set', 'locate') or
+                           args.name is None and (args.command, args.value) == ('app', 'remove')):
+        refuse('--stdin goes with set, locate or app remove, and without the settings, the place or the app as an argument.')
+
+    def text():
+        return read_stdin() if args.stdin else args.value or ''
+
+    def settings():
+        given = text()
+        if args.stdin and not given.strip():
+            raise ValueError('No settings came in on standard input.')
+        return json.loads(given or 'null')
 
     timed = args.command in ('pause', 'extend')
     if args.command in PAUSE_COMMANDS and args.value is not None:
@@ -2778,7 +1636,7 @@ def main():
     if args.command == 'panel':
         answer(panel_data)
     elif args.command == 'set':
-        answer(lambda: set_answer(json.loads(args.value or 'null')))
+        answer(lambda: set_answer(settings(), asked=args.asked))
     elif args.command == 'locate':
         if args.offline and args.online:
             refuse('Use --online or --offline, not both.')
@@ -2797,10 +1655,11 @@ def main():
                 return {}
             answer(prepare)
         elif args.live:
-            answer(lambda: dict(results=solar.suggest_locations(args.value or ''), live=True))
+            answer(lambda: dict(results=solar.suggest_locations(text()), live=True))
         else:
             def search():
-                results, online = solar.find_locations(args.value or '', STATE, online=args.online, osm=not args.no_osm and osm_search())
+                results, online = solar.find_locations(text(), STATE, online=args.online, osm=not args.no_osm and osm_search(),
+                                                        osm_allowed=osm_search)
                 return dict(results=results, online=online)
             answer(search)
     elif args.command == 'quit':
@@ -2813,17 +1672,21 @@ def main():
         if (args.name is not None or args.minutes is not None or args.until is not None or args.value is None
                 or not re.fullmatch(r'[0-9]{1,5}|off', args.value)):
             refuse('Use: sunshift preview <Kelvin> or sunshift preview off')
-        answer(lambda: preview_action(args.value if args.value == 'off' else int(args.value)))
+        answer(lambda: preview_action(args.value if args.value == 'off' else int(args.value), asked=args.asked))
     elif args.command in ('warmer', 'cooler'):
         if (args.name is not None or args.minutes is not None or args.until is not None
                 or args.value is not None and not re.fullmatch(r'[0-9]{1,3}', args.value)):
             refuse(f'Use: sunshift {args.command} [steps of 100 K]')
         steps = 1 if args.value is None else int(args.value)
-        answer(lambda: night_step(steps if args.command == 'warmer' else -steps))
+        answer(lambda: night_step(steps if args.command == 'warmer' else -steps, asked=args.asked))
     elif args.command == 'screen':
         if args.value is None or args.name is None:
             refuse('Use: sunshift screen <name> follow|neutral')
         answer(lambda: set_screen(args.value, args.name))
+    elif args.command == 'repair':
+        if args.value is not None:
+            refuse('repair takes no value')
+        answer(repair_config)
     elif args.command == 'screens':
         if args.value is not None:
             refuse('screens takes no value')
@@ -2841,13 +1704,13 @@ def main():
     elif args.command in PAUSE_COMMANDS:
         try:
             pause_action(args.command, 60 if args.minutes is None else args.minutes)
-        except ValueError as error:
+        except (ValueError, OSError) as error:  # a full disk is a message too, as for a profile
             raise SystemExit(said(error)) from None
     elif args.command == 'app':
         if args.value == 'add' and args.name is None:
             answer(add_front_app)
-        elif args.value == 'remove' and args.name is not None:
-            answer(lambda: remove_app(args.name))
+        elif args.value == 'remove' and (args.stdin or args.name is not None):
+            answer(lambda: remove_app(read_stdin() if args.stdin else args.name))
         elif args.value == 'list' and args.name is None:
             try:
                 list_apps()
@@ -2893,7 +1756,7 @@ def main():
     elif args.command == 'daemon':
         daemon(resume=args.resume, child=args.child)
     else:
-        {'open': open_panel, 'relocate': relocate}[args.command]()
+        {'open': open_panel, 'relocate': lambda: relocate(args.parent)}[args.command]()
 
 
 if __name__ == '__main__':

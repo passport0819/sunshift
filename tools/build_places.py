@@ -12,6 +12,7 @@ Then run:  tools/build_places.py <that folder> [share/places]
 
 Output (deterministic, so a rebuild from the same dumps gives the same bytes):
   places.tsv.gz     name, other names (|-separated), latitude, longitude, country, region, time zone, population
+                    (0 where GeoNames knows none)
   postcodes.tsv.gz  country, postal code without spaces or dashes (upper case), latitude, longitude,
                     '*' if the code is the shared beginning of merged neighbours
   countries.tsv     country code, English name
@@ -201,20 +202,32 @@ def main():
     (target / 'countries.tsv').write_text(''.join(f'{cc}\t{name}\n' for cc, name in sorted(names.items())))
     write_gz(target / 'areas.tsv.gz', area_rows)
     stamp = dt.datetime.fromtimestamp((folder / 'cities1000.txt').stat().st_mtime, dt.timezone.utc).date()
-    source = dict(source='GeoNames', url='https://www.geonames.org', license='CC BY 4.0',
-                  license_url='https://creativecommons.org/licenses/by/4.0/', downloaded=stamp.isoformat(),
-                  files=['dump/cities1000.zip', 'dump/alternateNamesV2.zip', 'dump/admin1CodesASCII.txt',
-                         'dump/countryInfo.txt', 'zip/allCountries.zip'],
-                  places=len(place_rows), postcodes=len(code_rows), areas=len(area_rows),
-                  postcode_countries=len({r[0] for r in code_rows}),
-                  changes='Only places with 1,000 people or more; other names limited to the country\'s languages '
-                          f'and, for places of {MAJOR_FROM:,} or more, {len(MAJOR)} widely used languages; postal '
-                          f'codes without spaces, rounded to 0.01 degrees, neighbours within {MERGE_KM} km merged '
-                          f'into their shared prefix of at least {MIN_MERGED} characters; no postal codes for ' + ', '.join(sorted(NO_POSTAL)) + '; '
-                          'other names of countries and regions in their own and the widely used languages.')
+    source = describe(place_rows, code_rows, area_rows, stamp.isoformat())
     (target / 'SOURCE.json').write_text(json.dumps(source, indent=2) + '\n')
     print(json.dumps(source, indent=2))
 
+
+
+def describe(place_rows, code_rows, area_rows, downloaded):
+    """SOURCE.json for these rows. The selection is GeoNames' own (cities1000: "all cities with a population > 1000 or
+    seats of adm div down to PPLA3", its readme), so smaller seats and places without a known population (0 here) are
+    in it; how many is counted from the rows, not assumed (Astra on 2.0, A20)."""
+    unknown = sum(1 for r in place_rows if int(r[7]) == 0)
+    small = sum(1 for r in place_rows if 0 < int(r[7]) < 1000)
+    return dict(source='GeoNames', url='https://www.geonames.org', license='CC BY 4.0',
+                license_url='https://creativecommons.org/licenses/by/4.0/', downloaded=downloaded,
+                files=['dump/cities1000.zip', 'dump/alternateNamesV2.zip', 'dump/admin1CodesASCII.txt',
+                       'dump/countryInfo.txt', 'zip/allCountries.zip'],
+                places=len(place_rows), places_without_population=unknown, places_below_1000=small,
+                postcodes=len(code_rows), areas=len(area_rows), postcode_countries=len({r[0] for r in code_rows}),
+                changes='The places of GeoNames\' cities1000 list as it is: places of more than 1,000 people and seats '
+                        f'of administrative divisions down to the third level, also smaller ones ({small:,} with fewer '
+                        f'than 1,000 people, {unknown:,} without a known population, kept as 0); other names limited '
+                        f'to the country\'s languages and, for places of {MAJOR_FROM:,} or more, {len(MAJOR)} widely '
+                        f'used languages; postal codes without spaces, rounded to 0.01 degrees, neighbours within '
+                        f'{MERGE_KM} km merged into their shared prefix of at least {MIN_MERGED} characters; no postal '
+                        'codes for ' + ', '.join(sorted(NO_POSTAL)) + '; other names of countries and regions in their '
+                        'own and the widely used languages.')
 
 if __name__ == '__main__':
     main()

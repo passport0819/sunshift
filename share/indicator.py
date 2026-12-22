@@ -16,6 +16,9 @@ WIDGET = 'omarchy.indicators'
 # Omarchy's own list when the bar has none of its own, should Indicators.qml not say (as in migration/common.sh).
 FALLBACK = ['PasswordlessSudo', 'ScreenRecording', 'RemoteSession', 'Reminder', 'NightLight', 'Dnd', 'StayAwake']
 PAUSE = 0.3  # between two asks while the bar does not answer
+# Seconds after which no hide is still under way. It writes the memory again before each ask, one ask takes at most 10
+# seconds, and a bar that answered too late has long carried it out by then.
+HIDE_OVER = 600
 
 HIDDEN = "Omarchy's night-light icon hidden"
 SHOWN = "Omarchy's night-light icon shown again"
@@ -25,6 +28,8 @@ ABSENT = 'The bar has no indicators, so Sunshift changed nothing.'
 ONLY = ("Omarchy's night-light icon is the only indicator in your bar, so it stays: an empty list would bring back "
         "all of Omarchy's indicators.")
 NO_ANSWER = "The bar did not answer, so Omarchy's night-light icon was not changed. Try again."
+NOT_SURE = ("The bar did not confirm the change to Omarchy's night-light icon in time and may still change it. If it does "
+            "not, try again.")
 
 
 def omarchy_dirs():
@@ -97,14 +102,25 @@ def current():
     path = bar_file()
     try:
         layout = json.loads(path.read_text())
+        widget = widget_in(layout)
     except FileNotFoundError:
         return None
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        # RecursionError: nested too deeply, for the JSON reader or for the search in it (robustheit-3).
         raise ValueError(f'{path} could not be read, so Sunshift changed nothing.') from None
-    widget = widget_in(layout)
     if widget is None:
         return None
     return list(own_list(widget) or defaults())
+
+
+def forget_if_shown_again():
+    """An icon that is back in the bar is no longer one Sunshift hid: when the user hides it in Omarchy's settings later,
+    it is theirs to show again (files-5). Not while a hide runs, which remembers the entry before it asks the bar."""
+    try:
+        if time.time() - memory_file().stat().st_mtime > HIDE_OVER:
+            memory_file().unlink()
+    except OSError:
+        pass  # nothing remembered, or tried again at the next look
 
 
 def status():
@@ -115,29 +131,65 @@ def status():
         return 'absent'
     if items is None:
         return 'absent'
-    return 'shown' if NAME in map(name, items) else 'hidden'
+    if NAME not in map(name, items):
+        return 'hidden'
+    forget_if_shown_again()
+    return 'shown'
 
 
-def write_memory(data):
+def sync_folder(folder):
+    """The folder's entry reaches the disk after a file was put in place; a file system that refuses is no error."""
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
+def set_mode(temporary, target):
+    """Give the file that replaces `target` the old file's own mode (mkstemp makes every file private, which would
+    turn a 0644 settings file into 0600). A new file stays private (0600): it can hold the home coordinates. The
+    umask is never read, because that can only be done by changing it for the whole process."""
+    try:
+        mode = os.stat(target).st_mode & 0o7777
+    except OSError:
+        return
+    os.chmod(temporary, mode)
+
+
+def write_atomic(path, content):
+    """Put `content` (bytes) in place of `path` through a temporary copy that is flushed first, keeps the old file's
+    mode and replaces it in one step, so a crash or a full disk leaves the old file whole."""
     import tempfile  # loaded only here: the panel's look at the status runs without it
-    path = memory_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
     try:
-        with os.fdopen(fd, 'w') as stream:
-            json.dump(data, stream, indent=2)
-            stream.write('\n')
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        set_mode(temporary, path)
         os.replace(temporary, path)
+        sync_folder(path.parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def write_memory(data):
+    write_atomic(memory_file(), (json.dumps(data, indent=2) + '\n').encode())
 
 
 def remembered():
     """The entry hidden last and its place, or None."""
     try:
         data = json.loads(memory_file().read_text())
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, UnicodeError, ValueError, RecursionError):
         return None
     if (isinstance(data, dict) and name(data.get('entry')) == NAME and isinstance(data.get('index'), int)
             and not isinstance(data.get('index'), bool)):
@@ -152,7 +204,8 @@ def set_items(build):
     when nothing is left to write; late says that an earlier ask ran out of time, which the bar may still have carried
     out. So an indicator added or moved while the bar was busy is not written over (review of 13.12., Codex F-002).
     Omarchy has no way to change one entry or to write only when nothing changed, so a change in the moment between
-    the read and the ask can still be lost. True once the bar took the list, else the answer or False."""
+    the read and the ask can still be lost; one written right after the ask is read back and kept. True once the bar
+    took the list and it holds the change, else the answer or False."""
     import subprocess  # loaded only here, as in keys.py: the panel's look at the status runs without it
     try:
         patience = float(os.environ.get('SUNSHIFT_BAR_PATIENCE') or 60)
@@ -167,13 +220,22 @@ def set_items(build):
         command = ['omarchy', 'bar', 'set', WIDGET, 'items', json.dumps(items), '--json']
         try:
             if subprocess.run(command, capture_output=True, timeout=10).returncode == 0:
-                return True
+                # Read back: a list another program wrote right after this one may have undone the change. Then it
+                # is made again on that list, which keeps the other change (Astra on 2.0, open risks).
+                if isinstance(build(True), dict):
+                    return True
+                late = True
+                if time.monotonic() >= deadline:
+                    return False
+                continue
         except OSError:
             return False  # no omarchy command: asking again does not help
         except subprocess.TimeoutExpired:
             late = True
         if time.monotonic() >= deadline:
-            return False
+            # A last look: an ask that ran out of time may have been carried out meanwhile (files-6).
+            answer = build(True) if late else None
+            return answer if isinstance(answer, dict) else False
         time.sleep(PAUSE)
 
 
@@ -201,15 +263,21 @@ def hide():
         before = path.read_bytes()
     except FileNotFoundError:
         before = None
+    unsure = False
 
     def restore():
-        # Nothing changed in the bar, so nothing new is remembered either.
+        # Nothing changed in the bar, so nothing new is remembered either. Unless an ask ran out of time: the bar may
+        # still carry it out, and the entry would be lost. It is forgotten later if the icon stays (status).
+        if unsure:
+            return
         if before is None:
             path.unlink(missing_ok=True)
         else:
-            path.write_bytes(before)
+            write_atomic(path, before)
 
     def build(late):
+        nonlocal unsure
+        unsure = late
         fresh = current()
         if fresh is None:
             restore()
@@ -238,20 +306,24 @@ def hide():
         return done
     if not done:
         restore()
-        raise ValueError(NO_ANSWER)
+        raise ValueError(NOT_SURE if unsure else NO_ANSWER)
     return dict(indicator='hidden', note=HIDDEN)
 
 
-def show():
+def show(saved=None):
+    """saved: what was remembered, for the tidying after the plugin's removal, when the file may be gone."""
     items = current()
     if items is None:
         return dict(indicator='absent', note=ABSENT)
     if NAME in map(name, items):
         memory_file().unlink(missing_ok=True)  # added back by hand meanwhile: nothing left to bring back
         return dict(indicator='shown', note=ALREADY_SHOWN)
-    saved = remembered()
+    saved = remembered() or saved
+    unsure = False
 
     def build(late):
+        nonlocal unsure
+        unsure = late
         fresh = current()
         if fresh is None:
             return dict(indicator='absent', note=ABSENT)
@@ -269,6 +341,6 @@ def show():
     if isinstance(done, dict):
         return done
     if not done:
-        raise ValueError(NO_ANSWER)
+        raise ValueError(NOT_SURE if unsure else NO_ANSWER)
     memory_file().unlink(missing_ok=True)
     return dict(indicator='shown', note=SHOWN)

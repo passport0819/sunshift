@@ -1,6 +1,7 @@
 """The German interface (gate N7): every word a person sees comes from the catalogues in i18n/, the panel and the
 program pick the same words, and German fits where the English did."""
 import ast
+import inspect
 import json
 import os
 from pathlib import Path
@@ -10,13 +11,14 @@ import subprocess
 import unittest
 from unittest import mock
 
-from common import ROOT, TempCase
+from common import ROOT, TempCase, panel_text, program_text
 import i18n
+import sunshift
 
 EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
 DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
-QML_FILES = ('Panel.qml', 'Service.qml')
-PY_FILES = ('share/sunshift.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
+QML_FILES = tuple(sorted(p.name for p in ROOT.glob('*.qml') if p.name != 'Strings.qml'))  # the panel is in several files
+PY_FILES = ('share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/laptop.py', 'share/loop.py', 'share/panel_data.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
 # A key handed to tr() (the panel's, the service's words.t()), as the first argument.
 KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
@@ -24,7 +26,7 @@ KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
 # Literals in the QML that are no words for people: commands and their options, settings and state names, paths,
 # environment variables, keys of the panel's own test commands, symbols, glyphs and the brand.
 NOT_WORDS = {
-    '', ' ', ' K', ' · ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '–', '—', '…', '−', 'K', 'Sunshift',
+    '', ' ', ' K', ' · ', '· ', '%', ')', '+', ',', ', ', '.', '/', ':', '?', '{}', '\\"', '\\n', '\\n\\n', '–', '—', '…', '−', 'K', 'Sunshift',
     'Sunshift · ', 'Sunshift ', 'hh:mm', 'px \\"', 'rgba(', '00', '06', '12', '18', '24', '0', '5', '15', '60', '180', '2d',
     '00:00', '07:00', '20:00', '23:00',
     # The name the program gives a held colour in its status file, read back by profileLabel().
@@ -32,10 +34,10 @@ NOT_WORDS = {
     # The keys and words of the panel's own test commands (key, locationKey), for scripts.
     'down, up, enter, online',
 }
-MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/run\.py|'
+MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/(?:(?:run|removal)\.py|VERSION)|'
                      r'migration/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
 # Shell code the service runs, and its own words for Omarchy's night-light commands.
-SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock) ')
+SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock|sed|tr|case|cat|brightnessctl) ')
 
 
 def qml_literals(path):
@@ -103,7 +105,7 @@ PY_INTERNAL = {
     'Invalid temperature (should be an integer in range 1000-20000)', 'Invalid gamma value (should be in range 0-%1%)',
     'removed meanwhile', 'usage: places.py build', 'module %1 has no attribute %2',
 }
-RAISES = {'ValueError', 'RuntimeError', 'OSError', 'SystemExit'}
+RAISES = {'ValueError', 'RuntimeError', 'OSError', 'SystemExit', '_NotSent'}
 # Text that is code, not words: the shortcuts' Lua, a database query, the user agent sent to web services.
 CODE = re.compile(r'(?s)^(?:.*\n|SELECT |pcall\(|omarchy-shell -q |Sunshift/%1 )')
 
@@ -120,7 +122,7 @@ def python_messages():
                 exprs += node.exc.args[:1]
             if isinstance(node, ast.Call):
                 name = getattr(node.func, 'id', None) or getattr(node.func, 'attr', None)
-                if name in ('tr', 'tn', 'refuse', 'said', 'error') and node.args:
+                if name in ('tr', 'refuse', 'said', 'error') and node.args:
                     exprs.append(node.args[0])
                 exprs += [k.value for k in node.keywords if k.arg in ('note', 'hint')]
             if isinstance(node, ast.Assign):
@@ -139,18 +141,31 @@ def python_messages():
 # with the paths for %1 …; stop_here() puts its two parts together.
 def migration_messages():
     out = set()
-    for name in ('finish-update.sh', 'common.sh'):
-        for m in re.finditer(r'echo "Error: (.*?)" >&2', (ROOT / 'migration' / name).read_text()):
-            text = m[1]
-            if text.startswith('$1, so nothing was changed'):
-                continue  # stop_here(), below
-            n = 0
 
-            def number(_):
-                nonlocal n
-                n += 1
-                return f'%{n}'
-            out.add(re.sub(r'\$\{?[A-Za-z_][A-Za-z_0-9]*\}?(?:/[\w$/-]+(?:\.[\w$-]+)*)?|\$\d', number, text))
+    def numbered(text):
+        """The text with %1 … for its variables (a path after one belongs to it)."""
+        count = iter(range(1, 100))
+        return re.sub(r'\$\{?[A-Za-z_][A-Za-z_0-9]*\}?(?:/[\w$/-]+(?:\.[\w$-]+)*)?|\$\d', lambda _: f'%{next(count)}', text)
+    for name in ('finish-update.sh', 'common.sh', 'take-over.sh'):
+        for m in re.finditer(r'echo "Error: (.*?)" >&2', (ROOT / 'migration' / name).read_text()):
+            if not m[1].startswith('$1, so nothing was changed'):  # stop_here(), below
+                out.add(numbered(m[1]))
+        # The notes, which the panel shows after a run (final review of 2.1, update-1), without their "Note: ".
+        for m in re.finditer(r'echo "Note: (.*?)"(?=;|\s*$)', (ROOT / 'migration' / name).read_text(), re.M):
+            out.add(numbered(m[1]))
+    # The steps of the preview (finish-update.sh --preview), which say what the real run would do: plan "<text>".
+    for name in ('finish-update.sh', 'common.sh'):
+        for m in re.finditer(r'\bplan "(.*?)"', (ROOT / 'migration' / name).read_text()):
+            out.add(numbered(m[1]))
+    # A folder the preview names with everything in it: ServiceLogic.updatePlan puts this one together.
+    out.add('Remove %1 and everything in it')
+    # The notes put together by put_beside() and those of cleanup.py (test_every_note_of_the_update_is_one_of_these).
+    out |= {'the %1 you had before Sunshift is in %2; your newer one is put back.', 'the %1 you had before Sunshift is in %2.',
+            'a %1 saved by an earlier update is in %2.',
+            '%1 was changed after Sunshift was installed, so it stays as it is. The file you had before is in %2.',
+            '%1 could not be opened, so it stays as it is. Files of Sunshift 1.9 that may be in it are not removed; to '
+            'remove them yourself, make the folder readable and writable first.',
+            '%1 holds files Sunshift 1.9 did not put there, so they stay, and so does the folder.'}
     out.add("a copy of %1 could not be put beside %2, so nothing was changed, but the service of Sunshift 1.9 did not "
             "start again. Start it with 'systemctl --user start sunshift.service'.")
     out.add('a copy of %1 could not be put beside %2, so nothing was changed. Every saved file stays in %3. '
@@ -174,6 +189,23 @@ class Catalogue(unittest.TestCase):
     def test_every_error_of_the_update_has_a_german_entry(self):
         self.assertEqual(sorted(t for t in migration_messages() if t not in DE), [])
         self.assertIn('The update did not finish.', DE)
+
+    def test_every_note_of_the_update_is_one_of_these(self):
+        # Final review of 2.1, update-1: the panel shows the notes of "Finish the update". Those written with echo are
+        # read from the script; the ones put_beside() puts together and cleanup.py prints are listed by hand above,
+        # so here each of them is found in its script, and no note is left out.
+        script = (ROOT / 'migration/finish-update.sh').read_text()
+        cleanup = ' '.join((ROOT / 'migration/cleanup.py').read_text().replace("'\n", ' ').replace("              '", '').split())
+        self.assertEqual(len(re.findall(r'Note: ', script)), len(re.findall(r'echo "Note: ', script)) + 3)
+        endings = [quoted or bare for quoted, bare in re.findall(r"\bending=(?:'([^']*)'|([^\s;']+))", script)]
+        self.assertEqual(sorted(endings), ['.', '; your newer one is put back.'])
+        for head, tail in re.findall(r'put_beside "[^"]+" "Note: (.*?)" "(.*?)"', script):
+            for ending in endings if tail == '$ending' else [tail]:
+                self.assertIn(re.sub(r'\$conf', '%1', head) + '%2' + ending, migration_messages())
+        self.assertEqual(len(re.findall(r"Note: ", cleanup)), 2)
+        for text in re.findall(r"Note: \{\w+\}(.*?)'\)", cleanup):
+            self.assertIn('%1' + text.replace("' '", ''), migration_messages())
+        self.assertIn('"Note: "', (ROOT / 'ServiceLogic.js').read_text())
 
     def test_no_word_for_people_is_left_outside_the_catalogue(self):
         for path in QML_FILES:
@@ -211,12 +243,46 @@ class Catalogue(unittest.TestCase):
             self.assertTrue(DE[f'Show {thing}'].endswith(' zeigen'), DE[f'Show {thing}'])
             self.assertTrue(DE[f'Hide {thing}'].endswith(' ausblenden'), DE[f'Hide {thing}'])
 
+    def test_buttons_that_show_or_hide_different_things_say_different_things(self):
+        # Independent grading of 2.1: "Hide hints" and "Hide these notes" (under the notes of "Finish the update")
+        # both read "Hinweise ausblenden", so the two buttons could not be told apart.
+        for verb in ('Show ', 'Hide '):
+            keys = [key for key in DE if key.startswith(verb) and isinstance(DE[key], str)]
+            german = [DE[key] for key in keys]
+            self.assertEqual(len(set(german)), len(german), {key: DE[key] for key in keys})
+        self.assertIn('Update', DE['Hide these notes'])
+
     def test_the_folded_area_has_one_german_name(self):
         # Review of U6: the button says "Optionen zeigen", while the hints button beside it spoke of the notes
         # "unter den Einstellungen". The same area gets the same word.
         for key in ('Show settings', 'Hide settings', 'The grey notes under the settings'):
             self.assertIn('Optionen', DE[key], key)
             self.assertNotIn('Einstellungen', DE[key], key)
+
+    def test_the_wifi_note_names_the_waits_the_program_keeps(self):
+        # F-309: the note said "when you log in and every 12 hours"; the lookup runs right at the switch, and a
+        # login within the wait sends nothing. The numbers are the program's, so a changed wait shows up here.
+        import sunshift
+        panel = panel_text()
+        note = panel[panel.index('function locatedMore()'):]
+        english = re.findall(r'root\.tr\("([^"]+)"\)', note[:note.index('\n  }')])
+        # The third is for a lookup that rests or cannot run, while the switch is already on (external review of
+        # 2.1, F-004): it names the waits but not the switching on.
+        self.assertEqual(len(english), 3)
+        details = (ROOT / 'docs' / 'DETAILS.md').read_text()
+        details = details[details.index('- **Wi-Fi location** (off by default)'):]
+        details = ' '.join(details[:details.index('\n- **', 1)].split())
+        every, retry = sunshift.RELOCATE_EVERY // 3600, sunshift.RELOCATE_RETRY // 60
+        self.assertEqual((every * 3600, retry * 60), (sunshift.RELOCATE_EVERY, sunshift.RELOCATE_RETRY))
+        notes = [(text, 'hours', 'minutes', 'log in') for text in english] + \
+            [(DE[text], 'Stunden', 'Minuten', 'anmeldest') for text in english]
+        for text, hours, minutes, login in notes + [(details, 'hours', 'minutes', 'at login')]:
+            with self.subTest(text=text[:40]):
+                self.assertIn(f'at most once every {every} {hours}' if hours == 'hours' else f'höchstens einmal alle {every} {hours}', text)
+                self.assertIn(f'every {retry} {minutes}' if minutes == 'minutes' else f'alle {retry} {minutes}', text)
+                self.assertNotIn(login, text)
+                if not text.startswith(('When the place is looked up', 'Wird der Ort gesucht')):
+                    self.assertRegex(text, 'right when you switch|sofort beim Einschalten')
 
     def test_the_catalogue_is_sorted_by_its_keys(self):
         # Review of U3: "NONE" and "NOT PAUSED" stood after "OFF". The keys are in character-code order (capitals
@@ -239,8 +305,8 @@ class Catalogue(unittest.TestCase):
     def test_the_hardest_notes_are_in_plain_words(self):
         # UX A8: three notes leaned on words a newcomer does not know ("takes the hold's place", "window class",
         # a bare package name). They stay whole (no More, the user's choice of 03.12.) and say it plainly instead.
-        qml = (ROOT / 'Panel.qml').read_text()
-        program = (ROOT / 'share' / 'sunshift.py').read_text()
+        qml = panel_text()
+        program = program_text()
         for old in ("takes the hold's place", 'window class is read', 'to keep single screens neutral'):
             self.assertNotIn(old, qml + program, old)
             self.assertFalse([k for k in DE if old in k], old)
@@ -319,10 +385,11 @@ SERVICE_USAGE = (
 # Words that reach the catalogue another way: the profiles' names, the days of the week, names the program gives a
 # place found via Wi-Fi (shown by the panel), and the service's fallback for a failed update.
 EXTRA = {'Reading', 'Movie', 'Candlelight', 'Late night', 'Hold %1 K', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
-         'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'}
+         'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'} | \
+    set(sunshift.SETTING_NAMES.values())  # the names the repair gives the settings it reset
 # Units and a word German shares with English.
 # 'warm': the caption at the bottom of the curve is the same word in German (UX A6).
-SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE', 'warm'}
+SAME_IN_GERMAN = {'%1 h %2 min', '%1 min', '+5 min', '15 min', 'min', 'PAUSE', 'neutral', 'warm'}
 
 
 class Usage(unittest.TestCase):
@@ -348,6 +415,12 @@ class Choice(TempCase):
             path.write_text(content)
         with mock.patch.dict(os.environ, OMARCHY_LANGUAGE_FILE=str(path)):
             return i18n.language()
+
+    def test_a_catalogue_nested_too_deeply_reads_as_english(self):
+        # robustheit-3: RecursionError is no ValueError.
+        (self.tmp / 'de.json').write_text('[' * 200000)
+        with mock.patch.object(i18n, 'FOLDER', self.tmp), mock.patch.object(i18n, '_cache', {}):
+            self.assertEqual(i18n._read('de'), {})
 
     def test_the_language_follows_omarchys_choice(self):
         self.assertEqual(self.language('de\n'), 'de')
@@ -375,7 +448,7 @@ class Choice(TempCase):
     def test_a_missing_catalogue_says_english(self):
         with mock.patch.object(i18n, 'FOLDER', self.tmp):
             self.assertEqual(i18n.tr('Following your schedule', lang='de'), 'Following your schedule')
-            self.assertEqual(i18n.tn('%1 hours', 1, 1, lang='de'), '%1 hours'.replace('%1', '1'))
+            self.assertEqual(i18n.tr('%1 hours', 1, lang='de'), '1 hours')  # no catalogue, so no plural form either
 
     def test_a_broken_catalogue_says_english(self):
         (self.tmp / 'de.json').write_text('{ not json')
@@ -404,6 +477,15 @@ CASES = [
     ('l', 'hyprctl: something odd happened', []),
     ('l', '', []),
 ]
+
+
+class NoCountOfItsOwn(unittest.TestCase):
+    def test_translate_takes_the_plural_from_the_first_value_only(self):
+        # wartbarkeit-4: a separate count was passed by i18n.tn alone, which is gone; no caller on either side
+        # names one, so the plural form goes by the first value, in the program and in the panel alike.
+        self.assertEqual(list(inspect.signature(i18n.translate).parameters), ['cat', 'key', 'args'])
+        self.assertIn('function translate(catalogue, key, args) {', (ROOT / 'I18n.js').read_text())
+        self.assertEqual(i18n.translate({'%1 h': dict(one='%1 Stunde', other='%1 Stunden')}, '%1 h', (1,)), '1 Stunde')
 
 
 @unittest.skipUnless(node_available(), 'node is not installed')
@@ -517,6 +599,13 @@ class Fits(unittest.TestCase):
         for key in ('15 min', '1 hour', '3 hours', '+5 min', '+1 hour', 'Resume', 'Let go'):
             self.assertLessEqual(len(self.de(key)), room, self.de(key))
 
+    def test_the_end_of_a_hold_reads_as_a_button(self):
+        # 2.1, first-use review: "Loslassen" read like letting go of the mouse button. The button and the tooltip that
+        # names it say "Halten beenden".
+        self.assertEqual(self.de('Let go'), 'Halten beenden')
+        self.assertIn('Halten beenden', self.de('Hold this colour day and night until you press Let go'))
+        self.assertNotIn('Loslassen', json.dumps(i18n.catalogue('de'), ensure_ascii=False))
+
     def test_buttons_in_rows_of_two(self):
         room = self.button(2)
         for key in ('Until this evening', 'Until tomorrow evening', 'Off', 'On', 'Fixed times', 'Sun times', 'Fade for set minutes',
@@ -525,13 +614,15 @@ class Fits(unittest.TestCase):
         for name in ('Reading', 'Movie', 'Candlelight', 'Late night'):
             self.assertLessEqual(len(self.de(name)), room, self.de(name))
 
-    def test_a_chosen_half_leaves_room_for_its_check_mark(self):
-        # UX A4: the chosen half of a pair shows a check mark (90 % of the button font) a third of the padding in, with
-        # a gap of 2 px; the label stays centred, so a choice reserves that room on both sides.
-        cell = (self.WIDTH - self.GAP) / 2
-        mark = round(self.PAD / 3) + round(11 * 0.9) * 0.6 + 2
-        room = self.chars(cell - 2 * mark - 2, 11)
-        self.assertLess(room, self.button(2))
+    def test_a_chosen_half_needs_no_more_room_than_any_button(self):
+        # The chosen half of a pair is the stock Button's selected state: a bold label and no mark beside it (it
+        # replaced a check mark, the user's choice of 16.12.). Omarchy's font is monospaced, so bold is as wide, and a
+        # choice keeps the padding of any button: every chosen label fits where the plain one does.
+        qml = panel_text()
+        button = qml.split('component PanelButton: Button {')[1].split('component TimeRow')[0]
+        self.assertIn('    horizontalPadding: Style.spacing.controlPaddingX\n', button)
+        self.assertNotIn('u2713', qml)
+        room = self.button(2)
         for key in ('Off', 'On', 'Fixed times', 'Sun times', 'Fade for set minutes', 'Fade through twilight', 'Finding …',
                     'Reading', 'Movie', 'Candlelight', 'Late night'):
             self.assertLessEqual(len(self.de(key)), room, self.de(key))

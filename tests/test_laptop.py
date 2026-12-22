@@ -1,0 +1,364 @@
+"""The laptop's own brightness while Sunshift dims (share/laptop.py): the daemon's real rounds, with a made-up backlight
+and a stand-in brightnessctl that writes it."""
+import shutil
+import signal
+import unittest
+from unittest import mock
+
+from common import sunshift
+import laptop
+from test_mutation_loop import LoopCase
+import test_service
+
+LATE = dict(laptop_low=True, bedtime=True, bedtime_start='22:00', bedtime_brightness=60)
+
+
+class Follows(LoopCase):
+    def setUp(self):
+        super().setUp()
+        self.device = self.tmp / 'backlight/intel_backlight'
+        fake = self.tmp / 'laptop-bin'
+        fake.mkdir()
+        (fake / 'brightnessctl').write_text(f'#!/bin/bash\necho "$*" >> "{self.tmp}/set"\n[[ -e "{self.tmp}/refuse" ]] && exit 1\n'
+                                            f'n=$5; low=$(cat "{self.tmp}/lowest" 2>/dev/null || echo 0); (( n < low )) && n=$low\n'
+                                            f'echo "$n" > "{self.tmp}/backlight/$3/brightness"\ncp "{self.tmp}/backlight/$3/"{{,actual_}}brightness\n')
+        (fake / 'brightnessctl').chmod(0o755)
+        self.env(PATH=self.path(fake))
+        self.patch(sunshift, 'panel_device', lambda: 'intel_backlight')
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')  # also without a round: not this computer's own
+        self.backlight(70)
+
+    def level(self):
+        return int((self.device / 'brightness').read_text())
+
+    def asked(self):
+        try:
+            return (self.tmp / 'set').read_text().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def seen(self, *steps, config=LATE, **options):
+        """The laptop's brightness after each round, and after the end."""
+        found = []
+
+        def look(step):
+            def then():
+                found.append(self.level())
+                step()
+            return then
+        self.drive([look(step) for step in (*steps, self.advance)], config=config, **options)
+        return [*found, self.level()]
+
+    def candlelight(self):
+        sunshift.profile_action('candlelight')
+        self.advance()
+
+    def test_a_profile_that_dims_takes_it_down_and_gives_it_back(self):
+        self.assertEqual(self.seen(self.candlelight, lambda: (sunshift.profile_action('off'), self.advance())), [70, 0, 70, 70])
+        self.assertEqual(self.asked(), ['-q -d intel_backlight set 0', '-q -d intel_backlight set 70'])
+        self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())
+
+    def test_the_bedtime_takes_it_down_until_the_morning(self):
+        self.at(21, 59)
+        self.assertEqual(self.seen(lambda: self.at(22, 20), lambda: self.advance(3600), lambda: self.advance(12 * 3600)), [70, 0, 0, 70, 70])
+
+    def test_a_pause_brings_it_back_and_the_end_of_the_pause_takes_it_down_again(self):
+        self.at(23)
+        self.assertEqual(self.seen(lambda: (sunshift.pause_action('pause', 5), self.advance()), lambda: self.advance(301)), [0, 70, 0, 70])
+
+    def test_off_by_default_and_not_for_the_users_own_slider(self):
+        self.at(23)
+        self.assertFalse(sunshift.DEFAULT['laptop_low'])
+        for config in (LATE | dict(laptop_low=False), dict(laptop_low=True, brightness=60), LATE | dict(bedtime_brightness=100)):
+            with self.subTest(config=config):
+                self.assertEqual(self.seen(self.advance, config=config), [70, 70, 70])
+        # A profile that only colours.
+        self.at(12)
+        self.assertEqual(self.seen(lambda: (sunshift.profile_action('reading'), self.advance()), config=dict(laptop_low=True)), [70, 70, 70])
+        self.assertEqual(self.asked(), [])
+
+    def test_switched_on_and_off_while_it_dims(self):
+        self.at(23)
+
+        def switch(on):
+            return lambda: (sunshift.set_config(dict(laptop_low=on)), self.advance())
+        self.assertEqual(self.seen(switch(True), switch(False), config=LATE | dict(laptop_low=False)), [70, 0, 70, 70])
+
+    def test_a_level_the_user_sets_meanwhile_stays_until_the_next_dimming(self):
+        self.at(23)
+        # Up a little: the dimming goes on, the level is theirs, also after it.
+        self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance()), self.advance, lambda: self.advance(12 * 3600),
+                                   lambda: self.advance(12 * 3600)), [0, 30, 30, 30, 0, 30])
+        self.assertEqual(sunshift.load_config()['brightness'], 100)
+
+    def test_turned_up_past_half_the_dimming_ends_and_the_level_stays(self):
+        rounds = []
+        self.at(12)
+        self.assertEqual(self.seen(self.candlelight, lambda: (self.backlight(80), self.advance()), lambda: rounds.append(self.rounds[-1].status)),
+                         [70, 0, 80, 80, 80])
+        self.assertEqual((rounds[0]['brightness_by'], rounds[0]['profile'], rounds[0]['brightness']), (None, 'Candlelight', 100))
+        # Also to less than it was before: the way down was Sunshift's, so this is no way back from a dip.
+        self.backlight(70)
+        self.assertEqual(self.seen(self.candlelight, lambda: (self.backlight(60), self.advance()), lambda: rounds.append(self.rounds[-1].status)),
+                         [70, 0, 60, 60, 60])
+        self.assertEqual((rounds[1]['brightness_by'], rounds[1]['brightness']), (None, 100))
+
+    def test_putting_it_back_is_not_taken_for_the_user_turning_the_screen_up(self):
+        # 70 is past half: seen as the user's, it would have ended the slider's own dimming, also in the next profile.
+        self.assertEqual(self.seen(self.candlelight, lambda: (sunshift.profile_action('off'), self.advance()), self.advance, self.candlelight,
+                                   config=dict(laptop_low=True, brightness=80)), [70, 0, 70, 70, 0, 70])
+        self.assertEqual(sunshift.load_config()['brightness'], 80)
+
+    def test_a_screen_already_at_its_lowest_stays_and_nothing_is_remembered(self):
+        self.backlight(0)
+        self.at(23)
+        self.assertEqual(self.seen(self.advance), [0, 0, 0])
+        self.assertEqual(self.asked(), [])
+
+    def test_a_driver_with_a_lowest_of_its_own(self):
+        (self.tmp / 'lowest').write_text('3')
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [3, 70, 70])
+
+    def test_a_level_set_in_the_moment_it_goes_down_is_the_users(self):
+        # Device test: 20 % set as the screen reached 0 was taken for the driver's lowest, and gave way to the old level.
+        real = laptop.put
+
+        def meanwhile(device, count):
+            done = real(device, count)
+            if count == 0:
+                self.backlight(20)
+            return done
+        self.patch(laptop, 'put', meanwhile)
+        self.at(23)
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [20, 20, 20, 20])
+
+    def test_a_screen_of_few_levels_with_a_lowest_of_its_own(self):
+        (self.tmp / 'lowest').write_text('1')
+        self.backlight(7)
+        (self.device / 'max_brightness').write_text('10')
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [1, 7, 7])
+
+    def test_what_cannot_be_set_changes_nothing(self):
+        self.at(23)
+        (self.tmp / 'refuse').touch()
+        self.assertEqual(self.seen(self.advance), [70, 70, 70])
+        self.assertEqual(len(self.asked()), 1, 'not again in every round')
+        self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())
+        self.patch(sunshift, 'panel_device', lambda: None)
+        self.assertEqual(self.seen(self.advance), [70, 70, 70])
+        self.assertEqual(len(self.asked()), 1)
+
+    def test_what_cannot_be_put_back_is_tried_again_soon(self):
+        # Review: one refused call (another session in front, a slow logind) left the screen at 0 % for the session.
+        self.at(23)
+        waits = []
+
+        def refused():
+            (self.tmp / 'refuse').touch()
+            self.advance(12 * 3600)
+
+        def again():
+            waits.append(self.rounds[-1].seconds)
+            (self.tmp / 'refuse').unlink()
+            self.advance(60)
+        self.assertEqual(self.seen(refused, again, self.advance), [0, 0, 70, 70, 70])
+        self.assertLessEqual(waits[0], sunshift.LOOK_AGAIN)
+
+    def test_a_refusal_that_lasts_is_not_asked_every_two_seconds(self):
+        self.at(23)
+
+        def refused():
+            (self.tmp / 'refuse').touch()
+            self.advance(12 * 3600)
+        self.seen(refused, *[lambda: self.advance(2)] * 60)
+        self.assertLess(len(self.asked()), 14)
+
+    def test_a_lowering_that_arrives_late_is_put_back_too(self):
+        # Review: given up on after three seconds, but carried out all the same.
+        real = laptop.put
+
+        def late(device, count):
+            real(device, count)
+            return count != 0
+        self.patch(laptop, 'put', late)
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [0, 70, 70])
+
+    def test_an_idle_dimmer_that_comes_back_after_the_dimming_ended(self):
+        # Review: hypridle saved the 0 %, set 10, and put the 0 back once the user was there again, by then in the day.
+        self.at(23)
+        self.assertEqual(self.seen(lambda: (self.backlight(10), self.advance()), lambda: self.advance(12 * 3600),
+                                   lambda: (self.backlight(0), self.advance()), self.advance), [0, 10, 10, 70, 70, 70])
+        # It waits for the kernel's word on the backlight, not by looking every two seconds all day.
+        self.assertEqual([(r.screens, r.seconds > sunshift.LOOK_AGAIN) for r in self.rounds[2:4]], [(1, True), (0, True)])
+        # Refused in that moment: tried again.
+        self.at(23)
+
+        def back():
+            (self.tmp / 'refuse').touch()
+            self.backlight(0)
+            self.advance()
+
+        def works():
+            (self.tmp / 'refuse').unlink()
+            self.advance(60)
+        self.assertEqual(self.seen(lambda: (self.backlight(10), self.advance()), lambda: self.advance(12 * 3600), back, works), [0, 10, 10, 0, 70, 70])
+        # A level of the user's own that goes elsewhere is theirs, all the way down.
+        self.at(23)
+        self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance()), lambda: self.advance(12 * 3600),
+                                   lambda: (self.backlight(20), self.advance()), lambda: (self.backlight(0), self.advance())), [0, 30, 30, 20, 0, 0])
+
+    def test_darker_is_darker_and_brighter_is_brighter_while_it_is_down(self):
+        # Review: Brightness taking over from the bedtime or a profile brought the laptop's 70 % back at one step darker.
+        def step(direction):
+            return lambda: (sunshift.step_brightness(direction), self.advance())
+        self.at(23)
+        self.assertEqual(self.seen(step('down'), step('down'), lambda: self.advance(12 * 3600)), [0, 0, 0, 70, 70])
+        self.assertEqual(sunshift.load_config()['brightness'], 50)
+        self.at(12)
+        self.assertEqual(self.seen(self.candlelight, step('down'), step('up'), step('up'), config=dict(laptop_low=True)), [70, 0, 0, 70, 70, 70])
+
+    def test_a_laptop_screen_that_stays_neutral_is_left_alone(self):
+        self.at(23)
+        self.assertEqual(self.seen(self.advance, config=LATE | dict(neutral_screens=['eDP-1'])), [70, 70, 70])
+        self.assertEqual(self.seen(self.advance, config=LATE | dict(neutral_screens=['DP-1'])), [0, 0, 70])
+
+    def test_a_pause_with_broken_settings_brings_it_back(self):
+        self.at(23)
+
+        def broken():
+            (sunshift.CONFIG / 'config.json').write_text('{')
+            sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+            self.advance()
+        self.assertEqual(self.seen(broken, self.advance), [0, 70, 70, 70])
+
+    def test_a_level_of_the_users_stays_after_the_bar_crashed(self):
+        self.at(23)
+        self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance())), [0, 30, 30])
+        self.assertEqual(self.seen(self.advance), [30, 30, 30])
+
+    def test_what_cannot_be_put_back_is_tried_again_at_the_next_start(self):
+        self.at(23)
+        self.assertEqual(self.seen((self.tmp / 'refuse').touch), [0, 0, 0])
+        (self.tmp / 'refuse').unlink()
+        self.at(12)
+        self.assertEqual(self.seen(), [70, 70])
+
+    def test_across_a_reload_it_stays_down_and_the_next_process_finds_the_way_back(self):
+        self.at(23)
+        self.end_signal = signal.SIGUSR1
+        self.assertEqual(self.seen(), [0, 0])
+        self.end_signal = signal.SIGTERM
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [0, 0, 70, 70])
+        # Changed between the two: theirs.
+        self.at(23)
+        self.end_signal = signal.SIGUSR1
+        self.assertEqual(self.seen(), [0, 0])
+        self.backlight(20)
+        self.end_signal = signal.SIGTERM
+        self.assertEqual(self.seen(self.advance), [20, 20, 20])
+
+    def test_a_dimming_that_ended_while_nothing_ran_is_put_right_at_the_start(self):
+        self.at(23)
+        self.end_signal = signal.SIGUSR1
+        self.seen()
+        self.at(12)
+        self.end_signal = signal.SIGTERM
+        self.assertEqual(self.seen(), [70, 70])
+
+    def test_a_state_folder_that_cannot_be_written_does_not_keep_the_colours_from_the_reset(self):
+        self.at(23)
+        real = laptop.Path.unlink
+
+        def refused(path, missing_ok=False):
+            if path.name == laptop.LAPTOP:
+                raise PermissionError(13, 'Permission denied')
+            real(path, missing_ok=missing_ok)
+        self.patch(laptop.Path, 'unlink', refused)
+        self.assertEqual(self.seen(), [0, 70])
+        self.assertIn(('identity',), self.sent[-3:])
+
+    def test_a_damaged_file_is_dropped(self):
+        for text in ('{', '[]', '{"device": "../x", "before": 5, "low": 0}', '{"device": "intel_backlight", "before": "70", "low": 0}',
+                     '{"device": "intel_backlight", "before": -1, "low": 70}'):
+            with self.subTest(text=text):
+                sunshift.STATE.mkdir(parents=True, exist_ok=True)
+                (sunshift.STATE / laptop.LAPTOP).write_text(text)
+                laptop.restore()
+                self.assertEqual((self.level(), self.asked()), (70, []))
+                self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())
+
+    def test_quit_with_a_process_that_died_puts_it_back(self):
+        self.at(23)
+        self.end_signal = signal.SIGUSR1
+        self.seen()
+        self.patch(sunshift, 'daemon_runs', lambda: False)
+        sunshift.quit_sunshift()
+        self.assertEqual(self.level(), 70)
+
+    def test_the_panel_offers_it_only_with_a_screen_that_can_be_set(self):
+        self.assertTrue(sunshift.panel_data()['laptop'])
+        with mock.patch.object(sunshift, 'BACKLIGHT', self.tmp / 'none'):
+            self.assertFalse(sunshift.panel_data()['laptop'])
+        with mock.patch.object(shutil, 'which', lambda name: None):
+            self.assertFalse(sunshift.panel_data()['laptop'])
+
+
+@unittest.skipUnless(shutil.which('node') and shutil.which('flock'), 'node or flock is not installed')
+class LeftBehind(test_service.Teardown):
+    """The plugin switched off or removed, or the bar gone: the service's own command puts it back."""
+
+    def setUp(self):
+        super().setUp()
+        self.quickly()
+        self.device = self.tmp / 'class/intel_backlight'
+        self.device.mkdir(parents=True)
+        (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho "$*" >> {self.tmp}/set\necho "$5" > {self.tmp}/class/"$3"/brightness\n')
+        (self.fake / 'brightnessctl').chmod(0o755)
+        self.command = self.command.replace('/sys/class/backlight', str(self.tmp / 'class'))
+        self.saved = self.tmp / 'laptop.json'
+
+    def left(self, now, **saved):
+        (self.device / 'brightness').write_text(f'{now}\n')
+        sunshift.atomic_json(self.saved, dict(dict(device='intel_backlight', before=700, low=0), **saved))
+        (self.tmp / 'set').unlink(missing_ok=True)
+        self.run_it()
+        self.assertFalse(self.saved.exists())
+        return int((self.device / 'brightness').read_text())
+
+    def test_it_is_put_back_unless_the_user_changed_it(self):
+        self.assertEqual(self.left(0), 700)
+        self.assertEqual(self.left(3, low=3), 700)
+        self.assertEqual(self.left(300), 300)
+        self.assertEqual(self.left(0, device='../intel_backlight'), 0)
+        self.assertFalse((self.tmp / 'set').exists())
+
+    def test_what_was_refused_is_tried_again_and_kept_for_the_next_start(self):
+        works = (self.fake / 'brightnessctl').read_text()
+        (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho x >> {self.tmp}/tries\nexit 1\n')
+        (self.device / 'brightness').write_text('0\n')
+        sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700, low=0))
+        self.run_it()
+        self.assertTrue(self.saved.exists())
+        self.assertEqual((self.tmp / 'tries').read_text().split(), ['x'] * 3)
+        (self.fake / 'brightnessctl').write_text(works.replace('#!/bin/sh\n', f'#!/bin/sh\n[ -e {self.tmp}/once ] || {{ : > {self.tmp}/once; exit 1; }}\n'))
+        self.assertEqual(self.left(0), 700)
+
+    def test_a_level_set_between_two_tries_stays(self):
+        (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho x >> {self.tmp}/tries\necho 40 > {self.device}/brightness\nexit 1\n')
+        (self.device / 'brightness').write_text('0\n')
+        sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700, low=0))
+        self.run_it()
+        self.assertEqual(((self.tmp / 'tries').read_text().split(), self.saved.exists()), (['x'], False))
+
+    def test_nothing_saved_nothing_set(self):
+        (self.device / 'brightness').write_text('0\n')
+        self.run_it()
+        self.assertFalse((self.tmp / 'set').exists())
+
+
+# The tests of the command itself run in test_service.py, not a second time here.
+for name in [name for name in dir(test_service.Teardown) if name.startswith('test_')]:
+    setattr(LeftBehind, name, None)
