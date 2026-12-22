@@ -880,10 +880,36 @@ class ClickTimes(TempCase):
         click = round(time.time() - 10, 3)
         sunshift.set_config(dict(osm_search=False), asked=click)
         self.assertIs(self.grant(click + 1), True)
+        stamp = sunshift.revoke_stamp('osm_search')
         sunshift.set_config(dict(osm_search=False), asked=click)
         self.assertTrue(sunshift.osm_search())
+        # Nor does the replay look like a new revoke to a switching-on that is just being saved (set_config).
+        self.assertEqual(sunshift.revoke_stamp('osm_search'), stamp)
         sunshift.set_config(dict(osm_search=False), asked=click + 2)
         self.assertFalse(sunshift.osm_search())
+
+    def test_a_set_of_several_that_waited_does_not_cancel_a_newer_grant_either(self):
+        # External review 22.12., F-003 (F-415): the bar takes a consent back at once and runs the whole `set` later.
+        click = round(time.time() - 10, 3)
+        sunshift.set_config(dict(osm_search=False), asked=click)
+        self.assertIs(self.grant(click + 1), True)
+        saved = sunshift.set_config(dict(osm_search=False, night=3200), asked=click)
+        self.assertEqual((saved['osm_search'], saved['night']), (True, 3200))
+        saved = sunshift.set_config(dict(osm_search=False, night=3300), asked=click + 2)
+        self.assertEqual((saved['osm_search'], saved['night']), (False, 3300))
+
+    def test_a_replayed_off_neither_stops_a_newer_search_nor_takes_a_newer_offs_note(self):
+        # External review 22.12., F-004 (F-416): consent_off() goes by a note that the replay set and took away.
+        click, seen, read = round(time.time() - 10, 3), [], sunshift.read_config
+        sunshift.set_config(dict(osm_search=False), asked=click)
+        self.grant(click + 1)
+        with mock.patch.object(sunshift, 'read_config', lambda: seen.append(sunshift.consent_off('osm_search')) or read()):
+            sunshift.set_config(dict(osm_search=False), asked=click)
+        self.assertEqual(set(seen), {False})
+        waiting = sunshift.RUNTIME / 'osm_search.off'  # a newer switch-off waits for the settings
+        waiting.touch()
+        sunshift.set_config(dict(osm_search=False), asked=click)
+        self.assertTrue(waiting.exists())
 
     def test_two_revokes_that_arrive_in_the_wrong_order_keep_the_later_click(self):
         base = time.time() - 100

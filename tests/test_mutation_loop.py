@@ -564,6 +564,29 @@ class Waits(LoopCase):
     def test_a_sleep_of_a_second_counts_as_one(self):
         self.assertEqual(self.wakes([self.advance], seconds=1)[1], ('4000', '100'))
 
+    def test_a_brightness_refused_after_the_colour_went_through_is_tried_again_in_the_next_round(self):
+        # External review 22.12., F-007 (F-419): the colour alone counted as sent, the brightness came 5 minutes later.
+        self.at(22)
+        self.screen.update(temperature='4000', gamma='70')
+        self.patch(sunshift, 'hyprsunset_runs', lambda: True)
+        plain, refuse = self.ipc, []
+
+        def ipc(*args):
+            if args == ('gamma', 70) and refuse:
+                refuse.clear()
+                raise RuntimeError('no answer')
+            return plain(*args)
+        self.ipc = ipc
+
+        def reassertion():
+            refuse.append(True)
+            self.sent.clear()
+            self.advance(sunshift.REASSERT_EVERY)
+        told = []
+        self.drive([self.advance, reassertion, self.advance, lambda: told.extend(self.sent)], config=dict(night=4000, brightness=70))
+        self.assertEqual(refuse, [])
+        self.assertIn(('gamma', 70), told)
+
     def test_the_wait_knows_the_sleep_clock_as_the_round_read_it(self):
         # The computer sleeps after the round read the clock (here with each question to hyprsunset): the wait compares
         # with the round's reading and ends at once (test_a_suspend_during_the_round_before_the_wait_ends_it_at_once).

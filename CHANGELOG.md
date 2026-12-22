@@ -79,7 +79,12 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   drop the whole status; during a pause the night-light key had paused again instead of resuming (F-412).
 - With a settings file that cannot be read, a screen plugged in or an ended helper no longer keeps a processor core busy
   until the file is repaired (F-413, F-414).
-- Clearing old removal helpers leaves unrelated files alone: a copy with any other file in it stays as it is (F-408).
+- A `set` of several settings in the bar's queue that switches a consent off no longer cancels the same consent given
+  again since (F-415). The second copy of a switch-off in the panel no longer stops a search started after it (F-416).
+- A brightness that hyprsunset refuses right after it took the colour is tried again a second later, not five minutes
+  later (F-419).
+- Clearing old removal helpers leaves unrelated files alone: a copy with any other file, folder or link in it stays as it is (F-408, F-417).
+  A link that leads out of Sunshift's state folder starts nothing (F-418).
 - Removing Sunshift just after its first start briefly waits for a pending helper. A superseded helper cannot
   take the new service's shortcuts away (F-409).
 - When one of several bars goes away, the open command can still reach a panel on a remaining bar
@@ -95,7 +100,7 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   The preview explains that it has made no changes itself (F-405).
 - The panel and the bar ignore invalid status numbers and keep showing the current colour during a preview.
 - A status file of valid JSON with a number that cannot be shown (`1e999`, which reads as infinity, `NaN` written by
-  hand, a colour no screen has, a brightness above 100 or a time thousands of years ahead) is treated like one that
+  hand, a colour no screen has, a brightness above 200 or a time thousands of years ahead) is treated like one that
   cannot be read: nothing of it is used and the panel keeps working. It shows Sunshift as not running when the service
   does not run, and no colour until the service writes a new status when it does. Before, such a number went out in
   a form the panel cannot read, and the whole panel stayed empty (checked: `temperature`, `sent`, `target`, `held`,

@@ -330,7 +330,8 @@ def keep_schedule(child):
                 due = (tick - last_sent >= REASSERT_EVERY or bool(resends) and tick >= resends[0]
                        or after_profile_time(profiles, now))
                 percent = round(next_gamma)
-                if due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition):
+                told = due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition)
+                if told:
                     if sent_value is not None and not quick_transition:
                         # A colour someone else set is noted before it is overwritten: the night-light key may have
                         # been pressed a moment ago, and its `refresh` is still on its way (key_pressed).
@@ -340,7 +341,7 @@ def keep_schedule(child):
                     S.ipc('temperature', value)
                     if value == 6500:
                         S.ipc('identity')
-                    last_sent, neutral, sent_value = tick, value == 6500, value
+                    neutral, sent_value = value == 6500, value
                 # Brightness is left alone until the user dims the night. A full one set elsewhere (hyprctl by hand,
                 # another program) stays as it is, the user's choice of 14.12.; but the status says what the screen
                 # shows, looked up at each reassertion, not every round (release audit 14.12., A10).
@@ -351,6 +352,8 @@ def keep_schedule(child):
                     gamma_seen = screen_gamma()
                     if gamma_seen == 100:
                         gamma_seen = None
+                if told:  # only now: a brightness that fails after its colour is due again in the next round (F-419)
+                    last_sent = tick
                 current, gamma = next_value, next_gamma
                 resends = [at for at in resends if at > tick]
                 warm_sent = warm_sent or value < 6500 or percent < 100

@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from common import ROOT, library, panel_text, program_text
+from common import ROOT, library, panel_text, program_text, run_node
 import test_solar
 
 QML = panel_text()  # the panel as one text; its parts are files of their own (common.panel_text)
@@ -2175,6 +2175,19 @@ class Text(unittest.TestCase):
         key = f'From the bedtime the screen fades over {fade} minutes to the late colour and brightness, until the morning fade.'
         self.assertIn(f'in {fade} Minuten', german[key])
         self.assertIn(f'from that time the screen fades over {fade} minutes', ' '.join((ROOT / 'docs/DETAILS.md').read_text().split()))
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_damaged_status_shows_nothing_in_the_panel(self):
+        # The bar and the panel read one file by one rule: a value out of bounds is no status, in both.
+        body = QML[QML.index('  function readStatus(text) {'):QML.index('  property string lastStatus: ""')]
+        script = library('PanelRules.js', 'Rules') + library('ServiceLogic.js', 'Logic') + \
+            'const root = { svc: null, statusKey: () => "", refresh() {} }\n' + body + '''
+const good = { temperature: 2300, brightness: 90, paused: true, updated: Date.now() / 1000 }
+console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { preview: { until: 5 } }].map(bad => {
+  readStatus(JSON.stringify({ ...good, ...bad })); return [root.barTemperature, root.barPaused, root.barError !== ""] })))
+'''
+        nothing = [0, False, True]
+        self.assertEqual(run_node(script), [[2300, True, False], nothing, nothing, nothing])
 
     def test_the_panel_calls_a_status_old_when_the_bar_does(self):
         # wartbarkeit-3: the 12 seconds after which a status is too old stood in the panel a second time, where no

@@ -323,6 +323,18 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.launch()
         self.assertEqual((self.state / 'removal').resolve(), elsewhere)
 
+    def test_the_service_starts_nothing_but_its_own_copies(self):
+        # External review 22.12., F-006 (F-418): `?` in a shell pattern also stands for `/`.
+        (self.state / '.removal-a').mkdir()
+        for place, link in ((self.state.parent, '.removal-a/../../'), (self.state / 'other', 'other')):
+            with self.subTest(link):
+                (place / 'share').mkdir(parents=True)
+                (place / 'share/removal.py').write_text(f'open({str(self.tmp / "ran")!r}, "w")')
+                (self.state / 'removal').unlink(missing_ok=True)
+                (self.state / 'removal').symlink_to(link)
+                self.launch()
+                self.assertFalse((self.tmp / 'ran').exists())
+
     def test_the_previous_copy_cannot_act_for_a_new_service(self):
         self.with_keys()
         previous = self.keep().resolve()
@@ -343,6 +355,23 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertTrue((elsewhere / 'menu.py').exists())
         self.assertTrue((old / 'migration').is_symlink())
         self.assertTrue((old / 'share/removal.py').exists())  # not only Sunshift's any more: left as it is
+
+    def test_an_old_copy_with_a_link_or_a_folder_of_its_own_stays(self):
+        # External review 22.12., F-005 (F-417): a link with the name of a copied file, or an empty folder.
+        mine = self.tmp / 'mine'
+        mine.write_text('keep this')
+        linked, folder, compiled = (self.keep().resolve() for _ in range(3))
+        (linked / 'plugin').unlink()
+        (linked / 'plugin').symlink_to(mine)
+        (folder / 'mine').mkdir()
+        (compiled / 'mine/__pycache__').mkdir(parents=True)
+        (compiled / 'mine/__pycache__/mine.pyc').write_text('')
+        for old in (linked, folder, compiled):
+            os.utime(old, (1, 1))
+        self.keep()
+        self.assertTrue((linked / 'plugin').is_symlink())
+        self.assertTrue((folder / 'mine').is_dir())
+        self.assertTrue((compiled / 'mine/__pycache__/mine.pyc').exists())
 
     def test_switched_off_or_restarted_nothing_changes(self):
         self.with_keys()

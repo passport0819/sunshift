@@ -973,22 +973,24 @@ def revoke(changes, asked=None):
     began = time.time()
     when = min(asked, began) if type(asked) in (int, float) and asked == asked else began  # NaN is no time
     # From this moment, before the wait for the settings' lock, which another command may hold for seconds: a lookup
-    # or search under way asks consent_off() right before it sends (Codex re-audit 15.12., F-010).
+    # or search under way asks consent_off() right before it sends (Codex re-audit 15.12., F-010). Not for the second
+    # copy of a click that is saved already (below): it stopped a newer search, or took a newer revoke's note (F-416).
+    asking = [key for key in changes if not grant_expired(key, asked)]
     with contextlib.suppress(OSError):
         RUNTIME.mkdir(parents=True, exist_ok=True)
-        for key in changes:
+        for key in asking:
             (RUNTIME / f'{key}.off').touch()
     with config_lock():
         saved = read_config()  # a dict, or it raises
         # A panel click runs immediately and again in its regular queue for the reply.
         # Once the first copy was saved, replaying it must not cancel a newer grant from the bar.
-        pending = {key: False for key in changes if not grant_expired(key, asked)}
+        pending = {key: False for key in asking if not grant_expired(key, asked)}
         if pending:
             atomic_json(CONFIG / 'config.json', saved | pending)
         # Saved as off: the settings say it now. Only here: a switching-on that saves at this moment must not take
         # away the note of a newer revoke still waiting behind it (Codex re-audit 15.12., F-010). What stays is when
         # it was asked for, so a switching-on asked for before it, and run after it, is refused (F-302).
-        for key in changes:
+        for key in asking:
             if key in pending:
                 note_revoked(key, when)
             with contextlib.suppress(OSError):
@@ -1010,6 +1012,7 @@ def set_config(changes, now=None, asked=None):
     if set(changes) <= set(CONSENTS) and all(value is False for value in changes.values()):
         return revoke(changes, asked)
     grants = [key for key in CONSENTS if changes.get(key) is True]
+    revokes = [key for key in CONSENTS if changes.get(key) is False]
 
     def guard_grants():
         if any(grant_expired(key, asked) for key in grants):
@@ -1045,6 +1048,8 @@ def set_config(changes, now=None, asked=None):
     with config_lock():
         saved = read_config()
         guard_grants()
+        # The bar takes a consent back at once and runs the whole `set` in its turn: what is switched on since stays (F-415).
+        changes = {key: value for key, value in changes.items() if key not in revokes or not grant_expired(key, asked)}
         if looked_up and config_stamp() != stamp:
             # Settings saved during the Wi-Fi lookup (another window or terminal): a place chosen or Wi-Fi location
             # switched off then is newer and stays; Wi-Fi location is never switched on against it (Codex on 1.9.2, F-003).

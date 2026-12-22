@@ -50,9 +50,15 @@ def copy_name(name):
 
 def ours(folder):
     """Whether a folder holds nothing but what keep() copies (perhaps not all of it: a start may have been cut off) and
-    what Python compiled from it. One other file, or a link, and the folder is not touched (F-408)."""
-    found = [p.relative_to(folder) for p in folder.rglob('*') if p.is_symlink() or not p.is_dir()]
-    return all(str(p) in (*FILES, 'plugin') or p.parent.name == '__pycache__' and p.suffix == '.pyc' for p in found)
+    what Python compiled from it. One other file or folder, or a link, and it is not touched (F-408, F-417)."""
+    def known(path):
+        name = str(path.relative_to(folder))
+        if path.is_symlink():
+            return False
+        if path.is_dir():
+            return name in ('share', 'migration', 'share/__pycache__', 'migration/__pycache__')
+        return name in (*FILES, 'plugin') or path.parent.name == '__pycache__' and path.suffix == '.pyc'
+    return all(known(path) for path in folder.rglob('*'))
 
 
 def discard(old):

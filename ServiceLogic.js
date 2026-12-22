@@ -420,12 +420,13 @@ function readDue(statusText, tick) { return String(statusText || "") === "" || t
 
 // What tidies up once the plugin is gone (share/removal.py). The first --keep may still be putting its copy in place, so
 // this waits up to a second for it. It starts the copy the link names now: a later service has a copy of its own, and
-// removal.py then leaves everything to that one.
+// removal.py then leaves everything to that one. A `?` also stands for a slash, so a link out of the folder is
+// told apart first (F-418).
 function removalCommand(stateDir) {
   return ["/bin/sh", "-c",
     'n=0; while [ ! -L "$1/removal" ] && [ "$n" -lt 20 ]; do sleep 0.05; n=$((n + 1)); done; ' +
     'copy=$(readlink -- "$1/removal") || exit 0; ' +
-    'case "$copy" in .removal-????????) exec /usr/bin/python3 -P "$1/$copy/share/removal.py" --after ;; esac',
+    'case "$copy" in */*) ;; .removal-????????) exec /usr/bin/python3 -P "$1/$copy/share/removal.py" --after ;; esac',
     "sunshift-removal", stateDir]
 }
 

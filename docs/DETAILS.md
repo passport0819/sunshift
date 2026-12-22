@@ -655,7 +655,7 @@ on the same cases (the hold's range, the steps of the wheel, the late colour, th
 holds them to one answer.
 
 A status file that is valid JSON but holds a number the panel cannot be sent (infinity from `1e999`, `NaN`, a colour
-outside 1 to 20000 K, a brightness outside 0 to 100, a time more than 8.64e12 seconds from 1970) is read as one that
+outside 1 to 20000 K, a brightness outside 0 to 200, a time more than 8.64e12 seconds from 1970) is read as one that
 cannot be read at all: nothing of it is used and the panel stays usable. It shows Sunshift as not running when the service
 does not run, and no colour until the service writes a new status when it does.
 
