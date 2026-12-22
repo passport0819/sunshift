@@ -1868,6 +1868,17 @@ class RemovedBeforeFinish(MigrationCase):
         # As its own first lines say: the settings stay, the state folder goes.
         self.assertFalse((self.home / '.local/state/sunshift').exists())
 
+    def test_sunshift_installed_again_finishes_the_update(self):
+        # Last audit of 2.2, promises-2: the way out DETAILS names first, as it keeps what the user changed since.
+        self.removed_unfinished()
+        self.sunset.write_text('profile { time = 6:00 }\n')
+        self.update()
+        self.assertEqual(self.check(), 'service')
+        self.finished()
+        self.assertEqual(self.check(), '')
+        self.assertEqual(self.sunset.read_text(), 'profile { time = 6:00 }\n')
+        self.assertEqual(self.sunset.with_name('hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+
     def test_the_state_folder_deleted_first_loses_the_earlier_file(self):
         # Why DETAILS puts its warning before the `rm -rf`: the backup in the state folder is the only copy.
         self.removed_unfinished()
