@@ -1656,6 +1656,29 @@ class OwnShortcutsOf19(MigrationCase):
         self.assertIn('require("hypr.sunshift")', self.lua.read_text())
         self.assertEqual(self.check(), '')
 
+    def test_keys_in_a_kept_file_that_lose_their_command_are_named(self):
+        # Last audit of 2.2, migration-6: the file stayed, but not the command its keys of 1.9 run, and nothing said so.
+        module = self.lua.with_name('sunshift.lua')
+        note = (f'Note: the shortcuts in {module} that run the command of Sunshift 1.9 do nothing any more, because that command goes. '
+                'You can delete those lines; the panel can add the Super + brightness keys again.')
+        self.install_1_9()
+        module.write_text(module.read_text() + 'o.bind("SUPER + K", "mine", "kitty")\n')
+        self.update()
+        self.assertIn(note, self.finish('--preview').stdout)
+        self.assertIn(note, self.finished())
+        self.assertFalse((self.home / '.local/bin/sunshift').exists())
+        # Not of a file without such keys, nor when the command is the user's own and stays.
+        for text, command in (('-- my own keys\n', None), (None, '#!/bin/sh\necho mine\n')):
+            with self.subTest(text=text):
+                self.setUp()
+                module = self.lua.with_name('sunshift.lua')
+                self.install_1_9()
+                module.write_text(text or module.read_text() + '-- mine\n')
+                if command:
+                    (self.home / '.local/bin/sunshift').write_text(command)
+                self.update()
+                self.assertNotIn('do nothing any more', self.finished())
+
     def test_own_lines_that_call_or_name_sunshift_keep_the_file(self):
         # Codex release review 15.12., F-001: every line with the word Sunshift counted as 1.9's own, and so did
         # every comment, so the update deleted the file with a key or note the user had added.

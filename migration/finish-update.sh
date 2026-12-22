@@ -488,6 +488,9 @@ changed_hypr=false
 # is gone: the other way round Hyprland would fail to load a file that is no longer there (release audit 14.12., A02).
 if $keep_line; then
   echo "Note: $HYPR/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays, and so does the line in hyprland.lua that loads it."
+  if launcher_of_1_9 && grep -qF '/.local/bin/sunshift' -- "$HYPR/sunshift.lua" 2>/dev/null; then
+    echo "Note: the shortcuts in $HYPR/sunshift.lua that run the command of Sunshift 1.9 do nothing any more, because that command goes. You can delete those lines; the panel can add the Super + brightness keys again."
+  fi
 elif [[ -e $lua || -L $lua ]]; then
   loads=0
   python3 "$SRC/menu.py" required "$lua" || loads=$?

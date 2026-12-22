@@ -535,6 +535,7 @@
   "the bar did not answer, so Omarchy's own night light is still in charge of the night-light key. Try again, or run: omarchy plugin enable %1": "die Leiste hat nicht geantwortet, also bedient Omarchys eigenes Nachtlicht noch die Nachtlicht-Taste. Versuch es noch mal oder führe aus: omarchy plugin enable %1",
   "the files of Sunshift 1.9 in %1 could not all be removed. Make that folder and the folders in it writable, then try again.": "die Dateien von Sunshift 1.9 in %1 ließen sich nicht alle entfernen. Mach diesen Ordner und die Ordner darin beschreibbar und versuch es dann noch mal.",
   "the files of Sunshift 1.9 in %1 could not be marked for removal, so they stay. Make that folder writable and take away anything named %2 in it, then try again.": "die Dateien von Sunshift 1.9 in %1 ließen sich nicht zum Entfernen markieren und bleiben deshalb. Mach diesen Ordner beschreibbar und entferne darin alles mit dem Namen %2 und versuch es dann noch mal.",
+  "the shortcuts in %1 that run the command of Sunshift 1.9 do nothing any more, because that command goes. You can delete those lines; the panel can add the Super + brightness keys again.": "Die Tastenkürzel in %1, die den Befehl von Sunshift 1.9 ausführen, tun nichts mehr, weil dieser Befehl wegfällt. Du kannst diese Zeilen löschen; die Super + Helligkeitstasten kann das Panel wieder anlegen.",
   "then %1 min to the late colour": "dann %1 min bis zur Spätfarbe",
   "tomorrow %1": "morgen %1",
   "twilight · %1 min today": "Dämmerung · heute %1 min",
