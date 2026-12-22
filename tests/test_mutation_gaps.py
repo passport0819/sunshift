@@ -853,8 +853,10 @@ class RemovalTidy(TempCase):
 
     def test_the_icons_place_read_before_the_wait_is_used_when_its_file_went_meanwhile(self):
         self.assertEqual(self.tidy(before='place'), dict(indicator=dict(shown=1, saved='place')))
-        # Gone alone, its folder still there: the icon came back meanwhile, and what the user did after that counts.
-        (removal.state()).mkdir(parents=True)
+        # Gone alone, the link beside it still there: the icon came back meanwhile, and what the user did after that counts.
+        removal.state().mkdir(parents=True)
+        self.assertEqual(self.tidy(before='place'), dict(indicator=dict(shown=1, saved='place')))  # only made anew
+        (removal.state() / 'removal').symlink_to('mine')
         self.assertEqual(self.tidy(before='place'), {})
         shutil.rmtree(removal.state())
         self.assertEqual(self.tidy(before='place', remembered='newer'), dict(indicator=dict(shown=1, saved='newer')))

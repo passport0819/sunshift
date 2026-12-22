@@ -449,6 +449,15 @@ class Locking(TempCase):
                 sunshift.relocate(4711)  # quietly: nothing failed
                 self.assertEqual(sunshift.load_config()['location'], ZURICH)
                 self.assertFalse((sunshift.STATE / 'locate.json').exists())
+        # Gone while the sun times there were worked out: neither the place nor its calendars stay.
+        real = solar.check_offsets
+        before = sorted(str(path) for path in sunshift.STATE.rglob('*.json'))
+        parent[0] = 4711
+        with mock.patch.object(solar, 'locate_wifi', lambda **_: bern), \
+                mock.patch.object(solar, 'check_offsets', lambda *args: ends(real(*args))):
+            sunshift.relocate(4711)
+        self.assertEqual(sunshift.load_config()['location'], ZURICH)
+        self.assertEqual(sorted(str(path) for path in sunshift.STATE.rglob('*.json')), before)
         # The check right before the request leaves says it too; with the daemon still there all is as before.
         asked = []
         for parent[0], leaves in ((4711, True), (4711, False)):

@@ -1934,6 +1934,7 @@ class ChangedFilesOf1_9(MigrationCase):
                          ('ExecStart=.*', 'ExecStart=/usr/bin/nice -n 10 %h/.local/bin/sunshift daemon'),
                          ('ExecStart=.*', 'ExecStart=/bin/sh -c "sleep 5; exec %h/.local/bin/sunshift daemon"'),
                          ('ExecStart=.*', 'ExecStart=-%h/.local/bin/sunshift daemon'),
+                         ('ExecStart=.*', 'Environment=MODE=daemon\nExecStart=/usr/bin/python3 %h/.local/share/sunshift/sunshift.py ${MODE}'),
                          # systemd's escape for a letter of the path
                          ('ExecStart=.*', lambda _: 'ExecStart=/usr/bin/python3 "%h/.local/share/sun\\x73hift/sunshift.py" daemon'),
                          ('ExecStart=.*', 'ExecStart=/usr/bin/python3 ${HOME}/.local/share/sunshift/sunshift.py daemon'),

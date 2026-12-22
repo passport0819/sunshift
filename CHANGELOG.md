@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0 (unreleased)
+## 2.2.0 (2026-12-22)
 
 Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a last
 review after that (9 findings, F-301 to F-309) with a search area by area that followed it (the points with a name

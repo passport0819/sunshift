@@ -157,9 +157,9 @@ def tidy(plugin, mine, memory):
     except (OSError, ValueError) as error:
         done['keys'] = dict(error=str(error))
     try:
-        # Only while the whole folder is gone (deleted along with the plugin): a memory gone alone was cleared, as the icon
-        # came back meanwhile, and what the user did since counts.
-        memory = indicator.remembered() or (None if state().is_dir() else memory)
+        # Only when the state was deleted along with the plugin, its link too: a memory gone alone was cleared, as the
+        # icon came back meanwhile, and what the user did since counts.
+        memory = indicator.remembered() or (None if os.path.lexists(state() / 'removal') else memory)
         if still(plugin, mine) and memory:
             done['indicator'] = indicator.show(memory)
     except (OSError, ValueError) as error:

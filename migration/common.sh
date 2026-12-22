@@ -110,7 +110,7 @@ bare() { printf '%s' "${1//[\"\'\\]/}"; }
 # program folder or in the one its command names (another than today's when XDG_DATA_HOME was set for the install), or
 # that command itself, also through another command (nice, sh -c). Read as systemd reads it: a backslash at the end
 # goes on in the next line, %h and ${HOME} are the home folder, %% and $$ are one sign, and a sign such as - may stand
-# first. A command that only reads the program (no `daemon` behind it) does not run it. A sunshift.py in any other folder is the user's (a checkout, say), and so is one in these folders that is not
+# first. A command that only reads the program (nothing behind it, where `daemon` stands) does not run it. A sunshift.py in any other folder is the user's (a checkout, say), and so is one in these folders that is not
 # 1.9's.
 unit_starts_1_9() {
   local line folder
@@ -123,11 +123,11 @@ unit_starts_1_9() {
   printf -v line %b "$line"  # \x20 and the like
   line=" $(bare "$line") "
   for folder in "$DATA" "$(launcher_folder)"; do
-    [[ -n $folder && $line == *" $(bare "$folder")/sunshift.py "*daemon* ]] || continue
+    [[ -n $folder && $line == *" $(bare "$folder")/sunshift.py "?* ]] || continue
     [[ ! -e $folder/sunshift.py ]] || program_of_1_9 "$folder" || program_being_removed "$folder" || continue
     return 0
   done
-  launcher_of_1_9 && [[ $line == *" $(bare "$BIN/sunshift") "*daemon* ]]
+  launcher_of_1_9 && [[ $line == *" $(bare "$BIN/sunshift") "?* ]]
 }
 # unit_of_1_9: sunshift.service is the one every install.sh from 1.3 to 1.9.4 wrote, as written: the same lines, and
 # a start command that runs its program (the folder in it may be quoted, with systemd's backslash escapes: 1.9 wrote a
