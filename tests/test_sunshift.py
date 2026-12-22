@@ -261,6 +261,7 @@ class Locking(TempCase):
                 ('a place', {}, lambda: sunshift.set_config(dict(mode='solar', location=ZURICH)), dict(location=ZURICH)),
                 ('a consent taken back', dict(osm_search=True), lambda: sunshift.set_config(dict(osm_search=False)), dict(osm_search=False)),
                 ('the brightness keys', {}, lambda: sunshift.step_brightness('down'), dict(brightness=95)),
+                ('the wheel in the evening', {}, lambda: sunshift.night_step(1), dict(night=sunshift.DEFAULT['night'] - sunshift.HOLD['step'])),
                 ('the screen turned up', dict(brightness=70), sunshift.undim, dict(brightness=100)),
                 ('a screen', {}, lambda: sunshift.set_screen('DP-1', 'neutral'), dict(neutral_screens=['DP-1'])),
                 ('an app added', dict(pause_apps=['mpv']), sunshift.add_front_app, dict(pause_apps=['mpv', 'gimp'])),

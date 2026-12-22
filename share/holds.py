@@ -332,12 +332,15 @@ def night_step(steps, now=None, asked=None):
         if wheel_mode(c, now, timed, app, profile) == 'hold':
             return wheel_hold(steps, c, now)
         scheduled = not (timed or app or profile)
-    with S.config_lock():
+
+    def save(read):
         c = S.load_config()
         night = max(HOLD['minimum'], min(c['day'], c['night'] - steps * HOLD['step']))
         if night != c['night']:
             c = c | dict(night=night)
-            S.atomic_json(S.CONFIG / 'config.json', c)
+            S.atomic_json(S.CONFIG / 'config.json', c, read)
+        return c, night
+    c, night = S.change_config(save)
     if shown:
         seen = night
         if scheduled and late_share(c, now) > 0:

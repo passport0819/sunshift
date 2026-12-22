@@ -357,12 +357,60 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 - Every file Sunshift replaces by a copy (settings, state, calendars, the bar memory, `hyprland.lua`, the key file and
   the menu file) is written to the disk before it takes the old file's place, and its folder after, so a power cut
   does not leave an empty file (user's choice after the final review of 2.1).
-- **Finish the update** leaves a file of 1.9 that you changed since. Before, it took the service file, the addition for
-  hyprsunset's service and the old panel folder by their names alone: a service with a
-  line of yours, an addition you had extended and a panel with your own changes were removed or stopped. Now each is
-  judged by what it holds, byte for byte against what 1.9 wrote: a service you changed is neither stopped nor removed,
-  an addition you changed stays, and a panel folder whose `Panel.qml` or `manifest.json` you changed stays whole. The
-  output names each of them, and the panel does not offer the update again because of them (marketplace review of 2.0).
+- **Finish the update** no longer loses a file of 1.9 that you changed since. Before, it took the service file, the
+  addition for hyprsunset's service, the old panel folder and the old program by their names alone. Now each is judged
+  by what it holds: an addition you changed stays, and a panel folder whose `Panel.qml` or `manifest.json` you changed
+  stays whole. A changed service that still starts the program of 1.9 is stopped and disabled, as its program goes, and
+  its file is kept as `sunshift.service.before-sunshift-2`; one that starts anything else is not touched. Changed files
+  of the program are kept in `~/.local/share/sunshift-changed-files`. The output and the preview name each of them, and
+  the panel does not offer the update again because of them (marketplace review of 2.0).
+- **Finish the update** keeps the whole menu file beside it as `omarchy-menu.jsonc.before-sunshift-2` when a line
+  between Sunshift's marks is not one 1.9 wrote. Before, a row or note of your own there went with Sunshift's rows.
+- `hyprland.lua`, the menu file, `hyprsunset.conf` and Sunshift's key file are compared once more with what was read
+  right before they are replaced. When something else saved one meanwhile, it stays as it is and Sunshift asks you to
+  try again. Before, the newer version was overwritten.
+- Taking Sunshift's line or rows out of a file with Windows line ends leaves those line ends as they are. Before, the
+  whole file came back with other line ends.
+- **Remove Super + brightness keys** also knows its line in `hyprland.lua` when you rewrote it as a plain `require`.
+  Before, the line stayed and the file it loads was deleted, which stops Hyprland's settings at that line.
+- **Finish the update** knows the unchanged panel folder of 1.3.0 to 1.7.3 and removes it. Before, it stayed, with a
+  note that it had been changed.
+- **Finish the update** says when keys in a shortcut file that stays run the removed command of 1.9, and explains a
+  linked `hyprsunset.conf` that Sunshift 1.9.1 or older wrote its two lines into: it stays, and the note says where
+  your earlier settings are.
+- The command in the details that takes the line for the `Super` + brightness keys out by hand leaves a line alone
+  that you joined another statement to.
+- An edit of `config.json` saved by an editor or another program while Sunshift was changing the file is kept: the
+  change is made once more on the newly saved file, and refused with a message if the file changes again. Before, the
+  edit was silently put back.
+- The place list's index and its stamp are written through newly created files with names nobody can guess, never
+  through a link that lay at a temporary name.
+- Omarchy's night-light icon that you put back yourself is no longer remembered as hidden by Sunshift, so hiding it
+  later in Omarchy's own settings lasts when the plugin is removed.
+- When the bar answers a hide too late, Sunshift looks once more before it reports a failure, and it keeps the icon's
+  entry remembered while the bar may still carry the request out.
+- Deleting `~/.local/state/sunshift` while the tidying after `omarchy plugin remove` is waiting no longer stops it:
+  the keys go and the icon comes back.
+- When the tidying after a removal fails, a desktop notification says what is left to do by hand and in which file.
+  Before, the error went where nobody could see it.
+- Screens of their own: a reload of the bar no longer sets every screen neutral for some seconds. Quickshell ends the
+  background process before it can ask the helper to wait, so the helper now waits by itself, up to 20 seconds, for
+  the next process.
+- A Wi-Fi lookup that runs in the background while the plugin is switched off or removed no longer sends the access
+  points nearby, and saves nothing. Before, it went on after Sunshift was gone.
+- Switching the plugin off with a hyprsunset that hangs no longer keeps Sunshift from starting again: each call has 3
+  seconds, and the status says that the colours were not reset.
+- What the service leaves behind when it goes signals a process only after checking that it is Sunshift's own
+  background process, and it writes the status through a new file of its own instead of a name known beforehand, so a
+  link put there is not followed.
+- A helper for single screens that was taken over from the process before is never mistaken for another process that
+  got its number, and a helper that cannot be ended no longer holds the background process up for good.
+- The place you search for, the place you choose with its coordinates, the other settings and the name of an app you
+  take off the list no longer stand in the arguments of the processes the panel and the bar's service start, where
+  every account on the computer could read them while they ran. They go to the program over standard input.
+- `set`, `locate` and `app remove` accept `--stdin` and then read the settings, the place or the app from standard
+  input, at most 64 KiB and for at most 10 seconds. The argument form works as before.
+- The message about a missing hyprsunset names the package to install and no longer a command.
 
 ### Changed
 
@@ -387,7 +435,7 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   selection (GeoNames' cities1000, which also holds smaller seats and places without a known population).
 - The README and the details say what comes first when Sunshift is removed after an update from 1.9: **Finish the
   update**. Removing the plugin does not end Sunshift 1.9, whose service, keys and command then stay; the way out
-  is the uninstaller of 1.9, which is named. The command that deletes what Sunshift remembers now warns that after
+  is to install Sunshift again and finish the update; the uninstaller of 1.9 is named too, with what it can overwrite. The command that deletes what Sunshift remembers now warns that after
   such an update the folder holds the only copy of the files from before 1.9 (migration-1).
 - The README and the details say that after an update from 2.0 the bar is restarted once before Sunshift is
   removed: a bar that still runs the 2.0 it loaded keeps no copy for the tidying and tidies nothing (doku-2).

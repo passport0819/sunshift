@@ -350,6 +350,16 @@ sunshift app list
 sunshift locate --online --no-osm Bern   # an online search that never asks OpenStreetMap, whatever its switch says
 ```
 
+Text typed as an argument of a command in a terminal, such as the place after `locate` or the settings after `set`, is
+visible to other accounts on this computer while the command runs, because every account can read the list of
+processes. This also goes for the `omarchy-shell passport0819.sunshift` commands. The panel does not do this: it hands
+places, settings and app names to the program over standard input. You can do the same with `--stdin`, which `set`,
+`locate` and `app remove` accept (at most 64 KiB, and the input has to end within 10 seconds):
+
+```bash
+sunshift locate --stdin < place.txt
+```
+
 ## Super + brightness keys
 
 Sunshift can dim the picture below the screen's own minimum. To do that from the keyboard, open the panel's settings
@@ -360,15 +370,17 @@ and one line in `~/.config/hypr/hyprland.lua` that loads it. Keys you already us
 
 Lines of your own that you add to `sunshift_keys.lua` stay: **Remove** then takes out only Sunshift's three
 shortcuts and keeps the file and the line that loads it for yours. A link in its place is yours too and is never
-replaced or deleted.
+replaced or deleted, but **Remove**, and removing Sunshift, take out the line in `hyprland.lua` that loads it: load the
+file again with a line of your own if you need it.
 
 Removing Sunshift takes the keys out too, as long as Sunshift is switched on then (see [Removing](#removing)).
 If you removed it while it was switched off, without removing the keys first, they stay, do nothing and show no
-error. To take them out by hand, first the line that loads the file (only that line, at the start of a line, not a
-comment or a similarly named module):
+error. To take them out by hand, first the line that loads the file (only that line as Sunshift wrote it, with or
+without its comment; not a commented-out line, a similarly named module, or a line you joined another statement to. If
+you rewrote it as a plain `require`, delete it yourself before the file):
 
 ```bash
-sed -i --follow-symlinks '/^[[:space:]]*pcall(require, "hypr\.sunshift_keys")/d' ~/.config/hypr/hyprland.lua
+sed -i --follow-symlinks '/^[[:space:]]*pcall(require, "hypr\.sunshift_keys")[[:space:]]*;\{0,1\}[[:space:]]*\(--.*\)\{0,1\}$/d' ~/.config/hypr/hyprland.lua
 ```
 
 `--follow-symlinks` keeps a `hyprland.lua` that is a link (into a folder of dotfiles, say) a link and changes the file
@@ -388,6 +400,9 @@ remembers the entry (with its own settings, if it had any) and its place in `~/.
 icon out by hand), it goes right after the last indicator in your list that comes before it in Omarchy's own order,
 or first if there is none. The button is offered only when the bar has indicators, and the icon is never added twice.
 When it is the only indicator in your bar it stays, because Omarchy reads an empty list as all of its indicators.
+Put the icon back in Omarchy's own settings, and Sunshift forgets that it hid it, the next time the panel is opened or
+the bar starts Sunshift (not within 10 minutes of the hide, which may still be under way). If the bar does not confirm
+a change in time, Sunshift says that the bar may still make it, and keeps the entry remembered until then.
 
 ## Single screens
 
@@ -408,13 +423,14 @@ screen that is not connected) and `kelvin` (empty where no colour applies or not
 While at least one screen stays neutral, Sunshift's own helper (`share/ctm.py`) takes hyprsunset's place: it takes
 over hyprsunset's colour, ends your hyprsunset (only your own), sets each screen through Hyprland's protocol
 `hyprland-ctm-control-v1` with hyprsunset's colour formula, and answers hyprsunset's socket, so `hyprctl
-hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no screen stays neutral, the helper ends
-and hyprsunset is back. Should the helper end by accident, Sunshift starts it again; after three failures within ten
+hyprsunset`, `Super + Alt + N` and the brightness keys work as before. When no screen stays neutral any more while Sunshift runs, or when you quit
+Sunshift, the helper ends and hyprsunset is started again; not when you switch the plugin off or remove it (see
+[Removing](#removing)). Should the helper end by accident, Sunshift starts it again; after three failures within ten
 minutes, or at once when another program holds the screens' colours, every screen follows the schedule through
 hyprsunset and the panel says why. After three failures it also says how to try again: click the button of the
 screen that is to stay neutral, wait until its text changes, then click it again (two clicks faster than the panel
 redraws both switch the screen off). Across a reload of the bar's settings the helper stays and keeps the colours:
-the process that goes asks it to wait, and the next one takes it over; when none comes within 20 seconds, it ends
+once its process is gone it waits, and the next one takes it over; when none comes within 20 seconds, it ends
 and the screens go neutral. Without `python-pywayland` the panel says which package to install, and nothing changes.
 
 A list in `neutral_screens` that Sunshift cannot read (edited by hand: an entry that is no screen name, more than 16
@@ -459,16 +475,32 @@ undone is left alone, and a run that failed is finished by the next one once the
 power cut, say) while it removed the old program: a mark it leaves in that folder first says that it is 1.9's. From the old
 program folder `~/.local/share/sunshift` and the install backup only the files Sunshift 1.9 put there go, one by
 one, never a whole folder and never through a link: a file of your own there, or one behind a link, stays, and
-the output names the folder that stays with it. The same goes for a file of 1.9 that you changed since: the service file `sunshift.service`, the addition for
-hyprsunset's service (`hyprsunset.service.d/sunshift.conf`) and the old panel folder `~/.config/omarchy/plugins/sunshift.panel`
-are judged by what they hold, byte for byte against what 1.9 wrote. A service you changed is neither stopped nor
-removed; an addition you changed stays; a panel folder whose `Panel.qml` or `manifest.json` you changed stays whole.
-The output names each of them, and the panel does not offer **Finish the update** again because of them. A menu file that cannot be read, or one that is a link to a file
+the output names the folder that stays with it. A file of 1.9 that you changed since is not lost either. The files are judged by what they hold:
+
+- The service file `sunshift.service`: when you changed a line and it still starts the program of 1.9, the service is
+  stopped and disabled, because its program goes, and your file is kept beside it as
+  `sunshift.service.before-sunshift-2`, a name systemd does not read. A `sunshift.service` that starts anything else,
+  also a `sunshift.py` in a folder of your own, is yours: it is neither stopped nor removed.
+- The files of the old program in `~/.local/share/sunshift`: each one that is not as a release from 1.3.0 to 1.9.4
+  installed it (`migration/program-of-1-9.sha256` lists them) is kept in `~/.local/share/sunshift-changed-files`. The
+  index of the place list and Python's compiled copies, which the program made itself, are not kept.
+- The menu file: when a line between Sunshift's marks is not one 1.9 wrote, the whole file as it was is kept beside it
+  as `omarchy-menu.jsonc.before-sunshift-2` before the rows go.
+- The addition for hyprsunset's service (`hyprsunset.service.d/sunshift.conf`) and the old panel folder
+  `~/.config/omarchy/plugins/sunshift.panel` stay where they are when you changed them; the panel folder stays whole
+  when its `Panel.qml` or `manifest.json` was changed.
+
+When one of these names is taken, a number is put behind it. The files are kept before anything is removed; when one
+cannot be kept, nothing is changed. The output and the preview name each of them, and the panel does not offer
+**Finish the update** again because of them. `hyprland.lua`, the menu file and `hyprsunset.conf` are compared once more
+with what was read right before they are replaced: when something else saved one meanwhile, it stays as it is and the
+update asks you to try again. Only a save in the very moment between that look and the replacement cannot be seen. A menu file that cannot be read, or one that is a link to a file
 that cannot be reached right now (on a drive that is not mounted, say), stops the update before anything changes:
 Sunshift's rows may be in it, and they would come back with it. After a run from the button the panel shows these notes (where an
 earlier `hyprsunset.conf` was put, what stays and why, a step left to do by hand) until you hide them or the bar
 restarts. The `Super` + brightness keys of 1.9 go with the old shortcut file: add them again with the
-button in the panel's settings. The `sunshift` command is gone; see [Commands](#commands).
+button in the panel's settings. A shortcut file with lines of your own stays; the keys of 1.9 in it do nothing any more,
+because the command they run is gone, so you can delete those lines. The `sunshift` command is gone; see [Commands](#commands).
 
 ## Removing
 
@@ -484,13 +516,24 @@ starts Sunshift, from 2.2 on; switching it off (`omarchy plugin disable`), an up
 none of it. A new copy supersedes the old one. When clearing old copies Sunshift leaves a folder with any other file or
 link in it as it is.
 
+If the keys cannot be taken out (Hyprland's settings cannot be written, say) or the bar does not take the icon back, a
+desktop notification in English says what is left to do by hand and in which file. It needs `notify-send`; without it
+the keys or the icon stay without a word, and the steps under "Already removed" below apply.
+
+If a screen was set to stay neutral when you switched Sunshift off or removed it, no hyprsunset runs afterwards:
+Sunshift's helper had taken its place, and nothing starts it again. Omarchy's night light starts one when you switch it
+on. To start it yourself, for example for the times in your `hyprsunset.conf`, run `omarchy-restart-hyprsunset`.
+
 After an update, two things come first:
 
 - After an update from 1.9, click **Finish the update** first: removing the plugin does not end Sunshift 1.9. Until
   that click the old service keeps the schedule and colours the screens, and its keys, its menu entries and the
-  `sunshift` command stay, also after the plugin is gone. If you removed the plugin without the click, run the
-  uninstaller of 1.9, `~/.local/share/sunshift/uninstall.sh`: it ends 1.9 and puts your earlier files back. Your
-  settings stay; what Sunshift remembers (`~/.local/state/sunshift`) goes with it.
+  `sunshift` command stay, also after the plugin is gone. If you removed the plugin without the click,
+  install Sunshift again (the install command in the README), open the panel, click **Finish the update**, and then
+  remove the plugin. The uninstaller of 1.9, `~/.local/share/sunshift/uninstall.sh`, ends 1.9 too, but it removes the
+  service, the program and the old panel by their names, and the one of 1.9.1 and older puts the `hyprsunset.conf`
+  from before Sunshift over yours without a look at it. Copy any of these files you changed before you run it. What
+  Sunshift remembers (`~/.local/state/sunshift`) goes with it; your settings stay.
 - After an update from 2.0, restart the bar once (`omarchy restart shell`, or log in anew) before you remove
   Sunshift. The tidying is the work of the 2.2 that the bar has loaded; a bar that still runs the 2.0 it loaded
   before the update keeps no copy and tidies nothing. Removed without the restart: see "Already removed" below.
@@ -502,8 +545,10 @@ and add `"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omar
 
 Your settings and what Sunshift remembers stay for a later install. Not after an update from 1.9 that is not
 finished yet: `~/.local/state/sunshift/install-backup` then holds your files from before Sunshift 1.9 (your earlier
-`hyprsunset.conf` and menu file), in their only copy, until **Finish the update** or the uninstaller of 1.9 has put
-them back. To remove the settings and what Sunshift remembers too:
+`hyprsunset.conf` and menu file), in their only copy, until **Finish the update** (or the uninstaller of 1.9, see above) has put
+them back. To remove the settings and what Sunshift remembers too, wait about ten seconds after removing the plugin,
+until the keys are gone and the icon is back: the tidying starts from the folder this deletes. Once it has started it
+finishes without that folder; deleted before that, the keys and the icon stay as they are.
 
 ```bash
 rm -rf ~/.config/sunshift ~/.local/state/sunshift ~/.cache/sunshift
@@ -554,7 +599,8 @@ Network access happens only when you ask for it:
   that also holds for the first lookup right after it was switched on, and for a switching-off sent with the `set`
   command of the bar, which does not wait behind the commands before it. An earlier request to turn the switch
   on, still waiting in the panel or the bar, cannot turn it back on after that. Other settings saved during that first
-  lookup stop it too: switch it on again then. With fixed times Wi-Fi location sends nothing, though its switch
+  lookup stop it too: switch it on again then. When you switch the plugin off or remove it while a background lookup runs,
+  a request that has not left by then is not sent either, and nothing is saved. With fixed times Wi-Fi location sends nothing, though its switch
   stays on; it looks the place up again once you choose sun times.
   Network names are not sent, networks whose name ends in `_nomap` (in any spelling) are skipped, so are addresses
   that a device made up itself (phone hotspots and the like: the second hex digit is 2, 6, A or E), and your IP address
@@ -602,8 +648,11 @@ Like any web request, these services see your IP address. Their own privacy poli
   a file system refuses to flush a folder, the file is in place all the same. Only the index of the place list and its
   stamp, which are built again when lost, and the link to the removal helper are swapped in without that.
   A file that is replaced keeps its mode (a settings file you made `0644` stays `0644`); a new file (the home
-  coordinates, the Wi-Fi lookup result, the calendars) stays private, `0600`, whatever your umask is. The one exception is a new Hyprland menu file, which gets the mode any new file would get from your umask (`0644` under the usual `022`); Sunshift only reads the umask and never sets it.
+  coordinates, the Wi-Fi lookup result, the calendars) stays private, `0600`, whatever your umask is. The panel does not put the coordinates into the arguments of a command either, which other accounts could read. The one exception is a new Hyprland menu file, which gets the mode any new file would get from your umask (`0644` under the usual `022`); Sunshift only reads the umask and never sets it.
   This includes putting the remembered bar layout back after a hide that was refused or cancelled: it is written the same way, never in place.
+- When an editor or another program saves `config.json` while Sunshift is changing it, Sunshift makes its change once
+  more on the newly saved file, so both stay. If the file changes a second time, Sunshift saves nothing and says so.
+  Left is the moment between the last look at the file and its replacement.
 - After `omarchy plugin update`, the running bar keeps the old panel until it restarts. The panel notices the new version in the plugin folder (`share/VERSION`, else `manifest.json`) and says so at its top, naming both versions, with a **Restart the bar** button (it runs `omarchy restart shell`). The note goes away when the folder holds the loaded version again.
 - Sunshift takes its plugin folder gone for more than 2 seconds as removed, while it was switched on: a folder moved
   or deleted by hand counts like `omarchy plugin remove`, and the `Super` + brightness keys go and Omarchy's

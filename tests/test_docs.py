@@ -253,7 +253,7 @@ class Details(unittest.TestCase):
         self.assertIn('`migration/take-over.sh`', part)
         self.assertNotIn('finish-update.sh', part)
         logic = (ROOT / 'ServiceLogic.js').read_text()
-        for name in re.findall(r'migration/[\w.-]+\.sh', read(DETAILS_PATH)):
+        for name in re.findall(r'migration/[\w.-]+\.sh(?:a256)?\b', read(DETAILS_PATH)):
             self.assertTrue((ROOT / name).exists(), name)
         self.assertIn('"migration/take-over.sh"', logic)
 
