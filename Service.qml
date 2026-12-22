@@ -578,6 +578,9 @@ Item {
       'reset() { e=null; near=0; mine=$(sed -n "s/.*\\"sent\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); ' +
       '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(timeout 3 hyprctl hyprsunset temperature 2>/dev/null 9>&-); ' +
       'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&- || e=1; fi; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
+      // The laptop's brightness back where it stood before the dimming, unless somebody changed it since (laptop.py).
+      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; ' +
+      '[ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$(of low)" ] && [ "$(of before)" -gt 0 ] 2>/dev/null && timeout 3 brightnessctl -q -d "$v" set "$(of before)" >/dev/null 2>&1 9>&-; rm -f "$l"; fi; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       't=$(mktemp "$2.XXXXXX") && printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$t" && mv -f "$t" "$2" || rm -f "$t"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',

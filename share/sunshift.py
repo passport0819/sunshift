@@ -74,7 +74,7 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
                mode='manual', location=None, sunrise_offset=0, sunset_offset=0, auto_locate=False,
                brightness=100, pause_apps=[], pause_fullscreen=False, hints=True, osm_search=False, twilight=False,
                neutral_screens=[], bedtime=False, bedtime_start='23:00', bedtime_night=2700, bedtime_brightness=100,
-               preview_tried=False, place_later=False)
+               preview_tried=False, place_later=False, laptop_low=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
 NO_HYPRSUNSET = 'hyprsunset is not installed, so Sunshift cannot colour the screen. Install the package hyprsunset.'
@@ -243,7 +243,7 @@ def validate(config):
     c['pause_apps'] = list({a.strip().lower(): a.strip() for a in reversed(apps)}.values())[::-1]
     # hints: the panel's grey notes; preview_tried: the panel's one-time line on the day preview goes for good;
     # place_later: "Keep fixed times" folded the first-start place box for good (sun times still need a place)
-    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight', 'bedtime', 'preview_tried', 'place_later'):
+    for key in ('pause_fullscreen', 'hints', 'osm_search', 'twilight', 'bedtime', 'preview_tried', 'place_later', 'laptop_low'):
         if type(c[key]) is not bool:
             raise ValueError(f'{key}: Use true or false.')
     if c['night'] > c['day']:
@@ -1137,7 +1137,7 @@ SETTING_NAMES = dict(
     pause_fullscreen='Pause in full screen', hints='Hints', osm_search='Online search also asks OpenStreetMap',
     twilight='Fade through twilight', neutral_screens='Neutral screens', bedtime='Bedtime',
     bedtime_start='Bedtime starts', bedtime_night='Late colour', bedtime_brightness='Late brightness',
-    preview_tried='Day preview hint', place_later='Keep fixed times')
+    preview_tried='Day preview hint', place_later='Keep fixed times', laptop_low='Laptop screen at 0 % while dimmed')
 
 
 def setting_names(keys):
@@ -1473,7 +1473,9 @@ def quit_sunshift(patience=QUIT_PATIENCE):
     if state.get('stopped') and isinstance(updated, (int, float)) and updated >= asked:
         neutral = not state.get('error')  # the daemon ended for this Quit and said how
     else:
-        # The daemon was dead already and could not say so itself (Carbon F-013).
+        # The daemon was dead already and could not say so itself (Carbon F-013), nor put the laptop's brightness back.
+        import laptop
+        laptop.restore()
         with contextlib.suppress(OSError):
             atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
         # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).

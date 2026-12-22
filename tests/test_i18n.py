@@ -18,7 +18,7 @@ import sunshift
 EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
 DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
 QML_FILES = tuple(sorted(p.name for p in ROOT.glob('*.qml') if p.name != 'Strings.qml'))  # the panel is in several files
-PY_FILES = ('share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/loop.py', 'share/panel_data.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
+PY_FILES = ('share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/laptop.py', 'share/loop.py', 'share/panel_data.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
 # A key handed to tr() (the panel's, the service's words.t()), as the first argument.
 KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
@@ -37,7 +37,7 @@ NOT_WORDS = {
 MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/(?:(?:run|removal)\.py|VERSION)|'
                      r'migration/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
 # Shell code the service runs, and its own words for Omarchy's night-light commands.
-SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock|sed|tr|case) ')
+SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock|sed|tr|case|brightnessctl) ')
 
 
 def qml_literals(path):

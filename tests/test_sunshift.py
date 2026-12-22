@@ -6460,6 +6460,7 @@ class Startup(TempCase):
         return line[-1].split()[1:]
 
     def test_the_panel_and_the_status_load_only_what_they_use(self):
+        self.loaded('locate', '--prepare')  # the index is there, whichever test came first: building it needs more
         for args in (['status'], ['panel'], ['locate', '--live', 'Bern'], ['--version']):
             self.assertEqual(self.loaded(*args), [], args)
 

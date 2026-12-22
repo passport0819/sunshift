@@ -25,6 +25,7 @@ from holds import (
     PAUSE_DAMAGED, active_preview, end_expired, end_profile_brightness, follow_zone, profile_problem,
     read_pause
 )
+import laptop
 from desktop import (
     LOOK_AGAIN, Watch, after_profile_time, backlight_files, close_fd, code_version,
     forget_old_searches, hyprsunset_answers, key_pressed, next_wait, pidfd, profile_wait, quit_marked,
@@ -125,7 +126,7 @@ def keep_schedule(child):
     missing, revives = None, 0  # hyprsunset is not there: the sentence that says so, and the starts tried in a row
     days, days_for = None, None
     watch = Watch()
-    each = EachScreen()
+    each, dark = EachScreen(), laptop.Laptop()
     zone, written, failing, matters = S.notice_zone_change(None), None, False, True
     started_version, version_due, updating, why = code_version(), None, False, 'time'
     child_fd, seconds = None, 1.
@@ -289,6 +290,8 @@ def keep_schedule(child):
                 matters = bool(screens) and dimming_to_end(c, profile, now, days)
                 goal = target_temperature(c, is_paused, now, profile, days)
                 gamma_goal, brightness_by = brightness_rule(c, is_paused, now, profile, days, None if timed else app)
+                if dark.step(laptop.wanted(c, gamma_goal, brightness_by)):
+                    screens = backlight()  # set by Sunshift: not the user turning the screen up or down
                 # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
                 preview = active_preview(now)
                 if preview:
@@ -515,6 +518,7 @@ def keep_schedule(child):
             # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
             # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar
             # or the session ends, where a new hyprsunset would only get in the way.
+            laptop.restore()
             reset = S.restart_colors() if quitting else True
             for command in [] if handed and not quitting else [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
                 try:

@@ -1424,7 +1424,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 13)  # 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons, Screens, Bedtime and Pause
+        self.assertEqual(len(uses), 14)  # 2.2: under the laptop's switch; 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons, Screens, Bedtime and Pause
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)

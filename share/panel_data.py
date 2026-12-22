@@ -4,6 +4,7 @@ Part of the program in sunshift.py, which imports this file once its own names e
 a name that a test (or another part) may replace is looked up as `S.name` when it is used."""
 import datetime as dt
 import math
+import shutil
 import solar
 import sys
 from i18n import localize, tr
@@ -193,6 +194,7 @@ def panel_data():
         next_sunset_today=next_is_today,
         tomorrow_sunset=sunset_tomorrow,
         zone_hint=zone_hint(c, now),
+        laptop=bool(S.backlight()) and shutil.which('brightnessctl') is not None,  # a screen of its own that can be set
         shortcuts=shortcuts_installed(),
         indicator=indicator_status(),
         screens=screens_info(c, s),

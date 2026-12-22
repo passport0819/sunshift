@@ -18,6 +18,9 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 
 ### New
 
+- On a laptop, **Laptop screen at 0 % while dimmed** in the settings takes the screen's own brightness to 0 % as long as
+  a quick profile or the bedtime dims, and puts it back afterwards. It is off until you switch it on. A brightness you
+  set meanwhile stays.
 - Today's curve in the panel previews the day: the pointer over it names the time and its colour, and held and
   dragged along it the screen shows the colour of each time for a moment (10 seconds after the last move, as the
   colour sliders do). With the keyboard the cursor stops on the curve: Left and Right walk the day by a quarter of an
