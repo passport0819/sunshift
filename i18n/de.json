@@ -502,7 +502,7 @@
   "evening fade": "Übergang am Abend",
   "files of the program of Sunshift 1.9 that you changed are in %1. Nothing uses them any more.": "Dateien des Programms von Sunshift 1.9, die du geändert hast, liegen in %1. Nichts benutzt sie mehr.",
   "from dawn %1 · sunrise %2 · %3": "Dämmerung %1 · Aufgang %2 · %3",
-  "hyprsunset is not installed, so Sunshift cannot colour the screen. Install it with: omarchy pkg add hyprsunset": "hyprsunset ist nicht installiert, also kann Sunshift den Bildschirm nicht färben. Installiere es mit: omarchy pkg add hyprsunset",
+  "hyprsunset is not installed, so Sunshift cannot colour the screen. Install the package hyprsunset.": "hyprsunset ist nicht installiert, also kann Sunshift den Bildschirm nicht färben. Installiere das Paket hyprsunset.",
   "hyprsunset is not running, so Sunshift cannot colour the screen. Sunshift keeps trying to start it.": "hyprsunset läuft nicht, also kann Sunshift den Bildschirm nicht färben. Sunshift versucht weiter, es zu starten.",
   "lines between Sunshift's marks in %1 were your own, and they go with Sunshift's rows. The file as it was is kept as %2.": "In %1 stehen zwischen den Markierungen von Sunshift auch Zeilen von dir; sie fallen mit Sunshifts Einträgen weg. Die Datei, wie sie war, bleibt als %2 erhalten.",
   "min": "min",

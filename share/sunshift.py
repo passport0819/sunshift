@@ -77,7 +77,7 @@ DEFAULT = dict(morning='07:00', evening='20:00', day=6500, night=4000, transitio
                preview_tried=False, place_later=False)
 RELOCATE_EVERY, RELOCATE_RETRY = 12 * 3600, 15 * 60
 NOT_RUNNING = 'Sunshift is not running.'  # the panel shows its Start button for exactly this text
-NO_HYPRSUNSET = 'hyprsunset is not installed, so Sunshift cannot colour the screen. Install it with: omarchy pkg add hyprsunset'
+NO_HYPRSUNSET = 'hyprsunset is not installed, so Sunshift cannot colour the screen. Install the package hyprsunset.'
 HYPRSUNSET_SILENT = 'hyprsunset is not running, so Sunshift cannot colour the screen. Sunshift keeps trying to start it.'
 REVIVE_QUICKLY = 6  # starts of hyprsunset tried 10 seconds apart; after that one a minute
 NOT_NEUTRAL = 'colours not reset; run: omarchy-restart-hyprsunset'  # kept while off (review of 1.9.2, F-009)

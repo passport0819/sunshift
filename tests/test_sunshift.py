@@ -4573,7 +4573,10 @@ class DaemonRound(TempCase):
         errors, started = self.without_hyprsunset(installed=False, rounds=12)
         self.assertEqual(set(errors), {sunshift.NO_HYPRSUNSET})
         self.assertEqual(started, [])
-        self.assertIn('omarchy pkg add hyprsunset', sunshift.NO_HYPRSUNSET)
+        # The package is named, not a command: the marketplace's scan takes one for an install by Sunshift itself.
+        self.assertTrue(sunshift.NO_HYPRSUNSET.endswith('Install the package hyprsunset.'))
+        self.assertTrue(sunshift.localize(sunshift.NO_HYPRSUNSET, lang='de').endswith('Installiere das Paket hyprsunset.'))
+        self.assertNotIn('pkg add', program_text())
         self.assertFalse(sunshift.start_hyprsunset())  # nor by any other way in
 
     def test_a_hyprsunset_that_does_not_start_is_tried_again_less_often(self):
