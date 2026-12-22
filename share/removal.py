@@ -166,6 +166,8 @@ def main(argv):
     sys.path.insert(0, str(HERE))
     if argv == ['--keep']:
         keep(HERE.parent, state() / 'removal')
+        import indicator
+        indicator.status()  # an icon the user put back since is forgotten as Sunshift's, also without the panel
         return 0
     if argv != ['--after']:
         return 2  # --keep from the plugin's folder, --after from the copy

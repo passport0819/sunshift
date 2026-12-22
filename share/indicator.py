@@ -16,6 +16,9 @@ WIDGET = 'omarchy.indicators'
 # Omarchy's own list when the bar has none of its own, should Indicators.qml not say (as in migration/common.sh).
 FALLBACK = ['PasswordlessSudo', 'ScreenRecording', 'RemoteSession', 'Reminder', 'NightLight', 'Dnd', 'StayAwake']
 PAUSE = 0.3  # between two asks while the bar does not answer
+# Seconds after which no hide is still under way. It writes the memory again before each ask, one ask takes at most 10
+# seconds, and a bar that answered too late has long carried it out by then.
+HIDE_OVER = 600
 
 HIDDEN = "Omarchy's night-light icon hidden"
 SHOWN = "Omarchy's night-light icon shown again"
@@ -25,6 +28,8 @@ ABSENT = 'The bar has no indicators, so Sunshift changed nothing.'
 ONLY = ("Omarchy's night-light icon is the only indicator in your bar, so it stays: an empty list would bring back "
         "all of Omarchy's indicators.")
 NO_ANSWER = "The bar did not answer, so Omarchy's night-light icon was not changed. Try again."
+NOT_SURE = ("The bar did not confirm the change to Omarchy's night-light icon in time and may still change it. If it does "
+            "not, try again.")
 
 
 def omarchy_dirs():
@@ -108,6 +113,16 @@ def current():
     return list(own_list(widget) or defaults())
 
 
+def forget_if_shown_again():
+    """An icon that is back in the bar is no longer one Sunshift hid: when the user hides it in Omarchy's settings later,
+    it is theirs to show again (files-5). Not while a hide runs, which remembers the entry before it asks the bar."""
+    try:
+        if time.time() - memory_file().stat().st_mtime > HIDE_OVER:
+            memory_file().unlink()
+    except OSError:
+        pass  # nothing remembered, or tried again at the next look
+
+
 def status():
     """shown, hidden, or absent: no indicators in the bar, or a bar file that cannot be read."""
     try:
@@ -116,7 +131,10 @@ def status():
         return 'absent'
     if items is None:
         return 'absent'
-    return 'shown' if NAME in map(name, items) else 'hidden'
+    if NAME not in map(name, items):
+        return 'hidden'
+    forget_if_shown_again()
+    return 'shown'
 
 
 def sync_folder(folder):
@@ -215,7 +233,9 @@ def set_items(build):
         except subprocess.TimeoutExpired:
             late = True
         if time.monotonic() >= deadline:
-            return False
+            # A last look: an ask that ran out of time may have been carried out meanwhile (files-6).
+            answer = build(True) if late else None
+            return answer if isinstance(answer, dict) else False
         time.sleep(PAUSE)
 
 
@@ -243,15 +263,21 @@ def hide():
         before = path.read_bytes()
     except FileNotFoundError:
         before = None
+    unsure = False
 
     def restore():
-        # Nothing changed in the bar, so nothing new is remembered either.
+        # Nothing changed in the bar, so nothing new is remembered either. Unless an ask ran out of time: the bar may
+        # still carry it out, and the entry would be lost. It is forgotten later if the icon stays (status).
+        if unsure:
+            return
         if before is None:
             path.unlink(missing_ok=True)
         else:
             write_atomic(path, before)
 
     def build(late):
+        nonlocal unsure
+        unsure = late
         fresh = current()
         if fresh is None:
             restore()
@@ -280,7 +306,7 @@ def hide():
         return done
     if not done:
         restore()
-        raise ValueError(NO_ANSWER)
+        raise ValueError(NOT_SURE if unsure else NO_ANSWER)
     return dict(indicator='hidden', note=HIDDEN)
 
 
@@ -292,8 +318,11 @@ def show():
         memory_file().unlink(missing_ok=True)  # added back by hand meanwhile: nothing left to bring back
         return dict(indicator='shown', note=ALREADY_SHOWN)
     saved = remembered()
+    unsure = False
 
     def build(late):
+        nonlocal unsure
+        unsure = late
         fresh = current()
         if fresh is None:
             return dict(indicator='absent', note=ABSENT)
@@ -311,6 +340,6 @@ def show():
     if isinstance(done, dict):
         return done
     if not done:
-        raise ValueError(NO_ANSWER)
+        raise ValueError(NOT_SURE if unsure else NO_ANSWER)
     memory_file().unlink(missing_ok=True)
     return dict(indicator='shown', note=SHOWN)

@@ -380,6 +380,7 @@
   "Tell systemd that the service files are gone": "systemd mitteilen, dass die Dienstdateien weg sind",
   "The answer could not be read.": "Die Antwort ließ sich nicht lesen.",
   "The bar did not answer, so Omarchy's night-light icon was not changed. Try again.": "Die Leiste hat nicht geantwortet, also bleibt das Nachtlicht-Symbol von Omarchy, wie es war. Versuch es noch mal.",
+  "The bar did not confirm the change to Omarchy's night-light icon in time and may still change it. If it does not, try again.": "Die Leiste hat die Änderung am Nachtlicht-Symbol von Omarchy nicht rechtzeitig bestätigt und holt sie vielleicht noch nach. Wenn nicht, versuch es noch mal.",
   "The bar has no indicators, so Sunshift changed nothing.": "Die Leiste hat keine Anzeigen, also hat Sunshift nichts geändert.",
   "The button adds them to Hyprland's settings (one file and one line), and takes them out again.": "Der Knopf legt sie in den Einstellungen von Hyprland an (eine Datei und eine Zeile) und nimmt sie auch wieder heraus.",
   "The choice stays with the screen's name, also while it is unplugged. While one stays neutral, Sunshift's own helper takes hyprsunset's place.": "Die Wahl bleibt beim Namen des Bildschirms, auch solange er abgesteckt ist. Solange einer neutral bleibt, übernimmt der eigene Helfer von Sunshift die Aufgabe von hyprsunset.",

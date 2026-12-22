@@ -315,6 +315,97 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(self.items(), ['Dnd', 'NightLight', 'StayAwake'])
         self.assertFalse(self.memory.exists())
 
+    def aged(self, seconds=3600):
+        """The memory as it is when the hide that wrote it is long over."""
+        import os
+        import time
+        os.utime(self.memory, (time.time() - seconds,) * 2)
+
+    def test_an_icon_seen_shown_again_is_no_longer_remembered_as_hidden_by_sunshift(self):
+        # files-5: hidden with the button, put back in Omarchy's settings, later hidden there again: that is the user's
+        # own hide, and removing Sunshift must not undo it.
+        self.bar(items=['Dnd', 'NightLight', 'StayAwake'])
+        indicator.hide()
+        self.aged()
+        self.assertEqual(indicator.status(), 'hidden')
+        self.assertIsNotNone(indicator.remembered())  # hidden by Sunshift and still hidden
+        self.bar(items=['Dnd', 'NightLight', 'StayAwake'])
+        self.assertEqual(indicator.status(), 'shown')
+        self.assertIsNone(indicator.remembered())
+        self.assertFalse(self.memory.exists())
+
+    def test_the_panel_looking_while_a_hide_runs_does_not_forget_the_entry(self):
+        # The entry is remembered before the bar is asked, so for as long as a busy bar takes it is still shown.
+        import subprocess
+        run, seen = subprocess.run, []
+
+        def looked_at(*args, **kwargs):
+            seen.append(indicator.status())
+            return run(*args, **kwargs)
+        self.bar(items=['Dnd', dict(id='NightLight', size=2)])
+        with mock.patch.object(subprocess, 'run', looked_at):
+            indicator.hide()
+        self.assertEqual(seen, ['shown'])
+        self.assertEqual(indicator.remembered(), dict(entry=dict(id='NightLight', size=2), index=1))
+
+    def test_a_memory_that_cannot_be_deleted_does_not_change_the_answer(self):
+        self.bar()
+        self.memory.parent.mkdir(parents=True)
+        self.memory.write_text('{"entry": "NightLight", "index": 0}\n')
+        self.aged()
+        with mock.patch.object(indicator.Path, 'unlink', side_effect=PermissionError):
+            self.assertEqual(indicator.status(), 'shown')
+
+    def out_of_time(self, *carried_out):
+        """The bar answers no ask in time; for each one, whether it carries it out all the same."""
+        import subprocess
+        run, left = subprocess.run, list(carried_out)
+
+        def late(*args, **kwargs):
+            if left.pop(0):
+                run(*args, **kwargs)
+            raise subprocess.TimeoutExpired(args[0], 10)
+        return mock.patch.object(subprocess, 'run', late)
+
+    def test_the_last_ask_carried_out_after_its_time_counts(self):
+        # files-6: the patience was over, so the answer was "was not changed", and the entry was forgotten.
+        self.env(SUNSHIFT_BAR_PATIENCE='0')  # ask once
+        entry = dict(id='NightLight', color='#ff0000')
+        self.bar(items=['Dnd', entry, 'StayAwake'])
+        with self.out_of_time(True, True):
+            self.assertEqual(indicator.hide(), dict(indicator='hidden', note=indicator.HIDDEN))
+            self.assertEqual(indicator.remembered(), dict(entry=entry, index=1))
+            self.assertEqual(indicator.show(), dict(indicator='shown', note=indicator.SHOWN))
+        self.assertEqual(self.items(), ['Dnd', entry, 'StayAwake'])
+        self.assertFalse(self.memory.exists())
+
+    def test_an_ask_the_bar_may_still_carry_out_keeps_the_entry_remembered(self):
+        self.env(SUNSHIFT_BAR_PATIENCE='0')
+        entry = dict(id='NightLight', color='#ff0000')
+        self.bar(items=['Dnd', entry])
+        with self.out_of_time(False), self.assertRaisesRegex(ValueError, 'may still change it'):
+            indicator.hide()
+        self.assertEqual(indicator.remembered(), dict(entry=entry, index=1))
+        self.bar(items=['Dnd'])  # the bar gets to it now
+        with self.out_of_time(False), self.assertRaisesRegex(ValueError, 'may still change it'):
+            indicator.show()
+        self.assertEqual(indicator.remembered(), dict(entry=entry, index=1))
+        self.bar(items=['Dnd', entry])
+        self.aged()
+        indicator.status()
+        self.assertIsNone(indicator.remembered())  # and it is forgotten once the icon stays
+
+    def test_a_bar_file_that_breaks_after_a_late_ask_keeps_the_entry_remembered(self):
+        import subprocess
+
+        def breaks(*args, **kwargs):
+            self.shell.write_text('{"bar": ')
+            raise subprocess.TimeoutExpired(args[0], 10)
+        self.bar(items=['Dnd', 'NightLight'])
+        with mock.patch.object(subprocess, 'run', breaks), self.assertRaisesRegex(ValueError, 'could not be read'):
+            indicator.hide()
+        self.assertEqual(indicator.remembered(), dict(entry='NightLight', index=1))
+
     def test_a_bar_that_does_not_answer_changes_nothing(self):
         self.env(SUNSHIFT_BAR_PATIENCE='0')  # ask once
         self.bar(items=['NightLight', 'Dnd'])

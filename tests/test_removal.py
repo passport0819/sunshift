@@ -286,6 +286,23 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(self.main.read_text(), MAIN)
         self.assertFalse((self.tmp / 'hyprctl-calls').exists())
 
+    def test_an_icon_the_user_put_back_and_hid_again_stays_hidden(self):
+        # files-5: hidden with Sunshift's button, put back in Omarchy's settings, hidden there again. The next start of
+        # the service sees it shown and forgets that Sunshift hid it once, also when the panel is never opened.
+        self.hidden_by_sunshift()
+        os.utime(self.memory, (1, 1))
+        self.keep()
+        self.assertTrue(self.memory.exists())  # still hidden by Sunshift
+        bar = json.loads(self.shell.read_text())
+        bar['bar']['layout']['right'][0]['items'] = ['NightLight', *ITEMS]
+        self.shell.write_text(json.dumps(bar))
+        self.keep()
+        self.assertFalse(self.memory.exists())
+        bar['bar']['layout']['right'][0]['items'] = ITEMS
+        self.shell.write_text(json.dumps(bar))
+        self.end(remove=True)
+        self.assertEqual(self.items(), ITEMS)
+
     def launch(self, on_wait=':'):
         if not shutil.which('node'):
             self.skipTest('node is needed for the service command')
