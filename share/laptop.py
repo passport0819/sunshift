@@ -4,6 +4,8 @@ screen, and back where it stood afterwards (the setting laptop_low, off until th
 It is set once when the dimming begins. Whoever changes it after that has the last word: it is not pulled down again
 before the next dimming begins, and it is not put back at the end. A file in the state folder holds where it stood, so a
 restart, a crash or the plugin's end (Service.qml, onDestruction) finds the way back."""
+import contextlib
+from pathlib import Path
 import re
 import sunshift as S
 
@@ -63,7 +65,8 @@ def restore(keep=False):
         now = saved['before']
     changed = now is not None and now != saved['before']
     if not (keep and changed):
-        path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # left where it is, it is looked at again
+            Path(path).unlink(missing_ok=True)
     return dict(saved, held=now) if changed else None
 
 
@@ -119,4 +122,8 @@ class Laptop:
         if now == self.held['held']:
             return False
         saved, self.held = self.held, None
-        return now == saved['low'] and put(saved['device'], saved['before'])
+        if now != saved['low']:
+            return False
+        S.atomic_json(S.STATE / LAPTOP, {key: saved[key] for key in ('device', 'before', 'low')})
+        self.low = None  # as at the end of the dimming, and tried again in the same way
+        return self.step(False)

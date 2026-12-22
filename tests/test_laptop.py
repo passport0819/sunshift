@@ -172,6 +172,18 @@ class Follows(LoopCase):
                                    lambda: (self.backlight(0), self.advance()), self.advance), [0, 10, 10, 70, 70, 70])
         # It waits for the kernel's word on the backlight, not by looking every two seconds all day.
         self.assertEqual([(r.screens, r.seconds > sunshift.LOOK_AGAIN) for r in self.rounds[2:4]], [(1, True), (0, True)])
+        # Refused in that moment: tried again.
+        self.at(23)
+
+        def back():
+            (self.tmp / 'refuse').touch()
+            self.backlight(0)
+            self.advance()
+
+        def works():
+            (self.tmp / 'refuse').unlink()
+            self.advance(60)
+        self.assertEqual(self.seen(lambda: (self.backlight(10), self.advance()), lambda: self.advance(12 * 3600), back, works), [0, 10, 10, 0, 70, 70])
         # A level of the user's own that goes elsewhere is theirs, all the way down.
         self.at(23)
         self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance()), lambda: self.advance(12 * 3600),
@@ -234,6 +246,18 @@ class Follows(LoopCase):
         self.at(12)
         self.end_signal = signal.SIGTERM
         self.assertEqual(self.seen(), [70, 70])
+
+    def test_a_state_folder_that_cannot_be_written_does_not_keep_the_colours_from_the_reset(self):
+        self.at(23)
+        real = laptop.Path.unlink
+
+        def refused(path, missing_ok=False):
+            if path.name == laptop.LAPTOP:
+                raise PermissionError(13, 'Permission denied')
+            real(path, missing_ok=missing_ok)
+        self.patch(laptop.Path, 'unlink', refused)
+        self.assertEqual(self.seen(), [0, 70])
+        self.assertIn(('identity',), self.sent[-3:])
 
     def test_a_damaged_file_is_dropped(self):
         for text in ('{', '[]', '{"device": "../x", "before": 5, "low": 0}', '{"device": "intel_backlight", "before": "70", "low": 0}',
@@ -300,6 +324,13 @@ class LeftBehind(test_service.Teardown):
         self.assertEqual((self.tmp / 'tries').read_text().split(), ['x'] * 3)
         (self.fake / 'brightnessctl').write_text(works.replace('#!/bin/sh\n', f'#!/bin/sh\n[ -e {self.tmp}/once ] || {{ : > {self.tmp}/once; exit 1; }}\n'))
         self.assertEqual(self.left(0), 700)
+
+    def test_a_level_set_between_two_tries_stays(self):
+        (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho x >> {self.tmp}/tries\necho 40 > {self.device}/brightness\nexit 1\n')
+        (self.device / 'brightness').write_text('0\n')
+        sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700, low=0))
+        self.run_it()
+        self.assertEqual(((self.tmp / 'tries').read_text().split(), self.saved.exists()), (['x'], False))
 
     def test_nothing_saved_nothing_set(self):
         (self.device / 'brightness').write_text('0\n')
