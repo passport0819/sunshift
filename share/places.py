@@ -69,13 +69,18 @@ def _digest():
         hashed.update(f'{name}:'.encode())
         hashed.update((DATA / name).read_bytes())
     digest = hashed.hexdigest()[:12]
+    import tempfile  # loaded only here and in build(): a suggestion while typing runs without it
+    temp = None
     try:
         saved.parent.mkdir(parents=True, exist_ok=True)
-        temp = saved.with_name(f'.stamp.{os.getpid()}')
-        temp.write_text(f'{stamp}\n{digest}\n', encoding='utf-8')
+        fd, temp = tempfile.mkstemp(dir=saved.parent, prefix='.stamp-')  # a new file, never a link at its name
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(f'{stamp}\n{digest}\n')
         os.replace(temp, saved)  # no fsync: a stamp that is made anew when it is lost
-    except OSError:
-        pass  # a read-only cache only costs the hash next time
+    except OSError:  # a read-only cache only costs the hash next time
+        if temp:
+            with contextlib.suppress(OSError):
+                os.unlink(temp)
     return digest
 
 
@@ -100,9 +105,11 @@ def _rows(name):
 
 def build(path):
     """Write the index to a temporary file and move it into place, so a reader never sees half of it."""
+    import tempfile
     path = Path(path)
-    temp = path.with_name(f'.{path.name}.{os.getpid()}')
-    temp.unlink(missing_ok=True)
+    # A new, empty file under a name nobody can guess, never a link that lay there: sqlite fills it.
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
+    os.close(fd)
     db = sqlite3.connect(temp)
     done = False
     try:
@@ -154,7 +161,7 @@ def build(path):
     finally:
         db.close()
         if not done:
-            temp.unlink(missing_ok=True)  # a full disk or a broken row leaves no half index
+            os.unlink(temp)  # a full disk or a broken row leaves no half index
     os.replace(temp, path)  # no fsync of the folder: sqlite committed the file, and a lost index is built again
 
 
@@ -170,11 +177,12 @@ def connect(wait=True, retry=True):
             except BlockingIOError:
                 return None
             if not path.exists():
-                # Halves left by a build that was stopped, and indexes of older lists. The newest other one stays:
+                # Halves left by a build that was stopped, also under the names up to 2.1 (a stamp another process is
+                # writing just now is only made again), and indexes of older lists. The newest other one stays:
                 # two versions side by side (an installed one and a test copy) must not delete each other's index
                 # on every switch (review F-011).
                 others = sorted(path.parent.glob('index-*.sqlite'), key=lambda p: p.stat().st_mtime_ns)
-                for old in [*others[:-1], *path.parent.glob('.index-*.sqlite.*')]:
+                for old in [*others[:-1], *path.parent.glob('.index-*.sqlite.*'), *path.parent.glob('.stamp[.-]*')]:
                     old.unlink(missing_ok=True)
                 # Up to 1.8.3 the index lay next to the lists, in the program folder.
                 if path.parent != DATA:

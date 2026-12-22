@@ -590,11 +590,36 @@ class Index(TempCase):
         self.assertFalse((self.tmp / 'a').exists())  # no stray file named after the cut-off address
 
     def test_a_stopped_build_leaves_nothing_behind(self):
-        left = self.tmp / '.index-old.sqlite.4242'
-        left.write_bytes(b'x' * 10)
+        # Up to 2.1 the temporary names ended in the process number, since then in letters nobody can guess.
+        left = [self.tmp / name for name in ('.index-old.sqlite.4242', '.index-old.sqlite.k3_9xq2a', '.stamp.4242', '.stamp-k3_9xq2a')]
+        for path in left:
+            path.write_bytes(b'x' * 10)
         with mock.patch.object(places, 'index_path', return_value=self.tmp / 'index-e.sqlite'):
             places.connect().close()
-        self.assertFalse(left.exists())
+        self.assertEqual([path.name for path in left if path.exists()], [])
+
+    def test_the_cache_is_never_written_through_a_link_put_at_a_temporary_name(self):
+        # files-1, network-2: the stamp went to .stamp.<process number>, and through a link that lay there.
+        cache, victim = self.tmp / 'cache/sunshift/places', self.tmp / 'notes.txt'
+        cache.mkdir(parents=True)
+        victim.write_text('keep this')
+        with mock.patch.dict(os.environ, {'SUNSHIFT_PLACES_INDEX': ''}):
+            digest = places._digest()
+            (cache / 'stamp').unlink()
+            for name in ('.stamp', f'.index-{digest}.sqlite'):
+                (cache / f'{name}.{os.getpid()}').symlink_to(victim)
+            index = places.index_path()
+            places.build(index)
+        self.assertEqual(victim.read_text(), 'keep this')
+        self.assertFalse((cache / 'stamp').is_symlink())
+        self.assertFalse(index.is_symlink())
+        self.assertEqual((cache / 'stamp').read_text().split('\n')[1], digest)
+        self.assertTrue((cache / f'.index-{digest}.sqlite.{os.getpid()}').is_symlink(), 'no name that can be guessed is used')
+
+    def test_a_stamp_that_cannot_be_put_in_place_leaves_no_temporary_file(self):
+        with mock.patch.object(places.os, 'replace', side_effect=OSError('read-only')):
+            self.assertRegex(places._digest(), '^[0-9a-f]{12}$')
+        self.assertEqual(list((self.tmp / 'cache/sunshift/places').iterdir()), [])
 
     def test_a_failed_build_leaves_no_half_index(self):
         import sqlite3
@@ -603,7 +628,7 @@ class Index(TempCase):
 
         def failing(name, *args, **kwargs):
             db = real(name, *args, **kwargs)
-            if str(name).endswith(f'.{__import__("os").getpid()}'):
+            if Path(name).name.startswith('.index-f.sqlite.'):
                 db.execute('CREATE TABLE places(x)')  # the build's own CREATE then fails, as a full disk would
             return db
         with mock.patch.object(places.sqlite3, 'connect', failing), self.assertRaises(sqlite3.OperationalError):
