@@ -3,6 +3,7 @@ import atexit
 import os
 import re
 from pathlib import Path
+import shlex
 import shutil
 import sys
 import tempfile
@@ -138,7 +139,9 @@ class TempCase(unittest.TestCase):
         # The search path below holds only the system's folders, and node may be elsewhere (a version manager, GitHub's
         # runners): without it here, tests that need it failed there or were left out (22.12.).
         if NODE:
-            (self.desktop / 'node').symlink_to(NODE)
+            # Started by its own path, not through a link: a version manager's start script looks beside itself.
+            (self.desktop / 'node').write_text(f'#!/bin/sh\nexec {shlex.quote(NODE)} "$@"\n')
+            (self.desktop / 'node').chmod(0o755)
         # Code that falls back to the user's own folders finds the test's folders instead.
         self.env(PATH=self.path(), XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_CONFIG_HOME=str(self.tmp / 'xdg-config'),
                  XDG_RUNTIME_DIR=str(self.tmp / 'xdg-run'))
