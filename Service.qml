@@ -543,7 +543,8 @@ Item {
   // may be gone by the time it runs, so it uses nothing from there. The process is asked to end and leave the colours
   // (SIGUSR1), and ended by force when it is still there after 3 seconds. Quickshell usually ends it first, and its
   // number may belong to another process by then: before each signal its command line must be the background process's
-  // own (ours). When the next service's process holds the lock within 15 seconds, it goes on from them, so a reload
+  // own (ours). Killed like that it leaves the colours too, and Sunshift's helper for single screens waits by itself
+  // (ctm.Keeper). When the next service's process holds the lock within 15 seconds, it goes on from them, so a reload
   // does not show the screen neutral and fading back (a restart of the bar once took about 10 seconds). Otherwise
   // the colours are reset from here and the status says so. A reset sent late would undo the colour of the next
   // bar's Sunshift, hence the check of the lock first; and the reset itself runs under the lock, so a process that

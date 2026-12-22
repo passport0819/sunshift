@@ -7,8 +7,8 @@ is to stay neutral (`neutral_screens` in Sunshift's settings). It takes over the
 shows, ends that hyprsunset, and answers hyprsunset's socket as hyprsunset 0.4.0 does: `hyprctl hyprsunset ...`,
 Omarchy's night-light key and Sunshift's daemon work as before. Every screen gets hyprsunset's matrix, except the
 neutral ones, which get none. When the helper ends, Hyprland sets every screen back to neutral. So across a reload of
-the bar, where one daemon ends and the next starts, the helper stays: the old daemon asks it to wait (`sunshift
-handover` on the socket), and the new one takes it over (`sunshift keeper <pid>`).
+the bar, where one daemon ends and the next starts, the helper stays: it waits once the old daemon is gone or said so
+(`sunshift handover` on the socket), and the new one takes it over (`sunshift keeper <pid>`).
 
 Everything but the Wayland binding at the end is plain Python, tested without a desktop (tests/test_ctm.py)."""
 import importlib.util
@@ -31,10 +31,10 @@ EXIT_BUSY = 6          # the user's hyprsunset did not end
 IDENTITY = (1., 0., 0., 0., 1., 0., 0., 0., 1.)
 SCREEN_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,62}')  # how Hyprland names outputs: eDP-1, DP-2, HDMI-A-1
 NO_PROFILE = 'No profile is currently loaded'
-# Seconds the helper waits for the next daemon once its own asked it to hand the colours over. Longer than the bar's
-# leftover command waits (3 seconds for the daemon to end, then 15 for a next one; Service.qml) before it resets the
-# colours: that reset still reaches the helper, and a next daemon that comes late still finds it (review of 13.12.,
-# Antigravity F-005).
+# Seconds the helper waits for the next daemon once its own is gone or asked it to hand the colours over. Longer than
+# the bar's leftover command waits (3 seconds for the daemon to end, then 15 for a next one; Service.qml) before it
+# resets the colours: that reset still reaches the helper, and a next daemon that comes late still finds it (review of
+# 13.12., Antigravity F-005).
 HANDOVER = 20
 
 
@@ -393,11 +393,12 @@ class Guard:
 
 
 class Keeper:
-    """Whose helper this is. It ends when its daemon is gone, so none is left holding the screens. Not across a reload
-    of the bar: ending sets every screen neutral, and the next daemon would start a helper only seconds later (Codex
-    on 2.0, F-002). The daemon that ends for a reload says `sunshift handover` first: the helper then waits HANDOVER
-    seconds for the next daemon, which says `sunshift keeper <its pid>` and is the one it ends with from then on.
-    When none comes, it ends, and the screens go neutral as they do without the helper."""
+    """Whose helper this is. It does not outlive its daemon for long, so none is left holding the screens. Nor does it
+    end at once: that sets every screen neutral, and across a reload of the bar the next daemon would start a helper
+    only seconds later (Codex on 2.0, F-002). It waits HANDOVER seconds for the next daemon, which says `sunshift
+    keeper <its pid>` and is the one it belongs to from then on. A daemon that ends for a reload can say `sunshift
+    handover` first; Quickshell usually kills it before that, so a daemon that vanished is waited for in the same way.
+    When none comes, the helper ends, and the screens go neutral as they do without it."""
 
     def __init__(self, parent, ppid=os.getppid, ended=None):
         self.parent, self.taken, self.until = parent, False, None
@@ -420,7 +421,9 @@ class Keeper:
             return False
         if not (self.ended(self.parent) if self.taken else self.ppid() != self.parent):
             return False
-        return self.until is None or now >= self.until
+        if self.until is None:
+            self.until = now + HANDOVER
+        return now >= self.until
 
 
 # ------------------------------------------------------------------ Wayland (needs python-pywayland; no test runs it)

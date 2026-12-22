@@ -231,9 +231,9 @@ class Loop(TempCase):
     """The helper's own loop (ctm.main) with a stand-in for the Wayland binding: what it hands to the screens when
     the settings file changes under it. No waiting: the stand-in drives the steps and the clock."""
 
-    def run_loop(self, contents, same_time=False, code=0, **state):
+    def run_loop(self, contents, same_time=False, code=0, arguments=(), **state):
         """The plans the loop applies while the settings file takes each of `contents` in turn, one per pass.
-        state: attributes of the stand-in; code: how the helper ends."""
+        state: attributes of the stand-in; code: how the helper ends; arguments: more for its command line."""
         import signal
         import types
         test, config, plans = self, self.tmp / 'config.json', []
@@ -291,7 +291,7 @@ class Loop(TempCase):
         for number in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
         save(json.dumps(dict(neutral_screens=['DP-1'])))
-        self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache')]), code)
+        self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache'), *arguments]), code)
         self.assertTrue(self.closed, 'python-pywayland crashes at the end of the process with a connection left open')
         return plans
 
@@ -328,6 +328,14 @@ class Loop(TempCase):
             with self.subTest(broken=broken):
                 plans = self.run_loop([broken, broken, json.dumps(dict(neutral_screens=['HDMI-A-1'])), '{}'])
                 self.assertEqual(plans, [dp1, hdmi, dict(dp1=False, hdmi=False)])
+
+    def test_a_helper_whose_daemon_is_gone_waits_for_the_next_one_and_then_ends(self):
+        # processes-2. The clock of this loop moves on by a second or two with each pass.
+        steps = iter(['{}'] * 200)
+        self.run_loop(steps, arguments=['--parent', str(os.getpid())])  # never the parent of the helper, which runs here
+        passes = 200 - len(list(steps))
+        self.assertGreater(passes, ctm.HANDOVER / 4)
+        self.assertLess(passes, ctm.HANDOVER * 2)
 
     def test_two_saves_at_the_same_time_are_both_seen(self):
         # The file's time alone misses a save where the clock is coarse or was set back; the daemon reads by time
@@ -423,19 +431,33 @@ class Connections(unittest.TestCase):
 
 
 class Keeper(unittest.TestCase):
-    """Whose helper it is (Codex on 2.0, F-002): it ends with its daemon, except across a reload of the bar, where the
-    old daemon asks it to keep the colours for the next one."""
+    """Whose helper it is (Codex on 2.0, F-002): once its daemon is gone, it keeps the colours for the next one for a
+    while, and then ends."""
 
     def keeper(self, parent=100):
         self.parent, self.ended = parent, set()
         return ctm.Keeper(parent, ppid=lambda: self.parent, ended=lambda pid: pid in self.ended)
 
-    def test_it_ends_with_its_daemon(self):
+    def test_a_daemon_that_vanished_is_waited_for_as_after_a_handover(self):
+        # processes-2: Quickshell kills the daemon as the bar's service goes, before it can ask for anything. The helper
+        # ended within half a second then, and every screen went neutral until the next daemon had started its own.
         keeper = self.keeper()
         self.assertFalse(keeper.gone(0))
         self.parent = 1  # the daemon is gone: the helper has another parent
-        self.assertTrue(keeper.gone(1))
-        self.assertFalse(ctm.Keeper(None).gone(0))  # started by hand, without a daemon
+        self.assertFalse(keeper.gone(100))
+        self.assertFalse(keeper.gone(100 + ctm.HANDOVER - .1))
+        self.assertTrue(keeper.gone(100 + ctm.HANDOVER))  # none came: it ends, and the screens go neutral
+        self.assertFalse(ctm.Keeper(None).gone(10**6))  # started by hand, without a daemon
+
+    def test_the_next_daemon_takes_a_helper_over_whose_daemon_vanished(self):
+        keeper = self.keeper()
+        self.parent = 1
+        self.assertFalse(keeper.gone(100))
+        self.assertEqual(keeper.handle('sunshift keeper 200', 105), f'ok {os.getpid()}')
+        self.assertFalse(keeper.gone(100 + 10 * ctm.HANDOVER))
+        self.ended.add(200)  # and that one vanishes too: the wait starts anew
+        self.assertFalse(keeper.gone(5000))
+        self.assertTrue(keeper.gone(5000 + ctm.HANDOVER))
 
     def test_asked_to_hand_over_it_waits_for_the_next_daemon(self):
         keeper = self.keeper()
@@ -461,9 +483,7 @@ class Keeper(unittest.TestCase):
         keeper.handle('sunshift handover', 50)
         self.parent = 1
         self.assertEqual(keeper.handle('sunshift keeper 200', 52), f'ok {os.getpid()}')
-        self.assertFalse(keeper.gone(50 + ctm.HANDOVER + 100))  # it now ends with daemon 200, whenever that is
-        self.ended.add(200)
-        self.assertTrue(keeper.gone(50 + ctm.HANDOVER + 101))
+        self.assertFalse(keeper.gone(50 + ctm.HANDOVER + 100))  # it now stays for daemon 200, however long that runs
         # And that daemon can hand it over again.
         keeper = self.keeper()
         keeper.handle('sunshift keeper 200', 1)
@@ -479,8 +499,7 @@ class Keeper(unittest.TestCase):
                         'sunshift keeper 1', 'sunshift keeper -5', 'sunshift handover now', 'identity'):
             with self.subTest(request=request):
                 self.assertIsNone(keeper.handle(request, 0))
-        self.parent = 1
-        self.assertTrue(keeper.gone(1))  # none of them changed whose helper it is
+        self.assertEqual((keeper.parent, keeper.taken, keeper.until), (100, False, None))  # it is still the same daemon's
 
 
 class Guard(unittest.TestCase):

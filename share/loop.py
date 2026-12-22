@@ -87,7 +87,8 @@ def keep_schedule(child):
     def hand_over(*_):
         # SIGUSR1 from the bar's service when it goes: perhaps only for a reload of the bar's settings, after which the
         # next service starts a new process at once. The colours stay for it, so the screen does not go neutral and
-        # fade back for half a minute; should none take over, the service's own command sets them neutral.
+        # fade back for half a minute; should none take over, the service's own command sets them neutral. Quickshell
+        # usually kills this process before the signal comes, which leaves the colours as well (ctm.Keeper).
         nonlocal running, handing
         running, handing = False, True
 

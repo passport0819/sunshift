@@ -3969,6 +3969,64 @@ sys.exit(ctm.main())
         self.assertFalse([c for c in self.calls() if c.startswith('uwsm-app')])
         self.assertTrue(self.status()['stopped'])
 
+    def killed_with_the_bar(self):
+        """A daemon with a screen of its own and the real helper, killed as Quickshell does it when the bar's service
+        goes: it can say nothing first. hyprctl reaches the helper through the socket, as the real one does."""
+        environment = self.real_helper()
+        process = self.start(**self.night(), neutral_screens=['DP-1'], environment=environment)
+        place = self.tmp / 'run/hypr/test/.hyprsunset.sock'
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000 and place.exists())
+        (self.tmp / 'bin/hyprctl').write_text(f'''#!{sys.executable}
+import sys
+sys.path.insert(0, {str(ROOT / 'share')!r})
+import ctm
+if sys.argv[1:2] != ['hyprsunset']:
+    sys.exit(1)
+with open({str(self.log)!r}, 'a') as log:
+    log.write(' '.join(sys.argv[1:]) + '\\n')
+answer = ctm.ask_socket({str(place)!r}, ' '.join(sys.argv[2:]))
+print(answer or '')
+sys.exit(answer is None)
+''')
+        # Once more with a hyprctl that reaches the helper: it holds the colour the status names.
+        self.until(lambda: self.asked('temperature') == str(self.status().get('sent')) == '4000')
+        process.kill()
+        process.wait()
+        return environment
+
+    def asked(self, request):
+        import ctm
+        return ctm.ask_socket(self.tmp / 'run/hypr/test/.hyprsunset.sock', request)
+
+    def test_a_daemon_killed_with_the_bar_leaves_the_helper_to_the_next_one(self):
+        # processes-2: Quickshell kills the daemon as the service goes. The helper ended half a second later and every
+        # screen went neutral; it now waits for the next daemon, which takes it over with its colours.
+        environment = self.killed_with_the_bar()
+        time.sleep(1.2)  # longer than the helper takes to notice
+        self.assertEqual(self.asked('temperature'), '4000')
+        (self.tmp / 'run/sunshift/status.json').unlink()
+        second = self.start(**self.night(), neutral_screens=['DP-1'], environment=environment)
+        self.until(lambda: self.status().get('each_screen') is True and self.status().get('target') == 4000)
+        self.assertNotIn('helper end', self.calls())
+        self.assertEqual(len([c for c in self.calls() if c.startswith('helper --config')]), 1)
+        self.stop(second)
+        self.until(lambda: 'helper end' in self.calls())
+
+    def test_the_services_last_command_reaches_the_waiting_helper_so_no_screen_stays_warm(self):
+        # The same with no next daemon (switched off, removed): what the service leaves behind sets the colours neutral
+        # through the helper that still waits. (That it then ends by itself: test_ctm.)
+        import test_service
+        self.killed_with_the_bar()
+        (self.tmp / 'bin/sleep').write_text('#!/bin/bash\nexit 0\n')  # the 15 seconds of looks at the lock pass at once
+        (self.tmp / 'bin/sleep').chmod(0o755)
+        self.assertEqual(self.asked('identity get'), 'false')
+        subprocess.run(['sh', '-c', test_service.teardown_command(), 'sunshift-teardown', '', str(self.tmp / 'run/sunshift/status.json'),
+                        str(self.tmp / 'st/sunshift/daemon.lock'), sunshift.NOT_NEUTRAL], env=dict(os.environ, **self.daemon_env),
+                       check=True, timeout=30)
+        self.assertEqual(self.asked('identity get'), 'true')
+        self.assertEqual((self.status()['stopped'], self.status()['error']), (True, None))
+
+
 class Runtime(TempCase):
     CLI = [sys.executable, str(ROOT / 'share/sunshift.py')]
 
