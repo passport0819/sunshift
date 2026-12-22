@@ -146,24 +146,6 @@ class WhenAnotherProcessWasQuicker(TempCase):
         self.assertFalse(os.path.lexists(link))
         self.assertTrue((state / 'removal' / 'share' / 'removal.py').is_file())
 
-    def test_the_copy_for_the_removal_is_kept_when_another_start_took_an_old_link_of_the_runtime_folder_away_first(self):
-        self.env(XDG_RUNTIME_DIR=str(self.tmp / 'run'))
-        link = self.old_link(self.tmp / 'run' / 'sunshift')
-        self.race('.removal-link-12-34')
-        removal.keep(self.plugin(), self.tmp / 'state-of-removal' / 'removal')
-        self.assertFalse(os.path.lexists(link))
-        self.assertTrue((self.tmp / 'state-of-removal' / 'removal' / 'share' / 'removal.py').is_file())
-
-    def test_an_old_leftover_in_the_runtime_folder_that_cannot_be_removed_does_not_stop_the_copy(self):
-        self.env(XDG_RUNTIME_DIR=str(self.tmp / 'run'))
-        leftover = self.tmp / 'run' / 'sunshift' / '.removal-file'  # a file where a folder is expected
-        leftover.parent.mkdir(parents=True)
-        leftover.write_text('')
-        aged = time.time() - 3600
-        os.utime(leftover, (aged, aged))
-        removal.keep(self.plugin(), self.tmp / 'state-of-removal' / 'removal')
-        self.assertTrue((self.tmp / 'state-of-removal' / 'removal' / 'share' / 'removal.py').is_file())
-
     def test_old_calendars_go_even_when_another_process_took_one_away_first(self):
         folder = self.tmp / 'root' / ('a' * 20)
         folder.mkdir(parents=True)

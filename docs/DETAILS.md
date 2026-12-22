@@ -55,8 +55,9 @@ your home folder, and no change to hyprsunset's settings. Hyprland's settings ch
 | What Sunshift remembers | `~/.local/state/sunshift/` (a running pause or hold, online searches, calendars, the place of Omarchy's night-light icon while it is out of the bar) and `~/.cache/sunshift/` (the index of the place list) |
 
 Sunshift sleeps until something is due (the next step of a fade, the end of a pause, the next morning or evening) and
-wakes at once for a click, a key, a screen plugged in or a resume from suspend. After a detected resume it sends the colour
-again even when the schedule has not changed. It also sets its colour every 5
+wakes at once for a click, a key, a screen plugged in or a resume from suspend. After a resume it sets the colour at
+once and again 2, 5, 15 and 30 seconds later, also when the schedule has not changed: a screen may come back later than
+the computer and without its filter. It also sets its colour every 5
 minutes, so a colour set by another program without telling Sunshift is put right within 5 minutes.
 
 After `omarchy plugin update passport0819.sunshift` the background process notices the new version on disk and the
@@ -471,8 +472,8 @@ place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-l
 An icon you hid in Omarchy's own settings stays hidden. As the plugin's folder is gone at once, this runs from a copy
 of the few files it needs, kept in Sunshift's state folder (`~/.local/state/sunshift/removal`) whenever the bar
 starts Sunshift, from 2.2 on; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes
-none of it. A new copy supersedes the old one. When clearing old copies Sunshift leaves unrelated files in place
-and does not follow links to other folders.
+none of it. A new copy supersedes the old one. When clearing old copies Sunshift leaves a folder with any other file or
+link in it as it is.
 
 After an update, two things come first:
 

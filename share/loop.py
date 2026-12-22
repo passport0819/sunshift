@@ -16,7 +16,7 @@ import sunshift as S
 from sunshift import (
     BrokenSettings, HOLD_GLIDE, HYPRSUNSET_SILENT, LOCKED, NOT_NEUTRAL, NO_HYPRSUNSET, PREVIEW,
     QUIT, REASSERT_EVERY, RELOCATE_EVERY, RELOCATE_RETRY, REVIVE_QUICKLY, SETTLE, TOGGLE_REQUEST, UNDIM_REQUEST,
-    UPDATED, WOKE_AFTER, backlight, brightness_rule, chosen_values, dimmer_problem, fade_speed, fullscreen_app,
+    UPDATED, WAKE_SENDS, WOKE_AFTER, backlight, brightness_rule, chosen_values, dimmer_problem, fade_speed, fullscreen_app,
     late_share, load_dips, note_late_brightness, open_lock, pausing_app, ramp, read_dimmer, save_dips,
     schedule_gamma, schedule_zone, target_temperature, transition_state, turned_up, undim, wheel_mode, wifi_due,
     wifi_wanted
@@ -128,6 +128,7 @@ def keep_schedule(child):
     zone, written, failing, matters = S.notice_zone_change(None), None, False, True
     started_version, version_due, updating, why = code_version(), None, False, 'time'
     child_fd, seconds = None, 1.
+    resends = []  # when the colour is set again after a wake (WAKE_SENDS)
     try:
         # hyprsunset started with --identity still reports its default 6000 K.
         response = S.ipc('temperature')
@@ -153,6 +154,11 @@ def keep_schedule(child):
             slept, before = S.asleep_so_far(), slept
             woke = slept - before > WOKE_AFTER
             now = S.time.time()
+            if woke:
+                # Nothing sent before counts any more, until a send succeeds: one that fails here (hyprsunset does not
+                # answer yet) is tried again in the next round, not at the next reassertion minutes later (F-410).
+                last_sent = float('-inf')
+                resends = [S.time.monotonic() + wait for wait in WAKE_SENDS]
             try:
                 if quit_marked():
                     running, quitting = False, True
@@ -320,8 +326,9 @@ def keep_schedule(child):
                 # Reassert every few minutes (REASSERT_EVERY), and at once after a screen came or a `refresh`. The
                 # monotonic clock, so a wall clock stepped back does not pause it (Fable R-013).
                 # hyprsunset's own profile times set its colour behind Sunshift's back (07:00 in Omarchy's file).
-                # The display may have lost its filter while the monotonic clock stood still.
-                due = woke or tick - last_sent >= REASSERT_EVERY or after_profile_time(profiles, now)
+                # After a wake at once (last_sent, above) and a few times more: the display may have lost its filter.
+                due = (tick - last_sent >= REASSERT_EVERY or bool(resends) and tick >= resends[0]
+                       or after_profile_time(profiles, now))
                 percent = round(next_gamma)
                 if due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition):
                     if sent_value is not None and not quick_transition:
@@ -345,6 +352,7 @@ def keep_schedule(child):
                     if gamma_seen == 100:
                         gamma_seen = None
                 current, gamma = next_value, next_gamma
+                resends = [at for at in resends if at > tick]
                 warm_sent = warm_sent or value < 6500 or percent < 100
                 if warm_sent and value == 6500 and percent == 100 and app is None:
                     # Fully neutral now, after a pause or in the morning: make sure every screen is,
@@ -389,6 +397,7 @@ def keep_schedule(child):
                 else:
                     seconds = next_wait(
                         reassert=REASSERT_EVERY - (S.time.monotonic() - last_sent),
+                        wake=resends[0] - S.time.monotonic() if resends else None,
                         schedule=None if is_paused or profile else schedule_wait(c, now, days),
                         pause_end=pause['until'] - now if timed and pause.get('until', 0) != -1 else None,
                         profile_end=profile['until'] - now if profile and profile['until'] != -1 else None,
@@ -459,10 +468,12 @@ def keep_schedule(child):
                 watch.rest = b''
             mono = S.time.monotonic()
             # Not every tenth of a second while something fails: the next round would only fail again (Fable R-008).
-            others = [w for w in (restart_due - mono if restart_due else None, version_due - mono if version_due else None,
+            # An overdue one waits for a round that works, too: with broken settings the loop span on it (F-413).
+            others = [w for w in (restart_due - mono if restart_due and not failing else None, version_due - mono if version_due else None,
                                   None if events else LOOK_AGAIN * 5) if w is not None]
             seconds = max(.05, min([seconds, *others]))
             screen_files = backlight_files() if matters and not failing else []
+            sleeper.slept = slept
             try:
                 # Without inotify the files are compared instead, as often as POLL_FILES says.
                 events, added, why = sleeper.wait(
@@ -470,7 +481,8 @@ def keep_schedule(child):
                     lambda: not running or matters and backlight() != screens  # noqa: B023
                     or S.watched_files() != stamp or (S.RUNTIME / UNDIM_REQUEST).exists()  # noqa: B023
                     or (S.RUNTIME / TOGGLE_REQUEST).exists() or quit_marked() or orphaned(),
-                    tuple(fd for fd in (child_fd, each.fd) if fd is not None), screen_files)
+                    # What ended is collected in a round that works; until then it would wake this one at once (F-414).
+                    () if failing else tuple(fd for fd in (child_fd, each.fd) if fd is not None), screen_files)
             finally:
                 for file in screen_files:
                     file.close()

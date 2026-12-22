@@ -107,15 +107,36 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
     def test_old_folders_with_unrelated_contents_are_left_alone(self):
         old = self.keep().resolve()
         unrelated = self.state / '.removal-notes'
-        legacy = self.run_dir / 'sunshift/removal'
-        for folder in (old, unrelated, legacy):
+        similar = self.state / '.removal-abcdefgh'  # the name of a copy, but none
+        for folder in (old, unrelated, similar):
             folder.mkdir(parents=True, exist_ok=True)
             (folder / 'notes.txt').write_text('keep this')
             os.utime(folder, (1, 1))
         self.keep()
-        for folder in (old, unrelated, legacy):
+        for folder in (old, unrelated, similar):
             with self.subTest(folder=folder.name):
                 self.assertEqual((folder / 'notes.txt').read_text(), 'keep this')
+
+    def test_old_copies_go_whole_also_after_they_ran_and_when_a_start_was_cut_off(self):
+        # Every restart of the bar runs --after from the copy, and Python leaves its compiled files there, under
+        # PYTHONOPTIMIZE with another name. A copy that stays because of them would stay at every restart.
+        self.keep()
+        env = {k: v for k, v in self.environment.items() if k not in ('PYTHONDONTWRITEBYTECODE', 'PYTHONPYCACHEPREFIX')} | dict(SUNSHIFT_REMOVAL_WAIT='0')
+        for optimize in ('', '1'):
+            subprocess.run([sys.executable, '-P', str(self.state / 'removal/share/removal.py'), '--after'],
+                           env=env | dict(PYTHONOPTIMIZE=optimize), check=True, timeout=30)
+        used = (self.state / 'removal').resolve()
+        self.assertGreater(len(list(used.rglob('*.pyc'))), 3)
+        cut_off, empty = self.state / '.removal-cutoff_1', self.state / '.removal-empty__1'
+        (cut_off / 'share').mkdir(parents=True)
+        (cut_off / 'share/removal.py').write_text('half')
+        empty.mkdir()
+        similar = self.state / '.removal-notes'  # not a name that keep() gives: somebody else's, also when empty
+        similar.mkdir()
+        for folder in (used, cut_off, empty, similar):
+            os.utime(folder, (1, 1))
+        self.keep()
+        self.assertEqual([f.name for f in (used, cut_off, empty, similar) if f.exists()], ['.removal-notes'])
 
     def test_a_regular_file_is_not_replaced_by_the_cleanup_link(self):
         target = self.state / 'removal'
@@ -157,23 +178,13 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
 
     def test_the_copy_lives_in_sunshifts_state_folder(self):
-        # Codex re-audit 15.12., F-017 (rest): in the plugin's state folder the copy was gone after every restart
+        # Codex re-audit 15.12., F-017 (rest): in the session's runtime folder the copy was gone after every restart
         # of the computer until the service kept it again. In Sunshift's own state folder it stays; it is missing
-        # only before the very first start, when Sunshift has changed nothing to tidy up. A copy of 2.1's first kind
-        # in the runtime folder goes once it is older than a minute (a command at the end may still run from it).
-        legacy = self.run_dir / 'sunshift/removal'
-        (legacy / 'share').mkdir(parents=True)
-        (legacy / 'share/removal.py').write_text('old')
-        young = self.run_dir / 'sunshift/.removal-young'
-        young.mkdir()
-        for path in (legacy, legacy / 'share'):
-            os.utime(path, (time.time() - 120, time.time() - 120))
+        # only before the very first start, when Sunshift has changed nothing to tidy up.
         copy = self.keep()
         self.assertEqual(copy, self.state / 'removal')
         self.assertTrue(copy.is_symlink())
-        self.assertFalse(legacy.exists())
-        self.assertTrue(young.exists())
-        self.assertIn('readonly property var removalCommand: Logic.removalCommand(root.stateDir, root.here)', SERVICE)
+        self.assertIn('readonly property var removalCommand: Logic.removalCommand(root.stateDir)', SERVICE)
 
     def helper(self, copy, **env):
         """The command at the end, started from the copy; it notes in a file of the test what it has done (final
@@ -278,7 +289,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
     def launch(self, on_wait=':'):
         if not shutil.which('node'):
             self.skipTest('node is needed for the service command')
-        args = json.dumps([str(self.state), str(self.plugin) + '/'])
+        args = json.dumps([str(self.state)])
         cmd = run_node(library('ServiceLogic.js', 'Logic') +
                        f'console.log(JSON.stringify(Logic.removalCommand(...{args})))')
         pause = self.tmp / 'removal-bin/sleep'
@@ -331,7 +342,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.keep()
         self.assertTrue((elsewhere / 'menu.py').exists())
         self.assertTrue((old / 'migration').is_symlink())
-        self.assertFalse((old / 'share/removal.py').exists())
+        self.assertTrue((old / 'share/removal.py').exists())  # not only Sunshift's any more: left as it is
 
     def test_switched_off_or_restarted_nothing_changes(self):
         self.with_keys()

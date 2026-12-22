@@ -847,7 +847,10 @@ def asleep_so_far():
     return _clock.clock_gettime(_clock.CLOCK_BOOTTIME) - _clock.clock_gettime(_clock.CLOCK_MONOTONIC)
 
 
-WOKE_AFTER = 5  # seconds asleep between two rounds that count as a suspend
+WOKE_AFTER = .5  # seconds asleep between two rounds that count as a suspend: the two clocks part only then
+# Seconds after a wake at which the colour is set again, besides at once: a screen comes back a moment after the
+# computer (Omarchy switches it on a second later, an external one can take several), and may lose its filter then.
+WAKE_SENDS = (2, 5, 15, 30)
 
 
 def ramp(current, goal, elapsed, rate=150):
@@ -867,9 +870,10 @@ def ipc(*args):
 # The last second a JavaScript Date can show (8.64e15 milliseconds after 1970), and so the panel.
 LAST_CLOCK_TIME = 8.64e12
 
-# What the panel reads of a status, as each number may be at most: a colour in Kelvin is up to hyprsunset's own limit.
+# What the panel reads of a status, as each number may be at most: a colour in Kelvin is up to hyprsunset's own limit, a
+# brightness what screen_gamma() takes (someone else may have set more than 100 %, F-412). ServiceLogic.js has the same.
 STATUS_NUMBERS = dict(temperature=(1, 20000), sent=(1, 20000), target=(1, 20000), held=(1, 20000), night=(1, 20000),
-                      day=(1, 20000), brightness=(0, 100), until=(-1, LAST_CLOCK_TIME), updated=(0, LAST_CLOCK_TIME))
+                      day=(1, 20000), brightness=(0, 200), until=(-1, LAST_CLOCK_TIME), updated=(0, LAST_CLOCK_TIME))
 
 
 def status_readable(state):

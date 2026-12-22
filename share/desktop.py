@@ -5,6 +5,7 @@ Part of the program in sunshift.py, which imports this file once its own names e
 a name that a test (or another part) may replace is looked up as `S.name` when it is used."""
 import contextlib
 import datetime as dt
+import errno
 import json
 import math
 import os
@@ -235,6 +236,7 @@ class Sleeper:
         self.fd = self.timer = self.parent = self._libc = None
         self.wds, self.names = {}, {}  # watch number -> folder; folder watched -> names that count there
         self.version_changed = False
+        self.slept = None  # the sleep clock as the round before the wait read it (S.asleep_so_far)
         try:
             import ctypes
             libc = ctypes.CDLL(None, use_errno=True)
@@ -311,10 +313,18 @@ class Sleeper:
         return counts
 
     def arm(self, seconds):
-        """The timer on the wall clock: due after this many seconds awake or asleep. Cancelled when the clock is set."""
+        """The timer on the wall clock: due after this many seconds awake or asleep. Cancelled when the clock is set or
+        the computer wakes. False when that happened since the timer was armed last and nobody has read it yet
+        (another event came first, or it was during the round): the kernel arms the timer, but says ECANCELED."""
         if self.timer is not None:
-            os.timerfd_settime(self.timer, flags=os.TFD_TIMER_ABSTIME | os.TFD_TIMER_CANCEL_ON_SET,
-                               initial=max(_clock.time() + seconds, 1.))
+            try:
+                os.timerfd_settime(self.timer, flags=os.TFD_TIMER_ABSTIME | os.TFD_TIMER_CANCEL_ON_SET,
+                                   initial=max(_clock.time() + seconds, 1.))
+            except OSError as error:
+                if error.errno != errno.ECANCELED:
+                    raise
+                return False
+        return True
 
     def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
         """Sleep for seconds or until something happened. sock: Hyprland's event socket or None; watch: what was
@@ -326,7 +336,10 @@ class Sleeper:
         import select
         deadline = S.time.monotonic() + seconds
         polling = check is not None and not self.watching
-        self.arm(seconds)
+        # A suspend or a clock set during the round itself, before the timer was armed: the next round comes at once.
+        # The sleep clock says it also without such a timer. What comes from here on cancels the timer.
+        if not self.arm(seconds) or self.slept is not None and S.asleep_so_far() - self.slept > S.WOKE_AFTER:
+            return sock, False, 'clock'
         while (left := deadline - S.time.monotonic()) > 0:
             if polling and check():
                 return sock, False, 'files'

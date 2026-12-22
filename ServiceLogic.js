@@ -22,7 +22,7 @@ function parse(text) {
 // Read status.json with the same bounds as sunshift.status_readable, including the active preview.
 var LAST_CLOCK_TIME = 8.64e12
 var STATUS_BOUNDS = { temperature: [1, 20000], sent: [1, 20000], target: [1, 20000], held: [1, 20000],
-  night: [1, 20000], day: [1, 20000], brightness: [0, 100], until: [-1, LAST_CLOCK_TIME], updated: [0, LAST_CLOCK_TIME] }
+  night: [1, 20000], day: [1, 20000], brightness: [0, 200], until: [-1, LAST_CLOCK_TIME], updated: [0, LAST_CLOCK_TIME] }
 function inRange(value, bounds) {
   return typeof value === "number" && bounds[0] <= value && value <= bounds[1]
 }
@@ -418,19 +418,15 @@ function withoutGrants(jobs, keys) {
 var FALLBACK_TICKS = 15
 function readDue(statusText, tick) { return String(statusText || "") === "" || tick % FALLBACK_TICKS === 0 }
 
-// The first --keep may still be publishing its link. Wait only in the detached process,
-// then use that exact copy even if another service starts. Paths are positional arguments.
-function removalCommand(stateDir, pluginDir) {
+// What tidies up once the plugin is gone (share/removal.py). The first --keep may still be putting its copy in place, so
+// this waits up to a second for it. It starts the copy the link names now: a later service has a copy of its own, and
+// removal.py then leaves everything to that one.
+function removalCommand(stateDir) {
   return ["/bin/sh", "-c",
     'n=0; while [ ! -L "$1/removal" ] && [ "$n" -lt 20 ]; do sleep 0.05; n=$((n + 1)); done; ' +
     'copy=$(readlink -- "$1/removal") || exit 0; ' +
-    'case "$copy" in .removal-????????) ;; *) exit 0 ;; esac; ' +
-    'case "${copy#.removal-}" in *[!a-z0-9_]*) exit 0 ;; esac; ' +
-    'dir="$1/$copy"; [ ! -L "$dir" ] && [ ! -L "$dir/share" ] && [ ! -L "$dir/share/removal.py" ] || exit 0; ' +
-    '[ -f "$dir/plugin" ] && [ ! -L "$dir/plugin" ] && [ -f "$dir/share/removal.py" ] || exit 0; ' +
-    'IFS= read -r place < "$dir/plugin" && [ "$place" = "${2%/}" ] || exit 0; ' +
-    'exec /usr/bin/python3 -P "$dir/share/removal.py" --after',
-    "sunshift-removal", stateDir, pluginDir]
+    'case "$copy" in .removal-????????) exec /usr/bin/python3 -P "$1/$copy/share/removal.py" --after ;; esac',
+    "sunshift-removal", stateDir]
 }
 
 // For the tests, which load this file with node; QML ignores it.

@@ -2,6 +2,7 @@
 screens.py: how a helper's output is kept off the screen, the steps of the wait for a fade, the limits of a brightness and
 of the night-light key, the places of hyprsunset's own settings, and the words the panel shows when the helper for single
 screens cannot be had. Each test names the behaviour, not the mutant."""
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -101,6 +102,34 @@ class WatchAndSleeper(TempCase):
         with mock.patch.object(desktop._clock, 'time', lambda: 0.0), mock.patch.object(os, 'timerfd_settime') as settime:
             found.arm(0)
         self.assertEqual(settime.call_args.kwargs['initial'], 1.0)
+
+    def test_a_suspend_during_the_round_before_the_wait_ends_it_at_once(self):
+        # F-410: the timer was armed after that suspend, so it does not say so; the wait would last its five minutes.
+        found = self.sleeper()
+        found.slept = 100.
+        for clock, why in ((100., 'time'), (100.4, 'time'), (101., 'clock'), (3700., 'clock')):
+            with self.subTest(clock=clock), mock.patch.object(sunshift, 'asleep_so_far', lambda clock=clock: clock):
+                self.assertEqual(found.wait(None, .05, desktop.Watch()), (None, False, why))
+
+    def test_a_timer_the_kernel_cancelled_ends_the_wait_as_a_changed_clock(self):
+        # What a resume does to a timer armed with TFD_TIMER_CANCEL_ON_SET: it is readable, and reading it fails.
+        found, real = self.sleeper(), os.read
+
+        def read(fd, size):
+            if fd == found.timer:
+                raise OSError(errno.ECANCELED, 'the clock was set')
+            return real(fd, size)
+        with mock.patch('os.read', read):
+            self.assertEqual(found.wait(None, .05, desktop.Watch()), (None, False, 'clock'))
+
+    def test_a_timer_cancelled_before_it_is_armed_again_does_not_end_the_daemon(self):
+        # F-411: a wake that another event reported first (a screen, a window) leaves the cancelled timer unread, and
+        # the kernel answers the next timerfd_settime with ECANCELED. Before, that ended the daemon: screens neutral.
+        found = self.sleeper()
+        with mock.patch.object(os, 'timerfd_settime', side_effect=OSError(errno.ECANCELED, 'canceled')):
+            self.assertEqual(found.wait(None, 60, desktop.Watch()), (None, False, 'clock'))
+        with mock.patch.object(os, 'timerfd_settime', side_effect=OSError(errno.EINVAL, 'invalid')), self.assertRaises(OSError):
+            found.arm(1)
 
     def test_a_sleep_that_runs_out_ends_as_time_without_a_screen_plugged_in_and_keeps_its_socket(self):
         left, right = socket.socketpair()

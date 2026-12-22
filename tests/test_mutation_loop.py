@@ -512,20 +512,99 @@ class Waits(LoopCase):
         self.assertTrue(json.loads(pause.read_text())['ended'])
         self.assertLess(rounds[-1].status['temperature'], 6500)
 
-    def test_resume_reapplies_the_colour_even_if_the_schedule_has_not_changed(self):
+    def wakes(self, steps, seconds=600, brightness=100, refused=0):
+        """The evening's 4000 K are on the screen, then the computer sleeps; steps run after the wake. The stand-in keeps
+        what the screen shows (self.screen) and refuses the first colours it is told after the wake. Returns the
+        times since the wake at which the colour was told, and what the screen shows at the end."""
         self.at(22)
-        self.screen['temperature'] = '4000'
-        slept = [0]
+        self.screen.update(temperature='4000', gamma=str(brightness))
+        slept, woke, tries, plain = [0], [], [refused], self.ipc
         self.patch(sunshift, 'asleep_so_far', lambda: slept[0])
+        self.patch(sunshift, 'hyprsunset_runs', lambda: True)
+
+        def ipc(*args):
+            if len(args) == 2 and args[0] in ('temperature', 'gamma'):
+                if woke and args[0] == 'temperature':
+                    told.append(self.mono - woke[0])
+                if woke and tries[0]:
+                    tries[0] -= 1
+                    raise RuntimeError('no answer yet')
+                self.screen[args[0]] = str(args[1])
+            return plain(*args)
 
         def wake():
-            self.now += 600
-            slept[0] = 600
-            self.screen['temperature'] = '6500'  # the compositor lost the filter during sleep
+            self.now += seconds  # the wall clock went on, the monotonic one did not
+            slept[0] += seconds
+            woke.append(self.mono)
+            self.screen.update(temperature='6500', gamma='100')  # the compositor lost the filter
+        told, self.ipc = [], ipc
+        shown = {}  # before the daemon ends: it sets the screen neutral then
+        self.drive([self.advance, wake, *steps, lambda: shown.update(self.screen)], config=dict(night=4000, brightness=brightness))
+        return told, (shown['temperature'], shown['gamma'])
 
-        self.drive([wake, self.advance], config=dict(night=4000))
-        self.assertEqual(self.sets('temperature'), [4000, 4000])
-        self.assertEqual(self.waits()[-1], sunshift.REASSERT_EVERY - 1)
+    def test_after_a_wake_the_colour_and_brightness_come_back_at_once_and_are_set_again_while_the_screens_settle(self):
+        # F-407 and F-410: the schedule has not changed, so nothing else says that the screen lost its filter.
+        def step():
+            self.advance(self.rounds[-1].seconds)
+        self.socket = mock.Mock()  # Hyprland's events are there: nothing else asks for a round
+        self.assertEqual(self.wakes([step] * 4, brightness=70), ([0, 2, 5, 15, 30], ('4000', '70')))
+        self.assertEqual(self.waits()[2:7], [2, 3, 10, 15, sunshift.REASSERT_EVERY])  # then as ever
+
+    def test_a_filter_lost_after_the_first_send_comes_back_with_the_next(self):
+        # Omarchy switches the screen on a second after the wake, later than the daemon sends.
+        def lost():
+            self.advance(1)
+            self.screen.update(temperature='6500', gamma='100')
+        self.assertEqual(self.wakes([lost, self.advance], brightness=70)[1], ('4000', '70'))
+
+    def test_a_send_refused_at_the_wake_is_tried_again_in_the_next_round(self):
+        # Before, the round that failed took the wake with it, and the screen stayed neutral for up to five minutes.
+        self.assertEqual(self.wakes([self.advance] * 2, refused=1), ([0, 1, 2], ('4000', '100')))
+
+    def test_a_sleep_of_a_second_counts_as_one(self):
+        self.assertEqual(self.wakes([self.advance], seconds=1)[1], ('4000', '100'))
+
+    def test_the_wait_knows_the_sleep_clock_as_the_round_read_it(self):
+        # The computer sleeps after the round read the clock (here with each question to hyprsunset): the wait compares
+        # with the round's reading and ends at once (test_a_suspend_during_the_round_before_the_wait_ends_it_at_once).
+        slept, plain, seen = [100.], self.ipc, []
+
+        def ipc(*args):
+            slept[0] += 60
+            return plain(*args)
+        self.ipc = ipc
+        self.patch(sunshift, 'asleep_so_far', lambda: slept[0])
+        self.drive([lambda: seen.append((self.sleeper.slept, slept[0]))])
+        self.assertIsNotNone(seen[0][0])
+        self.assertLess(seen[0][0], seen[0][1] - sunshift.WOKE_AFTER)
+
+    def test_a_broken_settings_file_is_looked_at_once_a_second_also_after_a_new_screen_or_an_ended_helper(self):
+        # F-413 and F-414: the round that would bind the new screen or collect the ended helper fails before that, and
+        # an overdue time or a readable process file ended each wait at once: a busy core until the file was repaired.
+        ended, other = os.pipe()
+        self.addCleanup(os.close, ended)
+        self.addCleanup(os.close, other)
+        self.each = mock.Mock(active=False, error=None, fd=ended)
+        self.each.step.return_value = False
+        self.each.due.return_value = None
+        watched = []
+
+        def broken():
+            self.advance()
+            (sunshift.CONFIG / 'config.json').write_text('{broken')
+            self.added = True
+        plain = self.sleeping
+
+        def sleeping():
+            class Sleeper(plain()):
+                def wait(self, sock, seconds, watch, check=None, children=(), screens=()):
+                    watched.append(children)
+                    return super().wait(sock, seconds, watch, check, children, screens)
+            return Sleeper
+        self.sleeping = sleeping
+        self.drive([broken] + [self.advance] * 6)
+        self.assertEqual(self.waits()[2:], [1.] * 6)
+        self.assertEqual((watched[0], watched[2:]), ((ended,), [()] * 6))
 
     def test_a_pause_without_an_end_has_nothing_that_wakes_the_daemon_but_the_reassertion(self):
         # In the middle of the evening's fade: the schedule has a step due every few seconds, a pause has no schedule.

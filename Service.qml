@@ -32,7 +32,7 @@ Item {
   readonly property var program: ["/usr/bin/python3", "-P", root.here + "share/run.py"]
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sunshift"
   // Keep the command ready even if the plugin folder disappears before teardown.
-  readonly property var removalCommand: Logic.removalCommand(root.stateDir, root.here)
+  readonly property var removalCommand: Logic.removalCommand(root.stateDir)
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") && Quickshell.env("XDG_RUNTIME_DIR").startsWith("/") ? Quickshell.env("XDG_RUNTIME_DIR") + "/sunshift" : root.stateDir
 
   // The bar's own night-light indicator reads `enabled` from whoever took the night light over. Sunshift's icon

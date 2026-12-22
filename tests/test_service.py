@@ -109,12 +109,23 @@ console.log(JSON.stringify([calls,openPanel()]))
     def test_invalid_status_is_ignored_in_the_bar_too(self):
         bad = [dict(temperature=4000, updated=NOW) | {k: value}
                for k, (lo, hi) in sunshift.STATUS_NUMBERS.items() for value in (lo - 1, hi + 1, True, '123')]
-        bad += [dict(updated=NOW, temperature=4000, preview=dict(temperature=3100, until=1e40))]
+        bad += [dict(updated=NOW, temperature=4000, preview=preview) for preview in (
+            dict(temperature=3100, until=1e40), dict(temperature=10**6, until=NOW + 10), dict(until=NOW + 10),
+            dict(temperature=3100), dict(temperature='3100', until=NOW + 10), {}, [], 5, 'x', True)]
+        for state in bad:  # the panel's data and the bar refuse the same
+            self.assertFalse(sunshift.status_readable(state), state)
         texts = [json.dumps(s) for s in bad] + ['{"updated":1e999,"temperature":4000}']
         result = self.node(f'{json.dumps(texts)}.map(t => [L.view(t, {NOW}).running, L.statusAnswer(t, {NOW}, true)])')
         self.assertEqual(result, [[False, {}]] * len(texts))
         good = dict(updated=NOW, temperature=4000, preview=dict(temperature=3100, until=NOW+10))
         self.assertEqual(self.node(f'L.statusAnswer({json.dumps(json.dumps(good))}, {NOW}, true)'), good)
+
+    def test_a_brightness_above_100_set_by_someone_else_is_read_and_a_pause_still_ends_by_the_key(self):
+        # F-412: hyprsunset takes more than 100 % (max-gamma), and the daemon writes what the screen shows.
+        state = dict(updated=NOW, paused=True, temperature=6500, brightness=150)
+        self.assertTrue(sunshift.status_readable(state))
+        self.assertEqual(self.node(f'L.statusAnswer({json.dumps(json.dumps(state))}, {NOW}, true)'), state)
+        self.assertTrue(self.node(f'L.view({json.dumps(json.dumps(state))}, {NOW}, true).paused'))
 
     def test_wheel_waiting_behind_a_slow_job(self):
         sent, queue = self.service(('run', 'nextJob', 'dropPreview', 'stepWheel', 'stepNext'), """

@@ -284,8 +284,8 @@ class Fades(LoopCase):
         rounds = self.drive([self.advance, self.advance], config=dict(day=6500 - gap, night=6500 - gap))
         return rounds[1], self.sent[rounds[0].sent:rounds[1].sent]
 
-    def test_after_a_sleep_of_more_than_five_seconds_a_far_colour_is_followed_quickly_and_otherwise_slowly(self):
-        for asleep, moved in (([0, 0, 0], 150), ([100, 100, 100], 150), ([0, 0, 5.], 150), ([0, 0, 5.5], 350), ([0, 0, 3600.], 350)):
+    def test_after_a_sleep_of_more_than_half_a_second_a_far_colour_is_followed_quickly_and_otherwise_slowly(self):
+        for asleep, moved in (([0, 0, 0], 150), ([100, 100, 100], 150), ([0, 0, .5], 150), ([0, 0, .6], 350), ([0, 0, 5.], 350), ([0, 0, 3600.], 350)):
             with self.subTest(asleep=asleep):
                 second, _ = self.second_round(asleep, 1000)
                 self.assertEqual(second.status['temperature'], 6500 - moved)
@@ -308,7 +308,7 @@ class Fades(LoopCase):
         # 150 K a second would take two seconds for 151 K; the quick fade of 350 K takes one.
         second, _ = self.second_round([0, 0, 3600.], 151)
         self.assertEqual(second.status['temperature'], 6349)
-        self.assertEqual(second.seconds, 10)
+        self.assertEqual(second.seconds, 2)  # there already; next the colour is set again after the wake
 
     def test_a_hold_that_ends_glides_back_at_a_sixtieth_of_the_way_a_second(self):
         self.screen['temperature'] = '6400'

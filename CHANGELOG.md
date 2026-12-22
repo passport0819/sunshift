@@ -34,7 +34,7 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   final review of 2.1).
 - For newcomers: a word under the big Kelvin number says how warm the colour is (neutral, almost neutral, slightly
   warm, warm, very warm); a line under today's curve says how to try the preview, until it was tried once; in German the button that
-  ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows the panel of 2.1.
+  ends a held colour says "Halten beenden" instead of "Loslassen"; the picture in the README shows this panel.
 - A settings file that cannot be used (no JSON, or a value that does not pass) shows a **Repair settings file** button
   right under the top line of the panel (so it is in sight without opening the settings), and `repairSettings` from a terminal does the same. One click keeps the damaged file as
   `config.json.broken-<date>-<time>` beside it (a copy, never over an older one) and saves its settings in its place:
@@ -52,7 +52,8 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   click it: each file it would remove (a folder with everything in it counts as one line), each file it would put
   back or take lines out of, the service it would stop, and what stays as it is and why. It is the same script with
   `--preview` (`migration/finish-update.sh --preview`, also from a terminal), which goes through the same rules and
-  writes, stops and starts nothing; where the real run would stop with an error, the list says so instead. The list is
+  writes, stops and starts nothing; where the preview stops with an error, the list says so and
+  shows the steps planned before it. The list is
   made again at each opening and is in German too. Nothing happens without the click (user's choice after the final
   review of 2.1).
 - The note under the Wi-Fi location switch says when the next lookup comes at the earliest ("Next at the earliest
@@ -68,9 +69,17 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
 
 ### Fixed
 
-- A display that lost its colour filter during suspend gets it back on detected resume even at the same scheduled
-  temperature (F-407).
-- Clearing old removal helpers leaves unrelated files alone, including files added to a copy (F-408).
+- A display that lost its colour filter during suspend gets it back on resume even at the same scheduled temperature
+  (F-407). The colour is set at once and again 2, 5, 15 and 30 seconds later, as a screen often comes back after the
+  computer; a send that fails is tried again a second later, and any sleep of more than half a second counts. Before,
+  one failed or early send left the screen neutral for up to five minutes (F-410).
+- A resume or a clock set while Sunshift was busy, or reported together with another event, no longer ends the
+  background process, which set the screens neutral until the bar had started it again (F-411).
+- A brightness above 100 % that another program set (hyprsunset's `max-gamma`) no longer makes the panel and the bar
+  drop the whole status; during a pause the night-light key had paused again instead of resuming (F-412).
+- With a settings file that cannot be read, a screen plugged in or an ended helper no longer keeps a processor core busy
+  until the file is repaired (F-413, F-414).
+- Clearing old removal helpers leaves unrelated files alone: a copy with any other file in it stays as it is (F-408).
 - Removing Sunshift just after its first start briefly waits for a pending helper. A superseded helper cannot
   take the new service's shortcuts away (F-409).
 - When one of several bars goes away, the open command can still reach a panel on a remaining bar

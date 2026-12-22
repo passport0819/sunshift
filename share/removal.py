@@ -36,12 +36,6 @@ def state():
     return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'sunshift'
 
 
-def runtime():
-    """Where 2.1's first copies were kept: the session's runtime folder (None without one)."""
-    folder = os.environ.get('XDG_RUNTIME_DIR') or ''
-    return Path(folder) / 'sunshift' if folder.startswith('/') else None
-
-
 def stale(path):
     try:
         return time.time() - path.lstat().st_mtime > OLD
@@ -54,51 +48,23 @@ def copy_name(name):
     return re.fullmatch(r'\.removal-[a-z0-9_]{8}', name) is not None
 
 
-def prune_files(fd, prefix=''):
-    """Only descend into the directories the helper uses. Never follow links, even during a rename."""
-    for name in os.listdir(fd):
-        rel = prefix + name
-        if rel in ('share', 'migration', 'share/__pycache__', 'migration/__pycache__'):
-            with contextlib.suppress(OSError):
-                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-                try:
-                    prune_files(child, rel + '/')
-                finally:
-                    os.close(child)
-                os.rmdir(name, dir_fd=fd)  # succeeds only if no other files remain
-        elif rel in FILES or rel == 'plugin' or (prefix.endswith('__pycache__/') and
-                re.fullmatch(r'(keys|indicator|menu|removal)\.cpython-[0-9]+\.pyc', name)):
-            os.unlink(name, dir_fd=fd)
+def ours(folder):
+    """Whether a folder holds nothing but what keep() copies (perhaps not all of it: a start may have been cut off) and
+    what Python compiled from it. One other file, or a link, and the folder is not touched (F-408)."""
+    found = [p.relative_to(folder) for p in folder.rglob('*') if p.is_symlink() or not p.is_dir()]
+    return all(str(p) in (*FILES, 'plugin') or p.parent.name == '__pycache__' and p.suffix == '.pyc' for p in found)
 
 
 def discard(old):
-    """A similar name is no reason to remove somebody else's folder."""
-    try:
+    """Take an old copy away, or a link left by a start that ended before it was put in place."""
+    with contextlib.suppress(OSError):  # best effort: never a reason to stop the new service
         if not stale(old):
             return
         if old.is_symlink():
-            if (old.name == 'removal' or re.fullmatch(r'\.removal-link-[0-9]+-[0-9]+', old.name)) and copy_name(os.readlink(old)):
-                old.unlink(missing_ok=True)
-            return
-        if old.name != 'removal' and not copy_name(old.name):
-            return
-        fd = os.open(old, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            # First-generation runtime copies did not yet have a plugin marker.
-            if old.name != 'removal' and 'plugin' not in os.listdir(fd):
-                return
-            share = os.open('share', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            try:
-                if 'removal.py' not in os.listdir(share):
-                    return
-            finally:
-                os.close(share)
-            prune_files(fd)
-        finally:
-            os.close(fd)
-        old.rmdir()
-    except OSError:
-        pass  # old copies are best effort, never a reason to block the new service
+            if old.name.startswith('.removal-link-') and copy_name(os.readlink(old)):
+                old.unlink()
+        elif copy_name(old.name) and ours(old):
+            shutil.rmtree(old)
 
 
 def keep(plugin, target):
@@ -123,10 +89,6 @@ def keep(plugin, target):
         raise
     for old in folder.glob('.removal-*'):
         if old != fresh:
-            discard(old)
-    first = runtime()
-    if first and first != folder and not first.is_symlink():
-        for old in [first / 'removal', *first.glob('.removal-*')]:
             discard(old)
 
 

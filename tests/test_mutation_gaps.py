@@ -463,42 +463,12 @@ class RemovalSteps(TempCase):
         removal.keep(self.plugin, self.target)
         stuck = self.target.resolve()
         self.old(stuck)
-        with mock.patch.object(removal, 'prune_files', side_effect=PermissionError) as prune:
+        with mock.patch.object(shutil, 'rmtree', side_effect=PermissionError) as remove:
             removal.keep(self.plugin, self.target)
-            prune.assert_called_once()
+            remove.assert_called_once()
         self.assertTrue((stuck / 'share/keys.py').exists())
         self.assertNotEqual(self.target.resolve(), stuck)
         self.assertTrue(self.target.is_symlink())
-
-    def test_the_first_copies_in_the_runtime_folder_go_when_stale_and_stay_when_recent(self):
-        run = self.tmp / 'run/sunshift'
-        run.mkdir(parents=True)
-        gone = run / 'removal'
-        shutil.copytree(self.plugin, gone)
-        self.old(gone)
-        gone_link = run / '.removal-link-12-34'
-        gone_link.symlink_to('.removal-abcdefgh')
-        self.old(gone_link)
-        stale_dir = run / '.removal-abcdefgh'
-        shutil.copytree(self.plugin, stale_dir)
-        (stale_dir / 'plugin').write_text(str(self.plugin))
-        self.old(stale_dir)
-        recent = run / '.removal-recent'
-        recent.mkdir()
-        removal.keep(self.plugin, self.target)
-        for path in (gone, gone_link, stale_dir):
-            self.assertFalse(os.path.lexists(path), path.name)
-        self.assertTrue(recent.is_dir())
-
-    def test_a_start_without_a_runtime_folder_keeps_its_copy(self):
-        with mock.patch.dict(os.environ):
-            os.environ.pop('XDG_RUNTIME_DIR')
-            self.assertIsNone(removal.runtime())
-            removal.keep(self.plugin, self.target)
-        self.assertTrue(self.target.is_symlink())
-        with mock.patch.dict(os.environ, XDG_RUNTIME_DIR='relative/folder'):
-            self.assertIsNone(removal.runtime())
-        self.assertEqual(removal.state(), self.folder)
 
     def test_a_folder_that_does_not_go_in_time_is_not_removed(self):
         present = self.tmp / 'present'
