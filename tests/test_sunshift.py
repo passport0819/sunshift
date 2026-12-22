@@ -341,6 +341,43 @@ class Locking(TempCase):
         sunshift.set_config(dict(mode='solar'))
         self.assertLessEqual(sunshift.next_wifi_lookup(time.time(), located), time.time())  # no 15-minute hold
 
+    def test_a_lookup_whose_daemon_is_gone_sends_and_saves_nothing(self):
+        # processes-3: switching the plugin off or removing it kills the daemon at once, and its lookup went on: with the
+        # consent still saved as on, the routers nearby were sent after Sunshift was gone.
+        sunshift.atomic_json(sunshift.CONFIG / 'config.json', config(auto_locate=True, mode='solar', location=ZURICH))
+        parent, routers = [4711], [dict(macAddress=f'aa:bb:cc:dd:ee:0{n}', signalStrength=-50) for n in (1, 2)]
+        self.patch(os, 'getppid', lambda: parent[0])
+        bern = ZURICH | dict(name='Bern', latitude=46.95, longitude=7.45)
+
+        def ends(answer):
+            parent[0] = 1
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        cases = dict(before=(1, mock.Mock(side_effect=AssertionError('listed')), None),
+                     listing=(4711, lambda: ends(routers), None),
+                     answered=(4711, None, lambda **_: ends(bern)),
+                     failed=(4711, None, lambda **_: ends(ValueError('No networks'))))
+        for name, (parent[0], nearby, lookup) in cases.items():
+            with self.subTest(name), contextlib.ExitStack() as stack:
+                if nearby:
+                    stack.enter_context(mock.patch.object(solar, 'nearby_wifi', nearby))
+                    stack.enter_context(mock.patch.object(solar.OPENER, 'open', mock.Mock(side_effect=AssertionError('sent'))))
+                else:
+                    stack.enter_context(mock.patch.object(solar, 'locate_wifi', lookup))
+                sunshift.relocate(4711)  # quietly: nothing failed
+                self.assertEqual(sunshift.load_config()['location'], ZURICH)
+                self.assertFalse((sunshift.STATE / 'locate.json').exists())
+        # The check right before the request leaves says it too; with the daemon still there all is as before.
+        asked = []
+        for parent[0], leaves in ((4711, True), (4711, False)):
+            self.patch(solar, 'locate_wifi', lambda build=False, allowed=None: asked.append(allowed()) or (
+                ends(None) if leaves else None) or asked.append(allowed()) or bern)  # noqa: B023
+            sunshift.relocate(4711)
+            self.assertEqual(sunshift.load_config()['location'], ZURICH if leaves else bern)
+        self.assertEqual(asked, [True, False, True, True])
+        self.assertIsNone(sunshift.read_json(sunshift.STATE / 'locate.json', {})['error'])
+
     def test_a_place_found_but_not_saved_is_looked_up_again_soon_also_after_a_restart(self):
         # Codex release review 15.12., F-007: the lookup was noted as a success before the place was taken over. When
         # that failed, a restarted service read the success and waited 12 hours instead of 15 minutes.
@@ -3769,6 +3806,24 @@ exit 0''',
         # Well before nmcli's own 15-second limit would end the lookup anyway.
         self.until(lambda: not lookup.exists(), seconds=8)
 
+    def test_a_lookup_left_by_a_killed_daemon_notes_nothing(self):
+        # processes-3, with the real processes: Quickshell kills the daemon as the service goes, so it cannot end its
+        # lookup. That one finds itself alone and leaves everything as it is.
+        def slow():
+            (self.tmp / 'bin/nmcli').write_text(f'''#!/bin/bash
+echo $PPID > {self.tmp}/lookup.new; mv {self.tmp}/lookup.new {self.tmp}/lookup
+until [[ -e {self.tmp}/go ]]; do sleep .05; done
+''')
+        process = self.start(prepare=slow, auto_locate=True, mode='solar', location=ZURICH)
+        self.until((self.tmp / 'lookup').exists)
+        lookup = Path('/proc') / (self.tmp / 'lookup').read_text().strip()
+        process.kill()
+        process.wait()
+        self.assertTrue(lookup.exists())
+        (self.tmp / 'go').touch()  # no networks listed: a lookup that failed, noted as one while the daemon runs
+        self.until(lambda: not lookup.exists() or lookup.joinpath('stat').read_text().rpartition(')')[2].split()[0] == 'Z')
+        self.assertFalse((self.tmp / 'st/sunshift/locate.json').exists())
+
     def test_fixed_times_end_a_running_lookup_and_sun_times_start_one_again(self):
         # Final review of 2.1, datenschutz-1: with fixed times the place plays no part, so nothing is sent; Wi-Fi
         # location stays switched on and looks the place up again once sun times are back.
@@ -4872,7 +4927,7 @@ class Asleep(TempCase):
         # the plugin's folder. run.py sets the prefix, as for every other start.
         record = self.live(at('Europe/Zurich', 2026, 6, 1, 23, 30), mode='solar', location=ZURICH, auto_locate=True)
         argv = [args for _, args in record.programs if 'relocate' in args][0]
-        self.assertEqual(argv[1:], ['-P', str(Path(sunshift.__file__).resolve().with_name('run.py')), 'relocate'])
+        self.assertEqual(argv[1:], ['-P', str(Path(sunshift.__file__).resolve().with_name('run.py')), 'relocate', '--parent', str(os.getpid())])
 
     def test_a_new_version_on_disk_restarts_the_daemon_without_resetting_the_screen(self):
         def update():

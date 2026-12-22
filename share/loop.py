@@ -246,8 +246,9 @@ def keep_schedule(child):
                 if wants_wifi and not locator and now >= locate_due:
                     # Network lookups run in their own process so the colour ramp never waits.
                     # Through run.py like every other start: it keeps compiled files out of the plugin's folder (F-008).
+                    # It is told whose it is: killed with the bar's service, this process cannot end it.
                     locator = subprocess.Popen([sys.executable, '-P', str(Path(__file__).resolve().with_name('run.py')),
-                                                'relocate'],
+                                                'relocate', '--parent', str(os.getpid())],
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     child_fd = pidfd(locator.pid)  # its end wakes the daemon
                 elif not wants_wifi:

@@ -1290,20 +1290,22 @@ def relocate_allowed():
 
 
 class Resting(Exception):
-    """The background lookup was held back only because fixed times were chosen: nothing failed, nothing is noted."""
+    """The background lookup was held back only because fixed times were chosen, or its daemon is gone: nothing failed,
+    nothing is noted."""
 
 
-def wifi_location(build=False, allowed=None, found=True, resting=None):
+def wifi_location(build=False, allowed=None, found=True, resting=None, gone=lambda: False):
     """Look the place up via Wi-Fi and note when, so the panel can say so. found=False: the caller notes a place
     that was found itself, once it has taken it over (relocate). The lookup takes up to 20 seconds: when
     uninstall.sh took the state folder away meanwhile, nothing is written and the caller saves nothing either, or the
     place just found would bring the removed folders back (Neon on 1.9.2, F-002). resting: says whether a lookup held
-    back by allowed only rests (Wi-Fi location still on); then Resting is raised and no failure noted."""
+    back by allowed only rests (Wi-Fi location still on); then Resting is raised and no failure noted. gone: says
+    whether nobody waits for this lookup any more; then the same, whatever failed."""
     STATE.mkdir(parents=True, exist_ok=True)
     try:
         location = solar.locate_wifi(build=build, allowed=allowed)
     except ValueError as error:
-        if resting is not None and str(error) == solar.WIFI_OFF and resting():
+        if gone() or resting is not None and str(error) == solar.WIFI_OFF and resting():
             raise Resting from None
         if STATE.is_dir():
             atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
@@ -1315,11 +1317,14 @@ def wifi_location(build=False, allowed=None, found=True, resting=None):
     return location
 
 
-def relocate():
+def relocate(parent=None):
     """Background refresh while Wi-Fi location is on and sun times are chosen; exits non-zero so the daemon retries
-    sooner."""
+    sooner. parent: the daemon that started it. That one is killed at once when the plugin is switched off or removed,
+    with Wi-Fi location still saved as on: nothing is sent, saved or noted once it is gone."""
+    def gone():
+        return parent is not None and os.getppid() != parent
     try:
-        if not wifi_wanted(load_config()):
+        if gone() or not wifi_wanted(load_config()):
             return
         # In the background: this one may build the index of the place list. The consent is asked again right before
         # the request leaves, so a switch turned off while the networks are listed stops it (release audit 14.12., A04).
@@ -1327,11 +1332,12 @@ def relocate():
         # the lookup has not counted, and the next start asks again instead of waiting 12 hours (Codex re-audit 15.12.).
         # Held back only because fixed times were chosen meanwhile (the switch is still on): it ends quietly, noted
         # neither as a failure nor as found, so sun times chosen again bring a lookup at once (final review of 2.1).
-        location = wifi_location(build=True, allowed=relocate_allowed, found=False, resting=wifi_allowed)
+        location = wifi_location(build=True, allowed=lambda: not gone() and relocate_allowed(),
+                                 found=False, resting=wifi_allowed, gone=gone)
         try:
             with config_lock():
                 before = c = load_config()
-                if not wifi_wanted(c):
+                if gone() or not wifi_wanted(c):
                     return  # fixed times chosen or the switch turned off meanwhile: not taken over, so not found
                 if c['location'] != location:
                     with checked_settings(c | dict(location=location)) as c:
@@ -1344,7 +1350,7 @@ def relocate():
             # Found, but not taken over (the sun times there do not fit the settings, the file could not be written):
             # noted as a lookup that failed, so the next one follows in 15 minutes also after the bar restarted, not
             # in 12 hours (Codex release review 15.12., F-007).
-            if STATE.is_dir():
+            if STATE.is_dir() and not gone():
                 with contextlib.suppress(OSError):
                     atomic_json(STATE / 'locate.json', dict(time=time.time(), error=str(error)))
             raise
@@ -1533,6 +1539,7 @@ def main():
     parser.add_argument('--prepare', action='store_true', help='locate: build the index of the place list now (once per version)')
     parser.add_argument('--resume', action='store_true', help='daemon: started by the user, so a Quit from before no longer counts')
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
+    parser.add_argument('--parent', type=int, help='relocate: the process that asks (the daemon); once it is gone, nothing is sent or saved')
     parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it · set: when it was asked for; a permission taken back after that stays off')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
@@ -1669,7 +1676,7 @@ def main():
     elif args.command == 'daemon':
         daemon(resume=args.resume, child=args.child)
     else:
-        {'open': open_panel, 'relocate': relocate}[args.command]()
+        {'open': open_panel, 'relocate': lambda: relocate(args.parent)}[args.command]()
 
 
 if __name__ == '__main__':
