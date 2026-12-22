@@ -193,7 +193,9 @@ enables the plugin once more and changes no file; from a terminal the same is
   it stood when that dimming ends: with the profile, in the morning, for a pause, or when Sunshift is quit or switched
   off (then after about 15 seconds). It does not follow the Brightness slider, which is yours. Change the laptop's
   brightness meanwhile and yours stays, also afterwards, until the next dimming begins; above half it ends the dimming,
-  as always. It is off until you switch it on, as some screens are black at 0 %: the brightness-up key helps then. It
+  as always. Make the screen darker still with `Super` + brightness or the slider, and it stays at 0 % until that profile
+  or the night ends; brighter brings the laptop's own brightness back. It stays as it is while the laptop's screen is
+  set to stay neutral. It is off until you switch it on, as some screens are black at 0 %: the brightness-up key helps then. It
   uses `brightnessctl`, which Omarchy brings along, and leaves external monitors alone.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift sets the colour of all
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
@@ -673,6 +675,8 @@ Like any web request, these services see your IP address. Their own privacy poli
   up to about a second for it. If the plugin disappears before the files can be copied, the copy is late or the
   path is occupied by another file, the keys and icon can stay as they are. See [Removing](#removing) for manual steps.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
+- When an idle dimmer (hypridle, say) already holds the laptop's screen down as a profile or the bedtime begins to dim,
+  its way back counts as yours, and **Laptop screen at 0 % while dimmed** leaves it there until the next dimming begins.
 - Sunshift cannot tell who made a laptop's screen brighter. A screen that comes back from a dip to at most where it
   stood, within half an hour, counts as an idle dimmer's or a light sensor's doing, also when you did it by hand;
   turn it up further, or use the slider, to end the dimming. After half an hour only a return to exactly where it

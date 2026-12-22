@@ -290,8 +290,11 @@ def keep_schedule(child):
                 matters = bool(screens) and dimming_to_end(c, profile, now, days)
                 goal = target_temperature(c, is_paused, now, profile, days)
                 gamma_goal, brightness_by = brightness_rule(c, is_paused, now, profile, days, None if timed else app)
-                if dark.step(laptop.wanted(c, gamma_goal, brightness_by)):
+                may = laptop.allowed(c)
+                if dark.step(may and laptop.wanted(gamma_goal, brightness_by), gamma_goal,
+                             may and not is_paused and (bool(profile) or late_share(c, now, days) > 0)):
                     screens = backlight()  # set by Sunshift: not the user turning the screen up or down
+                matters = matters or dark.low is None  # putting it back failed: again soon
                 # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
                 preview = active_preview(now)
                 if preview:
@@ -428,6 +431,8 @@ def keep_schedule(child):
                     # is reported as one (release audit 14.12., A05).
                     pause = read_pause()
                     if S.paused(pause, now):
+                        if dark.step(False):
+                            screens = backlight()
                         try:
                             # Set again as on a good day: every few minutes, and right after one of hyprsunset's
                             # own profile times, which would colour the screen behind the pause (Codex release
@@ -483,13 +488,13 @@ def keep_schedule(child):
             others = [w for w in (restart_due - mono if restart_due and not failing else None, version_due - mono if version_due else None,
                                   None if events else LOOK_AGAIN * 5) if w is not None]
             seconds = max(.05, min([seconds, *others]))
-            screen_files = backlight_files() if matters and not failing else []
+            screen_files = backlight_files() if (matters or dark.held) and not failing else []
             sleeper.slept = slept
             try:
                 # Without inotify the files are compared instead, as often as POLL_FILES says.
                 events, added, why = sleeper.wait(
                     events, seconds, watch,
-                    lambda: not running or matters and backlight() != screens  # noqa: B023
+                    lambda: not running or (matters or dark.held) and backlight() != screens  # noqa: B023
                     or S.watched_files() != stamp or (S.RUNTIME / UNDIM_REQUEST).exists()  # noqa: B023
                     or (S.RUNTIME / TOGGLE_REQUEST).exists() or quit_marked() or orphaned(),
                     # What ended is collected in a round that works; until then it would wake this one at once (F-414).
@@ -518,7 +523,7 @@ def keep_schedule(child):
             # A reset that failed is said, as Quit says it: the screen may stay warm (review of 1.9.2).
             # Quit also starts hyprsunset afresh, so screens it no longer reaches are neutral too; not when the bar
             # or the session ends, where a new hyprsunset would only get in the way.
-            laptop.restore()
+            laptop.restore(keep=not quitting)
             reset = S.restart_colors() if quitting else True
             for command in [] if handed and not quitting else [('identity',)] + ([('gamma', 100)] if gamma_sent != 100 or quitting else []):
                 try:

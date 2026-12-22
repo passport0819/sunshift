@@ -1468,14 +1468,14 @@ def quit_sunshift(patience=QUIT_PATIENCE):
             (RUNTIME / QUIT).unlink(missing_ok=True)
             raise ValueError('Sunshift did not stop in time, so it stays on.')
         time.sleep(.1)
+    import laptop
+    laptop.restore()  # when the daemon was dead already, or could not
     state = read_json(RUNTIME / 'status.json', {})
     updated = state.get('updated')
     if state.get('stopped') and isinstance(updated, (int, float)) and updated >= asked:
         neutral = not state.get('error')  # the daemon ended for this Quit and said how
     else:
-        # The daemon was dead already and could not say so itself (Carbon F-013), nor put the laptop's brightness back.
-        import laptop
-        laptop.restore()
+        # The daemon was dead already and could not say so itself (Carbon F-013).
         with contextlib.suppress(OSError):
             atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
         # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).
