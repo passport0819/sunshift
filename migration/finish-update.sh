@@ -39,10 +39,14 @@ fi
 # after it removed them and before it told systemd left a mark in the install backup, so this one tells it.
 units_removed=$BACKUP/units-removed
 had_units=false
-if unit_of_1_9 || dropin_of_1_9 || [[ ! -L $BACKUP && -f $units_removed && ! -L $units_removed ]]; then had_units=true; fi
-# A sunshift.service that 1.9 did not write is a service of the user's own: it gets no stop, disable or removal.
+# A sunshift.service the user changed since still starts the program that goes below: it is stopped and disabled like
+# 1.9's own, and its file is kept beside it.
+changed_service=false
+if unit_changed_1_9; then changed_service=true; fi
+if unit_of_1_9 || $changed_service || dropin_of_1_9 || [[ ! -L $BACKUP && -f $units_removed && ! -L $units_removed ]]; then had_units=true; fi
+# A sunshift.service that starts something else is a service of the user's own: it gets no stop, disable or removal.
 own_service=false
-if [[ -e $UNITS/sunshift.service || -L $UNITS/sunshift.service ]] && ! unit_of_1_9; then own_service=true; fi
+if [[ -e $UNITS/sunshift.service || -L $UNITS/sunshift.service ]] && ! unit_of_1_9 && ! $changed_service; then own_service=true; fi
 
 # Before anything changes: the steps below that change the user's own files must be able to succeed.
 keep_line=false
@@ -146,14 +150,14 @@ esac
 # session (marketplace review of 1.9.0, #16856).
 was_running=false
 if $own_service; then
-  echo "Note: $UNITS/sunshift.service is not the service Sunshift 1.9 wrote, or was changed since, so it is neither stopped nor removed."
+  echo "Note: $UNITS/sunshift.service does not start the program of Sunshift 1.9, so it is neither stopped nor removed."
   state=inactive
 else
   state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
   [[ $state == active ]] && was_running=true
   # Without 1.9's file only a service that still runs is 1.9's (it runs until the next login); nothing else is asked
   # to stop.
-  if unit_of_1_9 || [[ $state != inactive && $state != failed ]]; then
+  if unit_of_1_9 || $changed_service || [[ $state != inactive && $state != failed ]]; then
     if [[ -n $PREVIEW ]]; then
       # Only a service that runs is stopped; one whose state cannot be told stays "not stopped", as in the real run.
       case $state in
@@ -267,7 +271,38 @@ done
 if ! holds_note && [[ -e $saved || -L $saved ]] && ! same_as_saved "$conf" "$saved"; then
   put_beside "$saved" "Note: $conf was changed after Sunshift was installed, so it stays as it is. The file you had before is in " "."
 fi
+# keep_aside <file> <name>: the user's version of a file that goes below is kept beside it, under that name or the next
+# free one (then in $aside). As a second name of the same file (a hard link): whole at every moment, whenever a run is
+# cut off, and a name that already holds the same is one of an earlier run.
+keep_aside() {
+  local number=0
+  aside=$2
+  while [[ -e $aside || -L $aside ]] && ! same_as_saved "$aside" "$1"; do aside=$2.$((++number)); done
+  if [[ -n $PREVIEW ]]; then
+    plan "Keep your changed version of $1 as $aside"
+  elif [[ ! -e $aside && ! -L $aside ]]; then
+    ln -P -- "$1" "$aside" 2>/dev/null || not_kept "$1" "$aside"
+    made+=("$aside")
+  fi
+}
+# not_kept <what was changed> <where>: as stop_here, after the copies made so far are gone again
+not_kept() {
+  (( ${#made[@]} == 0 )) || rm -f -- "${made[@]}"
+  if $was_running && ! systemctl --user start sunshift.service 2>/dev/null; then
+    echo "Error: your changes to $1 could not be kept as $2, so nothing was changed, but the service of Sunshift 1.9 did not start again. Start it with 'systemctl --user start sunshift.service'." >&2
+    exit 1
+  fi
+  echo "Error: your changes to $1 could not be kept as $2, so nothing was changed. Make that folder writable, then try again." >&2
+  exit 1
+}
+if $changed_service; then
+  keep_aside "$UNITS/sunshift.service" "$UNITS/sunshift.service.before-sunshift-2"
+  kept_service=$aside
+fi
 (( ${#notes[@]} == 0 )) || printf '%s\n' "${notes[@]}"
+if $changed_service; then
+  echo "Note: $UNITS/sunshift.service was changed since Sunshift 1.9 wrote it. Its program goes, so the service ends, and your version is kept as $kept_service."
+fi
 # The mark for a next run, before the first service file goes (see had_units above). It lies in the install backup
 # and goes with it; without a backup the folder is made for it, which the mark then says, so that the folder goes
 # with the mark. Where it cannot be written, the update goes on.
@@ -278,7 +313,7 @@ if [[ -z $PREVIEW ]] && $had_units && [[ ! -L $BACKUP && ! -e $units_removed ]];
     echo made > "$units_removed" || true
   fi
 fi 2>/dev/null
-if unit_of_1_9; then
+if unit_of_1_9 || $changed_service; then
   [[ -n $PREVIEW ]] || systemctl --user disable sunshift.service 2>/dev/null || true
   drop "$UNITS/sunshift.service"
 fi

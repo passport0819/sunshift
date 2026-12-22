@@ -61,6 +61,22 @@ launcher_of_1_9() {
      $second == "exec /usr/bin/python3 '"*"/sunshift/sunshift.py' \"\$@\"" ]]
 }
 
+# launcher_folder: the program folder written into that command, in either of its forms (jq quoted it with @sh, the
+# newer form as JSON within)
+launcher_folder() {
+  launcher_of_1_9 || return 1
+  local second quote="'\\''"
+  second=$(sed -n 2p -- "$BIN/sunshift")
+  second=${second//"$quote"/"'"}
+  if [[ $second == 'exec /usr/bin/python3 -P -c '* ]]; then
+    second=${second#*'sys.path.insert(0, '}
+    jq -r . <<<"${second%'); import sunshift; '*}" 2>/dev/null
+  else
+    second=${second#*"python3 '"}
+    printf '%s\n' "${second%"/sunshift.py' "*}"
+  fi
+}
+
 # program_of_1_9 <folder>: it is the program the install.sh of 1.9.x put in place (or had staged beside it): from 1.3
 # on it held the program, its sun times and its version, and the program names hyprsunset. Another folder of that
 # name, also one with a file called like one of these, or a link, is the user's own and stays.
@@ -88,17 +104,40 @@ unit_text() {
     'ConditionEnvironment=WAYLAND_DISPLAY' '' '[Service]' 'Type=simple' 'Restart=on-failure' 'RestartSec=3' \
     'TimeoutStopSec=6' '' '[Install]' 'WantedBy=graphical-session.target'
 }
+# bare <text>: without quotes and backslashes, so that a path compares the same however it was quoted
+bare() { printf '%s' "${1//[\"\'\\]/}"; }
+# unit_starts_1_9: the one start command of sunshift.service runs the program of 1.9: the sunshift.py in today's
+# program folder or in the one its command names (another than today's when XDG_DATA_HOME was set for the install), or
+# that command itself. Read as systemd reads it: %h is the home folder, %% and $$ are one sign. A sunshift.py in any
+# other folder is the user's (a checkout, say), and so is one in these folders that is not 1.9's.
+unit_starts_1_9() {
+  local line folder
+  line=$(grep -E '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*[^[:space:]]' -- "$UNITS/sunshift.service" 2>/dev/null) || return 1
+  [[ $line != *$'\n'* ]] || return 1
+  line=${line#*=}
+  line=${line//%%/$'\1'} line=${line//%h/"$HOME"} line=${line//$'\1'/%} line=${line//\$\$/\$}
+  line=" $(bare "$line") "
+  for folder in "$DATA" "$(launcher_folder)"; do
+    [[ -n $folder && $line == *" $(bare "$folder")/sunshift.py "* ]] || continue
+    [[ ! -e $folder/sunshift.py ]] || program_of_1_9 "$folder" || program_being_removed "$folder" || continue
+    return 0
+  done
+  launcher_of_1_9 && [[ $line =~ ^\ +"$(bare "$BIN/sunshift") " ]]
+}
 # unit_of_1_9: sunshift.service is the one every install.sh from 1.3 to 1.9.4 wrote, as written: the same lines, and
-# a start command that runs a sunshift.py of some folder (the folder may be another than today's, and may be quoted,
-# with systemd's backslash escapes: 1.9 wrote a " in the folder as \", external review of 2.1, F-008). A line added,
-# changed or taken out makes it the user's own service, which stays (marketplace review of 2.0, 14.12.).
+# a start command that runs its program (the folder in it may be quoted, with systemd's backslash escapes: 1.9 wrote a
+# " in the folder as \", external review of 2.1, F-008).
 unit_of_1_9() {
   local f=$UNITS/sunshift.service
   [[ -f $f && ! -L $f ]] || return 1
   [[ $(grep -c '^ExecStart=' -- "$f" 2>/dev/null) == 1 ]] &&
     grep -qE '^ExecStart=/usr/bin/python3 ("([^"\\]|\\.)*/sunshift\.py"|[^ "]*/sunshift\.py) daemon$' -- "$f" 2>/dev/null &&
-    cmp -s <(grep -v '^ExecStart=' -- "$f" 2>/dev/null) <(unit_text)
+    cmp -s <(grep -v '^ExecStart=' -- "$f" 2>/dev/null) <(unit_text) && unit_starts_1_9
 }
+# unit_changed_1_9: a sunshift.service with a line added, changed or taken out (or a link to such a file) that still
+# starts the program of 1.9. It ends with that program, but the file is the user's now: finish-update.sh keeps it under
+# another name (marketplace review of 2.0, 14.12.). Any other sunshift.service is a service of the user's own.
+unit_changed_1_9() { ! unit_of_1_9 && unit_starts_1_9; }
 
 # The drop-in for hyprsunset's service, the same from 1.3 to 1.9.4.
 dropin_text() {

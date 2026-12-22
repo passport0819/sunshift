@@ -11,11 +11,11 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=migration/common.sh
 . "$SRC/common.sh"
 
-if unit_of_1_9; then
+if unit_of_1_9 || unit_changed_1_9; then
   echo service
   exit 0
 fi
-# A service whose file is gone can still run until the next login. A file of that name that 1.9 did not write is a
+# A service whose file is gone can still run until the next login. A file of that name that starts something else is a
 # service of the user's own: it is neither looked at nor stopped (release audit 14.12., A01).
 if [[ ! -e $UNITS/sunshift.service && ! -L $UNITS/sunshift.service ]] && command -v systemctl >/dev/null 2>&1; then
   case $(systemctl --user is-active sunshift.service 2>/dev/null) in

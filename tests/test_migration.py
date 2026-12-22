@@ -992,14 +992,28 @@ class Ownership(MigrationCase):
         self.assertEqual(sorted(p.name for p in panel.iterdir()), ['mine.qml'])
         self.assertEqual(self.check(), '')
 
-    def test_a_service_of_1_9_whose_file_was_edited_by_hand_is_the_users_own_now(self):
-        # Marketplace review of 2.0: what the user changed since is theirs. The folder in the start command is the one of
-        # that install (quoted or not), but a changed line anywhere else makes it a service of their own.
+    def test_a_service_in_another_folder_is_1_9s_only_when_its_command_names_that_folder(self):
+        # Last audit of 2.2, migration-5: only the folder in the start command changed, to a checkout of the user's own, still counted as
+        # 1.9's, and the service was removed. An install in another folder (XDG_DATA_HOME was set) is known by the
+        # command it left, which holds the same folder.
         self.install_1_9()
         self.update()
-        unit = self.units / 'sunshift.service'
-        unit.write_text(unit.read_text().replace('Restart=on-failure', 'Restart=always'))
+        unit, command = self.units / 'sunshift.service', self.home / '.local/bin/sunshift'
+        own = self.tmp / "it's my checkout/sunshift"
+        moved = unit.read_text().replace(str(self.data), str(own))
+        self.assertNotEqual(moved, unit.read_text())
+        unit.write_text(moved)
         self.assertNotEqual(self.check(), 'service')
+        for older in (True, False):
+            with self.subTest(older=older):
+                command.write_text(launcher_1_9(own, older))
+                self.assertEqual(self.check(), 'service')
+        command.write_text(launcher_1_9(self.data))
+        text = self.finished()
+        self.assertEqual(unit.read_text(), moved)
+        self.assertIn(f'Note: {unit} does not start the program of Sunshift 1.9', text)
+        self.assertEqual([c for c in self.log('systemctl.log') if 'stop sunshift' in c or 'disable sunshift' in c], [])
+        self.assertEqual(self.check(), '')
 
     def test_a_service_of_1_9_in_a_folder_with_a_quote_is_found_and_removed(self):
         # External review of 2.1, F-008: the installer of 1.9 writes a " in the folder as \" into the start command,
@@ -1691,8 +1705,8 @@ class RemovedBeforeFinish(MigrationCase):
 
 class ChangedFilesOf1_9(MigrationCase):
     """Marketplace review of 2.0 (14.12.): "Finish the update" took files of 1.9 by their path alone. A service, a
-    drop-in or a panel folder of 1.9 that the user changed since is theirs now: it is neither deleted nor replaced, and
-    the output names it. What is still as 1.9 wrote it goes."""
+    drop-in or a panel folder of 1.9 that the user changed since is theirs now: it is neither deleted nor replaced (a
+    service that starts the old program ends with it, and its file is kept under another name), and the output names it. What is still as 1.9 wrote it goes."""
 
     def setUp(self):
         super().setUp()
@@ -1713,27 +1727,105 @@ class ChangedFilesOf1_9(MigrationCase):
         self.assertNotIn('was changed', text)
         self.assertEqual(self.check(), '')
 
-    def test_a_service_changed_since_stays_and_is_named(self):
-        changed = self.unit.read_text().replace('Restart=on-failure', 'Restart=always\nEnvironment=MY_OWN=1')
-        self.unit.write_text(changed)
-        text = self.finished()
-        self.assertEqual(self.unit.read_text(), changed)
-        self.assertIn(f'Note: {self.unit} is not the service Sunshift 1.9 wrote, or was changed since', text)
-        self.assertEqual(self.stopped_or_disabled(), [], 'no stop and no disable of a service that is the user\'s now')
-        self.assertFalse(self.dropin.exists(), 'what is still as 1.9 wrote it goes')
-        self.assertFalse((self.panel / 'Panel.qml').exists())
+    def moved_aside(self, changed, text, name='sunshift.service.before-sunshift-2'):
+        """The changed service was stopped and disabled, and its file is kept under a name systemd does not read."""
+        aside = self.unit.with_name(name)
+        self.assertFalse(os.path.lexists(self.unit))
+        self.assertEqual(aside.read_text(), changed)
+        self.assertIn(f'Note: {self.unit} was changed since Sunshift 1.9 wrote it. Its program goes, so the service ends, '
+                      f'and your version is kept as {aside}.', text)
+        self.assertEqual(self.stopped_or_disabled(), ['--user stop sunshift.service', '--user disable sunshift.service'])
+        self.assertFalse((self.home / 'service-active').exists())
+        self.assertFalse(self.data.exists())
+        self.assertEqual(self.check(), '')
 
-    def test_a_service_with_a_line_added_or_a_line_gone_stays(self):
-        original = self.unit.read_text()
-        for changed in (original + 'Nice=5\n', original.replace('TimeoutStopSec=6\n', ''),
-                        original.replace('Description=Sunshift', 'Description=My Sunshift')):
-            with self.subTest(changed=changed[-40:]):
+    def test_a_changed_service_that_starts_the_program_of_1_9_is_stopped_and_kept_aside(self):
+        # Last audit of 2.2, migration-1: it stayed enabled and running while its program was deleted, so the bar's own Sunshift found the
+        # screens taken, and the service failed at every later login.
+        for old, new in ((r'\Z', 'Nice=5\n'), ('TimeoutStopSec=6\n', ''), ('Restart=on-failure', 'Restart=always\nEnvironment=MY_OWN=1'),
+                         ('ExecStart=.*', 'ExecStart=\nExecStart = /usr/bin/env python3 "%h/.local/share/sunshift/sunshift.py" daemon --resume'),
+                         ('ExecStart=.*', 'ExecStart=%h/.local/bin/sunshift daemon')):
+            with self.subTest(old=old, new=new):
                 self.setUp()
+                changed = re.sub(old, new, self.unit.read_text())
                 self.unit.write_text(changed)
+                self.assertEqual(self.check(), 'service')
+                preview = self.finish('--preview').stdout
+                self.assertIn('Would: Stop the background service of Sunshift 1.9', preview)
+                self.assertIn(f'Would: Keep your changed version of {self.unit} as {self.unit}.before-sunshift-2\n', preview)
+                self.assertIn(f'Would: Remove {self.unit}\n', preview)
+                self.assertEqual(self.unit.read_text(), changed)
+                self.moved_aside(changed, self.finished())
+
+    def test_a_changed_service_that_is_a_link_is_kept_as_the_link(self):
+        target = self.tmp / 'dotfiles.service'
+        changed = self.unit.read_text() + 'Nice=5\n'
+        target.write_text(changed)
+        self.unit.unlink()
+        self.unit.symlink_to(target)
+        self.moved_aside(changed, self.finished())
+        self.assertTrue(self.unit.with_name('sunshift.service.before-sunshift-2').is_symlink())
+
+    def test_a_changed_service_takes_a_free_name_and_a_second_run_finds_its_own(self):
+        changed = self.unit.read_text() + 'Nice=5\n'
+        self.unit.write_text(changed)
+        taken = self.unit.with_name('sunshift.service.before-sunshift-2')
+        taken.write_text('mine\n')
+        # Cut off (kill -9) right before the service's file goes: its copy is there, and so is the file.
+        stub = killing(self.tmp, 'rm', '*/sunshift.service')
+        self.assertEqual(self.finish().returncode, 137)
+        stub.unlink()
+        self.assertEqual(self.unit.read_text(), changed)
+        self.assertEqual(self.check(), 'service')
+        (self.home / 'systemctl.log').unlink()
+        (self.home / 'service-active').write_text('')
+        self.moved_aside(changed, self.finished(), 'sunshift.service.before-sunshift-2.1')
+        self.assertEqual(taken.read_text(), 'mine\n')
+        self.assertEqual(len(list(self.units.glob('sunshift.service*'))), 2)
+
+    def test_a_changed_service_that_cannot_be_kept_or_stopped_changes_nothing(self):
+        self.unit.write_text(self.unit.read_text() + 'Nice=5\n')
+        before = snapshot(self.home, NOISE + ('service-active', 'stop-fails'))
+        (self.home / 'stop-fails').write_text('')
+        done = self.finish()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('systemd did not stop the service', done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE + ('service-active', 'stop-fails')), before)
+        (self.home / 'stop-fails').unlink()
+        (self.home / 'service-active').write_text('')
+        self.units.chmod(0o555)
+        self.addCleanup(self.units.chmod, 0o755)
+        done = self.finish()
+        self.units.chmod(0o755)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(f'Error: your changes to {self.unit} could not be kept as {self.unit}.before-sunshift-2, so nothing was changed.', done.stderr)
+        self.assertEqual(snapshot(self.home, NOISE + ('service-active', 'stop-fails')), before)
+        self.assertEqual(self.log('systemctl.log')[-1], '--user start sunshift.service')
+        self.assertFalse(any('disable' in line for line in self.stopped_or_disabled()))
+
+    def test_a_service_that_starts_something_else_is_the_users_and_stays(self):
+        # Also one that starts a program of the user's own in the folder 1.9 used.
+        for command in ('/usr/bin/python3 %h/src/sunshift/share/sunshift.py daemon', '/usr/bin/true', '/usr/bin/python3 %h/.local/share/sunshift/sunshift.py.old'):
+            with self.subTest(command=command):
+                self.setUp()
+                changed = re.sub('ExecStart=.*', f'ExecStart={command}', self.unit.read_text())
+                self.unit.write_text(changed)
+                self.assertEqual(self.check(), 'leftovers')
                 text = self.finished()
                 self.assertEqual(self.unit.read_text(), changed)
-                self.assertIn(str(self.unit), text)
-                self.assertEqual(self.stopped_or_disabled(), [])
+                self.assertIn(f'Note: {self.unit} does not start the program of Sunshift 1.9, so it is neither stopped nor removed.', text)
+                self.assertEqual(self.stopped_or_disabled(), [], "no stop and no disable of a service that is the user's")
+                self.assertFalse(self.dropin.exists(), 'what is still as 1.9 wrote it goes')
+                self.assertFalse((self.panel / 'Panel.qml').exists())
+        self.setUp()
+        shutil.rmtree(self.data)
+        self.data.mkdir()
+        (self.data / 'sunshift.py').write_text('print("my own")\n')
+        changed = self.unit.read_text() + 'Nice=5\n'
+        self.unit.write_text(changed)
+        self.finished()
+        self.assertEqual(self.unit.read_text(), changed)
+        self.assertEqual(self.stopped_or_disabled(), [])
 
     def test_a_dropin_changed_since_stays_and_is_named(self):
         changed = self.dropin.read_text() + 'Environment=MY_OWN=1\n'
