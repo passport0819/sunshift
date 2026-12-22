@@ -25,6 +25,7 @@ class Follows(LoopCase):
         (fake / 'brightnessctl').chmod(0o755)
         self.env(PATH=self.path(fake))
         self.patch(sunshift, 'panel_device', lambda: 'intel_backlight')
+        self.patch(sunshift, 'BACKLIGHT', self.tmp / 'backlight')  # also without a round: not this computer's own
         self.backlight(70)
 
     def level(self):
