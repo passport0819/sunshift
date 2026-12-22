@@ -14,8 +14,10 @@ import re
 
 FILE = 'sunshift_keys.lua'
 LINE = 'pcall(require, "hypr.sunshift_keys") -- Sunshift: Super + brightness keys'
-# That line, however it was edited: spacing, quotes, a semicolon, another comment.
-LOADS = re.compile(r"""^\s*pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)\s*(?:;\s*)?(?P<note>--.*)?$""")
+# That line, however it was edited: spacing, quotes, a semicolon, another comment, or as a plain require like the other
+# lines of hyprland.lua (with or without brackets).
+LOADS = re.compile(r"""^\s*(?:pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)|"""
+                   r"""require\s*(?:\(\s*(["'])hypr\.sunshift_keys\2\s*\)|(["'])hypr\.sunshift_keys\3))\s*(?:;\s*)?(?P<note>--.*)?$""")
 COMMAND = 'omarchy-shell -q passport0819.sunshift brightness'
 KEYS = f'''-- Written by Sunshift (the button "Add Super + brightness keys" in its panel). Take it away with the same
 -- button, or by hand: delete this file and the line in hyprland.lua that loads it.

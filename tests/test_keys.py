@@ -148,6 +148,25 @@ exit 0
         keys.remove()
         self.assertNotIn('hypr.sunshift_keys', self.main.read_text())
 
+    def test_a_line_rewritten_as_a_plain_require_is_known_too(self):
+        # Last audit of 2.2, files-2: Remove left such a line and deleted the file it loads. Lua stops at a plain require
+        # of a missing file, so nothing after it in hyprland.lua was read any more.
+        rest = 'require("hypr.autostart")\n'
+        for line in ('require("hypr.sunshift_keys")', "require 'hypr.sunshift_keys' ; -- mine", '  require( "hypr.sunshift_keys" )'):
+            with self.subTest(line=line):
+                self.main.write_text(MAIN + line + '\n' + rest)
+                self.file.write_text(keys.KEYS)
+                self.assertTrue(keys.installed())
+                keys.add()
+                self.assertEqual(self.main.read_text(), MAIN + line + '\n' + rest)
+                keys.remove()
+                self.assertEqual(self.main.read_text(), MAIN + rest)
+                self.assertFalse(self.file.exists())
+        for other in ('require("hypr.sunshift_keys_mine")', 'pcall(require("hypr.sunshift_keys"))', 'pcall(require, "hypr.sunshift_keys"); require("mine")'):
+            with self.subTest(other=other):
+                self.main.write_text(MAIN + other + '\n')
+                self.assertFalse(keys.loaded(self.main))
+
     def test_a_line_in_a_comment_does_not_count(self):
         self.main.write_text(MAIN + '-- ' + keys.LINE + '\n')
         self.file.write_text(keys.KEYS)
