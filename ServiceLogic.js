@@ -277,9 +277,11 @@ function updatePlan(out) {
 
 // What the update's script noted on its way, from its output: its "Note:" lines without that word (final review of
 // 2.1, update-1). They say where an earlier hyprsunset.conf went, what stays and why, and a step left to do by hand;
-// before, only a run from a terminal showed them.
-function updateNotes(out) {
-  return String(out || "").split("\n").filter(function(line) { return line.indexOf("Note: ") === 0 }).map(function(line) { return line.slice(6).trim() }).filter(function(note) { return note !== "" })
+// before, only a run from a terminal showed them. before: the notes shown already, which stay: a run that finishes one
+// that failed may not repeat where a file was kept.
+function updateNotes(out, before) {
+  var kept = before || []
+  return kept.concat(String(out || "").split("\n").filter(function(line) { return line.indexOf("Note: ") === 0 }).map(function(line) { return line.slice(6).trim() }).filter(function(note) { return note !== "" && kept.indexOf(note) < 0 }))
 }
 
 function lastError(text) {

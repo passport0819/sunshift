@@ -405,7 +405,7 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   link put there is not followed.
 - A helper for single screens that was taken over from the process before is never mistaken for another process that
   got its number, and a helper that cannot be ended no longer holds the background process up for good.
-- The place you search for, the place you choose with its coordinates, the other settings and the name of an app you
+- The place you search for, the place you choose with its coordinates, the settings the panel saves and the name of an app you
   take off the list no longer stand in the arguments of the processes the panel and the bar's service start, where
   every account on the computer could read them while they ran. They go to the program over standard input.
 - `set`, `locate` and `app remove` accept `--stdin` and then read the settings, the place or the app from standard

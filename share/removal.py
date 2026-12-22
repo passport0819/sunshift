@@ -152,7 +152,7 @@ def tidy(plugin, mine, memory):
     folder = keys.hypr()
     file = folder / keys.FILE
     try:
-        if still(plugin, mine) and (keys.loaded(folder / 'hyprland.lua') or (file.is_file() and not keys.foreign(file))):
+        if still(plugin, mine) and (keys.loaded(folder / 'hyprland.lua', keys.line_for(file)) or (file.is_file() and not keys.foreign(file))):
             done['keys'] = keys.remove()
     except (OSError, ValueError) as error:
         done['keys'] = dict(error=str(error))
@@ -188,6 +188,7 @@ def main(argv):
     sys.path.insert(0, str(HERE))
     if argv == ['--keep']:
         keep(HERE.parent, state() / 'removal')
+        sys.dont_write_bytecode = True  # the plugin's folder stays as git made it (run.py)
         import indicator
         indicator.status()  # an icon the user put back since is forgotten as Sunshift's, also without the panel
         return 0

@@ -1929,7 +1929,13 @@ class ChangedFilesOf1_9(MigrationCase):
         # screens taken, and the service failed at every later login.
         for old, new in ((r'\Z', 'Nice=5\n'), ('TimeoutStopSec=6\n', ''), ('Restart=on-failure', 'Restart=always\nEnvironment=MY_OWN=1'),
                          ('ExecStart=.*', 'ExecStart=\nExecStart = /usr/bin/env python3 "%h/.local/share/sunshift/sunshift.py" daemon --resume'),
-                         ('ExecStart=.*', 'ExecStart=%h/.local/bin/sunshift daemon')):
+                         ('ExecStart=.*', 'ExecStart=%h/.local/bin/sunshift daemon'),
+                         # Through another command, with a prefix, as a variable, over two lines (second look, update-1).
+                         ('ExecStart=.*', 'ExecStart=/usr/bin/nice -n 10 %h/.local/bin/sunshift daemon'),
+                         ('ExecStart=.*', 'ExecStart=/bin/sh -c "sleep 5; exec %h/.local/bin/sunshift daemon"'),
+                         ('ExecStart=.*', 'ExecStart=-%h/.local/bin/sunshift daemon'),
+                         ('ExecStart=.*', 'ExecStart=/usr/bin/python3 ${HOME}/.local/share/sunshift/sunshift.py daemon'),
+                         ('ExecStart=.*', lambda _: 'ExecStart=/usr/bin/python3 \\\n  %h/.local/share/sunshift/sunshift.py daemon')):
             with self.subTest(old=old, new=new):
                 self.setUp()
                 changed = re.sub(old, new, self.unit.read_text())
@@ -1968,6 +1974,15 @@ class ChangedFilesOf1_9(MigrationCase):
         self.assertEqual(taken.read_text(), 'mine\n')
         self.assertEqual(len(list(self.units.glob('sunshift.service*'))), 2)
 
+    def test_a_run_after_one_that_was_cut_off_still_says_where_the_service_is(self):
+        # Second look, update-5: the note was only in the first run, whose words the user may never have seen.
+        self.unit.write_text(self.unit.read_text() + 'Nice=5\n')
+        stub = killing(self.tmp, 'rm', '*/hypr/sunshift.lua')
+        self.assertEqual(self.finish().returncode, 137)
+        stub.unlink()
+        self.assertFalse(self.unit.exists())
+        self.assertIn(f'Note: your version of {self.unit} from an earlier run is kept as {self.unit}.before-sunshift-2.', self.finished())
+
     def test_a_changed_service_that_cannot_be_kept_or_stopped_changes_nothing(self):
         self.unit.write_text(self.unit.read_text() + 'Nice=5\n')
         before = snapshot(self.home, NOISE + ('service-active', 'stop-fails'))
@@ -2000,6 +2015,9 @@ class ChangedFilesOf1_9(MigrationCase):
                 self.assertEqual(self.unit.read_text(), changed)
                 self.assertIn(f'Note: {self.unit} does not start the program of Sunshift 1.9, so it is neither stopped nor removed.', text)
                 self.assertEqual(self.stopped_or_disabled(), [], "no stop and no disable of a service that is the user's")
+                # It runs: a Sunshift of the user's own would keep the bar's from starting (second look, update-6).
+                self.assertIn(f'Note: {self.unit} is running. If it runs a Sunshift of your own, the one in the bar cannot start beside it', text)
+                self.assertNotIn('from the bar alone', text)
                 self.assertFalse(self.dropin.exists(), 'what is still as 1.9 wrote it goes')
                 self.assertFalse((self.panel / 'Panel.qml').exists())
         self.setUp()

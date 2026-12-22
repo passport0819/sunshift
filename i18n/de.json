@@ -33,6 +33,7 @@
   "%1 is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays, and so does the line in hyprland.lua that loads it.": "%1 ist nicht die Tastenkürzel-Datei, die Sunshift 1.9 geschrieben hat, oder enthält eigene Zeilen von dir; sie bleibt deshalb, und mit ihr die Zeile in hyprland.lua, die sie lädt.",
   "%1 is not valid JSON (%2). Fix or remove %3 first.": "%1 ist kein gültiges JSON (%2). Korrigiere oder entferne zuerst %3.",
   "%1 is not valid JSON (nested too deeply). Fix or remove %2 first.": "%1 ist kein gültiges JSON (zu tief verschachtelt). Korrigiere oder entferne zuerst %2.",
+  "%1 is running. If it runs a Sunshift of your own, the one in the bar cannot start beside it. To end it: systemctl --user disable --now sunshift.service": "%1 läuft gerade. Wenn dieser Dienst ein eigenes Sunshift von dir startet, kann das in der Leiste nicht daneben starten. So beendest du ihn: systemctl --user disable --now sunshift.service",
   "%1 links to a file that cannot be reached right now, so nothing was changed. Make it reachable (mount it, say), or remove the link if that file is gone for good, then try again.": "%1 verweist auf eine Datei, die gerade nicht erreichbar ist, also wurde nichts geändert. Mach sie erreichbar (häng zum Beispiel das Laufwerk ein) oder entferne die Verknüpfung, wenn die Datei für immer weg ist, und versuch es dann noch mal.",
   "%1 min": "%1 min",
   "%1 min earlier": "−%1 min",
@@ -553,5 +554,6 @@
   "very warm": "sehr warm",
   "warm": "warm",
   "your changes to %1 could not be kept as %2, so nothing was changed, but the service of Sunshift 1.9 did not start again. Start it with 'systemctl --user start sunshift.service'.": "deine Änderungen an %1 ließen sich nicht als %2 aufheben, also wurde nichts geändert, aber der Dienst von Sunshift 1.9 ist nicht wieder gestartet. Starte ihn mit 'systemctl --user start sunshift.service'.",
-  "your changes to %1 could not be kept as %2, so nothing was changed. Make that folder writable, then try again.": "deine Änderungen an %1 ließen sich nicht als %2 aufheben, also wurde nichts geändert. Mach diesen Ordner beschreibbar und versuch es dann noch mal."
+  "your changes to %1 could not be kept as %2, so nothing was changed. Make that folder writable, then try again.": "deine Änderungen an %1 ließen sich nicht als %2 aufheben, also wurde nichts geändert. Mach diesen Ordner beschreibbar und versuch es dann noch mal.",
+  "your version of %1 from an earlier run is kept as %2.": "deine Fassung von %1 aus einem früheren Lauf bleibt als %2 erhalten."
 }

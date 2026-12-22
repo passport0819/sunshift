@@ -108,21 +108,25 @@ unit_text() {
 bare() { printf '%s' "${1//[\"\'\\]/}"; }
 # unit_starts_1_9: the one start command of sunshift.service runs the program of 1.9: the sunshift.py in today's
 # program folder or in the one its command names (another than today's when XDG_DATA_HOME was set for the install), or
-# that command itself. Read as systemd reads it: %h is the home folder, %% and $$ are one sign. A sunshift.py in any
-# other folder is the user's (a checkout, say), and so is one in these folders that is not 1.9's.
+# that command itself, also through another command (nice, sh -c). Read as systemd reads it: a backslash at the end
+# goes on in the next line, %h and ${HOME} are the home folder, %% and $$ are one sign, and a sign such as - may stand
+# first. A sunshift.py in any other folder is the user's (a checkout, say), and so is one in these folders that is not
+# 1.9's.
 unit_starts_1_9() {
   local line folder
-  line=$(grep -E '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*[^[:space:]]' -- "$UNITS/sunshift.service" 2>/dev/null) || return 1
+  line=$(sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba' -e '}' -- "$UNITS/sunshift.service" 2>/dev/null |
+    grep -E '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*[^[:space:]]') || return 1
   [[ $line != *$'\n'* ]] || return 1
-  line=${line#*=}
-  line=${line//%%/$'\1'} line=${line//%h/"$HOME"} line=${line//$'\1'/%} line=${line//\$\$/\$}
+  line=${line#*=} line=${line#"${line%%[![:space:]]*}"} line=${line#"${line%%[!-@:+\!|]*}"}
+  line=${line//%%/$'\1'} line=${line//%h/"$HOME"} line=${line//$'\1'/%} line=${line//\$\$/$'\1'}
+  line=${line//\$\{HOME\}/"$HOME"} line=${line//\$HOME\//"$HOME"/} line=${line//$'\1'/\$}
   line=" $(bare "$line") "
   for folder in "$DATA" "$(launcher_folder)"; do
     [[ -n $folder && $line == *" $(bare "$folder")/sunshift.py "* ]] || continue
     [[ ! -e $folder/sunshift.py ]] || program_of_1_9 "$folder" || program_being_removed "$folder" || continue
     return 0
   done
-  launcher_of_1_9 && [[ $line =~ ^\ +"$(bare "$BIN/sunshift") " ]]
+  launcher_of_1_9 && [[ $line == *" $(bare "$BIN/sunshift") "* ]]
 }
 # unit_of_1_9: sunshift.service is the one every install.sh from 1.3 to 1.9.4 wrote, as written: the same lines, and
 # a start command that runs its program (the folder in it may be quoted, with systemd's backslash escapes: 1.9 wrote a
@@ -132,6 +136,7 @@ unit_of_1_9() {
   [[ -f $f && ! -L $f ]] || return 1
   [[ $(grep -c '^ExecStart=' -- "$f" 2>/dev/null) == 1 ]] &&
     grep -qE '^ExecStart=/usr/bin/python3 ("([^"\\]|\\.)*/sunshift\.py"|[^ "]*/sunshift\.py) daemon$' -- "$f" 2>/dev/null &&
+    ! grep -qE '^ExecStart=.*(%h|\$\{?HOME)' -- "$f" 2>/dev/null &&  # 1.9 wrote the folder out
     cmp -s <(grep -v '^ExecStart=' -- "$f" 2>/dev/null) <(unit_text) && unit_starts_1_9
 }
 # unit_changed_1_9: a sunshift.service with a line added, changed or taken out (or a link to such a file) that still

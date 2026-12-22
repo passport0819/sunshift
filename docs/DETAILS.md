@@ -353,7 +353,8 @@ sunshift locate --online --no-osm Bern   # an online search that never asks Open
 Text typed as an argument of a command in a terminal, such as the place after `locate` or the settings after `set`, is
 visible to other accounts on this computer while the command runs, because every account can read the list of
 processes. This also goes for the `omarchy-shell passport0819.sunshift` commands. The panel does not do this: it hands
-places, settings and app names to the program over standard input. You can do the same with `--stdin`, which `set`,
+places, app names and the settings it saves with `set` to the program over standard input. Only plain values such as a
+colour, a number of minutes, a profile or a screen's connector name (`DP-1`) are still arguments. You can do the same with `--stdin`, which `set`,
 `locate` and `app remove` accept (at most 64 KiB, and the input has to end within 10 seconds):
 
 ```bash
@@ -370,8 +371,8 @@ and one line in `~/.config/hypr/hyprland.lua` that loads it. Keys you already us
 
 Lines of your own that you add to `sunshift_keys.lua` stay: **Remove** then takes out only Sunshift's three
 shortcuts and keeps the file and the line that loads it for yours. A link in its place is yours too and is never
-replaced or deleted, but **Remove**, and removing Sunshift, take out the line in `hyprland.lua` that loads it: load the
-file again with a line of your own if you need it.
+replaced or deleted, but **Remove**, and removing Sunshift, take out the line Sunshift wrote in `hyprland.lua` that loads it.
+A plain `require("hypr.sunshift_keys")` of your own for such a file stays, so load it with that if you need it.
 
 Removing Sunshift takes the keys out too, as long as Sunshift is switched on then (see [Removing](#removing)).
 If you removed it while it was switched off, without removing the keys first, they stay, do nothing and show no
@@ -480,7 +481,8 @@ the output names the folder that stays with it. A file of 1.9 that you changed s
 - The service file `sunshift.service`: when you changed a line and it still starts the program of 1.9, the service is
   stopped and disabled, because its program goes, and your file is kept beside it as
   `sunshift.service.before-sunshift-2`, a name systemd does not read. A `sunshift.service` that starts anything else,
-  also a `sunshift.py` in a folder of your own, is yours: it is neither stopped nor removed.
+  also a `sunshift.py` in a folder of your own, is yours: it is neither stopped nor removed. If it runs a Sunshift of
+  your own, the one in the bar cannot start beside it; the output says so and how to end it.
 - The files of the old program in `~/.local/share/sunshift`: each one that is not as a release from 1.3.0 to 1.9.4
   installed it (`migration/program-of-1-9.sha256` lists them) is kept in `~/.local/share/sunshift-changed-files`. The
   index of the place list and Python's compiled copies, which the program made itself, are not kept.
@@ -521,8 +523,9 @@ desktop notification in English says what is left to do by hand and in which fil
 the keys or the icon stay without a word, and the steps under "Already removed" below apply.
 
 If a screen was set to stay neutral when you switched Sunshift off or removed it, no hyprsunset runs afterwards:
-Sunshift's helper had taken its place, and nothing starts it again. Omarchy's night light starts one when you switch it
-on. To start it yourself, for example for the times in your `hyprsunset.conf`, run `omarchy-restart-hyprsunset`.
+Sunshift's helper had taken its place, and nothing starts it again. The helper lets go of the screens about 20 seconds
+after Sunshift was switched off; until then no hyprsunset can start. After that Omarchy's night light starts one when you
+switch it on, or start it yourself, for example for the times in your `hyprsunset.conf`: `omarchy-restart-hyprsunset`.
 
 After an update, two things come first:
 
@@ -531,7 +534,8 @@ After an update, two things come first:
   `sunshift` command stay, also after the plugin is gone. If you removed the plugin without the click,
   install Sunshift again (the install command in the README), open the panel, click **Finish the update**, and then
   remove the plugin. The uninstaller of 1.9, `~/.local/share/sunshift/uninstall.sh`, ends 1.9 too, but it removes the
-  service, the program and the old panel by their names, and the one of 1.9.1 and older puts the `hyprsunset.conf`
+  service, the addition for hyprsunset's service, the program, the `sunshift` command, the old panel and the shortcut
+  file `~/.config/hypr/sunshift.lua` by their names, with everything between Sunshift's marks in the menu file, and the one of 1.9.1 and older puts the `hyprsunset.conf`
   from before Sunshift over yours without a look at it. Copy any of these files you changed before you run it. What
   Sunshift remembers (`~/.local/state/sunshift`) goes with it; your settings stay.
 - After an update from 2.0, restart the bar once (`omarchy restart shell`, or log in anew) before you remove

@@ -76,9 +76,12 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
 
     def keep(self):
         """What the service does when it starts: the copy goes to the plugin's state folder."""
+        env = {k: v for k, v in self.environment.items() if k not in ('PYTHONDONTWRITEBYTECODE', 'PYTHONPYCACHEPREFIX')}
         done = subprocess.run([sys.executable, '-P', str(self.plugin / 'share/removal.py'), '--keep'],
-                              env=self.environment, capture_output=True, text=True, timeout=30)
+                              env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
+        # `omarchy plugin update` and `remove` find the folder as git made it (share/run.py; second look, running-2).
+        self.assertEqual(list(self.plugin.rglob('__pycache__')), [])
         return self.state / 'removal'
 
     def end(self, remove, code=0):

@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -166,6 +167,48 @@ exit 0
             with self.subTest(other=other):
                 self.main.write_text(MAIN + other + '\n')
                 self.assertFalse(keys.loaded(self.main))
+
+    def test_a_plain_require_for_a_file_of_the_users_own_stays(self):
+        # Second look, update-3: DETAILS tells the user to load a linked file with a line of their own.
+        import removal
+        own = 'require("hypr.sunshift_keys") -- my own'
+        for link in (True, False):
+            with self.subTest(link=link):
+                self.file.unlink(missing_ok=True)
+                (self.tmp / 'dotfiles.lua').write_text('o.bind("SUPER + Y", "mine")\n')
+                if link:
+                    self.file.symlink_to(self.tmp / 'dotfiles.lua')
+                else:
+                    self.file.write_text('o.bind("SUPER + Y", "mine")\n')
+                self.main.write_text(MAIN + own + '\n')
+                keys.remove()
+                self.assertEqual(self.main.read_text(), MAIN + own + '\n')
+                self.assertEqual(removal.tidy(self.tmp / 'gone', None, None), {})
+                self.assertEqual(self.main.read_text(), MAIN + own + '\n')
+                # The line Sunshift wrote itself goes, as before.
+                self.main.write_text(MAIN + own + '\n' + keys.LINE + '\n')
+                keys.remove()
+                self.assertEqual(self.main.read_text(), MAIN + own + '\n')
+                self.assertTrue(self.file.exists())
+
+    def test_a_key_saved_while_the_keys_are_removed_stays_and_is_loaded(self):
+        # Second look, update-4: the file was deleted by the look from before hyprland.lua was written.
+        keys.add()
+        real, left = os.fsync, [1]
+
+        def fsync(fd):
+            real(fd)
+            if left and left.pop():
+                with self.file.open('a') as stream:
+                    stream.write('o.bind("SUPER + Y", "mine")\n')
+        with mock.patch.object(os, 'fsync', fsync), self.assertRaisesRegex(ValueError, 'was changed meanwhile.*Try again'):
+            keys.remove()
+        self.assertIn('"mine"', self.file.read_text())
+        self.assertTrue(keys.loaded(self.main))
+        keys.remove()
+        self.assertIn('"mine"', self.file.read_text())
+        self.assertNotIn('Sunshift: brighter', self.file.read_text())
+        self.assertTrue(keys.loaded(self.main))
 
     def test_a_line_in_a_comment_does_not_count(self):
         self.main.write_text(MAIN + '-- ' + keys.LINE + '\n')

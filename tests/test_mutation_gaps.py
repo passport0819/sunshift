@@ -823,7 +823,7 @@ class RemovalTidy(TempCase):
             (self.folder / keys.FILE).write_text('x')
         asked = []
 
-        def is_loaded(path):
+        def is_loaded(path, line):
             asked.append(path)
             return loaded
         patches = [mock.patch.object(keys, 'hypr', lambda: self.folder), mock.patch.object(keys, 'loaded', is_loaded),
@@ -1037,11 +1037,11 @@ class KeysAnswers(TempCase):
         self.env(XDG_CONFIG_HOME=str(self.tmp))
         tools = mock.Mock(unrequire=mock.Mock())
         with mock.patch.object(keys, 'reload', lambda: None), mock.patch.object(keys, 'lua', lambda: tools), \
-                mock.patch.object(keys, 'loaded', lambda path: False):
+                mock.patch.object(keys, 'loaded', lambda path, line: False):
             self.assertIs(keys.remove()['shortcuts'], False)
         tools.unrequire.assert_not_called()
         with mock.patch.object(keys, 'reload', lambda: None), mock.patch.object(keys, 'lua', lambda: tools), \
-                mock.patch.object(keys, 'loaded', lambda path: True):
+                mock.patch.object(keys, 'loaded', lambda path, line: True):
             keys.remove()
         tools.unrequire.assert_called_once_with(main, keys.LOADS)
 

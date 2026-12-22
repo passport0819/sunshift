@@ -277,6 +277,7 @@ return [sent, root.stepQueue]""", 'root.launch = (name, args, done) => { sent.pu
                          ['The bar did not answer.', 'The update did not finish.'])
         # Final review of 2.1, update-1: the notes of a run (where the earlier hyprsunset.conf went, what stays, a step
         # to do by hand) went to its output, which the bar threw away. They are kept for the panel, without "Note: ".
+        self.assertEqual(self.node('L.updateNotes("Note: b\\nNote: c\\n", ["a", "b"])'), ['a', 'b', 'c'])
         self.assertEqual(self.node('[L.updateNotes("\\u001b[1mRemoving x\\u001b[0m\\nNote: a is in b.\\nNote: c stays.\\n"), L.updateNotes(""), '
                                    'L.updateNotes(null), L.updateNotes("A Note: d\\nNote:  \\n")]'),
                          [['a is in b.', 'c stays.'], [], [], []])
@@ -1263,11 +1264,12 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         # Which script, finish-update.sh or take-over.sh, is ServiceLogic.updateScript's (tested above).
         self.assertIn('command: ["bash", root.here + finishProc.script]', SERVICE)
         self.assertIn('finishProc.script = Logic.updateScript(root.check)', SERVICE)
-        # Its notes are read from its output and kept until the next run starts (final review of 2.1, update-1).
-        self.assertIn('stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text) }', SERVICE)
+        # Its notes are read from its output. Those of a run that failed stay when the button is clicked again: the next
+        # run may not repeat where a file was kept (final review of 2.1, update-1; second look, update-5).
+        self.assertIn('stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text, root.updateNotes) }', SERVICE)
         self.assertIn('property var updateNotes: []', SERVICE)
         start = SERVICE[SERVICE.index('  function finishUpdate() {'):SERVICE.index('finishProc.running = true')]
-        self.assertIn('root.updateNotes = []', start)
+        self.assertNotIn('root.updateNotes = []', start)
         for name in ('finish-update.sh', 'take-over.sh'):
             self.assertTrue((ROOT / 'migration' / name).is_file(), name)
         # The preview runs the same script with --preview, never the real one, and is not started while that one runs.

@@ -15,7 +15,9 @@ import re
 FILE = 'sunshift_keys.lua'
 LINE = 'pcall(require, "hypr.sunshift_keys") -- Sunshift: Super + brightness keys'
 # That line, however it was edited: spacing, quotes, a semicolon, another comment, or as a plain require like the other
-# lines of hyprland.lua (with or without brackets).
+# lines of hyprland.lua (with or without brackets; LOADS). A plain require for a file of the user's own is theirs too, so
+# there only the form Sunshift writes counts (WRITTEN).
+WRITTEN = re.compile(r"""^\s*pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)\s*(?:;\s*)?(?P<note>--.*)?$""")
 LOADS = re.compile(r"""^\s*(?:pcall\s*\(\s*require\s*,\s*(["'])hypr\.sunshift_keys\1\s*\)|"""
                    r"""require\s*(?:\(\s*(["'])hypr\.sunshift_keys\2\s*\)|(["'])hypr\.sunshift_keys\3))\s*(?:;\s*)?(?P<note>--.*)?$""")
 COMMAND = 'omarchy-shell -q passport0819.sunshift brightness'
@@ -147,9 +149,14 @@ def like(text, new):
     return new.replace('\n', '\r\n') if '\r\n' in text else new
 
 
-def loaded(main):
+def line_for(file):
+    """What to look for in hyprland.lua as Sunshift's line, by whose file it loads."""
+    return WRITTEN if foreign(file) else LOADS
+
+
+def loaded(main, line=LOADS):
     try:
-        return lua().required(main, LOADS) == 0
+        return lua().required(main, line) == 0
     except (OSError, UnicodeError):  # required() says 2 for a file it cannot read: not loaded either
         return False
 
@@ -161,6 +168,11 @@ def installed():
     folder = hypr()
     lines = current(folder / FILE).splitlines()
     return all(shortcut in lines for shortcut in SHORTCUTS) and loaded(folder / 'hyprland.lua')
+
+
+def load(tools, main):
+    text = tools.lua_text(main)
+    change(tools, tools.write, main, text + like(text, '\n' + LINE + '\n'), text)
 
 
 def add():
@@ -181,8 +193,7 @@ def add():
     mine = own_lines(text)
     change(tools, tools.write, folder / FILE, like(text, KEYS + ''.join(line + '\n' for line in mine)), text)
     if not loaded(main):
-        text = tools.lua_text(main)
-        change(tools, tools.write, main, text + like(text, '\n' + LINE + '\n'), text)
+        load(tools, main)
     reload()
     errors = config_errors()
     if errors and errors != before:
@@ -209,9 +220,15 @@ def remove():
         change(tools, tools.write, file, like(text, KEPT_HEADER + ''.join(line + '\n' for line in mine)), text)
         reload()
         return dict(shortcuts=False, note=f'Super + brightness keys removed · your own lines stay in {file}')
-    if main.is_file() and loaded(main):
-        change(tools, tools.unrequire, main, LOADS)
+    line = line_for(file)
+    was_loaded = main.is_file() and loaded(main, line)
+    if was_loaded:
+        change(tools, tools.unrequire, main, line)
     if not foreign(file):
+        if current(file) != text:  # a line of the user's saved just now: it stays, and stays loaded
+            if was_loaded:
+                load(tools, main)
+            raise ValueError(f'{file} was changed meanwhile, so Sunshift left it as it is. Try again.')
         file.unlink(missing_ok=True)
     reload()
     return dict(shortcuts=False, note='Super + brightness keys removed')

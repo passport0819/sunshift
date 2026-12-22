@@ -162,9 +162,13 @@ esac
 # program, so nothing is removed or disabled then (F-005 of the 1.8.1 audit). Only "inactive" or "failed" counts as
 # stopped: without the user's systemd bus (su, ssh) there is no answer, and the service may still run in the desktop
 # session (marketplace review of 1.9.0, #16856).
-was_running=false
+was_running=false own_runs=false
 if $own_service; then
   echo "Note: $UNITS/sunshift.service does not start the program of Sunshift 1.9, so it is neither stopped nor removed."
+  if [[ $(systemctl --user is-active sunshift.service 2>/dev/null) == active ]]; then
+    own_runs=true
+    echo "Note: $UNITS/sunshift.service is running. If it runs a Sunshift of your own, the one in the bar cannot start beside it. To end it: systemctl --user disable --now sunshift.service"
+  fi
   state=inactive
 else
   state=$(systemctl --user is-active sunshift.service 2>/dev/null) || true
@@ -347,6 +351,12 @@ if [[ -n $written_through ]]; then
 fi
 if $changed_service; then
   echo "Note: $UNITS/sunshift.service was changed since Sunshift 1.9 wrote it. Its program goes, so the service ends, and your version is kept as $kept_service."
+elif [[ ! -e $UNITS/sunshift.service && ! -L $UNITS/sunshift.service ]]; then
+  # A run before this one was cut off, or failed, after it had kept the service: its words may not have been seen.
+  for kept in "$UNITS"/sunshift.service.before-sunshift-2*; do
+    [[ -e $kept || -L $kept ]] || continue
+    echo "Note: your version of $UNITS/sunshift.service from an earlier run is kept as $kept."
+  done
 fi
 if [[ $own -ne 1 ]]; then
   echo "Note: lines between Sunshift's marks in $MENU were your own, and they go with Sunshift's rows. The file as it was is kept as $kept_menu."
@@ -642,7 +652,7 @@ fi
 # Enabled once more: the plugin now also holds a service, and enabling it is what makes Omarchy hand its own night
 # light (the key, the menu entries, the indicator) over to it. Its place in the bar stays.
 if patiently omarchy plugin enable "$PLUGIN_ID"; then
-  say "The update is finished. Sunshift now runs from the bar alone."
+  if $own_runs; then say "The update is finished."; else say "The update is finished. Sunshift now runs from the bar alone."; fi
 else
   echo "Error: the bar did not answer, so Omarchy's own night light is still in charge of the night-light key. Try again, or run: omarchy plugin enable $PLUGIN_ID" >&2
   exit 1

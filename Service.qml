@@ -488,7 +488,6 @@ Item {
   function finishUpdate() {
     if (finishProc.running || root.update === "") return false
     root.updateError = ""
-    root.updateNotes = []
     planProc.running = false  // a look that is still running would see the run's own changes
     root.planning = false
     root.planned = false  // what was shown is no longer what is left to do
@@ -511,7 +510,7 @@ Item {
     property bool heard: false
     property string script: Logic.updateScript("service")
     command: ["bash", root.here + finishProc.script]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text) }
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text, root.updateNotes) }
     stderr: StdioCollector { waitForEnd: true; onStreamFinished: { finishProc.said = text; finishProc.heard = true; finishProc.settle() } }
     // The error text may come before or after the exit code: the outcome waits for both (release audit 14.12., A02),
     // and for the text at most two seconds, should something the script started still hold its error output.
