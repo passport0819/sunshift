@@ -412,7 +412,12 @@ class Fades(LoopCase):
 
     def test_a_hyprsunset_that_is_not_ready_after_the_restart_gets_nothing_sent_into_it(self):
         self.screen['gamma'] = '60'
-        self.restart_answer = False
+
+        def restart():
+            self.restarts.append(len(self.rounds))
+            self.screen['temperature'] = '6000'  # what a fresh hyprsunset says
+            return False
+        self.restart_colors = restart
         self.drive([self.advance] * 5)
         self.assertEqual(self.restarts, [3])
         self.assertEqual(self.told().count(('identity',)), 2, 'at the start, and in the round after the failed restart')
@@ -563,6 +568,22 @@ class Waits(LoopCase):
 
     def test_a_sleep_of_a_second_counts_as_one(self):
         self.assertEqual(self.wakes([self.advance], seconds=1)[1], ('4000', '100'))
+
+    def test_a_neutral_screen_is_told_neutral_again_without_6500_kelvin_in_between(self):
+        # Measured on 22.12.: hyprsunset's 6500 K has 2 % less blue than neutral, so each reassertion by day showed that
+        # for half a second (F-420). Only a hyprsunset that stands elsewhere is told both.
+        told = []
+
+        def reassertion(elsewhere=False):
+            if elsewhere:
+                self.screen['temperature'] = '3000'  # somebody else set it
+            self.sent.clear()
+            self.advance(sunshift.REASSERT_EVERY)
+
+        def look():
+            told.append([args for args in self.sent if args in (('temperature', 6500), ('identity',))])
+        self.drive([self.advance, reassertion, look, lambda: reassertion(True), look])
+        self.assertEqual(told, [[('identity',)], [('temperature', 6500), ('identity',)]])
 
     def test_a_brightness_refused_after_the_colour_went_through_is_tried_again_in_the_next_round(self):
         # External review 22.12., F-007 (F-419): the colour alone counted as sent, the brightness came 5 minutes later.
@@ -788,7 +809,7 @@ class Ending(LoopCase):
         explode, ipc = [False], self.ipc
 
         def failing(*args):
-            if explode[0] and len(args) == 2 and args[0] == 'temperature':
+            if explode[0] and args == ('identity',):
                 explode[0] = False
                 raise KeyError('not one the daemon knows')
             return ipc(*args)

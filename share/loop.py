@@ -332,13 +332,16 @@ def keep_schedule(child):
                 percent = round(next_gamma)
                 told = due or neutral != (value == 6500) or send_temperature(sent_value, value, quick_transition)
                 if told:
+                    seen = None
                     if sent_value is not None and not quick_transition:
                         # A colour someone else set is noted before it is overwritten: the night-light key may have
                         # been pressed a moment ago, and its `refresh` is still on its way (key_pressed).
                         seen = screen_temperature()
                         if seen is not None and seen != sent_value:
                             foreign_at = tick
-                    S.ipc('temperature', value)
+                    # hyprsunset's 6500 K is a trace warmer than neutral: a neutral screen is not sent through it (F-420).
+                    if not value == sent_value == seen == 6500:
+                        S.ipc('temperature', value)
                     if value == 6500:
                         S.ipc('identity')
                     neutral, sent_value = value == 6500, value

@@ -83,6 +83,8 @@ screen gets, and a note when a new version of the plugin is waiting for the bar.
   again since (F-415). The second copy of a switch-off in the panel no longer stops a search started after it (F-416).
 - A brightness that hyprsunset refuses right after it took the colour is tried again a second later, not five minutes
   later (F-419).
+- By day the screen no longer turns a trace warmer (2 % less blue) for half a second every five minutes and after a
+  resume, when Sunshift says neutral again (F-420).
 - Clearing old removal helpers leaves unrelated files alone: a copy with any other file, folder or link in it stays as it is (F-408, F-417).
   A link that leads out of Sunshift's state folder starts nothing (F-418).
 - Removing Sunshift just after its first start briefly waits for a pending helper. A superseded helper cannot
