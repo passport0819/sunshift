@@ -7476,6 +7476,13 @@ class Repair(TempCase):
     """FEAT-202: a settings file that cannot be used is set aside by one click and Sunshift starts over with the
     defaults, with both consents off (user's choice after the final review of 2.1)."""
 
+    def setUp(self):
+        super().setUp()
+        # The copies are named by the local time, whatever zone this computer is in (GitHub's runners: UTC).
+        self.addCleanup(time.tzset)
+        self.env(TZ='Europe/Zurich')
+        time.tzset()
+
     def settings(self):
         return sunshift.CONFIG / 'config.json'
 

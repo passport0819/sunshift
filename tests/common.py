@@ -114,6 +114,9 @@ DESKTOP = ('omarchy-osd', 'omarchy-shell', 'omarchy-hw-display', 'omarchy', 'oma
            'hyprsunset', 'systemctl', 'pgrep', 'pkill', 'uwsm-app', 'brightnessctl', 'notify-send', 'nmcli')
 
 
+NODE = shutil.which('node')
+
+
 class TempCase(unittest.TestCase):
     """Sunshift's settings and state live in a fresh directory during each test, and the desktop's programs
     are stand-ins that only note their call. A test that needs answers from them puts its own in front."""
@@ -132,6 +135,10 @@ class TempCase(unittest.TestCase):
         for name in DESKTOP:
             (self.desktop / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.tmp}/desktop-calls"\nexit 1\n')
             (self.desktop / name).chmod(0o755)
+        # The search path below holds only the system's folders, and node may be elsewhere (a version manager, GitHub's
+        # runners): without it here, tests that need it failed there or were left out (22.12.).
+        if NODE:
+            (self.desktop / 'node').symlink_to(NODE)
         # Code that falls back to the user's own folders finds the test's folders instead.
         self.env(PATH=self.path(), XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_CONFIG_HOME=str(self.tmp / 'xdg-config'),
                  XDG_RUNTIME_DIR=str(self.tmp / 'xdg-run'))
