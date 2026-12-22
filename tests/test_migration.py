@@ -160,7 +160,7 @@ class MigrationCase(unittest.TestCase):
         # and the update must recognise 1.9's program folder by 1.9's files (release audit 14.12., A01).
         shutil.copytree(ROOT / 'share', where / 'share', ignore=shutil.ignore_patterns('__pycache__', '.ruff_cache', '.claude', 'ctm.py', 'i18n.py',
                                                                                         'indicator.py', 'keys.py', 'removal.py', 'run.py', 'protocols',
-                                                                                        *PROGRAM_FILES[1:]))
+                                                                                        *PROGRAM_FILES[1:], 'laptop.py'))
         (where / 'share/VERSION').write_text('1.9.3\n')
         # The panel and manifest of 1.9.3 as released: the update knows 1.9's panel by its content, so a stand-in would
         # not be taken for it.
