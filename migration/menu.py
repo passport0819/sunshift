@@ -11,6 +11,8 @@ menu.py required HYPRLAND-LUA                   exit 0: it requires hypr.sunshif
                                                 string does not count), else 1
 menu.py unrequire HYPRLAND-LUA                  take that line out again
 menu.py own-lines SUNSHIFT-LUA                  exit 0: the shortcut file of 1.9 holds lines of the user's own
+
+remove and unrequire exit with 3 when the file was saved by something else meanwhile: it is then left as it is.
 """
 import json
 import os
@@ -19,7 +21,7 @@ import sys
 import tempfile
 
 # Any version's block: from a line break before the begin mark to the end of the end mark's line.
-BLOCK = re.compile(r'\n[ \t]*// sunshift:begin.*?// sunshift:end(?: \(and this line break\)\n|[^\n]*)', re.S)
+BLOCK = re.compile(r'\r?\n[ \t]*// sunshift:begin.*?// sunshift:end(?: \(and this line break\)\r?\n|[^\r\n]*)', re.S)
 # The line that loads Sunshift's Lua module, however it was edited: spacing, quotes, with or without brackets
 # (Lua allows `require "module"`), a trailing comment or semicolon.
 REQUIRE = re.compile(r"""^\s*require\s*(?:\(\s*(["'])hypr\.sunshift\1\s*\)|(["'])hypr\.sunshift\2)\s*(?:;\s*)?(?P<note>--.*)?$""")
@@ -55,13 +57,20 @@ def _umask():
     return 0o022
 
 
-def write(path, text):
+class Changed(Exception):
+    """The file is not the one that was read any more: something else saved it meanwhile, so it is left as it is."""
+
+
+def write(path, text, expected=None):
+    """The file's new text. expected: the text it was made from ('' when there was no file), looked at once more right
+    before the file is replaced, so that a version saved meanwhile is not lost (what is left is the moment between
+    that look and the replacement, which no program can close)."""
     # Beside the real file, so a linked menu file stays linked and is replaced on its own disk. A temporary file
     # with a name nobody can guess (F-016 of the 1.8.1 audit), taken away again when anything fails.
     target = os.path.realpath(path)
     descriptor, new = tempfile.mkstemp(prefix=os.path.basename(target) + '.', suffix='.sunshift-new', dir=os.path.dirname(target))
     try:
-        with os.fdopen(descriptor, 'w', encoding='utf-8', errors='surrogateescape') as stream:
+        with os.fdopen(descriptor, 'w', encoding='utf-8', errors='surrogateescape', newline='') as stream:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())  # on the disk before it replaces the user's file
@@ -70,6 +79,8 @@ def write(path, text):
         else:
             # mkstemp makes the file private; a file made by open() would have followed the umask.
             os.chmod(new, 0o666 & ~_umask())
+        if expected is not None and (os.path.realpath(path) != target or (lua_text(target) if os.path.exists(target) else '') != expected):
+            raise Changed(f'{path} was changed meanwhile')
         os.replace(new, target)
         _sync_folder(os.path.dirname(target))
     except BaseException:
@@ -86,18 +97,14 @@ def blocks(text):
 
 
 def removable(path):
-    # Read as write() writes: a byte that is not UTF-8 (a comment saved as Latin-1) passes through unchanged instead
-    # of stopping here, where "Finish the update" would then blame the end mark (independent grading of 2.1).
-    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
-        begun, whole = blocks(stream.read())
+    begun, whole = blocks(lua_text(path))
     return 0 if begun == whole <= 1 else 1
 
 
 def without_block(path):
     """(the file's text, the text with Sunshift's block taken out), or None after the message when the block is not
     whole. The same two texts for the real removal and for its preview."""
-    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
-        text = stream.read()
+    text = lua_text(path)
     begun, whole = blocks(text)
     if begun != whole or whole > 1:
         print(f"Error: Sunshift's rows in {path} have no end mark, or are there more than once, so the file was left "
@@ -114,7 +121,7 @@ def remove(path):
     if texts is None:
         return 1
     if texts[0] != texts[1]:
-        write(path, texts[1])
+        write(path, texts[1], texts[0])
     return 0
 
 
@@ -168,10 +175,11 @@ def require_lines(lines, pattern=REQUIRE):
 
 
 def lua_text(path):
-    """hyprland.lua as text. Bytes that are not UTF-8 (a comment saved in an older encoding) are carried through
-    and written back as they were: they must not make the file look as if it did not load Sunshift (Codex re-audit
-    15.12., F-013)."""
-    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
+    """hyprland.lua (or the menu file) as text. Line ends stay as they are, and bytes that are not UTF-8 (a comment
+    saved in an older encoding) are carried through and written back as they were: they must not make the file look as
+    if it did not load Sunshift (Codex re-audit 15.12., F-013), or as if its rows had no end mark (independent grading
+    of 2.1)."""
+    with open(path, encoding='utf-8', errors='surrogateescape', newline='') as stream:
         return stream.read()
 
 
@@ -186,7 +194,8 @@ def required(path, pattern=REQUIRE):
 
 
 def unrequire(path, pattern=REQUIRE):
-    lines = lua_text(path).split('\n')
+    text = lua_text(path)
+    lines = text.split('\n')
     at = require_lines(lines, pattern)
     if at:
         kept = 0
@@ -199,9 +208,11 @@ def unrequire(path, pattern=REQUIRE):
                 del lines[i]
         i = at[-1] - (len(at) - 1)  # where the last one stood
         # The line was added after a blank line; take that away again.
-        if not kept and i > 0 and lines[i - 1] == '' and lines[i:] in ([], ['']):
+        if not kept and i > 0 and lines[i - 1] in ('', '\r') and lines[i:] in ([], ['']):
             del lines[i - 1]
-        write(path, '\n'.join(lines))
+        if lines and not text.endswith('\r'):
+            lines[-1] = lines[-1].removesuffix('\r')  # half a line end, when the last line went and had none
+        write(path, '\n'.join(lines), text)
     return 0
 
 
@@ -272,4 +283,8 @@ def own_lines(path):
 
 
 if __name__ == '__main__':
-    sys.exit(dict(removable=removable, remove=remove, removed=removed, required=required, unrequire=unrequire, own_lines=own_lines)[sys.argv[1].replace('-', '_')](*sys.argv[2:]))
+    try:
+        sys.exit(dict(removable=removable, remove=remove, removed=removed, required=required, unrequire=unrequire, own_lines=own_lines)[sys.argv[1].replace('-', '_')](*sys.argv[2:]))
+    except Changed as changed:
+        print(f'Error: {changed}', file=sys.stderr)
+        sys.exit(3)

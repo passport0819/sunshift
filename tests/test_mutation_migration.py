@@ -66,6 +66,78 @@ class MenuLines(TempCase):
         self.assertTrue(source.name.startswith('file.lua.') and source.name.endswith('.sunshift-new'), source.name)
         self.assertEqual(target.read_text(), 'x\n')
 
+    def saved_meanwhile(self, path, more):
+        """Someone else saves the file while Sunshift's new version is on its way to the disk."""
+        real = os.fsync
+
+        def fsync(descriptor):
+            if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                with open(path, 'a') as stream:
+                    stream.write(more)
+            return real(descriptor)
+        return mock.patch.object(os, 'fsync', fsync)
+
+    def test_a_file_saved_by_someone_else_after_it_was_read_is_not_replaced(self):
+        # Last audit of 2.2, migration-2: the newer version was overwritten with the older one minus Sunshift's lines.
+        for call, text in ((self.menu.unrequire, 'a\nrequire("hypr.sunshift")\n'),
+                           (self.menu.remove, '{\n// sunshift:begin\nb\n// sunshift:end\n}\n')):
+            with self.subTest(call=call.__name__):
+                path = self.file(text)
+                with self.saved_meanwhile(path, '-- mine\n'), self.assertRaisesRegex(self.menu.Changed, 'was changed meanwhile'):
+                    call(path)
+                self.assertEqual(Path(path).read_text(), text + '-- mine\n')
+                self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.startswith('file.lua')], ['file.lua'])
+                Path(path).write_text(text)
+                self.assertEqual(call(path), 0)
+                self.assertNotIn('sunshift', Path(path).read_text())
+
+    def test_a_link_that_leads_elsewhere_meanwhile_or_a_file_that_came_or_went_counts_as_changed(self):
+        one, two, link = self.tmp / 'one.lua', self.tmp / 'two.lua', self.tmp / 'link.lua'
+        one.write_text('a\n')
+        two.write_text('a\n')
+        link.symlink_to(one)
+        real = os.fsync
+
+        def turned(descriptor):
+            link.unlink()
+            link.symlink_to(two)
+            return real(descriptor)
+        with mock.patch.object(os, 'fsync', turned), self.assertRaises(self.menu.Changed):
+            self.menu.write(str(link), 'b\n', 'a\n')
+        self.assertEqual((one.read_text(), two.read_text()), ('a\n', 'a\n'))
+        fresh = self.tmp / 'fresh.lua'
+        with self.saved_meanwhile(fresh, 'mine\n'), self.assertRaises(self.menu.Changed):
+            self.menu.write(str(fresh), 'b\n', '')
+        self.assertEqual(fresh.read_text(), 'mine\n')
+        with self.assertRaises(self.menu.Changed):
+            self.menu.write(str(self.tmp / 'gone.lua'), 'b\n', 'a\n')
+        self.assertFalse((self.tmp / 'gone.lua').exists())
+        self.menu.write(str(self.tmp / 'gone.lua'), 'b\n', '')
+        self.assertEqual((self.tmp / 'gone.lua').read_text(), 'b\n')
+
+    def test_line_ends_of_windows_stay_as_they_are(self):
+        # Last audit of 2.2, migration-9: the whole file came back with other line ends.
+        require = 'require("hypr.sunshift")'
+        for before, after in ((f'-- x\r\n{require}\r\n-- y\r\n', '-- x\r\n-- y\r\n'),
+                              (f'-- x\r\n\r\n{require} -- Sunshift\r\n', '-- x\r\n'),
+                              (f'-- x\r\n\r\n{require}', '-- x'),
+                              (f'-- x\r\n\n{require}\n', '-- x\r\n'),  # as 1.9 added its line to such a file
+                              (f'{require} --[[ note\r\nmore ]]\r\n', '--[[ note\r\nmore ]]\r\n')):
+            with self.subTest(before=before):
+                path = self.tmp / 'file.lua'
+                path.write_bytes(before.encode())
+                self.assertEqual(self.menu.required(str(path)), 0)
+                self.assertEqual(self.menu.unrequire(str(path)), 0)
+                self.assertEqual(path.read_bytes(), after.encode())
+        rows = '  // sunshift:begin\r\n  "x": 1,\r\n  // sunshift:end'
+        for before, after in ((f'{{\r\n{rows}\r\n}}\r\n', '{\r\n}\r\n'),
+                              (f'{{\r\n{rows} (and this line break)\r\n "y": 1}}\r\n', '{ "y": 1}\r\n')):
+            with self.subTest(before=before):
+                path = self.tmp / 'menu.jsonc'
+                path.write_bytes(before.encode())
+                self.assertEqual((self.menu.removable(str(path)), self.menu.remove(str(path))), (0, 0))
+                self.assertEqual(path.read_bytes(), after.encode())
+
     def test_the_folder_of_a_written_file_is_synced_also_where_the_system_has_no_directory_flag(self):
         folders = synced_folders(lambda: self.menu.write(str(self.tmp / 'file.lua'), 'x\n'))
         self.assertEqual(len(folders), 1, 'the folder was opened and synced')

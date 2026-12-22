@@ -52,6 +52,8 @@
   "%1 takes no value": "%1 nimmt keinen Wert",
   "%1 until the morning": "%1 bis zum Morgen",
   "%1 was changed after Sunshift was installed, so it stays as it is. The file you had before is in %2.": "%1 wurde nach der Installation von Sunshift geändert und bleibt deshalb, wie sie ist. Die Datei, die du vorher hattest, liegt in %2.",
+  "%1 was changed by something else just now, so it was left as it is. The install backup stays in %2. Try again.": "%1 wurde gerade eben von etwas anderem geändert und bleibt deshalb, wie es ist. Die Installationssicherung bleibt in %2. Versuch es noch mal.",
+  "%1 was changed meanwhile, so Sunshift left it as it is. Try again.": "%1 wurde inzwischen geändert, also hat Sunshift die Datei so gelassen, wie sie ist. Versuch es noch mal.",
   "%1 was changed since Sunshift 1.9 wrote it. Its program goes, so the service ends, and your version is kept as %2.": "Du hast %1 seit Sunshift 1.9 geändert. Das Programm dahinter fällt weg, deshalb endet der Dienst; deine Fassung bleibt als %2 erhalten.",
   "%1: Use true or false.": "%1: Nimm true oder false.",
   "%1: Value must be between %2 and %3.": "%1: Der Wert muss zwischen %2 und %3 liegen.",

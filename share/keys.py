@@ -124,9 +124,25 @@ def own_lines(text):
 def current(file):
     """The text of Sunshift's file, or '' when there is none."""
     try:
-        return file.read_text(encoding='utf-8') if file.is_file() and not file.is_symlink() else ''
+        if not file.is_file() or file.is_symlink():
+            return ''
+        with file.open(encoding='utf-8', newline='') as stream:  # its line ends as they are
+            return stream.read()
     except (OSError, UnicodeError):
         return ''
+
+
+def change(tools, step, file, *how):
+    """A change of one file (tools: lua()), which is left as it is when something else saved it meanwhile."""
+    try:
+        step(file, *how)
+    except tools.Changed:
+        raise ValueError(f'{file} was changed meanwhile, so Sunshift left it as it is. Try again.') from None
+
+
+def like(text, new):
+    """The new text with the line ends of the old one."""
+    return new.replace('\n', '\r\n') if '\r\n' in text else new
 
 
 def loaded(main):
@@ -159,10 +175,12 @@ def add():
     before = config_errors()
     tools = lua()
     # Lines the user added to Sunshift's file stay, below Sunshift's own (release audit 14.12., A15).
-    mine = own_lines(current(folder / FILE))
-    tools.write(folder / FILE, KEYS + ''.join(line + '\n' for line in mine))
+    text = current(folder / FILE)
+    mine = own_lines(text)
+    change(tools, tools.write, folder / FILE, like(text, KEYS + ''.join(line + '\n' for line in mine)), text)
     if not loaded(main):
-        tools.write(main, tools.lua_text(main) + '\n' + LINE + '\n')
+        text = tools.lua_text(main)
+        change(tools, tools.write, main, text + like(text, '\n' + LINE + '\n'), text)
     reload()
     errors = config_errors()
     if errors and errors != before:
@@ -182,13 +200,15 @@ def remove():
     folder = hypr()
     main = folder / 'hyprland.lua'
     file = folder / FILE
-    mine = [] if foreign(file) else own_lines(current(file))
+    text = '' if foreign(file) else current(file)
+    mine = own_lines(text)
+    tools = lua()
     if mine:
-        lua().write(file, KEPT_HEADER + ''.join(line + '\n' for line in mine))
+        change(tools, tools.write, file, like(text, KEPT_HEADER + ''.join(line + '\n' for line in mine)), text)
         reload()
         return dict(shortcuts=False, note=f'Super + brightness keys removed · your own lines stay in {file}')
     if main.is_file() and loaded(main):
-        lua().unrequire(main, LOADS)
+        change(tools, tools.unrequire, main, LOADS)
     if not foreign(file):
         file.unlink(missing_ok=True)
     reload()

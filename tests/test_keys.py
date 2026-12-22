@@ -89,6 +89,54 @@ exit 0
         keys.remove()
         self.assertEqual(self.main.read_text(), MAIN)
 
+    def test_a_file_saved_by_someone_else_meanwhile_is_left_alone_and_that_is_said(self):
+        # Last audit of 2.2, migration-2: hyprland.lua saved between Sunshift's look and its write lost the newer version.
+        tools, meanwhile = keys.lua(), []
+
+        def write(path, text, *expected):
+            if meanwhile and str(path).endswith(meanwhile[0]):
+                with open(path, 'a') as stream:
+                    stream.write('-- newer\n')
+            real(path, text, *expected)
+        real = tools.write
+        with mock.patch.object(tools, 'write', write), mock.patch.object(keys, 'lua', lambda: tools):
+            for step in (keys.add, keys.remove):
+                with self.subTest(step=step.__name__):
+                    before = self.main.read_text()
+                    meanwhile[:] = ['hyprland.lua']
+                    with self.assertRaisesRegex(ValueError, 'hyprland.lua was changed meanwhile, so Sunshift left it as it is. Try again.'):
+                        step()
+                    self.assertEqual(self.main.read_text(), before + '-- newer\n')
+                    self.assertTrue(self.file.exists(), 'the shortcut file stays while the line may be there')
+                    meanwhile.clear()
+                    step()
+            self.assertEqual(self.main.read_text(), MAIN + '-- newer\n\n-- newer\n')
+            self.assertFalse(self.file.exists())
+            keys.add()
+            self.file.write_text(self.file.read_text() + '-- mine\n')
+            meanwhile[:] = ['sunshift_keys.lua']
+            for step in (keys.add, keys.remove):
+                before = self.file.read_text()
+                with self.subTest(step=step.__name__), self.assertRaisesRegex(ValueError, 'sunshift_keys.lua was changed meanwhile'):
+                    step()
+                self.assertEqual(self.file.read_text(), before + '-- newer\n')
+
+    def test_line_ends_of_windows_stay_as_they_are(self):
+        # Last audit of 2.2, migration-9
+        windows = MAIN.replace('\n', '\r\n').encode()
+        self.main.write_bytes(windows)
+        keys.add()
+        self.assertEqual(self.main.read_bytes(), windows + f'\r\n{keys.LINE}\r\n'.encode())
+        self.assertTrue(keys.installed())
+        self.file.write_bytes((self.file.read_text() + '-- mine\n').replace('\n', '\r\n').encode())
+        self.assertTrue(keys.installed())
+        keys.remove()
+        self.assertEqual(self.file.read_bytes(), (keys.KEPT_HEADER + '-- mine\n').replace('\n', '\r\n').encode())
+        self.file.write_bytes(keys.KEYS.replace('\n', '\r\n').encode())
+        keys.remove()
+        self.assertEqual(self.main.read_bytes(), windows)
+        self.assertFalse(self.file.exists())
+
     def test_add_twice_writes_the_line_once(self):
         keys.add()
         keys.add()

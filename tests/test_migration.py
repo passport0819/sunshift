@@ -1482,6 +1482,60 @@ class MenuEncoding(MigrationCase):
         self.assertEqual(menu.read_bytes(), b'{\n  // caf\xe9\n}\n')
 
 
+class ChangedMeanwhile(MigrationCase):
+    """Last audit of 2.2, migration-2: a file of the user's own that is saved between Sunshift's look at it and its
+    replacement keeps the newer version. The update says so and the next run finishes it."""
+
+    MINE = '// my notes for the menu\n'
+
+    def setUp(self):
+        super().setUp()
+        self.menu.write_text(self.MINE)
+        self.install_1_9()
+        self.update()
+
+    def stops(self, path, newer):
+        done = self.finish(SUNSHIFT_BAR_PATIENCE='0')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.stderr.splitlines()[-1], f'Error: {path} was changed by something else just now, so it was left as it is. '
+                         f'The install backup stays in {self.home}/.local/state/sunshift/install-backup. Try again.')
+        self.assertEqual(path.read_text(), newer)
+        self.assertEqual([p.name for p in path.parent.iterdir() if p.name.startswith(path.name) and p != path], [])
+        self.assertTrue((self.home / '.local/state/sunshift/install-backup/done').exists())
+
+    def test_a_save_while_menu_py_writes(self):
+        stub, wrapper = self.tmp / 'tools/python3', self.tmp / 'saved-meanwhile.py'
+        wrapper.write_text('import os, runpy, sys\nreal, path = os.fsync, sys.argv[3]\n'
+                           "def fsync(descriptor):\n    open(path, 'a').write('-- newer\\n')\n    real(descriptor)\n"
+                           'os.fsync = fsync\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name="__main__")\n')
+        for word, path in (('unrequire', self.lua), ('remove', self.menu)):
+            with self.subTest(word=word):
+                stub.write_text(f'#!/bin/bash\n[[ $2 == {word} ]] && exec /usr/bin/python3 "{wrapper}" "$@"\nexec /usr/bin/python3 "$@"\n')
+                stub.chmod(0o755)
+                self.stops(path, path.read_text() + '-- newer\n')
+        stub.unlink()
+        self.finished()
+        self.assertEqual(self.lua.read_text().splitlines()[-1], '-- newer')
+        self.assertNotIn('sunshift', self.lua.read_text() + self.menu.read_text())
+        self.assertEqual(self.menu.read_text(), self.MINE + '{\n}\n-- newer\n')
+        self.assertEqual(self.check(), '')
+
+    def test_a_save_while_a_file_is_put_back(self):
+        stub = self.tmp / 'tools/cp'
+        for path in (self.sunset, self.menu):
+            with self.subTest(path=path.name):
+                stub.write_text(f'#!/bin/bash\n/usr/bin/cp "$@" || exit\n[[ ${{*: -1}} != *.before-sunshift && ${{*: -1}} == "{path}".* ]] && echo "// newer" >> "{path}"\nexit 0\n')
+                stub.chmod(0o755)
+                newer = path.read_text() + '// newer\n' if path == self.sunset else self.MINE + '{\n}\n// newer\n'
+                self.stops(path, newer)
+                stub.unlink()
+        text = self.finished()
+        self.assertIn(f'Note: {self.sunset} was changed after Sunshift was installed, so it stays as it is.', text)
+        self.assertEqual(self.sunset.with_name('hyprsunset.conf.before-sunshift').read_text(), 'profile { time = 7:00 }\n')
+        self.assertEqual(self.menu.read_text(), self.MINE + '{\n}\n// newer\n')
+        self.assertEqual(self.check(), '')
+
+
 class LuaText(MigrationCase):
     """Release audit 14.12., A14: the line inside Lua text (long strings and long comments of any level) is text; the
     real line right after it is taken out, and a module of a similar name stays."""

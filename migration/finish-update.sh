@@ -100,6 +100,12 @@ if [[ $loads -eq 0 ]]; then
   fi
 fi
 
+# changed_meanwhile <file>: something else saved a file of the user's between the look at it and its replacement
+changed_meanwhile() {
+  echo "Error: $1 was changed by something else just now, so it was left as it is. The install backup stays in $BACKUP. Try again." >&2
+  exit 1
+}
+
 # restore <file> <name>: put the saved copy back (a link as the link), or remove the file if there was none
 restore() {
   if [[ -e $BACKUP/$2 || -L $BACKUP/$2 ]]; then
@@ -111,7 +117,14 @@ restore() {
     # A new name of its own, so no file already there is touched (release re-audit 13.12., F-011).
     local tmp
     tmp=$(mktemp -- "$1.sunshift-XXXXXX") || { echo "Error: $1 could not be put back; the saved copy stays in $BACKUP/$2." >&2; exit 1; }
-    if ! cp -pP -- "$BACKUP/$2" "$tmp" || ! mv -f -- "$tmp" "$1"; then
+    if ! cp -pP -- "$BACKUP/$2" "$tmp"; then
+      rm -f -- "$tmp"
+      echo "Error: $1 could not be put back; the saved copy stays in $BACKUP/$2." >&2
+      exit 1
+    fi
+    # Still only Sunshift's note, or saved by something else while the copy was made?
+    if ! holds_note; then rm -f -- "$tmp"; changed_meanwhile "$1"; fi
+    if ! mv -f -- "$tmp" "$1"; then
       rm -f -- "$tmp"
       echo "Error: $1 could not be put back; the saved copy stays in $BACKUP/$2." >&2
       exit 1
@@ -458,12 +471,14 @@ elif [[ -e $lua || -L $lua ]]; then
     # Also a line that lost its final newline, was indented or edited (Neon F-007, Fable R-009).
     # A step after the first change that fails stops here: nothing more is changed, and the install backup stays.
     # The shortcut file goes only once a last look finds the line gone (1); "could not read it" (2) is no answer.
-    gone=0
+    gone=0 taken=0
     if [[ -n $PREVIEW ]]; then
       plan "Take the line that loads Sunshift's shortcut file out of $lua"
       gone=1
-    elif python3 "$SRC/menu.py" unrequire "$lua"; then
-      python3 "$SRC/menu.py" required "$lua" || gone=$?
+    else
+      python3 "$SRC/menu.py" unrequire "$lua" || taken=$?
+      [[ $taken -ne 3 ]] || changed_meanwhile "$lua"
+      if [[ $taken -eq 0 ]]; then python3 "$SRC/menu.py" required "$lua" || gone=$?; fi
     fi
     if [[ $gone -ne 1 ]]; then
       echo "Error: Sunshift's line could not be taken out of $lua. The install backup stays in $BACKUP. Mend that, then try again." >&2
@@ -489,7 +504,10 @@ menu_text() {
 if [[ $rows -eq 0 && -n $PREVIEW ]]; then
   plan "Take Sunshift's rows out of $MENU"
 elif [[ $rows -eq 0 ]]; then
-  if ! python3 "$SRC/menu.py" remove "$MENU" || grep -q '// sunshift:begin' "$MENU"; then
+  taken=0
+  python3 "$SRC/menu.py" remove "$MENU" || taken=$?
+  [[ $taken -ne 3 ]] || changed_meanwhile "$MENU"
+  if [[ $taken -ne 0 ]] || grep -q '// sunshift:begin' "$MENU"; then
     echo "Error: Sunshift's rows could not be taken out of $MENU. The install backup stays in $BACKUP. Remove the rows between '// sunshift:begin' and '// sunshift:end' yourself, then try again." >&2
     exit 1
   fi
@@ -497,6 +515,11 @@ fi
 # What 1.9 left around its rows, by its install backup. Looked at in every run, not only in the one that took the rows
 # out: a run cut off right after that finds no rows the next time, and the backup, which goes at the end, was then
 # the last copy of the file as it was (Codex release review 15.12., F-004).
+# only_braces_added: the menu file is the saved one and the braces 1.9 added below it
+only_braces_added() {
+  [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s <(menu_text) <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
+                                             cmp -s <(menu_text) <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }
+}
 if [[ -e $MENU ]]; then
   # A copy a run cut off left beside the real file (below): empty, or the saved one (final review of 2.1, update-3).
   for left in "$(readlink -f -- "$MENU")".??????.sunshift-new; do
@@ -506,14 +529,14 @@ if [[ -e $MENU ]]; then
   # A link is the user's (Sunshift makes a plain file): it stays, also when only the braces are left (F-004).
   if [[ ! -L $MENU && -e $BACKUP/omarchy-menu.jsonc.absent && $(menu_text | tr -d '[:space:]') == '{}' ]]; then
     drop "$MENU"
-  elif [[ -e $BACKUP/omarchy-menu.jsonc ]] && { cmp -s <(menu_text) <(cat "$BACKUP/omarchy-menu.jsonc"; printf '{\n}\n') ||
-                                                  cmp -s <(menu_text) <(cat "$BACKUP/omarchy-menu.jsonc"; printf '\n{\n}\n'); }; then
+  elif only_braces_added; then
     if [[ -n $PREVIEW ]]; then
       plan "Put back $MENU as it was before Sunshift 1.9"
     else
       # Through a copy beside it, moved into place: the file is whole at every moment, as it was or as it will be.
       real=$(readlink -f -- "$MENU")
-      if copy=$(mktemp "$real.XXXXXX.sunshift-new") && cp -p -- "$BACKUP/omarchy-menu.jsonc" "$copy" && mv -f -- "$copy" "$real"; then :
+      if copy=$(mktemp "$real.XXXXXX.sunshift-new") && cp -p -- "$BACKUP/omarchy-menu.jsonc" "$copy" &&
+        { only_braces_added || { rm -f -- "$copy"; changed_meanwhile "$MENU"; }; } && mv -f -- "$copy" "$real"; then :
       else
         rm -f -- "${copy:-}"
         echo "Error: $MENU could not be put back; the saved copy stays in $BACKUP/omarchy-menu.jsonc." >&2
