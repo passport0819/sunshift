@@ -548,7 +548,8 @@ Item {
   // the colours are reset from here and the status says so. A reset sent late would undo the colour of the next
   // bar's Sunshift, hence the check of the lock first; and the reset itself runs under the lock, so a process that
   // starts after the last look either holds it (nothing is reset) or starts once the reset is over (Codex on 2.0,
-  // F-001). Without the lock's file the reset runs as it is. A reset that fails is no error when nothing can hold a
+  // F-001). A hyprsunset that hangs holds each call up for 3 seconds at most, and no call keeps the lock (9>&-), or
+  // Sunshift could not start again. Without the lock's file the reset runs as it is. A reset that fails is no error when nothing can hold a
   // colour any more: no hyprsunset runs and no socket of it (or of Sunshift's helper, which ends when no next process
   // takes it over) is left, so every screen is neutral (review of 13.12., Antigravity F-005).
   // Also when no process runs right now but the last one left its colours: an update hands them to the next one,
@@ -570,8 +571,8 @@ Item {
       'ours "$1" "$5" && kill -USR1 "$1" 2>/dev/null; n=0; while ours "$1" "$5" && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
       'ours "$1" "$5" && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
       'reset() { e=null; near=0; mine=$(sed -n "s/.*\\"sent\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); ' +
-      '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(hyprctl hyprsunset temperature 2>/dev/null); ' +
-      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; fi; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
+      '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(timeout 3 hyprctl hyprsunset temperature 2>/dev/null 9>&-); ' +
+      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&- || e=1; fi; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       't=$(mktemp "$2.XXXXXX") && printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$t" && mv -f "$t" "$2" || rm -f "$t"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',

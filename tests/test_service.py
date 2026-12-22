@@ -862,6 +862,29 @@ class Teardown(unittest.TestCase):
         self.run_it()
         self.assertEqual([p.name for p in self.tmp.glob('status.json*')], ['status.json'])
 
+    def test_a_hyprsunset_that_hangs_ends_the_reset_and_is_said(self):
+        # processes-5: the reset waited for hyprctl without a limit and held the lock meanwhile, so Sunshift could not
+        # start again until someone ended that hyprctl by hand. Three seconds for each call, as in the program itself.
+        self.quickly()
+        (self.fake / 'timeout').write_text(f'#!/bin/sh\n[ "$1" = 3 ] || exit 99\nshift\nexec {shutil.which("timeout")} 0.3 "$@"\n')
+        (self.fake / 'timeout').chmod(0o755)
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexec {shutil.which("timeout")} 40 tail -f /dev/null\n')
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        said = json.loads(self.status.read_text())
+        self.assertEqual((said['stopped'], said['error']), (True, sunshift.NOT_NEUTRAL))
+
+    def test_nothing_the_reset_starts_keeps_the_lock(self):
+        # processes-5: what hyprctl leaves running must not hold the lock the next process needs.
+        self.quickly()
+        left = self.tmp / 'left'
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >> {left}\n')
+        self.run_it()
+        for number in left.read_text().split():
+            self.addCleanup(os.kill, int(number), signal.SIGKILL)
+        self.assertEqual(len(left.read_text().split()), 3)
+        with open(self.lock, 'w') as free:
+            fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_a_failed_reset_with_nothing_holding_the_colours_is_no_error(self):
         # Review of 13.12., Antigravity F-005: with a screen kept neutral the helper answers hyprsunset's socket. When
         # the plugin goes, the helper waits for a next process that never comes, ends, and the screens go neutral;
