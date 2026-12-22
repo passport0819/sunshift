@@ -2141,7 +2141,7 @@ class DesktopHelpers(TempCase):
         process.wait.side_effect = [sp.TimeoutExpired('x', 1), None]
         desktop.stop_process(process)
         self.assertEqual([c.args for c in process.method_calls], [(), (), (), ()][:0] or [c.args for c in process.method_calls])
-        self.assertEqual(process.wait.call_args_list, [mock.call(timeout=1), mock.call()])
+        self.assertEqual(process.wait.call_args_list, [mock.call(timeout=1), mock.call(timeout=3)])
         process.terminate.assert_called_once_with()
         process.kill.assert_called_once_with()
         quiet = mock.Mock()

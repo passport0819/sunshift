@@ -29,15 +29,36 @@ UNANSWERED = 3  # rounds in a row in which the helper did not answer: then it co
 
 class Adopted:
     """A helper the daemon before this one started, taken over with the colours it holds (EachScreen). Not a child
-    of this process, so its end shows only by its number, and how it ended is not known: 1, an accident."""
+    of this process, so how it ended is not known: 1, an accident. Its number alone is no hold on it, as another
+    process may get that number once it ended: a pidfd, opened right after it answered, stays with this one process.
+    Where there is none, the time it started tells it from another."""
 
     def __init__(self, pid):
-        self.pid, self.returncode = pid, None
+        self.pid, self.returncode, self.fd, self.born = pid, None, None, None
+        try:
+            self.fd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            self.returncode = 1
+        except (AttributeError, OSError):
+            self.born = self._birth()
+
+    def _birth(self):
+        """When the process with this number started, in the kernel's own count; None once it ended."""
+        try:
+            fields = Path(f'/proc/{self.pid}/stat').read_text().rpartition(')')[2].split()
+            return None if fields[0] == 'Z' else fields[19]
+        except (OSError, IndexError):
+            return None
 
     def poll(self):
-        import ctm
-        if self.returncode is None and ctm._ended(self.pid):
-            self.returncode = 1
+        import select
+        if self.returncode is None:
+            if self.fd is not None:
+                ended = bool(select.select([self.fd], [], [], 0)[0])
+            else:
+                ended = self.born is None or self._birth() != self.born
+            if ended:
+                self.returncode, self.fd = 1, close_fd(self.fd)
         return self.returncode
 
     def wait(self, timeout=None):
@@ -50,8 +71,13 @@ class Adopted:
         return self.returncode
 
     def _signal(self, number):
+        if self.poll() is not None:
+            return
         with contextlib.suppress(ProcessLookupError):
-            os.kill(self.pid, number)
+            if self.fd is not None:
+                signal.pidfd_send_signal(self.fd, number)
+            else:
+                os.kill(self.pid, number)
 
     def terminate(self):
         self._signal(signal.SIGTERM)

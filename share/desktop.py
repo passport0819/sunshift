@@ -23,14 +23,16 @@ from sunshift import (
 
 
 def stop_process(process):
-    """End a helper process, forcibly if it does not end within a second. Returns None, the process that is left."""
+    """End a helper process, forcibly if it does not end within a second. Returns None, the process that is left. One
+    that the kernel cannot end is left alone after a few seconds more, so the daemon never waits for it for good."""
     import subprocess
     process.terminate()
     try:
         process.wait(timeout=1)
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=3)
 
 
 _started = []  # launchers this daemon started itself, collected once they ended, so none is left as a zombie

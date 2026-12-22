@@ -6620,6 +6620,44 @@ class EachScreen(TempCase):
         self.assertTrue(each.step(['DP-1'], 1 + self.ctm.Guard.DELAYS[0]))
         self.assertEqual(len(self.helpers), 1)  # its own now
 
+    def test_a_helper_taken_over_is_never_mistaken_for_another_process_with_its_number(self):
+        # processes-4: only the number was kept. The helper ended, its number went to another program, and that one
+        # counted as the helper: it was waited for, and ended in its place. Also where the kernel gives no pidfd.
+        def running():
+            process = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE)
+            self.addCleanup(process.wait)
+            self.addCleanup(process.stdin.close)
+            return process
+        for pidfd in (True, False):
+            with self.subTest(pidfd=pidfd), contextlib.ExitStack() as stack:
+                if not pidfd:
+                    stack.enter_context(mock.patch.object(os, 'pidfd_open', mock.Mock(side_effect=PermissionError)))
+                helper = running()
+                taken, spare = sunshift.Adopted(helper.pid), sunshift.Adopted(helper.pid)
+                self.assertIsNone(taken.poll())
+                helper.stdin.close()
+                helper.wait(10)
+                other = running()
+                taken.pid = spare.pid = other.pid  # the number now belongs to another program
+                taken.terminate()
+                taken.kill()
+                self.assertEqual((taken.poll(), taken.wait(1)), (1, 1))
+                self.assertEqual(spare.poll(), 1)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    other.wait(.3)
+                # The helper itself still gets its signals, never by its number where there is a pidfd.
+                with mock.patch.object(os, 'kill', mock.Mock(side_effect=AssertionError)) if pidfd else contextlib.nullcontext():
+                    sunshift.Adopted(other.pid).terminate()
+                self.assertEqual(other.wait(10), -signal.SIGTERM)
+
+    def test_a_helper_that_ended_but_was_not_collected_yet_counts_as_ended(self):
+        zombie = subprocess.Popen([sys.executable, '-c', 'pass'])
+        self.addCleanup(zombie.wait)
+        os.waitid(os.P_PID, zombie.pid, os.WEXITED | os.WNOWAIT)
+        self.assertEqual(sunshift.Adopted(zombie.pid).poll(), 1)
+        with mock.patch.object(os, 'pidfd_open', mock.Mock(side_effect=PermissionError)):
+            self.assertEqual(sunshift.Adopted(zombie.pid).poll(), 1)
+
     def test_tests_never_ask_the_desktops_own_helper(self):
         # With a stand-in for the helper's start and nothing said about asking, no socket is asked at all.
         self.patch(self.ctm, 'ask_socket', mock.Mock(side_effect=AssertionError('asked')))

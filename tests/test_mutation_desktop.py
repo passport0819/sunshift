@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import struct
 import socket
+import subprocess
 import sys
 import types
 import unittest
@@ -57,6 +58,15 @@ class OutputStaysOffTheScreen(TempCase):
             result, written = self.written_to_stdout(desktop.restart_colors)
         self.assertIs(result, True)
         self.assertEqual(written, b'')
+
+
+class EndingAProcess(unittest.TestCase):
+    def test_a_process_that_does_not_go_away_does_not_hold_the_daemon_up(self):
+        # processes-4: the wait after SIGKILL had no limit, so one the kernel cannot end hung the daemon.
+        process = mock.Mock()
+        process.wait.side_effect = lambda timeout: (_ for _ in ()).throw(subprocess.TimeoutExpired('helper', timeout))
+        self.assertIsNone(desktop.stop_process(process))
+        self.assertEqual([call[0] for call in process.method_calls], ['terminate', 'wait', 'kill', 'wait'])
 
 
 class StartingHyprsunset(TempCase):
