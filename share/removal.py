@@ -135,15 +135,17 @@ def removed(plugin, wait, mine, sure=SURE):
 
 
 def still(plugin, mine):
-    """Asked again right before each change: the folder is still gone and no new service has started."""
+    """Asked again right before each change: the folder is still gone and no new service has started. One would have
+    made a link of its own, so a link that is missing is Sunshift's state deleted along with the plugin (promises-3)."""
     try:
         current = os.readlink(state() / 'removal')
     except OSError:
         current = None
-    return not os.path.lexists(plugin) and current == mine
+    return not os.path.lexists(plugin) and current in (None, mine)
 
 
-def tidy(plugin, mine):
+def tidy(plugin, mine, memory):
+    """memory: the icon's entry and place as they were remembered before the wait; the file may be gone by now."""
     import indicator
     import keys
     done = {}
@@ -155,11 +157,31 @@ def tidy(plugin, mine):
     except (OSError, ValueError) as error:
         done['keys'] = dict(error=str(error))
     try:
-        if still(plugin, mine) and indicator.remembered():
-            done['indicator'] = indicator.show()
+        memory = indicator.remembered() or memory
+        if still(plugin, mine) and memory:
+            done['indicator'] = indicator.show(memory)
     except (OSError, ValueError) as error:
         done['indicator'] = dict(error=str(error))
     return done
+
+
+def tell(done):
+    """Say on the desktop what is left to do by hand after a step failed: the bar starts this and forgets it, so nobody
+    reads its output (files-7). In English only: the words of other languages went with the plugin."""
+    import indicator
+    import keys
+    import subprocess
+    folder = keys.hypr()
+    left = []
+    if 'error' in done.get('keys', {}):
+        left.append(f"The Super + brightness keys could not be taken out. Take the line with hypr.sunshift_keys out of "
+                    f"{folder / 'hyprland.lua'} and Sunshift's lines out of {folder / keys.FILE}.")
+    if 'error' in done.get('indicator', {}):
+        left.append("Omarchy's night-light icon could not be brought back. If it is not in the bar, add \"NightLight\" to the "
+                    f"items of omarchy.indicators in {indicator.bar_file()}.")
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # no notify-send, or no answer: the exit code is left
+        subprocess.run(['notify-send', '-a', 'Sunshift', '-u', 'critical', 'Sunshift is removed, but not tidied up',
+                        '\n'.join(left)], capture_output=True, timeout=5)
 
 
 def main(argv):
@@ -175,7 +197,7 @@ def main(argv):
         plugin = Path((HERE.parent / 'plugin').read_text().strip())
     except OSError:
         return 0
-    import indicator  # noqa: F401  loaded now, from this copy
+    import indicator  # loaded now, from this copy
     import keys
     tools = keys.lua()  # loaded once: keys.py reads migration/menu.py at each use
     keys.lua = lambda: tools
@@ -187,9 +209,14 @@ def main(argv):
     # The service starts the specific copy it selected. A restart may already have replaced the link.
     if mine is None or (copy_name(HERE.parent.name) and mine != HERE.parent.name):
         return 0
+    memory = indicator.remembered()
     trace(f'read {mine}')
     if removed(plugin, wait, mine, number('SUNSHIFT_REMOVAL_SURE', SURE)):
-        print(json.dumps(tidy(plugin, mine)))
+        done = tidy(plugin, mine, memory)
+        print(json.dumps(done))
+        if any('error' in step for step in done.values()):
+            tell(done)
+            return 1
     return 0
 
 

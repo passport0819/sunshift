@@ -54,7 +54,9 @@ class Removal(TempCase):
 jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.items = $v)' "{self.shell}" > "{self.shell}.new" &&
   mv "{self.shell}.new" "{self.shell}"
 ''')
-        for tool in ('hyprctl', 'omarchy'):
+        # In front of the real one, which would show up on the desktop of whoever runs the tests.
+        (fake / 'notify-send').write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "{self.tmp}/notified"\n')
+        for tool in ('hyprctl', 'omarchy', 'notify-send'):
             (fake / tool).chmod(0o755)
         self.environment = dict(PATH=f'{fake}:/usr/bin:/bin', HOME=str(self.tmp), XDG_CONFIG_HOME=str(self.config),
                                 XDG_STATE_HOME=str(self.tmp / 'xdg-state'), XDG_RUNTIME_DIR=str(self.run_dir),
@@ -79,7 +81,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertEqual(done.returncode, 0, done.stderr)
         return self.state / 'removal'
 
-    def end(self, remove):
+    def end(self, remove, code=0):
         """What the service does when it ends: start the copy with the plugin's folder; then the folder goes, as
         `omarchy plugin remove` deletes it right after switching the plugin off, or stays."""
         copy = self.keep()
@@ -89,7 +91,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         if remove:
             shutil.rmtree(self.plugin)
         out, err = process.communicate(timeout=60)
-        self.assertEqual(process.returncode, 0, err)
+        self.assertEqual(process.returncode, code, err)
         return out
 
     def test_the_copy_holds_what_tidying_up_needs(self):
@@ -250,6 +252,49 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertIn('reload', (self.tmp / 'hyprctl-calls').read_text().split())
         self.assertEqual(self.items(), ['PasswordlessSudo', 'ScreenRecording', 'NightLight', 'Dnd', 'StayAwake'])
         self.assertFalse(self.memory.exists())
+        self.assertFalse((self.tmp / 'notified').exists())  # nothing left to do by hand, so nothing is said
+
+    def test_the_state_deleted_right_after_the_plugin_does_not_stop_the_tidying(self):
+        # promises-3: DETAILS gives both commands, and pasted together the second one deletes the copy's name and the
+        # icon's place while the helper still waits. A new service would have made a link of its own.
+        self.with_keys()
+        self.hidden_by_sunshift()
+        process, trace = self.helper(self.keep())
+        self.noted(trace, 'read')
+        shutil.rmtree(self.plugin)
+        self.noted(trace, 'gone')
+        shutil.rmtree(self.state)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, err)
+        self.assertEqual(self.main.read_text().rstrip('\n'), MAIN.rstrip('\n'))
+        self.assertFalse(self.keys.exists())
+        self.assertEqual(self.items(), ['PasswordlessSudo', 'ScreenRecording', 'NightLight', 'Dnd', 'StayAwake'])
+        self.assertFalse(self.state.exists())  # deleted by the user, so not made again
+
+    @unittest.skipIf(os.geteuid() == 0, 'root may write into any folder')
+    def test_a_step_that_fails_is_said_on_the_desktop_with_what_to_do_by_hand(self):
+        # files-7: nobody reads the output of a command the bar started and forgot.
+        self.with_keys()
+        self.hidden_by_sunshift()
+        self.hypr.chmod(0o500)
+        self.addCleanup(self.hypr.chmod, 0o700)
+        out = self.end(remove=True, code=1)
+        self.assertIn('Permission denied', json.loads(out)['keys']['error'])
+        self.assertIn(keys.LINE, self.main.read_text())
+        self.assertIn('NightLight', self.items())  # the other step was done
+        said = (self.tmp / 'notified').read_text()
+        self.assertIn(f'the line with hypr.sunshift_keys out of {self.main}', said)
+        self.assertIn(str(self.keys), said)
+        self.assertNotIn('NightLight', said)
+
+    def test_an_icon_that_could_not_be_brought_back_is_said_on_the_desktop(self):
+        self.hidden_by_sunshift()
+        (self.tmp / 'removal-bin/omarchy').write_text('#!/bin/sh\nexit 1\n')
+        self.environment['SUNSHIFT_BAR_PATIENCE'] = '0'
+        self.end(remove=True, code=1)
+        said = (self.tmp / 'notified').read_text()
+        self.assertIn(f'add "NightLight" to the items of omarchy.indicators in {self.shell}', said)
+        self.assertNotIn('sunshift_keys', said)
 
     def test_a_linked_install_is_removed_when_its_link_goes(self):
         # Installed as a link to a checkout (`omarchy plugin remove` then only unlinks it): the link is what counts,

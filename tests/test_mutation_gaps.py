@@ -817,7 +817,7 @@ class RemovalTidy(TempCase):
         self.folder.mkdir()
         self.calls = []
 
-    def tidy(self, loaded=False, file='absent', foreign=False, remembered=False, still=True, remove=None, show=None):
+    def tidy(self, loaded=False, file='absent', foreign=False, remembered=False, still=True, remove=None, show=None, before=None):
         (self.folder / keys.FILE).unlink(missing_ok=True)
         if file == 'present':
             (self.folder / keys.FILE).write_text('x')
@@ -830,17 +830,17 @@ class RemovalTidy(TempCase):
                    mock.patch.object(keys, 'foreign', lambda path: foreign),
                    mock.patch.object(keys, 'remove', remove or (lambda: dict(removed=1))),
                    mock.patch.object(indicator, 'remembered', lambda: remembered),
-                   mock.patch.object(indicator, 'show', show or (lambda: dict(shown=1))),
+                   mock.patch.object(indicator, 'show', show or (lambda saved: dict(shown=1, saved=saved))),
                    mock.patch.object(removal, 'still', lambda plugin, mine: still)]
         with contextlib.ExitStack() as stack:
             for patch in patches:
                 stack.enter_context(patch)
-            result = removal.tidy(self.tmp / 'plugin', 'mine')
+            result = removal.tidy(self.tmp / 'plugin', 'mine', before)
         self.calls = asked
         return result
 
     def test_the_keys_go_when_the_main_file_loads_them_and_the_icon_when_sunshift_hid_it(self):
-        self.assertEqual(self.tidy(loaded=True, remembered=True), dict(keys=dict(removed=1), indicator=dict(shown=1)))
+        self.assertEqual(self.tidy(loaded=True, remembered=True), dict(keys=dict(removed=1), indicator=dict(shown=1, saved=True)))
         self.assertEqual(self.calls, [self.folder / 'hyprland.lua'])
 
     def test_the_keys_go_when_their_own_file_is_there_and_is_not_the_users(self):
@@ -851,6 +851,10 @@ class RemovalTidy(TempCase):
         self.assertEqual(self.tidy(file='absent'), {})
         self.assertEqual(self.tidy(loaded=True, file='absent', foreign=True), dict(keys=dict(removed=1)))
 
+    def test_the_icons_place_read_before_the_wait_is_used_when_its_file_went_meanwhile(self):
+        self.assertEqual(self.tidy(before='place'), dict(indicator=dict(shown=1, saved='place')))
+        self.assertEqual(self.tidy(before='place', remembered='newer'), dict(indicator=dict(shown=1, saved='newer')))
+
     def test_nothing_is_changed_once_a_new_service_has_started(self):
         self.assertEqual(self.tidy(loaded=True, remembered=True, still=False), {})
 
@@ -858,11 +862,11 @@ class RemovalTidy(TempCase):
         def refuse():
             raise OSError('no keys today')
 
-        def refuse_too():
+        def refuse_too(saved):
             raise ValueError('no icon today')
         self.assertEqual(self.tidy(loaded=True, remembered=True, remove=refuse, show=refuse_too),
                          dict(keys=dict(error='no keys today'), indicator=dict(error='no icon today')))
-        self.assertEqual(self.tidy(loaded=True, remembered=True, remove=refuse), dict(keys=dict(error='no keys today'), indicator=dict(shown=1)))
+        self.assertEqual(self.tidy(loaded=True, remembered=True, remove=refuse), dict(keys=dict(error='no keys today'), indicator=dict(shown=1, saved=True)))
 
 
 class RemovalMain(TempCase):
@@ -907,10 +911,31 @@ class RemovalMain(TempCase):
             out = io.StringIO()
             with mock.patch.object(removal, 'HERE', here), mock.patch.object(keys, 'lua', lambda: 'tools'), \
                     mock.patch.object(removal, 'removed', lambda *a: seen.append(a) or answer), \
-                    mock.patch.object(removal, 'tidy', lambda plugin, mine: printed), contextlib.redirect_stdout(out):
+                    mock.patch.object(removal, 'tidy', lambda plugin, mine, memory: printed), contextlib.redirect_stdout(out):
                 self.assertEqual(removal.main(['--after']), 0)
             self.assertEqual(seen, [(self.tmp / 'plugin', 3.5, '.removal-abc', 0.25)])
             self.assertEqual(out.getvalue(), json.dumps(printed) + '\n' if answer else '')
+
+    def test_a_failed_step_ends_with_one_also_when_the_desktop_cannot_be_told(self):
+        here = self.tmp / 'copy/share'
+        here.mkdir(parents=True)
+        (self.tmp / 'copy/plugin').write_text(f'{self.tmp}/plugin\n')
+        (self.tmp / 'state/sunshift').mkdir(parents=True)
+        (self.tmp / 'state/sunshift/removal').symlink_to('.removal-abc')
+        calls = []
+
+        def run(failure):
+            def told(command, **options):
+                calls.append((command[0], options.get('timeout')))
+                raise failure
+            return told
+        for failure in (FileNotFoundError('no notify-send'), subprocess.TimeoutExpired('notify-send', 5)):
+            with self.subTest(failure=failure), mock.patch.object(removal, 'HERE', here), mock.patch.object(keys, 'lua', lambda: 'tools'), \
+                    mock.patch.object(removal, 'removed', lambda *a: True), \
+                    mock.patch.object(removal, 'tidy', lambda *a: dict(keys=dict(error='no'), indicator=dict(shown=1))), \
+                    mock.patch.object(subprocess, 'run', run(failure)), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(removal.main(['--after']), 1)
+        self.assertEqual(calls, [('notify-send', 5)] * 2)
 
     def test_without_a_kept_copy_the_helper_stops_before_waiting(self):
         here = self.tmp / 'copy/share'

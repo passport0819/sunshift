@@ -310,14 +310,15 @@ def hide():
     return dict(indicator='hidden', note=HIDDEN)
 
 
-def show():
+def show(saved=None):
+    """saved: what was remembered, for the tidying after the plugin's removal, when the file may be gone."""
     items = current()
     if items is None:
         return dict(indicator='absent', note=ABSENT)
     if NAME in map(name, items):
         memory_file().unlink(missing_ok=True)  # added back by hand meanwhile: nothing left to bring back
         return dict(indicator='shown', note=ALREADY_SHOWN)
-    saved = remembered()
+    saved = remembered() or saved
     unsure = False
 
     def build(late):
