@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -706,21 +707,32 @@ class Teardown(unittest.TestCase):
         (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
         (self.fake / 'sleep').chmod(0o755)
 
-    def run_it(self, running=True):
-        # The background process stands in as `sleep`, which ends at SIGUSR1 as Sunshift's does. Not running: the
-        # service passes no process (an update or a crash left the colours, and no next process came yet).
-        daemon = subprocess.Popen(['sleep', '60' if running else '0'])
-        self.addCleanup(daemon.wait)
-        self.addCleanup(daemon.kill)
-        if not running:
-            daemon.wait()
+    PROGRAM = '/home/someone/.config/omarchy/plugins/passport0819.sunshift/share/run.py'
+
+    def process(self, code='', arguments=None):
+        """A process with these arguments (the background process's own if none are given) that runs code, then waits."""
+        process = subprocess.Popen([sys.executable, '-c', f'import os, signal, sys, time\n{code}\nprint("ready", flush=True)\ntime.sleep(60)',
+                                    *(arguments or [self.PROGRAM, 'daemon', '--child'])], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.readline(), 'ready\n')
+        return process
+
+    def run_it(self, running=True, daemon=None):
+        # The background process stands in as one with its arguments, which ends at SIGUSR1 as Sunshift's does. Not
+        # running: the service passes no process (an update or a crash left the colours, and no next process came yet).
+        ends = running and not daemon
+        if ends:
+            daemon = self.process()
         # hyprsunset's socket is looked for in the test's own folder, never the desktop's.
         env = dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}', XDG_RUNTIME_DIR=str(self.tmp),
                    HYPRLAND_INSTANCE_SIGNATURE='test')
         subprocess.run(['sh', '-c', self.command, 'sunshift-teardown', str(daemon.pid) if running else '', str(self.status), str(self.lock),
-                        sunshift.NOT_NEUTRAL],
+                        sunshift.NOT_NEUTRAL, self.PROGRAM],
                        env=env, check=True, timeout=30)
-        self.assertIsNotNone(daemon.poll())
+        if ends:
+            self.assertIsNotNone(daemon.poll())
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def test_a_new_process_goes_on_from_the_colours(self):
@@ -735,6 +747,32 @@ class Teardown(unittest.TestCase):
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, None))
         self.assertGreater(said['updated'], 1)
+
+    def test_a_process_that_is_not_sunshifts_gets_no_signal(self):
+        # files-4 = processes-1: Quickshell ends the background process before this command runs, so its number may
+        # belong to another process by then. That one got SIGUSR1 and, three seconds later, SIGKILL.
+        self.assertIn('Logic.NOT_NEUTRAL, root.program[2]])', SERVICE)
+        self.quickly()
+        for arguments in (['60'], [self.PROGRAM, 'status'], ['/home/someone/other/share/run.py', 'daemon']):
+            with self.subTest(arguments=arguments):
+                other = self.process(arguments=arguments)
+                self.assertEqual(self.run_it(daemon=other)[-1], 'hyprsunset gamma 100')  # the reset is done all the same
+                self.assertIsNone(other.poll())
+
+    def test_a_background_process_that_does_not_end_is_ended_by_force(self):
+        self.quickly()
+        stuck = self.process('signal.signal(signal.SIGUSR1, signal.SIG_IGN)')
+        self.run_it(daemon=stuck)
+        self.assertEqual(stuck.wait(10), -signal.SIGKILL)
+
+    def test_a_number_taken_by_another_process_meanwhile_is_not_ended_by_force(self):
+        # The same number, another program: SIGUSR1 was right, SIGKILL would not be.
+        became = self.process('signal.signal(signal.SIGUSR1, lambda *_: os.execvp("tail", ["tail", "-f", "/dev/null"]))')
+        with open(self.lock, 'w') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)  # a next process is there: no reset to wait for
+            self.run_it(daemon=became)
+        self.assertIsNone(became.poll())
+        self.assertIn(b'tail', Path(f'/proc/{became.pid}/cmdline').read_bytes())
 
     def test_colours_left_by_an_update_are_reset_when_no_process_runs(self):
         # Astra on 2.0, open risks (R1): an update ends the process and leaves the colours for the next one. Switched
@@ -1145,7 +1183,9 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         self.assertIn('kill -USR1 "$1"', end)
         self.assertIn('hyprctl hyprsunset identity', end)
         self.assertNotIn('root.here', end)
-        self.assertNotIn('root.program', end)
+        # Named once, as the text the process's command line is compared with (ours): nothing of it is run.
+        self.assertEqual(end.count('root.program'), 1)
+        self.assertEqual((end.count('$5'), end.count('ours "$1" "$5"')), (3, 3))
 
     def test_nothing_of_systemd_or_the_home_folder_is_used(self):
         for text in (SERVICE, LOGIC):

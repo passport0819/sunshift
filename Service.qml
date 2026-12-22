@@ -541,7 +541,9 @@ Item {
   // The plugin is switched off or removed, a reload of the bar's settings makes a new service, or the bar ends: the
   // background process ends with this service. Done by a command of its own that outlives it; the plugin's folder
   // may be gone by the time it runs, so it uses nothing from there. The process is asked to end and leave the colours
-  // (SIGUSR1). When the next service's process holds the lock within 15 seconds, it goes on from them, so a reload
+  // (SIGUSR1), and ended by force when it is still there after 3 seconds. Quickshell usually ends it first, and its
+  // number may belong to another process by then: before each signal its command line must be the background process's
+  // own (ours). When the next service's process holds the lock within 15 seconds, it goes on from them, so a reload
   // does not show the screen neutral and fading back (a restart of the bar once took about 10 seconds). Otherwise
   // the colours are reset from here and the status says so. A reset sent late would undo the colour of the next
   // bar's Sunshift, hence the check of the lock first; and the reset itself runs under the lock, so a process that
@@ -564,14 +566,15 @@ Item {
     Quickshell.execDetached(root.removalCommand)
     if (!daemon.running && !root.coloursLeft) return
     Quickshell.execDetached(["sh", "-c",
-      'kill -USR1 "$1" 2>/dev/null; n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
-      'kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
+      'ours() { [ -n "$1" ] && case "$({ tr "\\0" " " <"/proc/$1/cmdline"; } 2>/dev/null)" in *" $2 daemon "*) return 0;; esac; return 1; }; ' +
+      'ours "$1" "$5" && kill -USR1 "$1" 2>/dev/null; n=0; while ours "$1" "$5" && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
+      'ours "$1" "$5" && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
       'reset() { e=null; near=0; mine=$(sed -n "s/.*\\"sent\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); ' +
       '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(hyprctl hyprsunset temperature 2>/dev/null); ' +
       'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else hyprctl hyprsunset identity >/dev/null 2>&1 || e=1; fi; hyprctl hyprsunset gamma 100 >/dev/null 2>&1 || e=1; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       'printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$2.tmp" && mv -f "$2.tmp" "$2"; }; ' +
       '( flock -n 9 2>/dev/null; [ $? -eq 1 ] && exit 9; reset "$@"; exit 0 ) 9>>"$3"; r=$?; [ "$r" -eq 9 ] && exit 0; [ "$r" -eq 0 ] || reset "$@"',
-      "sunshift-teardown", daemon.running ? String(daemon.processId) : "", root.runtimeDir + "/status.json", root.stateDir + "/daemon.lock", Logic.NOT_NEUTRAL])
+      "sunshift-teardown", daemon.running ? String(daemon.processId) : "", root.runtimeDir + "/status.json", root.stateDir + "/daemon.lock", Logic.NOT_NEUTRAL, root.program[2]])
   }
 }
