@@ -2025,8 +2025,14 @@ class ChangedFilesOf1_9(MigrationCase):
         # The list in migration/ holds the panel and manifest of each release that wrote a panel folder; the one the
         # installer test uses is among them.
         known = (ROOT / 'migration/panels-of-1-9.sha256').read_text()
-        for name, count in (('Panel.qml', 12), ('manifest.json', 14)):  # 1.8.0 to 1.9.4; some releases share a panel
+        for name, count in (('Panel.qml', 19), ('manifest.json', 21)):  # 1.3.0 to 1.9.4; some releases share a panel
             self.assertEqual(len(re.findall(rf'^[0-9a-f]{{64}}  {re.escape(name)}$', known, re.M)), count)
+        # Last audit of 2.2, migration-7: the panels of 1.3 to 1.7.3 were missing, so an untouched one was called changed.
+        tags = subprocess.run(['git', 'tag', '-l', 'v1.[3-7].*'], cwd=ROOT, capture_output=True, text=True).stdout.split()
+        for tag in tags:
+            for name in ('Panel.qml', 'manifest.json'):
+                file = subprocess.run(['git', 'show', f'{tag}:panel/sunshift.panel/{name}'], cwd=ROOT, capture_output=True, check=True).stdout
+                self.assertIn(f'{hashlib.sha256(file).hexdigest()}  {name}\n', known, tag)
         panel = hashlib.sha256((LEGACY / 'Panel.qml').read_bytes()).hexdigest()
         self.assertIn(f'{panel}  Panel.qml', known)
 
