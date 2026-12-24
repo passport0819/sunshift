@@ -6503,8 +6503,10 @@ class DaemonPreview(TempCase):
 
     def test_a_reassert_does_not_make_a_held_wheel_colour_jump(self):
         # Review F-003: the reassert's reading of the screen overwrote the variable that tracks the hold's start, so
-        # after a pause the wheel's colour was taken for a new one and shown at once instead of fading in.
-        mono = [1000.]
+        # after a pause the wheel's colour was taken for a new one and shown at once instead of fading in. A pause
+        # for an app, the one that still runs over a hold.
+        mono, app = [1000.], ['mpv']
+        self.patch(loop, 'pausing_app', lambda *args: app[0])
         self.patch(sunshift.time, 'monotonic', lambda: mono[0])
 
         def second(clock):
@@ -6516,13 +6518,12 @@ class DaemonPreview(TempCase):
             mono[0] += 400
 
         def resume(clock):
-            (sunshift.STATE / 'pause.json').unlink()
+            app[0] = None
             second(clock)
 
         def paused(clock):
             sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3000, until=-1,
                                                                         started=clock[0], wheel=True))
-            sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
         rounds = self.run_daemon([second, reassert_later, resume, second, second], prepare=paused)
         shown = [r['temperature'] for r, _ in rounds]
         self.assertEqual(shown[:3], [6500] * 3)  # paused, also over the reassert
