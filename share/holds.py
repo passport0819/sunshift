@@ -162,7 +162,8 @@ def hold_follows_schedule(state, now, config, before=None):
 def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
     """Hold a colour for some minutes (0: until the user lets go), until the evening starts or until tomorrow's
     evening, the lengths of a pause. None lets go. A held colour takes the place of a quick profile and the other
-    way round. wheel: started by the wheel over the bar icon, so the screen shows it at once instead of fading."""
+    way round. wheel: started by the wheel over the bar icon, so the screen shows it at once instead of fading; the
+    wheel holds a colour only while nothing is paused, so a pause found here came after it and wins ({})."""
     now = S.time.time() if now is None else now
     if kelvin is not None:
         hold_kelvin(kelvin)
@@ -190,27 +191,78 @@ def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
             state = dict(key='hold', temperature=kelvin, started=now, until=-1 if minutes == 0 else now + minutes * 60)
         if wheel:
             state['wheel'] = True
-        save_profile(state)
+        with _pause_lock():
+            pausing = S.paused(read_pause(), S.time.time())
+            if wheel and pausing:
+                return {}
+            save_profile(state)
+            if pausing:
+                S.atomic_json(S.STATE / 'pause.json', {'until': 0})
+        S.end_preview()
+    return state
+
+
+@contextlib.contextmanager
+def _pause_lock():
+    """The pause's own lock. Only one of pause and hold runs at a time (the user's choice, 24.12.), so what starts one,
+    ends the other or turns one into the other holds the settings lock and in it this one, from the look at both files
+    until both are written: two commands at the same moment end neither both nor a pause just extended (external
+    review of 2.4, F-001, F-002, F-006)."""
+    with open_lock(S.STATE / 'pause.lock') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _kept_end(state, now):
+    """The end of a running pause or hold, as the other one takes it over: the evening it was set for goes along."""
+    kept = dict(until=state['until'], started=now)
+    if state.get('mode') in ('evening', 'tomorrow'):
+        kept['mode'] = state['mode']
+        if isinstance(state.get('day'), str):
+            kept['day'] = state['day']
+    return kept
+
+
+def _end_hold(now):
+    """Beside a pause no colour is held: it is let go, under both locks. The pause is saved and rules by then, so a file
+    that cannot be written does not fail it; the daemon's next round tries again (end_expired). A
+    damaged file holds nothing and stays as it is, for save_profile to set aside."""
+    with contextlib.suppress(OSError):
+        if (S.active_profile(now) or {}).get('key') == 'hold':
+            S.atomic_json(S.STATE / 'profile.json', {})
+
+
+def hold_pause(now=None):
+    """The held colour becomes a pause with the same end: the panel's slider moved to its right end."""
+    now = S.time.time() if now is None else now
+    with S.config_lock():
+        hold = S.active_profile(now)
+        if not hold or hold['key'] != 'hold':
+            raise ValueError('Hold a colour first.')
+        with _pause_lock():
+            state = _kept_end(hold, now)
+            S.atomic_json(S.STATE / 'pause.json', state)
+            _end_hold(now)
         S.end_preview()
     return state
 
 
 def _change_hold(now, change):
-    with S.config_lock():
-        hold = S.active_profile(now)
-        if not hold or hold['key'] != 'hold':
-            raise ValueError('Hold a colour first.')
-        state = dict(key='hold', temperature=hold['temperature'], until=hold['until'], started=hold['started'] or now)
-        if hold['mode']:
-            state['mode'] = hold['mode']
-            if isinstance(hold.get('day'), str):
-                state['day'] = hold['day']
-        if hold.get('wheel'):
-            state['wheel'] = True
-        state = change(state)
-        S.atomic_json(S.STATE / 'profile.json', state)
-        S.end_preview()
-        return state
+    """Under the settings lock: the hold in use with the change made to it."""
+    hold = S.active_profile(now)
+    if not hold or hold['key'] != 'hold':
+        raise ValueError('Hold a colour first.')
+    state = dict(key='hold', temperature=hold['temperature'], until=hold['until'], started=hold['started'] or now)
+    if hold['mode']:
+        state['mode'] = hold['mode']
+        if isinstance(hold.get('day'), str):
+            state['day'] = hold['day']
+    if hold.get('wheel'):
+        state['wheel'] = True
+    state = change(state)
+    S.atomic_json(S.STATE / 'profile.json', state)
+    S.end_preview()
+    return state
 
 
 def hold_extend(minutes, now=None):
@@ -228,13 +280,29 @@ def hold_extend(minutes, now=None):
         if state['until'] - now > MAX_PAUSE_MINUTES * 60:
             raise ValueError(f'A colour can be held for at most {MAX_PAUSE_MINUTES // 1440} days, or until you let go.')
         return state
-    return _change_hold(now, extend)
+    with S.config_lock():
+        return _change_hold(now, extend)
 
 
-def hold_colour(kelvin, now=None):
-    """Another colour for the hold in use, which ends when it would have ended."""
+def hold_colour(kelvin, now=None, wheel=False):
+    """Another colour for the hold in use, which ends when it would have ended. A running pause becomes a hold of that
+    colour, with the pause's end; not by the wheel, over which a pause wins, as in hold_action ({})."""
     hold_kelvin(kelvin)
-    return _change_hold(S.time.time() if now is None else now, lambda state: state | dict(temperature=kelvin))
+    now = S.time.time() if now is None else now
+    with S.config_lock():
+        with _pause_lock():
+            pause = read_pause()
+            pausing = S.paused(pause, now)
+            if pausing and wheel:
+                return {}
+            if pausing:
+                state = dict(key='hold', temperature=kelvin) | _kept_end(pause, now)
+                save_profile(state)
+                S.atomic_json(S.STATE / 'pause.json', {'until': 0})
+        if not pausing:
+            return _change_hold(now, lambda state: state | dict(temperature=kelvin))
+        S.end_preview()
+        return state
 
 
 def preview_kelvin(value):
@@ -368,11 +436,13 @@ def wheel_hold(steps, c, now):
         return dict(step='day', kelvin=c['day'], night=c['night'], preview=False, config=c, note='Back to your schedule')
     if held is not None:
         try:
-            state = S.hold_colour(kelvin, now)
+            state = S.hold_colour(kelvin, now, wheel=True)
         except ValueError:  # let go meanwhile: a new one
             held, state = None, None
     if held is None:
         state = hold_action(kelvin, until='evening', now=now, wheel=True)
+    if not state:  # a pause began after the wheel was turned
+        return dict(step='day', kelvin=c['day'], night=c['night'], preview=False, config=c, note='Paused')
     note = f'Holding {kelvin} K until the evening' if state.get('mode') == 'evening' else f'Holding {kelvin} K'
     return dict(step='hold', kelvin=kelvin, until=state.get('until'), night=c['night'], preview=False, config=c, note=note)
 
@@ -626,8 +696,15 @@ def read_pause(config=None):
 def end_expired(now):
     """A pause, profile or held colour whose end has passed is written down as over, so a clock set back afterwards
     (by hand, or by a time service after a suspend) does not bring it back: only its end time was saved (Astra on 2.0,
-    open risks). Each under the lock its own commands take, so a new pause or profile chosen meanwhile stays."""
+    open risks). Each under the lock its own commands take, so a new pause or profile chosen meanwhile stays.
+    A colour held beside a running pause is let go: 2.3 kept both, and a write that failed can leave both (external
+    review of 2.4, F-001, F-007)."""
     try:
+        if (S.active_profile(now) or {}).get('key') == 'hold' and S.paused(read_pause(), now):
+            with S.config_lock(), _pause_lock():
+                later = max(now, S.time.time())  # it may have waited: a hold begun after the pause's end stays
+                if S.paused(read_pause(), later):
+                    _end_hold(later)
         with open_lock(S.STATE / 'pause.lock') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = read_pause()
@@ -654,9 +731,10 @@ def pause_action(action, duration=60):
     if duration < 0:
         raise ValueError('Minutes cannot be negative. Use 0 minutes for until you resume.')
     S.STATE.mkdir(parents=True, exist_ok=True)
-    # Serialize panel and shortcut changes so rapid extensions are not lost.
-    with open_lock(S.STATE / 'pause.lock') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    # Serialize panel and shortcut changes so rapid extensions are not lost. The settings lock first, as a pause ends a
+    # held colour. It can be held for a moment while a new place is worked out; the daemon waits for it too then, so
+    # the pause would not show earlier without it.
+    with S.config_lock(), _pause_lock():
         current = read_pause()
         now = S.time.time()
         active = S.paused(current, now)
@@ -693,6 +771,8 @@ def pause_action(action, duration=60):
             if day:
                 state['day'] = day
         S.atomic_json(S.STATE / 'pause.json', state)
+        if until or active:  # resume with nothing paused leaves a held colour alone
+            _end_hold(now)
         # The pause is saved and counts: a preview that cannot be ended (a runtime folder that cannot be written)
         # does not make the command a failed one. That preview then runs out by itself within its ten seconds.
         with contextlib.suppress(OSError):

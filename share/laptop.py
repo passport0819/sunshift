@@ -1,4 +1,4 @@
-"""The laptop's own brightness while Sunshift dims: at its lowest as long as a quick profile or the bedtime dims the
+"""The laptop's own brightness while Sunshift dims: at 1 % as long as a quick profile or the bedtime dims the
 screen, and back where it stood afterwards (the setting laptop_low, off until the user switches it on).
 
 It is set once when the dimming begins. Whoever changes it after that has the last word: it is not pulled down again
@@ -37,20 +37,29 @@ def remembered():
     return saved if all(type(saved.get(key)) is int and saved[key] >= 0 for key in ('before', 'low')) else None
 
 
+def least(device):
+    """1 % on the backlight's own scale, the least Omarchy's brightness keys set too, and never 0: many screens are
+    black there, and look switched off or crashed (the user's choice, 24.12.)."""
+    try:
+        return max(1, round(int((S.BACKLIGHT / device / 'max_brightness').read_text()) / 100))
+    except (OSError, ValueError):
+        return 1
+
+
 def lower():
-    """Remember where the laptop's screen stands and set it to its lowest. Nothing when it is there already, or when
+    """Remember where the laptop's screen stands and set it to 1 %. Nothing when it is no brighter already, or when
     Omarchy names no screen of the laptop's own."""
     device = S.panel_device()
     before = level(device) if device else None
-    if not before:
+    if before is None or before <= (count := least(device)):
         return
     # First, and also kept when the call fails: a run cut off right after finds it, and so does the end when the change
     # arrives after brightnessctl was given up on.
-    S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=0))
-    if put(device, 0):
+    S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=count))
+    if put(device, count):
         low = level(device)
         # A driver that goes no lower than this. More than a few percent is the user's, set in this very moment.
-        if low and (low == 1 or S.backlight().get(device, 100) < 5):
+        if low and low != count and (low == 1 or S.backlight().get(device, 100) < 5):
             S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=low))
 
 
@@ -117,7 +126,7 @@ class Laptop:
         return True
 
     def after_a_dimmer(self):
-        """hypridle saved the 0 % and set a little more, the dimming ended, and now it puts the 0 % back: in one go from
+        """hypridle saved the 1 % and set a little more, the dimming ended, and now it puts the 1 % back: in one go from
         the level it held to exactly that. Any other change is the user's."""
         now = level(self.held['device'])
         if now == self.held['held']:

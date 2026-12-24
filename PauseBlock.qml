@@ -5,8 +5,9 @@ import qs.Ui
 import "ServiceLogic.js" as Logic
 import "PanelRules.js" as Rules
 
-// True colours (a pause) or a colour of your own (a hold), for a while: a switch says which, and both share the one row
-// of lengths under it (the user's choice, 24.12.; each had a row of its own before, the same buttons twice).
+// One slider and one row of lengths (the user's choice, 24.12.): its right end is the true colours, a pause; further
+// left it is a colour of your own, a hold. Only one of the two runs at a time, and moving the slider changes what runs
+// and not its end.
 Column {
   required property var root
   id: timesBlock
@@ -15,23 +16,25 @@ Column {
   spacing: Style.space(10)
 
   readonly property var range: Rules.holdRange(root.info)
-  property int chosen: 0  // the slider's choice before a hold, until the panel closes (F-005); 0: the screen's colour now
-  Connections { target: root; function onOpenedChanged() { if (root.opened) timesBlock.chosen = 0 } }
-  readonly property int kelvin: root.holding ? Number(root.info.profile.temperature)
-                                             : (chosen || root.holdStart(root.barTemperature, range))
-  // What the side shown has running: its lengths then give way to longer, longer still and end.
-  readonly property bool runs: root.ownColour ? root.holding : !!root.info.paused
-  readonly property bool timed: runs && Number(root.ownColour ? root.info.profile.until : root.info.until) !== -1
+  property int chosen: 0  // the slider's choice before anything runs, until the panel closes; 0: the right end
+  Connections { target: root; function onOpenedChanged() { holdSlider.settle(); if (root.opened) timesBlock.chosen = 0 } }
+  function settle() { holdSlider.settle() }
+  readonly property bool pausing: !!root.info.paused
+  readonly property bool holds: root.holding && !pausing
+  readonly property int kelvin: Rules.sliderColour(root.info, chosen, range.maximum)
+  readonly property bool ownColour: holds || kelvin < range.maximum
+  readonly property bool runs: pausing || holds
+  readonly property bool timed: runs && Number(pausing ? root.info.until : root.info.profile.until) !== -1
   readonly property bool choosing: !root.notRunning && !runs
+  // Where the keyboard cursor goes when the length under it started something: the first button of what runs now.
+  function after(item) { return runs && item && (item === endlessButton || item.parent === presetRow || item.parent === eveningRow) ? (timed ? moreButton : endButton) : null }
 
-  // Without a pause the head says so: "FILTER ON" beside PAUSE read as "pause: filter on". On the side of the own
-  // colour the slider's head says how long it holds; a pause is named there too, as it wins.
+  // Off or not running there is nothing to choose: the head says so in the slider's place.
   SectionHead {
     root: timesBlock.root
-    title: root.notRunning || root.info.paused || root.info.app ? root.tr("PAUSE") : root.tr("FOR A WHILE")
-    value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.canStart || root.barError === Logic.NOT_RUNNING ? root.tr("NOT RUNNING") : root.info.paused
-      ? (Number(root.info.until) === -1 ? root.tr("UNTIL YOU RESUME") : root.clock(root.remaining) + " · " + String(root.info.until_text).toUpperCase())
-      : (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.ownColour ? "" : root.tr("NOT PAUSED"))
+    visible: root.notRunning
+    title: root.tr("PAUSE")
+    value: root.stopped ? root.tr("SUNSHIFT IS OFF") : root.tr("NOT RUNNING")
   }
 
   PanelButton {
@@ -44,53 +47,19 @@ Column {
     onClicked: root.start()
   }
 
-  Row {
-    id: sideRow
-    visible: !root.notRunning
-    width: parent.width
-    spacing: Style.space(6)
-    readonly property real cellWidth: (width - spacing) / 2
-
-    PanelButton {
-      root: timesBlock.root
-      width: sideRow.cellWidth
-      text: root.tr("True colours")
-      choice: true
-      active: !root.ownColour
-      tooltipText: root.tr("Pause the filter for a while")
-      onClicked: root.side = "true"
-    }
-    PanelButton {
-      root: timesBlock.root
-      width: sideRow.cellWidth
-      text: root.tr("Own colour")
-      choice: true
-      active: root.ownColour
-      tooltipText: root.tr("Hold a colour of your own for a while")
-      onClicked: root.side = "own"
-    }
-  }
-
   SliderBlock {
     id: holdSlider
     root: timesBlock.root
-    visible: !root.notRunning && root.ownColour
-    title: root.tr("HOLD")
+    visible: !root.notRunning
+    title: timesBlock.pausing ? root.tr("PAUSE") : timesBlock.holds ? root.tr("HOLD") : root.info.app ? root.tr("PAUSE") : root.tr("FOR A WHILE")
     unit: "K"
     preview: true
     minimum: timesBlock.range.minimum
     maximum: timesBlock.range.maximum
     step: timesBlock.range.step
     value: timesBlock.kelvin
-    override: root.holding ? (timesBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + String(root.info.profile.until_text) : ""
-    pick: function(k) {
-      if (root.holding) {
-        // Shown at once, not only after the next read (reaudit 05.12., F-004).
-        root.info = Object.assign({}, root.info, { profile: Object.assign({}, root.info.profile, { temperature: k }) })
-        root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k))
-      }
-      else timesBlock.chosen = k
-    }
+    words: function(k) { return root.whileWords(k, k >= timesBlock.range.maximum && !(timesBlock.holds && k === timesBlock.kelvin)) }  // a colour held at 6500 K from a terminal is still a colour
+    pick: function(k) { root.pickColour(k, timesBlock.range.maximum) }
   }
 
   Row {
@@ -121,7 +90,7 @@ Column {
       visible: eveningRow.today
       width: eveningRow.cellWidth
       text: root.tr("Until this evening")
-      tooltipText: root.ownColour
+      tooltipText: timesBlock.ownColour
         ? (root.info.next_sunset ? root.tr("Hold until the evening starts today (%1)", root.info.next_sunset) : root.tr("Hold until the evening starts today"))
         : (root.info.next_sunset ? root.tr("Pause until the evening starts today (%1)", root.info.next_sunset) : root.tr("Pause until the evening starts today"))
       onClicked: root.takeUntil("evening")
@@ -130,7 +99,7 @@ Column {
       root: timesBlock.root
       width: eveningRow.cellWidth
       text: root.tr("Until tomorrow evening")
-      tooltipText: root.ownColour
+      tooltipText: timesBlock.ownColour
         ? (root.info.tomorrow_sunset ? root.tr("Hold until the evening starts tomorrow (%1)", root.info.tomorrow_sunset) : root.tr("Hold until the evening starts tomorrow"))
         : (root.info.tomorrow_sunset ? root.tr("Pause until the evening starts tomorrow (%1)", root.info.tomorrow_sunset) : root.tr("Pause until the evening starts tomorrow"))
       onClicked: root.takeUntil("tomorrow")
@@ -138,12 +107,13 @@ Column {
   }
 
   PanelButton {
+    id: endlessButton
     root: timesBlock.root
-    visible: timesBlock.choosing && root.ownColour
+    visible: timesBlock.choosing
     width: parent.width
-    text: root.tr("Until you let go")
-    tooltipText: root.tr("Hold this colour day and night until you press Let go")
-    onClicked: root.hold(["--minutes", "0"])
+    text: timesBlock.ownColour ? root.tr("Until you let go") : root.tr("Until you resume")
+    tooltipText: timesBlock.ownColour ? root.tr("Hold this colour day and night until you press Let go") : root.tr("Pause until you press Resume")
+    onClicked: root.takeFor(0)
   }
 
   Row {
@@ -153,39 +123,23 @@ Column {
     spacing: Style.space(6)
     readonly property real cellWidth: (width - spacing * 2) / 3
 
-    PanelButton { root: timesBlock.root; width: runningRow.cellWidth; text: root.tr("+5 min"); enabled: timesBlock.timed; onClicked: root.extend("5") }
+    PanelButton { id: moreButton; root: timesBlock.root; width: runningRow.cellWidth; text: root.tr("+5 min"); enabled: timesBlock.timed; onClicked: root.extend("5") }
     PanelButton { root: timesBlock.root; width: runningRow.cellWidth; text: root.tr("+1 hour"); enabled: timesBlock.timed; onClicked: root.extend("60") }
     PanelButton {
+      id: endButton
       root: timesBlock.root
       width: runningRow.cellWidth
-      text: root.ownColour ? root.tr("Let go") : root.tr("Resume")
+      text: timesBlock.ownColour ? root.tr("Let go") : root.tr("Resume")
       active: true
       onClicked: root.endIt()
     }
   }
 
-  // A pause over a held colour wins, and the hold runs on under it: what comes after the pause, in a line. Not a hint,
-  // so it stays with the hints switched off.
-  Note {
-    id: afterNote
-    root: timesBlock.root
-    readonly property string after: root.ownColour || root.notRunning ? "" : Rules.afterPause(root.info)
-    visible: after !== ""
-    brief: after === "hold" ? root.tr("Then %1 K again, %2", root.info.profile.temperature, root.info.profile.until_text)
-                            : after === "schedule" ? root.tr("After the pause your schedule goes on: the held colour is over by then.") : ""
-  }
-
-  // Both sides show the same length buttons; these lines say what they do (UX A2). Only beside those buttons: off or
-  // not running, there is nothing to pause or to hold (UX review R5-1).
+  // Only beside the slider: off or not running, there is nothing to pause or to hold (UX review R5-1).
   Note {
     root: timesBlock.root
-    visible: root.hints && !root.notRunning && !root.ownColour
-    brief: root.tr("True colours for a while: the filter is off, then fades back.")
-  }
-  Note {
-    root: timesBlock.root
-    visible: root.hints && !root.notRunning && root.ownColour
-    brief: root.tr("One colour of your own, day and night, until the time you pick. Moving the slider while it holds changes the colour, not the end.")
-    more: root.tr("A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends the profile. Brightness stays with its slider.")
+    visible: root.hints && !root.notRunning
+    brief: root.tr("All the way right: true colours, a pause. The filter is off, then fades back. Further left: a colour of your own, day and night.")
+    more: root.tr("Moving the slider while it runs changes the colour, not the end. A pause also shows full brightness, a held colour keeps the Brightness slider's. Picking a profile ends a held colour, and holding a colour ends the profile.")
   }
 }

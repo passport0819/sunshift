@@ -54,17 +54,17 @@ class Follows(LoopCase):
         self.advance()
 
     def test_a_profile_that_dims_takes_it_down_and_gives_it_back(self):
-        self.assertEqual(self.seen(self.candlelight, lambda: (sunshift.profile_action('off'), self.advance())), [70, 0, 70, 70])
-        self.assertEqual(self.asked(), ['-q -d intel_backlight set 0', '-q -d intel_backlight set 70'])
+        self.assertEqual(self.seen(self.candlelight, lambda: (sunshift.profile_action('off'), self.advance())), [70, 1, 70, 70])
+        self.assertEqual(self.asked(), ['-q -d intel_backlight set 1', '-q -d intel_backlight set 70'])
         self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())
 
     def test_the_bedtime_takes_it_down_until_the_morning(self):
         self.at(21, 59)
-        self.assertEqual(self.seen(lambda: self.at(22, 20), lambda: self.advance(3600), lambda: self.advance(12 * 3600)), [70, 0, 0, 70, 70])
+        self.assertEqual(self.seen(lambda: self.at(22, 20), lambda: self.advance(3600), lambda: self.advance(12 * 3600)), [70, 1, 1, 70, 70])
 
     def test_a_pause_brings_it_back_and_the_end_of_the_pause_takes_it_down_again(self):
         self.at(23)
-        self.assertEqual(self.seen(lambda: (sunshift.pause_action('pause', 5), self.advance()), lambda: self.advance(301)), [0, 70, 0, 70])
+        self.assertEqual(self.seen(lambda: (sunshift.pause_action('pause', 5), self.advance()), lambda: self.advance(301)), [1, 70, 1, 70])
 
     def test_off_by_default_and_not_for_the_users_own_slider(self):
         self.at(23)
@@ -82,38 +82,53 @@ class Follows(LoopCase):
 
         def switch(on):
             return lambda: (sunshift.set_config(dict(laptop_low=on)), self.advance())
-        self.assertEqual(self.seen(switch(True), switch(False), config=LATE | dict(laptop_low=False)), [70, 0, 70, 70])
+        self.assertEqual(self.seen(switch(True), switch(False), config=LATE | dict(laptop_low=False)), [70, 1, 70, 70])
 
     def test_a_level_the_user_sets_meanwhile_stays_until_the_next_dimming(self):
         self.at(23)
         # Up a little: the dimming goes on, the level is theirs, also after it.
         self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance()), self.advance, lambda: self.advance(12 * 3600),
-                                   lambda: self.advance(12 * 3600)), [0, 30, 30, 30, 0, 30])
+                                   lambda: self.advance(12 * 3600)), [1, 30, 30, 30, 1, 30])
         self.assertEqual(sunshift.load_config()['brightness'], 100)
 
     def test_turned_up_past_half_the_dimming_ends_and_the_level_stays(self):
         rounds = []
         self.at(12)
         self.assertEqual(self.seen(self.candlelight, lambda: (self.backlight(80), self.advance()), lambda: rounds.append(self.rounds[-1].status)),
-                         [70, 0, 80, 80, 80])
+                         [70, 1, 80, 80, 80])
         self.assertEqual((rounds[0]['brightness_by'], rounds[0]['profile'], rounds[0]['brightness']), (None, 'Candlelight', 100))
         # Also to less than it was before: the way down was Sunshift's, so this is no way back from a dip.
         self.backlight(70)
         self.assertEqual(self.seen(self.candlelight, lambda: (self.backlight(60), self.advance()), lambda: rounds.append(self.rounds[-1].status)),
-                         [70, 0, 60, 60, 60])
+                         [70, 1, 60, 60, 60])
         self.assertEqual((rounds[1]['brightness_by'], rounds[1]['brightness']), (None, 100))
 
     def test_putting_it_back_is_not_taken_for_the_user_turning_the_screen_up(self):
         # 70 is past half: seen as the user's, it would have ended the slider's own dimming, also in the next profile.
         self.assertEqual(self.seen(self.candlelight, lambda: (sunshift.profile_action('off'), self.advance()), self.advance, self.candlelight,
-                                   config=dict(laptop_low=True, brightness=80)), [70, 0, 70, 70, 0, 70])
+                                   config=dict(laptop_low=True, brightness=80)), [70, 1, 70, 70, 1, 70])
         self.assertEqual(sunshift.load_config()['brightness'], 80)
 
-    def test_a_screen_already_at_its_lowest_stays_and_nothing_is_remembered(self):
-        self.backlight(0)
+    def test_a_screen_already_as_dark_stays_and_nothing_is_remembered(self):
         self.at(23)
-        self.assertEqual(self.seen(self.advance), [0, 0, 0])
+        for count in (0, 1):
+            with self.subTest(count=count):
+                self.backlight(count)
+                self.assertEqual(self.seen(self.advance), [count] * 3)
         self.assertEqual(self.asked(), [])
+
+    def test_1_percent_is_counted_on_the_screens_own_scale_and_is_never_0(self):
+        # The user's choice, 24.12.: at 0 the screen looked switched off, and the laptop as if it did not wake up.
+        for most, before, low in ((120000, 84000, 1200), (255, 200, 3), (15, 10, 1)):
+            with self.subTest(most=most):
+                self.backlight(before)
+                (self.device / 'max_brightness').write_text(str(most))
+                self.at(23)
+                self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [low, before, before])
+
+    def test_a_0_the_user_sets_meanwhile_stays(self):
+        self.at(23)
+        self.assertEqual(self.seen(lambda: (self.backlight(0), self.advance()), lambda: self.advance(12 * 3600)), [1, 0, 0, 0])
 
     def test_a_driver_with_a_lowest_of_its_own(self):
         (self.tmp / 'lowest').write_text('3')
@@ -126,7 +141,7 @@ class Follows(LoopCase):
 
         def meanwhile(device, count):
             done = real(device, count)
-            if count == 0:
+            if count == 1:
                 self.backlight(20)
             return done
         self.patch(laptop, 'put', meanwhile)
@@ -151,7 +166,7 @@ class Follows(LoopCase):
         self.assertEqual(len(self.asked()), 1)
 
     def test_what_cannot_be_put_back_is_tried_again_soon(self):
-        # Review: one refused call (another session in front, a slow logind) left the screen at 0 % for the session.
+        # Review: one refused call (another session in front, a slow logind) left the screen dark for the session.
         self.at(23)
         waits = []
 
@@ -163,7 +178,7 @@ class Follows(LoopCase):
             waits.append(self.rounds[-1].seconds)
             (self.tmp / 'refuse').unlink()
             self.advance(60)
-        self.assertEqual(self.seen(refused, again, self.advance), [0, 0, 70, 70, 70])
+        self.assertEqual(self.seen(refused, again, self.advance), [1, 1, 70, 70, 70])
         self.assertLessEqual(waits[0], sunshift.LOOK_AGAIN)
 
     def test_a_refusal_that_lasts_is_not_asked_every_two_seconds(self):
@@ -181,16 +196,16 @@ class Follows(LoopCase):
 
         def late(device, count):
             real(device, count)
-            return count != 0
+            return count != 1
         self.patch(laptop, 'put', late)
         self.at(23)
-        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [0, 70, 70])
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [1, 70, 70])
 
     def test_an_idle_dimmer_that_comes_back_after_the_dimming_ended(self):
-        # Review: hypridle saved the 0 %, set 10, and put the 0 back once the user was there again, by then in the day.
+        # Review: hypridle saved the 1 %, set 10, and put the 1 back once the user was there again, by then in the day.
         self.at(23)
         self.assertEqual(self.seen(lambda: (self.backlight(10), self.advance()), lambda: self.advance(12 * 3600),
-                                   lambda: (self.backlight(0), self.advance()), self.advance), [0, 10, 10, 70, 70, 70])
+                                   lambda: (self.backlight(1), self.advance()), self.advance), [1, 10, 10, 70, 70, 70])
         # It waits for the kernel's word on the backlight, not by looking every two seconds all day.
         self.assertEqual([(r.screens, r.seconds > sunshift.LOOK_AGAIN) for r in self.rounds[2:4]], [(1, True), (0, True)])
         # Refused in that moment: tried again.
@@ -198,32 +213,32 @@ class Follows(LoopCase):
 
         def back():
             (self.tmp / 'refuse').touch()
-            self.backlight(0)
+            self.backlight(1)
             self.advance()
 
         def works():
             (self.tmp / 'refuse').unlink()
             self.advance(60)
-        self.assertEqual(self.seen(lambda: (self.backlight(10), self.advance()), lambda: self.advance(12 * 3600), back, works), [0, 10, 10, 0, 70, 70])
+        self.assertEqual(self.seen(lambda: (self.backlight(10), self.advance()), lambda: self.advance(12 * 3600), back, works), [1, 10, 10, 1, 70, 70])
         # A level of the user's own that goes elsewhere is theirs, all the way down.
         self.at(23)
         self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance()), lambda: self.advance(12 * 3600),
-                                   lambda: (self.backlight(20), self.advance()), lambda: (self.backlight(0), self.advance())), [0, 30, 30, 20, 0, 0])
+                                   lambda: (self.backlight(20), self.advance()), lambda: (self.backlight(0), self.advance())), [1, 30, 30, 20, 0, 0])
 
     def test_darker_is_darker_and_brighter_is_brighter_while_it_is_down(self):
         # Review: Brightness taking over from the bedtime or a profile brought the laptop's 70 % back at one step darker.
         def step(direction):
             return lambda: (sunshift.step_brightness(direction), self.advance())
         self.at(23)
-        self.assertEqual(self.seen(step('down'), step('down'), lambda: self.advance(12 * 3600)), [0, 0, 0, 70, 70])
+        self.assertEqual(self.seen(step('down'), step('down'), lambda: self.advance(12 * 3600)), [1, 1, 1, 70, 70])
         self.assertEqual(sunshift.load_config()['brightness'], 50)
         self.at(12)
-        self.assertEqual(self.seen(self.candlelight, step('down'), step('up'), step('up'), config=dict(laptop_low=True)), [70, 0, 0, 70, 70, 70])
+        self.assertEqual(self.seen(self.candlelight, step('down'), step('up'), step('up'), config=dict(laptop_low=True)), [70, 1, 1, 70, 70, 70])
 
     def test_a_laptop_screen_that_stays_neutral_is_left_alone(self):
         self.at(23)
         self.assertEqual(self.seen(self.advance, config=LATE | dict(neutral_screens=['eDP-1'])), [70, 70, 70])
-        self.assertEqual(self.seen(self.advance, config=LATE | dict(neutral_screens=['DP-1'])), [0, 0, 70])
+        self.assertEqual(self.seen(self.advance, config=LATE | dict(neutral_screens=['DP-1'])), [1, 1, 70])
 
     def test_a_pause_with_broken_settings_brings_it_back(self):
         self.at(23)
@@ -232,16 +247,16 @@ class Follows(LoopCase):
             (sunshift.CONFIG / 'config.json').write_text('{')
             sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
             self.advance()
-        self.assertEqual(self.seen(broken, self.advance), [0, 70, 70, 70])
+        self.assertEqual(self.seen(broken, self.advance), [1, 70, 70, 70])
 
     def test_a_level_of_the_users_stays_after_the_bar_crashed(self):
         self.at(23)
-        self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance())), [0, 30, 30])
+        self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance())), [1, 30, 30])
         self.assertEqual(self.seen(self.advance), [30, 30, 30])
 
     def test_what_cannot_be_put_back_is_tried_again_at_the_next_start(self):
         self.at(23)
-        self.assertEqual(self.seen((self.tmp / 'refuse').touch), [0, 0, 0])
+        self.assertEqual(self.seen((self.tmp / 'refuse').touch), [1, 1, 1])
         (self.tmp / 'refuse').unlink()
         self.at(12)
         self.assertEqual(self.seen(), [70, 70])
@@ -249,13 +264,13 @@ class Follows(LoopCase):
     def test_across_a_reload_it_stays_down_and_the_next_process_finds_the_way_back(self):
         self.at(23)
         self.end_signal = signal.SIGUSR1
-        self.assertEqual(self.seen(), [0, 0])
+        self.assertEqual(self.seen(), [1, 1])
         self.end_signal = signal.SIGTERM
-        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [0, 0, 70, 70])
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [1, 1, 70, 70])
         # Changed between the two: theirs.
         self.at(23)
         self.end_signal = signal.SIGUSR1
-        self.assertEqual(self.seen(), [0, 0])
+        self.assertEqual(self.seen(), [1, 1])
         self.backlight(20)
         self.end_signal = signal.SIGTERM
         self.assertEqual(self.seen(self.advance), [20, 20, 20])
@@ -277,7 +292,7 @@ class Follows(LoopCase):
                 raise PermissionError(13, 'Permission denied')
             real(path, missing_ok=missing_ok)
         self.patch(laptop.Path, 'unlink', refused)
-        self.assertEqual(self.seen(), [0, 70])
+        self.assertEqual(self.seen(), [1, 70])
         self.assertIn(('identity',), self.sent[-3:])
 
     def test_a_damaged_file_is_dropped(self):

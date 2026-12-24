@@ -76,17 +76,30 @@ function nowMinute(info) { return Math.max(0, Math.min(1440, Number(info && info
 // The range of the held colour's slider: the program's, as the data says it, else the one it has always had.
 function holdRange(info) { return (info && info.hold) || HOLD_RANGE }
 
-// Which side the switch over the shared lengths shows: the one clicked ("true" or "own"), else what rules the screen, a
-// pause before a held colour, and true colours when neither runs.
-function ownColour(side, paused, holding) { return side ? side === "own" : !!holding && !paused }
+// Where the one slider over the shared lengths stands: at its right end (the true colours) in a pause, else on the held
+// colour, else on the choice made since the panel opened, and at the right end without one.
+function sliderColour(info, chosen, right) {
+  if (info && info.paused) return right
+  return info && info.profile && info.profile.key === "hold" ? Number(info.profile.temperature) : chosen || right
+}
 
-// What comes after a pause that runs over a held colour: "hold" when it lasts longer than the pause (for one until you
-// resume nobody knows, and the line names the hold's end), "schedule" when it ends first, "" without both.
-function afterPause(info) {
-  var p = info && info.profile
-  if (!info || !info.paused || !p || p.key !== "hold" || !p.until_text) return ""
-  var hold = Number(p.until), pause = Number(info.until)
-  return hold === -1 || pause === -1 || hold > pause ? "hold" : "schedule"
+// Whether a command that starts, changes or ends a pause or a hold runs (running: its words, or null) or waits.
+function runsWait(running, queue) {
+  return [running].concat(queue.map(function(job) { return job.args }))
+    .some(function(args) { return !!args && ["pause", "resume", "toggle", "extend", "evening", "tomorrow", "hold", "profile"].indexOf(args[0]) >= 0 })
+}
+// A read's answer with the pause and the profile the panel shows already, for one older than they are.
+function keptRun(d, shown) {
+  return Object.assign({}, d, { paused: shown.paused, profile: shown.profile, until: shown.until, until_text: shown.until_text, remaining: shown.remaining })
+}
+// The panel's data after the slider was moved while a pause or a hold runs, before the next read: at the right end what
+// runs is a pause, else a hold of that colour, and either way with the end it had.
+function recoloured(info, kelvin, right) {
+  var from = info.paused ? info : info.profile
+  var end = { until: from.until, until_text: Number(from.until) === -1 ? "" : from.until_text, remaining: from.remaining }
+  if (kelvin >= right) return Object.assign({}, info, { paused: true, profile: null }, end)
+  return Object.assign({}, info, { paused: false, until: 0, until_text: "", remaining: 0,
+    profile: Object.assign({ key: "hold", name: "Hold " + kelvin + " K", temperature: kelvin }, end) })
 }
 
 // Whether a sun time may be moved another step (delta: +30 later, -30 earlier): the answer is in, and in sun mode the

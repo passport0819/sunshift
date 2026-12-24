@@ -22,7 +22,7 @@ A screenshot does not show a night light, so the evening half is worked out with
   on a warmer or cooler evening, with a 10-second preview. Drag along today's curve in the panel to see the colour
   of any time of day on your screen.
 - **Darker than the screen allows**, with a slider or, if you add them, `Super` + the brightness keys. On a laptop, a
-  profile or the bedtime can take the screen's own brightness to 0 % as well, and back afterwards.
+  profile or the bedtime can take the screen's own brightness to 1 % as well, and back afterwards.
 - **One key for everything**: `Super + Alt + N` and the menu's night-light entries pause and resume Sunshift; every
   screen follows, also ones plugged in later, and single screens can stay neutral if you like.
 - **Private and offline**: sun times and the place search run on your computer; nothing is sent unless you ask.
