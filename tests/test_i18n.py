@@ -310,8 +310,8 @@ class Catalogue(unittest.TestCase):
         for old in ("takes the hold's place", 'window class is read', 'to keep single screens neutral'):
             self.assertNotIn(old, qml + program, old)
             self.assertFalse([k for k in DE if old in k], old)
-        hold = ("A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends the "
-                "profile. Brightness stays with its slider.")
+        hold = ("Moving the slider while it runs changes the colour, not the end. A pause also shows full brightness, a held "
+                "colour keeps the Brightness slider's. Picking a profile ends a held colour, and holding a colour ends the profile.")
         app = ("For photo editing or films. Add adds the app you used last before opening this panel; Sunshift reads "
                "only the app's name, never what is in its window.")
         screens = 'To leave one screen without the filter, for example a TV, install the extra package python-pywayland.'
@@ -330,17 +330,15 @@ class Catalogue(unittest.TestCase):
         self.assertIn('Brightness slider', key)
         self.assertIn('Helligkeitsregler', DE[key])
         # The hold note: a pause sets full brightness, so the sentence on brightness speaks of the hold alone.
-        hold = DE["A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends "
-                  "the profile. Brightness stays with its slider."]
+        hold = DE["Moving the slider while it runs changes the colour, not the end. A pause also shows full brightness, a held "
+                  "colour keeps the Brightness slider's. Picking a profile ends a held colour, and holding a colour ends the profile."]
         self.assertNotIn('beim Schieberegler', hold)
-        self.assertIn('Das Halten selbst ändert die Helligkeit nicht', hold)
+        self.assertIn('das Halten selbst ändert die Helligkeit nicht', hold)
         # UX B5: "Halten" alone read as a command ("Halten 3400 K"); the hold's words say what is held, as a state.
         self.assertEqual(DE['HOLD'], 'FARBE HALTEN')
         self.assertEqual(DE['Hold %1 K'], '%1 K gehalten')
         self.assertEqual(DE['Hold'], 'Farbe gehalten')
         self.assertEqual(DE['Hold extended'], 'Haltezeit verlängert')
-        self.assertEqual(DE['True colours for a while: the filter is off, then fades back.'],
-                         'Eine Weile echte Farben: Der Filter ist aus und blendet danach wieder ein.')
         # "nach Minuten" read as a delay; the button is a fixed length of fade.
         self.assertEqual(DE['Fade for set minutes'], 'Feste Übergangszeit')
         fade = next(v for k, v in DE.items() if k.startswith('Lower Kelvin is warmer light. Fade'))
@@ -655,7 +653,7 @@ class Fits(unittest.TestCase):
         # A section's title (10 px bold caps) and its value share a line; the value is cut short only when a name
         # in it (an app, a place) is long.
         room = self.chars(self.WIDTH - 6 - 10, 10)
-        heads = [('PAUSE', 'UNTIL YOU RESUME'), ('PAUSE', 'SUNSHIFT IS OFF'), ('PAUSE', 'NOT RUNNING'), ('FOR A WHILE', 'NOT PAUSED'), ('PROFILE', 'NONE'),
+        heads = [('PAUSE', 'UNTIL YOU RESUME'), ('PAUSE', 'SUNSHIFT IS OFF'), ('PAUSE', 'NOT RUNNING'), ('FOR A WHILE', 'TRUE COLOURS'), ('PROFILE', 'NONE'),
                  ('SCHEDULE', 'SAME TIMES EVERY DAY'), ('SCREENS', 'ALL ALIKE · SEE BELOW'), ('SCREENS', 'EACH ON ITS OWN'),
                  ('BEDTIME', 'OFF')]
         self.assertLessEqual(len(self.de('BEDTIME')) + len(self.de('FROM %1', '23:00')), room)

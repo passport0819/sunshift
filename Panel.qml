@@ -32,7 +32,6 @@ Panel {
   // Parts of the panel that are files of their own, with their old names (ids of those files are not seen here).
   readonly property var rootItem: root
   readonly property var eveningRow: pauseBox.eveningRowItem
-  readonly property var holdBlock: pauseBox
   readonly property var scheduleHead: scheduleBox.scheduleHeadItem
   readonly property var locationColumn: locationBox
   readonly property var locationField: locationBox.locationFieldItem
@@ -73,16 +72,6 @@ Panel {
   property bool sliderHeld: false
   readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0
   readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
-  // The switch over the shared lengths (the user's choice, 24.12.): "true" (true colours, a pause) or "own" (a colour of
-  // your own, a hold), as clicked; "" follows what runs, a pause before a hold, as on the screen. True colours otherwise,
-  // and whenever the panel opens.
-  property string side: ""
-  readonly property bool ownColour: Rules.ownColour(root.side, !!root.info.paused, root.holding)
-  // What starts, also from a key, the wheel or a terminal, comes into sight; so does the hold under a pause that ends.
-  readonly property bool pausing: !!root.info.paused
-  // A side clicked for its lengths stays when something ends, so nothing moves away under the pointer.
-  onPausingChanged: if (root.pausing || (root.holding && root.side === "true")) root.side = ""
-  onHoldingChanged: if (root.holding && root.side === "true") root.side = ""
   property int remaining: 0          // seconds of pause left, counted down here between reads
   property int holdRemaining: 0      // seconds a held colour has left, the same way (FEAT-001)
   property string barError: ""
@@ -470,12 +459,16 @@ Panel {
   function withPending(config, running, queue) { var c = Object.assign({}, config); [running].concat(queue.map(function (j) { return j.changes })).forEach(function (ch) { if (ch) Object.assign(c, ch) }); return c }
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], root.tr("Paused · the filter fades out")) }
-  // The lengths and what follows them act on the side the switch shows. After Let go the own colour stays in sight.
-  function takeFor(minutes: int) { if (root.ownColour) root.hold(["--minutes", String(minutes)]); else root.pause(minutes) }
-  function takeUntil(which: string) { if (root.ownColour) root.hold(["--until", which]); else root.run([which], which === "evening" ? root.tr("Paused until the evening starts") : root.tr("Paused until tomorrow evening")) }
-  function extend(minutes: string) { if (root.ownColour) root.run(["hold", "extend", "--minutes", minutes], root.tr("Hold extended")); else root.run(["extend", "--minutes", minutes], root.tr("Pause extended")) }
-  function endIt() { if (root.ownColour) { root.side = "own"; root.run(["hold", "off"], root.tr("Back to your schedule")) } else root.run(["resume"], root.tr("Filter returns gradually")) }
-  // The hold slider before a hold: the screen's colour now, on the slider's steps (4000 K before the first read).
+  // The one slider's lengths and what follows them: a pause at its right end, else a held colour.
+  function takeFor(minutes: int) { if (pauseBox.ownColour) root.hold(["--minutes", String(minutes)]); else { pauseBox.chosen = 0; root.pause(minutes) } }
+  function takeUntil(which: string) { if (pauseBox.ownColour) root.hold(["--until", which]); else root.run([which], which === "evening" ? root.tr("Paused until the evening starts") : root.tr("Paused until tomorrow evening")) }
+  function extend(minutes: string) { if (pauseBox.holds) root.run(["hold", "extend", "--minutes", minutes], root.tr("Hold extended")); else root.run(["extend", "--minutes", minutes], root.tr("Pause extended")) }
+  function endIt() { if (pauseBox.holds) root.run(["hold", "off"], root.tr("Back to your schedule")); else root.run(["resume"], root.tr("Filter returns gradually")) }
+  // The slider let go: with nothing running a choice for the lengths; else what runs becomes the other colour, or the
+  // pause, with the end it has. Shown at once, not only after the next read (reaudit 05.12., F-004).
+  function pickColour(k: int, right: int) { if (root.info.paused ? k >= right : k >= right && !root.holding) { pauseBox.chosen = 0; return }; if (!root.info.paused && !root.holding) { pauseBox.chosen = k; return }; root.info = Rules.recoloured(root.info, k, right); root.remaining = root.info.paused ? Number(root.info.remaining) : 0; root.holdRemaining = root.info.paused ? 0 : Math.max(0, Number(root.info.profile.remaining)); if (k >= right) root.run(["hold", "pause"], root.tr("Paused · the filter fades out")); else root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k)) }
+  // What the slider's header says: the colour or, at the right end, the true colours, and how long what runs still lasts.
+  function whileWords(k: int, trueColours: bool): string { var pausing = !!root.info.paused, p = pausing ? root.info : root.holding ? root.info.profile : null; if (!p && root.info.app && trueColours) return root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()); var parts = pausing && trueColours ? [] : [trueColours ? root.tr("TRUE COLOURS") : k + " K"]; if (p && Number(p.until) !== -1) parts.push(root.clock(pausing ? root.remaining : root.holdRemaining)); if (p) parts.push(pausing && Number(p.until) === -1 ? root.tr("UNTIL YOU RESUME") : String(p.until_text).toUpperCase()); return parts.filter(function(s) { return s }).join(" · ") }
   // With Fade through twilight the morning starts at dawn and the evening fades until dusk: the detail line names them
   // (review 04.12., F-002), so "Day starts 04:48" does not stand beside a sunrise at 05:29 alone.
   function sunDetail(which: string, sun, offset): string { var off = root.offsetText(offset); if (which === "morning") return !sun.sunrise ? root.tr("no sunrise today · fixed time used") : root.cfg.twilight && sun.dawn ? root.tr("from dawn %1 · sunrise %2 · %3", sun.dawn, sun.sunrise, off) : root.tr("sunrise %1 · %2", sun.sunrise, off); return !sun.sunset ? root.tr("no sunset today · fixed time used") : root.cfg.twilight && sun.dusk ? root.tr("sunset %1 until dusk %2 · %3", sun.sunset, sun.dusk, off) : root.tr("sunset %1 · %2", sun.sunset, off) }
@@ -492,9 +485,8 @@ Panel {
   // would cross the curve (line: its points), a caption or the ring ([x, y, w, h] each) or leave top..bottom. A dot
   // within a caption gets no word at all; the ring sits on or near the dot, so only the word keeps clear of it.
   function nowLabelSpot(cx, cy, r, tw, th, left, right, top, bottom, captions, line, ring) { var avoid = ring ? captions.concat([ring]) : captions; function hits(a, b) { return a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3] } function crosses(b) { for (var i = 0; i + 1 < line.length; i++) { var p = line[i], q = line[i + 1]; if (Math.max(p[0], q[0]) >= b[0] && Math.min(p[0], q[0]) <= b[0] + b[2] && Math.min(p[1], q[1]) <= b[1] + b[3] && Math.max(p[1], q[1]) >= b[1]) return true } return false } var dot = [cx - r, cy - r, 2 * r, 2 * r]; for (var a = 0; a < captions.length; a++) if (hits(dot, captions[a])) return null; var x = Math.max(left, Math.min(right - tw, cx - tw / 2)), tries = [cy - r - 2 - th, cy + r + 2]; for (var t = 0; t < tries.length; t++) { var box = [x, tries[t], tw, th]; if (box[1] < top || box[1] + th > bottom || crosses(box)) continue; var free = true; for (var k = 0; k < avoid.length; k++) if (hits(box, avoid[k])) free = false; if (free) return [x, box[1]] } return null }
-  function holdStart(t, r) { return t > 0 ? Math.min(r.maximum, Math.max(r.minimum, Math.round(t / r.step) * r.step)) : 4000 }
   // The choice before a hold is used up by it (F-005); the panel shows the hold at once, the next read fills in its end.
-  function hold(length) { var k = holdBlock.kelvin; holdBlock.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), root.tr("Holding %1 K", k)) }
+  function hold(length) { var k = pauseBox.kelvin; pauseBox.chosen = 0; root.info = Object.assign({}, root.info, { profile: { key: "hold", name: "Hold " + k + " K", temperature: k, until: length[1] === "0" ? -1 : 0, until_text: "", remaining: 0 } }); root.run(["hold", String(k)].concat(length), root.tr("Holding %1 K", k)) }
   function chooseMode(mode, from) {
     if (!root.loaded) return
     if (mode === root.cfg.mode) return
@@ -908,10 +900,11 @@ Panel {
     root.navGo(list, to)
   }
   // Rows of the shared lengths came or went: laid out first, as the cursor goes by where the controls are.
-  function rowsShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck() }
-  // The other side of the switch: both share their buttons, and the one under the cursor may rest now (+5 min of a colour
-  // held until you let go). The cursor goes on from there (external review of 2.3, F-002).
-  function sideShown() { root.rowsShown(); if (root.navItem && !root.navItem.enabled) { root.navItem = null; root.navCheck() } }
+  function rowsShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck(pauseBox.after(root.navItem)) }
+  // Pause and hold share their buttons, and the one under the cursor may rest now (+5 min of a colour held until you let
+  // go). The cursor goes on from there (external review of 2.3, F-002).
+  readonly property bool endless: pauseBox.runs && !pauseBox.timed
+  function endlessShown() { root.rowsShown(); if (root.navItem && !root.navItem.enabled) { root.navItem = null; root.navCheck() } }
   function navLater(prefer) { Qt.callLater(root.navCheck, prefer || null) }
   function navKey(event) {
     var a = Nav.action(event.key, event.text, event.modifiers, Qt.application.layoutDirection === Qt.RightToLeft)
@@ -943,7 +936,7 @@ Panel {
     function onInfoChanged() { Qt.callLater(root.rowsShown) }
     function onResultsChanged() { root.navLater() }
     function onSettingsShownChanged() { root.navLater() }
-    function onOwnColourChanged() { Qt.callLater(root.sideShown) }
+    function onEndlessChanged() { Qt.callLater(root.endlessShown) }
     function onStoppedChanged() { root.navLater() }
     function onSetupChanged() { root.navLater() }
     function onCanStartChanged() { root.navLater() }
@@ -1049,7 +1042,7 @@ Panel {
   onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
   // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
-  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.side = ""; root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
+  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.addPanel(root)
   Component.onDestruction: Registry.removePanel(root)
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
@@ -1558,8 +1551,8 @@ Panel {
           }
 
           // ---------- Pause ----------
-          // True colours or a colour of your own, day and night, for the same lengths; a colour also until you let go (the
-          // user's choice, 04.12. and 24.12.). Before a hold the slider only chooses; while one runs it changes the colour.
+          // True colours or a colour of your own, day and night, for the same lengths (the user's choice, 04.12. and 24.12.).
+          // With nothing running the slider only chooses; while a pause or a hold runs it changes the colour.
           PanelSeparator { foreground: root.fg }
 
           PauseBlock { id: pauseBox; root: rootItem }

@@ -305,7 +305,7 @@ class Pictures(unittest.TestCase):
         self.assertNotIn('2.0', head)
         # The card of the marketplace and the README's panel show the panel of this version now: there, in their
         # size, and no longer in the list of wanted pictures.
-        for name, size in (('preview.png', (1920, 1080)), ('docs/panel.png', (760, 1306)), ('docs/before-after.png', (1600, 600))):
+        for name, size in (('preview.png', (1920, 1080)), ('docs/panel.png', (760, 1378)), ('docs/before-after.png', (1600, 600))):
             with self.subTest(name=name):
                 head_bytes = (ROOT / name).read_bytes()[:24]
                 self.assertEqual(head_bytes[:8], b'\x89PNG\r\n\x1a\n')

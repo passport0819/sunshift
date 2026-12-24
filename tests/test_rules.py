@@ -72,22 +72,6 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.js('[Rules.holdRange({}), Rules.holdRange({ hold: { minimum: 1200, maximum: 6000, step: 50 } }), Rules.holdRange(null)]'),
                          [dict(minimum=1000, maximum=6500, step=100), dict(minimum=1200, maximum=6000, step=50), dict(minimum=1000, maximum=6500, step=100)])
 
-    def test_the_switch_shows_the_side_clicked_else_what_rules_the_screen(self):
-        # side, paused, holding: true colours with nothing running, a pause before a held colour, a click before both.
-        said = self.js('[["", false, false], ["", false, true], ["", true, true], ["", true, false], ["own", false, false], ["own", true, true], '
-                       '["true", false, true]].map(a => Rules.ownColour(...a))')
-        self.assertEqual(said, [False, True, False, False, True, True, False])
-
-    def test_what_comes_after_a_pause_over_a_held_colour(self):
-        # The held colour only when it lasts longer than the pause; one that ends first, or with it, gives way to the schedule.
-        said = self.js('[[900, 2000], [2000, 900], [900, 900], [900, -1], [-1, 900]].map(([pause, hold]) => Rules.afterPause('
-                       '{ paused: true, until: pause, profile: { key: "hold", until: hold, until_text: "until 20:00" } }))')
-        self.assertEqual(said, ['hold', 'schedule', 'schedule', 'hold', 'hold'])
-        said = self.js('[{}, null, { paused: true, until: 900 }, { paused: false, profile: { key: "hold", until: -1, until_text: "x" } }, '
-                       '{ paused: true, until: 900, profile: { key: "reading", until: 2000, until_text: "x" } }, '
-                       '{ paused: true, until: 900, profile: { key: "hold", until: 0, until_text: "" } }].map(Rules.afterPause)')
-        self.assertEqual(said, [''] * 6)
-
     def test_a_sun_time_moves_in_steps_up_to_six_hours_and_fixed_times_without_a_limit(self):
         said = self.js('[Rules.offsetMayMove(true, true, 330, 30), Rules.offsetMayMove(true, true, 360, 30), Rules.offsetMayMove(true, true, -330, -30), '
                        'Rules.offsetMayMove(true, true, -360, -30), Rules.offsetMayMove(true, true, 360, -30), Rules.offsetMayMove(true, false, 360, 30), '

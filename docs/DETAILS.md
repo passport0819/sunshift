@@ -29,6 +29,10 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 - hyprsunset 0.4.0
 - Python 3.14
 
+Sunshift 2.4 differs from 2.3 in the panel's one slider for pause and hold and in that only one of the two runs at a
+time. The panel and the daemon ran in a private Wayland session without a screen on 24 December 2026, by keyboard in
+English and German and by mouse in English.
+
 Sunshift 2.3 differs from 2.2 in the panel, where Pause and Hold share their lengths, and in how the daemon's code is
 divided. The panel and the daemon ran in a private Wayland session without a screen on 24 December 2026, in English and
 German: the switch by click and by keyboard, a colour held, a pause over it, and both ended. The colours and the
@@ -137,9 +141,9 @@ enables the plugin once more and changes no file; from a terminal the same is
   late brightness of 60 % and the slider at 100 %, brightness up gives 100 % at once and brightness down 55 %.
   Under a held colour or a profile without its own brightness the screen shows the slider's brightness, so the keys
   step from that.
-- **Pause when you need true colors.** Pause for 15 minutes, an hour or three hours, until this
-  evening, or until tomorrow evening (the evening starts as your schedule says, at fixed times as
-  well). A running pause can be extended by 5 minutes or an hour.
+- **Pause when you need true colors.** With the slider in the panel at its right end, where it stands when the panel
+  opens, pause for 15 minutes, an hour or three hours, until this evening, until tomorrow evening (the evening starts
+  as your schedule says, at fixed times as well), or until you resume. A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
   A pause file (`~/.local/state/sunshift/pause.json`) changed by hand to an end no clock can show is ignored and
   named in the panel, like a damaged profile file: the schedule goes on, and a new pause or
@@ -169,12 +173,13 @@ enables the plugin once more and changes no file; from a terminal the same is
   profile runs moves its end, too. With fixed times the morning is the one on your computer's clock: when its time
   zone changes while Sunshift runs (a trip), the profile ends at the morning of the new clock, on the day it was
   chosen for, or at once if that has passed there. A colour held until the evening follows the new clock the same way.
-- **Hold a colour of your own.** Click **Own colour** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
-  at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
+- **Hold a colour of your own.** Move the same slider to the left (1000 to 6400 K; its right end is the pause)
+  and choose how long to keep it, with the same choices as a pause: 15 minutes, an hour,
   three hours, until this evening, until tomorrow evening, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
-  goes back to your schedule, gliding there over about a minute. A pause (under **True colours**) still wins while it lasts, and a
-  line under it says what comes after: the held colour, or your schedule when the hold is over by then. Choosing a profile ends the hold, and a hold ends
+  goes back to your schedule, gliding there over about a minute. Moved to the right end, the
+  hold becomes a pause with the same end, and a pause becomes a hold when you move the slider to the left. Only one of
+  the two runs at a time: a new pause ends the hold, a new hold ends a pause. Choosing a profile ends the hold, and a hold ends
   the profile. Brightness stays with its slider. A new colour for a running hold (the slider let go, the wheel over
   the bar icon by day, `holdColour`) shows at once; a new hold fades in within seconds. The bar icon shows a light bulb and its tooltip says "Hold" while a
   colour is held; a timed hold counts down in the panel like a pause.
@@ -306,7 +311,7 @@ omarchy-shell passport0819.sunshift profile off     # back to your schedule
 omarchy-shell passport0819.sunshift hold 3500 60        # hold 3500 K for an hour; 0: until you let go
 omarchy-shell passport0819.sunshift hold 3500 evening   # or tomorrow: until that evening starts
 omarchy-shell passport0819.sunshift holdExtend 5        # a held colour lasts longer
-omarchy-shell passport0819.sunshift holdColour 3000     # another colour, same end
+omarchy-shell passport0819.sunshift holdColour 3000     # another colour, same end; a pause becomes a hold
 omarchy-shell passport0819.sunshift holdOff             # back to your schedule
 omarchy-shell passport0819.sunshift preview 3000        # show 3000 K for 10 seconds, then the schedule again; off ends it
 omarchy-shell passport0819.sunshift warmer              # 100 K warmer, as the wheel up over the icon: by day a held

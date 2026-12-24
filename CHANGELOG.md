@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.4.0 (2026-12-24)
+
+One slider for pause and hold.
+
+### Changed
+
+- The switch between True colours and Own colour is gone. The slider's right end is the true colours, a pause; further
+  left it is a colour of your own, a hold. It stands at the right end whenever the panel opens and nothing runs, so one
+  click on a length pauses, as before.
+- Moving the slider while a pause or a hold runs turns one into the other, at once and with the same end.
+- Only one of the two runs at a time: a new pause ends a held colour, and a new hold ends a pause, also from the icon,
+  a key or a terminal. Before, a pause ran over a hold, and the held colour came back after it. A pause for an app or
+  a full-screen window still only interrupts a hold.
+- `holdColour` during a pause turns it into a hold of that colour, with the pause's end.
+
+### New
+
+- The panel can pause without an end (**Until you resume**), as `pause 0` does.
+
 ## 2.3.0 (2026-12-24)
 
 A calmer panel. The schedule, the settings and the commands are as in 2.2.

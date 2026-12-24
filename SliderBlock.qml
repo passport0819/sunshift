@@ -15,6 +15,7 @@ Column {
   property string key: ""
   property string saved: ""  // said once a moved slider is saved
   property string override: ""  // what rules the screen instead of the slider for now
+  property var words: null  // instead of the number and the unit: what the header says for a value
   property var pick: null  // instead of saving a setting: what the chosen value does
   property bool preview: false  // a colour: the screen shows it while the slider moves (N5)
   property real minimum: 0
@@ -44,7 +45,8 @@ Column {
     Text {
       id: blockValue
       textFormat: Text.PlainText
-      text: Nav.kept(slider.dragging || keyed.running ? slider.liveValue : block.value, block.step, block.ceiling) + " " + block.unit + (block.override ? " · " + block.override : "")
+      readonly property real now: Nav.kept(slider.dragging || keyed.running ? slider.liveValue : block.value, block.step, block.ceiling)
+      text: block.words ? block.words(now) : now + " " + block.unit + (block.override ? " · " + block.override : "")
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption

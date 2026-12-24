@@ -23,7 +23,8 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from common import PYTHON_ENV, ROOT, TempCase, panel_text, program_text, solar, sunshift
-import loop  # noqa: E402  (common puts the program's folder on the path)
+import holds  # noqa: E402  (common puts the program's folder on the path)
+import loop  # noqa: E402
 
 ZURICH = dict(name='Zurich', latitude=47.37, longitude=8.54, timezone='Europe/Zurich')
 REYKJAVIK = dict(name='Reykjavik', latitude=64.15, longitude=-21.85, timezone='Atlantic/Reykjavik')
@@ -2098,8 +2099,8 @@ class Pause(TempCase):
 
     def test_what_has_not_ended_stays(self):
         start = 1_800_000_000.0
-        sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': -1})
         sunshift.hold_action(3300, minutes=0, now=start)
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': -1})  # both at once, as 2.3 could leave them
         sunshift.end_expired(start + 10 ** 6)
         self.assertEqual(sunshift.read_pause(), {'until': -1})
         self.assertEqual(sunshift.active_profile(start + 10 ** 6)['temperature'], 3300)
@@ -2698,6 +2699,56 @@ class Hold(TempCase):
         self.assertEqual(sunshift.target_temperature(c, False, noon, profile), 3000)
         self.assertEqual(sunshift.target_gamma(c, False, noon, profile), 90)  # the slider's brightness
         self.assertEqual(sunshift.target_temperature(c, True, noon, profile), 6500)
+
+    def test_a_pause_and_a_hold_take_each_others_place(self):
+        # The user's choice, 24.12.: only one of the two runs at a time, so nothing comes back after the other.
+        for action, minutes in (('pause', 15), ('pause', 0), ('evening', 60), ('tomorrow', 60), ('toggle', 60)):
+            with self.subTest(action=action, minutes=minutes):
+                sunshift.hold_action(3000, 0)
+                sunshift.pause_action(action, minutes)
+                self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
+                self.assertIsNone(sunshift.active_profile(time.time()))
+                sunshift.hold_action(3000, 60)
+                self.assertFalse(sunshift.paused(sunshift.read_pause(), time.time()))
+                self.assertEqual(sunshift.active_profile(time.time())['temperature'], 3000)
+        # Resume with nothing paused leaves a hold alone, and a pause leaves a profile as it was.
+        sunshift.pause_action('resume')
+        self.assertEqual(sunshift.active_profile(time.time())['key'], 'hold')
+        sunshift.profile_action('reading')
+        sunshift.pause_action('pause', 15)
+        self.assertEqual(sunshift.active_profile(time.time())['key'], 'reading')
+
+    def test_a_hold_begun_after_the_pause_was_saved_stays(self):
+        now = time.time()
+        sunshift.hold_action(3000, 60, None, now)
+        sunshift._end_hold(now - 1)
+        self.assertEqual(sunshift.active_profile(now)['key'], 'hold')
+        sunshift._end_hold(now)
+        self.assertIsNone(sunshift.active_profile(now))
+
+    def test_moved_between_pause_and_colour_the_end_stays(self):
+        # The one slider of 2.4: its right end is the pause, the rest a colour, and what runs keeps its end.
+        for begin in (lambda: sunshift.pause_action('pause', 15), lambda: sunshift.pause_action('pause', 0),
+                      lambda: sunshift.pause_action('evening'), lambda: sunshift.pause_action('tomorrow')):
+            begin()
+            pause = sunshift.read_pause()
+            sunshift.hold_colour(3800)
+            hold = sunshift.active_profile(time.time())
+            self.assertFalse(sunshift.paused(sunshift.read_pause(), time.time()))
+            self.assertEqual([hold['temperature'], hold['until'], hold['mode'], hold['day']],
+                             [3800, pause['until'], pause.get('mode'), pause.get('day')])
+            sunshift.hold_pause()
+            self.assertIsNone(sunshift.active_profile(time.time()))
+            back = sunshift.read_pause()
+            self.assertTrue(sunshift.paused(back, time.time()))
+            self.assertEqual([back.get(k) for k in ('until', 'mode', 'day')], [pause.get(k) for k in ('until', 'mode', 'day')])
+        sunshift.pause_action('resume')
+        for call in (sunshift.hold_pause, lambda: sunshift.hold_colour(3800)):
+            with self.assertRaisesRegex(ValueError, 'Hold a colour first'):
+                call()
+        sunshift.profile_action('reading')  # a profile is no hold
+        with self.assertRaisesRegex(ValueError, 'Hold a colour first'):
+            sunshift.hold_pause()
 
     def test_off_and_profiles_replace_it(self):
         now = time.time()
@@ -7664,13 +7715,15 @@ class ReleaseAuditPause(TempCase):
         self.running()
         asked = time.time()
         sunshift.preview_action(3500, asked=asked)
-        for end in (lambda: sunshift.pause_action('pause'), lambda: sunshift.profile_action('reading'),
-                    lambda: sunshift.hold_action(3000), lambda: sunshift.preview_action('off')):
+        for end, pausing in ((lambda: sunshift.pause_action('pause'), True),
+                             (lambda: sunshift.profile_action('reading'), True),
+                             (lambda: sunshift.hold_action(3000), False),  # a hold ends the pause
+                             (lambda: sunshift.preview_action('off'), False)):
             with self.subTest(end=end):
                 end()
                 self.assertEqual(sunshift.preview_action(3000, asked=asked), dict(late=True))  # the slow one
                 self.assertIsNone(sunshift.active_preview(time.time()))
-                self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
+                self.assertIs(sunshift.paused(sunshift.read_pause(), time.time()), pausing)
 
     def test_a_preview_asked_for_after_the_pause_shows(self):
         self.running()
@@ -7712,13 +7765,16 @@ class ReleaseAuditPause(TempCase):
         return json.loads(out.getvalue())
 
     def pause_right_after_the_save(self):
-        """A pause that overtakes a wheel step: it lands between the step's save and its preview."""
+        """A pause that overtakes a wheel step: it lands between the step's save and its preview. The step holds the
+        settings lock then. The pause, a process of its own, waits for it only to let go of a held colour, after it was
+        saved; here, in one process, that wait would never end, and no colour is held."""
         write = sunshift.atomic_json
 
         def interleave(path, data, *read):
             write(path, data, *read)
             if path.name == 'config.json':
-                sunshift.pause_action('pause')
+                with mock.patch.object(holds, '_end_hold'):
+                    sunshift.pause_action('pause')
         return mock.patch.object(sunshift, 'atomic_json', interleave)
 
     def test_a_wheel_step_overtaken_by_a_pause_shows_no_preview(self):
