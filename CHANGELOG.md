@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.3.0 (2026-12-24)
+
+A calmer panel. The schedule, the settings and the commands are as in 2.2.
+
+### Changed
+
+- Pause and Hold share one row of lengths. A switch above it says what you want for that time: **True colours** (a
+  pause) or **Own colour** (a colour you hold, with its slider and **Until you let go**). Each had buttons of its own, so
+  the panel showed the same lengths twice. It opens on True colours, or on what runs.
+- A pause over a held colour says what comes after it: the held colour again and until when, or your schedule when the
+  hold is over by then.
+- The daemon's loop in `share/loop.py` is divided into a method for each step of a round; it was one function of 466
+  lines. It does the same as before.
+
+### Documentation
+
+- The README shows a white page by day and in the evening, worked out with Sunshift's own colour formula, and the
+  pictures of the panel show this version.
+
 ## 2.2.0 (2026-12-22)
 
 Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a last

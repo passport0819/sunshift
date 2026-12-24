@@ -290,7 +290,7 @@ class Details(unittest.TestCase):
 class Pictures(unittest.TestCase):
     def test_lists_each_wanted_picture_with_name_and_size(self):
         pictures = read(PICTURES_PATH)
-        for what in ('before', 'after', 'panel', 'wheel', 'Screens'):
+        for what in ('panel', 'wheel', 'Screens'):
             self.assertIn(what, pictures)
         names = re.findall(r'`(docs/[a-z0-9-]+\.png)`', pictures)
         self.assertGreaterEqual(len(set(names)), 5)
@@ -305,7 +305,7 @@ class Pictures(unittest.TestCase):
         self.assertNotIn('2.0', head)
         # The card of the marketplace and the README's panel show the panel of this version now: there, in their
         # size, and no longer in the list of wanted pictures.
-        for name, size in (('preview.png', (1920, 1080)), ('docs/panel.png', (760, 1616))):
+        for name, size in (('preview.png', (1920, 1080)), ('docs/panel.png', (760, 1306)), ('docs/before-after.png', (1600, 600))):
             with self.subTest(name=name):
                 head_bytes = (ROOT / name).read_bytes()[:24]
                 self.assertEqual(head_bytes[:8], b'\x89PNG\r\n\x1a\n')
@@ -357,6 +357,13 @@ class Newest(unittest.TestCase):
                 for line in body.strip('\n').splitlines():
                     self.assertRegex(line, r'^(- |  +)\S')
                     self.assertEqual(line, line.rstrip())
+
+
+class Reviewed(unittest.TestCase):
+    """The entry of 2.2.0, which counts the findings of its reviews."""
+    def section(self):
+        start = CHANGELOG.index('## 2.2.0')
+        return CHANGELOG[start:CHANGELOG.index('\n## ', start)]
 
     def test_the_introduction_counts_what_the_list_holds(self):
         # doku-5: "13 findings" stayed while the last review before the release added its own. The introduction

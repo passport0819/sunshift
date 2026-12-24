@@ -76,6 +76,19 @@ function nowMinute(info) { return Math.max(0, Math.min(1440, Number(info && info
 // The range of the held colour's slider: the program's, as the data says it, else the one it has always had.
 function holdRange(info) { return (info && info.hold) || HOLD_RANGE }
 
+// Which side the switch over the shared lengths shows: the one clicked ("true" or "own"), else what rules the screen, a
+// pause before a held colour, and true colours when neither runs.
+function ownColour(side, paused, holding) { return side ? side === "own" : !!holding && !paused }
+
+// What comes after a pause that runs over a held colour: "hold" when it lasts longer than the pause (for one until you
+// resume nobody knows, and the line names the hold's end), "schedule" when it ends first, "" without both.
+function afterPause(info) {
+  var p = info && info.profile
+  if (!info || !info.paused || !p || p.key !== "hold" || !p.until_text) return ""
+  var hold = Number(p.until), pause = Number(info.until)
+  return hold === -1 || pause === -1 || hold > pause ? "hold" : "schedule"
+}
+
 // Whether a sun time may be moved another step (delta: +30 later, -30 earlier): the answer is in, and in sun mode the
 // offset stays within the limit. Fixed times are moved without a limit (they wrap round the day).
 function offsetMayMove(loaded, solar, offset, delta) {

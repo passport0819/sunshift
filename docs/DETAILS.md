@@ -29,6 +29,11 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 - hyprsunset 0.4.0
 - Python 3.14
 
+Sunshift 2.3 differs from 2.2 in the panel, where Pause and Hold share their lengths, and in how the daemon's code is
+divided. The panel and the daemon ran in a private Wayland session without a screen on 24 December 2026, in English and
+German: the switch by click and by keyboard, a colour held, a pause over it, and both ended. The colours and the
+laptop's brightness were checked on a laptop the same day. What follows was run with 2.0 and 2.2.
+
 Single screens were tested then only in their logic, with a stand-in for the screens. On 22 December 2026 the Wayland
 part that needs `python-pywayland` (0.4.19) ran against a real Hyprland 0.57.2 in a window of its own, with virtual
 screens: one warm and one neutral, changed over, a third plugged in and out, a second program refused, and the end of
@@ -164,11 +169,12 @@ enables the plugin once more and changes no file; from a terminal the same is
   profile runs moves its end, too. With fixed times the morning is the one on your computer's clock: when its time
   zone changes while Sunshift runs (a trip), the profile ends at the morning of the new clock, on the day it was
   chosen for, or at once if that has passed there. A colour held until the evening follows the new clock the same way.
-- **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
+- **Hold a colour of your own.** Click **Own colour** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
   at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
   three hours, until this evening, until tomorrow evening, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
-  goes back to your schedule, gliding there over about a minute. A pause still wins while it lasts; choosing a profile ends the hold, and a hold ends
+  goes back to your schedule, gliding there over about a minute. A pause (under **True colours**) still wins while it lasts, and a
+  line under it says what comes after: the held colour, or your schedule when the hold is over by then. Choosing a profile ends the hold, and a hold ends
   the profile. Brightness stays with its slider. A new colour for a running hold (the slider let go, the wheel over
   the bar icon by day, `holdColour`) shows at once; a new hold fades in within seconds. The bar icon shows a light bulb and its tooltip says "Hold" while a
   colour is held; a timed hold counts down in the panel like a pause.
@@ -714,7 +720,7 @@ the bar icon read). `sunshift.py` imports the others at its end and gives their 
 reaches every name as `sunshift.name`; a part looks a name that a test may replace up in `sunshift` when it uses it.
 
 The panel is laid out the same way: `Panel.qml` holds the panel's state, its functions and the order of its parts, and
-the parts are files beside it: `Hero.qml`, `PauseBlock.qml`, `HoldBlock.qml`, `ScheduleBlock.qml`, `BedtimeBlock.qml`,
+the parts are files beside it: `Hero.qml`, `PauseBlock.qml` (Pause and Hold), `ScheduleBlock.qml`, `BedtimeBlock.qml`,
 `ScreensBlock.qml`, `LocationBlock.qml` and `WifiBlock.qml` for what is shown, `SectionHead.qml`, `Note.qml`,
 `PanelButton.qml`, `TimeRow.qml` and `SliderBlock.qml` for what they are made of. A part is handed the panel as its
 `root` and says `root.` as before; the few things of the panel it needs besides (the list's column, the curve) the panel

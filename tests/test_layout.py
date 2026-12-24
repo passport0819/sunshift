@@ -53,7 +53,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(asked, [('temperature',)])
 
 
-BLOCKS = ('Hero', 'PauseBlock', 'HoldBlock', 'ScheduleBlock', 'BedtimeBlock', 'ScreensBlock', 'LocationBlock', 'WifiBlock')
+BLOCKS = ('Hero', 'PauseBlock', 'ScheduleBlock', 'BedtimeBlock', 'ScreensBlock', 'LocationBlock', 'WifiBlock')
 
 
 class PanelParts(unittest.TestCase):
@@ -63,6 +63,12 @@ class PanelParts(unittest.TestCase):
             with self.subTest(block=name):
                 self.assertEqual(len(re.findall(rf'^ +{name} \{{ (?:id: \w+; )?root: rootItem \}}$', panel, re.M)), 1)
                 self.assertTrue((ROOT / f'{name}.qml').exists())
+
+    def test_the_quality_check_names_only_files_that_exist(self):
+        # External review of 2.3, F-003: HoldBlock.qml was gone and still named.
+        named = re.search(r'^sonar\.sources=(.*)$', (ROOT / '.sonarcloud.properties').read_text(), re.M)[1].split(',')
+        self.assertEqual([name for name in named if not (ROOT / name).exists()], [])
+        self.assertEqual({path.name for path in ROOT.glob('*.qml')} - set(named), set())
 
     def test_the_text_of_the_whole_panel_has_nothing_left_of_the_move(self):
         # Tests that read what the panel does take it as one text again (common.panel_text); what only hands the panel on

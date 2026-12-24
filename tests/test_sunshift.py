@@ -23,6 +23,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from common import PYTHON_ENV, ROOT, TempCase, panel_text, program_text, solar, sunshift
+import loop  # noqa: E402  (common puts the program's folder on the path)
 
 ZURICH = dict(name='Zurich', latitude=47.37, longitude=8.54, timezone='Europe/Zurich')
 REYKJAVIK = dict(name='Reykjavik', latitude=64.15, longitude=-21.85, timezone='Atlantic/Reykjavik')
@@ -1412,7 +1413,7 @@ class LocateCommand(TempCase):
         sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'old': [old, []]})
         sunshift.forget_old_searches()
         self.assertFalse((sunshift.STATE / 'search-cache.json').exists())
-        self.assertIn('forget_old_searches()', inspect.getsource(sunshift.keep_schedule))
+        self.assertIn('forget_old_searches()', inspect.getsource(loop.Loop.look))
 
     def test_forget_removes_the_saved_searches(self):
         sunshift.atomic_json(sunshift.STATE / 'search-cache.json', {'5:0:CH:bern': [time.time(), []]})
@@ -5131,7 +5132,7 @@ class Robustness(TempCase):
 
     def test_the_last_status_cannot_fail_the_shutdown(self):
         # Neon on 1.9.2 (F-009): the status written when the daemon ends was the one write without a guard.
-        end = inspect.getsource(sunshift.keep_schedule).split('    finally:')[-1]
+        end = inspect.getsource(loop.Loop.end)
         self.assertIn("with contextlib.suppress(OSError):\n                    S.atomic_json(S.RUNTIME / 'status.json', dict(updated=S.time.time(), stopped=True, error=None if reset else NOT_NEUTRAL))", end)
 
     def cli(self, *args):
