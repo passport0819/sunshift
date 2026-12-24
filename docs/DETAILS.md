@@ -29,6 +29,10 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 - hyprsunset 0.4.0
 - Python 3.14
 
+Sunshift 2.3 differs from 2.2 in the panel's Hold part and in how the daemon's code is divided. The panel and the
+daemon ran in a private Wayland session without a screen on 24 December 2026, in English and German: Hold unfolded by
+click and by keyboard, a colour held and let go. What follows was run with 2.0 and 2.2.
+
 Single screens were tested then only in their logic, with a stand-in for the screens. On 22 December 2026 the Wayland
 part that needs `python-pywayland` (0.4.19) ran against a real Hyprland 0.57.2 in a window of its own, with virtual
 screens: one warm and one neutral, changed over, a third plugged in and out, a second program refused, and the end of
@@ -164,7 +168,7 @@ enables the plugin once more and changes no file; from a terminal the same is
   profile runs moves its end, too. With fixed times the morning is the one on your computer's clock: when its time
   zone changes while Sunshift runs (a trip), the profile ends at the morning of the new clock, on the day it was
   chosen for, or at once if that has passed there. A colour held until the evening follows the new clock the same way.
-- **Hold a colour of your own.** Under **Hold** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
+- **Hold a colour of your own.** Click **Hold a colour** in the panel, pick a colour on the slider (1000 to 6500 K; it starts
   at the colour the screen shows) and how long to keep it, with the same choices as a pause: 15 minutes, an hour,
   three hours, until this evening, until tomorrow evening, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**

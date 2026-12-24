@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.3.0 (2026-12-24)
+
+A calmer panel. The schedule, the settings and the commands are as in 2.2.
+
+### Changed
+
+- The panel shows **Hold a colour** as one button; a click opens the slider and the lengths. They repeated the lengths
+  of a pause right under it, so the panel had the same buttons twice at first sight. While a colour is held the part is
+  open, and it folds when the panel opens again. With the keyboard, Enter on the button goes on to the slider.
+- The daemon's loop in `share/loop.py` is divided into a method for each step of a round; it was one function of 466
+  lines. It does the same as before.
+
+### Documentation
+
+- The README shows a white page by day and in the evening, worked out with Sunshift's own colour formula, and the
+  pictures of the panel show this version.
+
 ## 2.2.0 (2026-12-22)
 
 Fixes from an audit of 2.0 (20 findings), from a review of this version before its release (13 findings), from a last

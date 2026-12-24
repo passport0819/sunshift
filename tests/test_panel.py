@@ -590,6 +590,26 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         self.assertIn('root.run(["hold", "off"]', block)
         self.assertIn('root.run(["hold", "colour", String(k)]', block)  # a held colour moved: same end
 
+    def test_the_hold_is_one_button_until_asked_for(self):
+        # The user's choice, 24.12.: open at once, Hold showed the pause's lengths a second time. One button opens it, a
+        # running hold is always open (its end and Let go must be in sight), and the panel folds it when it opens again.
+        self.assertIn('readonly property bool holdShown: root.holdOpen || root.holding', QML)
+        self.assertIn('root.holdOpen = false;', function('panelOpened'))
+        # The cursor goes on from the hidden button to the slider. Laid out first: in the running panel it landed on
+        # "15 min" of the pause, as the new controls had no places yet.
+        self.assertIn('function onHoldShownChanged() { Qt.callLater(root.holdFolded) }', QML)
+        self.assertEqual(function('holdFolded'), 'function holdFolded() { holdBox.forceLayout(); panelColumn.forceLayout(); root.navCheck(holdBox.sliderItem) }')
+        block = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]
+        opens = block[:block.index('onClicked: root.holdOpen = true')]
+        self.assertIn('visible: !root.holdShown', opens)
+        self.assertIn('text: root.tr("Hold a colour")', opens)
+        # Everything else in it waits for that click or a running hold.
+        rest = block[block.index('onClicked: root.holdOpen = true'):]
+        self.assertEqual(re.findall(r'^ +visible: (root\.(?:hold|hints).*)$', rest, re.M),
+                         ['root.holdShown', 'root.holdShown && !root.holding',
+                          'root.holdShown && !root.holding && !!root.info.tomorrow_sunset',
+                          'root.holdShown && !root.holding', 'root.holding', 'root.hints && root.holdShown'])
+
     def test_until_buttons_say_evening_not_sunset(self):
         # The evening start follows the schedule, at fixed times as well (20:00 by default), so the
         # pause and hold buttons name the evening, as the German labels and the tooltips already do.

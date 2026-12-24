@@ -5,6 +5,10 @@ and cools it again in the morning, following either fixed times or the real sunr
 location. It lives in the Omarchy bar as a small icon with a panel underneath, in the look of Omarchy's
 own panels, and takes the place of Omarchy's own night light.
 
+<p align="center"><img src="docs/before-after.png" alt="The same white page by day and in the evening: neutral on the left, a warm 3000 K on the right" width="800"></p>
+
+A screenshot does not show a night light, so the evening half is worked out with the colour formula Sunshift uses.
+
 <p align="center"><img src="docs/panel.png" alt="The Sunshift panel under the Omarchy bar" width="380"></p>
 
 ## Why Sunshift

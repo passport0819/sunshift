@@ -17,8 +17,22 @@ Column {
   readonly property int kelvin: root.holding ? Number(root.info.profile.temperature)
                                              : (chosen || root.holdStart(root.barTemperature, range))
 
-  SliderBlock {
+  // Folded to one button until it is wanted (the user's choice, 24.12.): open, its buttons repeat the pause's, and the
+  // panel showed the same lengths twice at first sight. A running hold is always open.
+  PanelButton {
     root: holdBlock.root
+    visible: !root.holdShown
+    width: parent.width
+    text: root.tr("Hold a colour")
+    tooltipText: root.tr("One colour of your own, for as long as you like")
+    onClicked: root.holdOpen = true
+  }
+
+  readonly property var sliderItem: holdSlider.stopItem  // where the cursor goes on from the button
+  SliderBlock {
+    id: holdSlider
+    root: holdBlock.root
+    visible: root.holdShown
     title: root.tr("HOLD")
     unit: "K"
     preview: true
@@ -39,7 +53,7 @@ Column {
 
   Row {
     id: holdRow
-    visible: !root.holding
+    visible: root.holdShown && !root.holding
     width: parent.width
     spacing: Style.space(6)
     readonly property real cellWidth: (width - spacing * 2) / 3
@@ -52,7 +66,7 @@ Column {
   // Like the pause's: after today's evening has begun both mean tomorrow, so only one shows.
   Row {
     id: holdEveningRow
-    visible: !root.holding && !!root.info.tomorrow_sunset
+    visible: root.holdShown && !root.holding && !!root.info.tomorrow_sunset
     width: parent.width
     spacing: Style.space(6)
     readonly property bool today: !!root.info.next_sunset_today
@@ -77,7 +91,7 @@ Column {
 
   PanelButton {
     root: holdBlock.root
-    visible: !root.holding
+    visible: root.holdShown && !root.holding
     width: parent.width
     text: root.tr("Until you let go")
     tooltipText: root.tr("Hold this colour day and night until you press Let go")
@@ -116,6 +130,7 @@ Column {
 
   Note {
     root: holdBlock.root
+    visible: root.hints && root.holdShown
     brief: root.tr("One colour of your own, day and night, until the time you pick. Moving the slider while it holds changes the colour, not the end.")
     more: root.tr("A pause still shows true colours. Picking a profile ends the held colour, and holding a colour ends the profile. Brightness stays with its slider.")
   }

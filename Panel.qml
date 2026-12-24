@@ -73,6 +73,8 @@ Panel {
   property bool sliderHeld: false
   readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0
   readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
+  property bool holdOpen: false       // "Hold a colour" unfolded, folded again whenever the panel opens
+  readonly property bool holdShown: root.holdOpen || root.holding
   property int remaining: 0          // seconds of pause left, counted down here between reads
   property int holdRemaining: 0      // seconds a held colour has left, the same way (FEAT-001)
   property string barError: ""
@@ -892,6 +894,8 @@ Panel {
     if (to < 0) { root.navItem = null; return }
     root.navGo(list, to)
   }
+  // Hold unfolded: laid out first, as the cursor goes by where the controls are, and on to its slider.
+  function holdFolded() { holdBox.forceLayout(); panelColumn.forceLayout(); root.navCheck(holdBox.sliderItem) }
   function navLater(prefer) { Qt.callLater(root.navCheck, prefer || null) }
   function navKey(event) {
     var a = Nav.action(event.key, event.text, event.modifiers, Qt.application.layoutDirection === Qt.RightToLeft)
@@ -923,6 +927,7 @@ Panel {
     function onInfoChanged() { root.navLater() }
     function onResultsChanged() { root.navLater() }
     function onSettingsShownChanged() { root.navLater() }
+    function onHoldShownChanged() { Qt.callLater(root.holdFolded) }
     function onStoppedChanged() { root.navLater() }
     function onSetupChanged() { root.navLater() }
     function onCanStartChanged() { root.navLater() }
@@ -1028,7 +1033,7 @@ Panel {
   onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
   // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
-  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
+  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.holdOpen = false; root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.addPanel(root)
   Component.onDestruction: Registry.removePanel(root)
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first

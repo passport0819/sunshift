@@ -1564,7 +1564,7 @@ from panel_data import (
     shortcuts_installed, indicator_status, add_front_app, remove_app, list_apps
 )  # noqa: E402,F401
 from loop import (
-    daemon, crash_message, QUIT_WITHDRAWN, keep_schedule, notice_zone_change, status_due,
+    daemon, crash_message, QUIT_WITHDRAWN, Round, Loop, keep_schedule, notice_zone_change, status_due,
     send_temperature, dimming_to_end
 )  # noqa: E402,F401
 
