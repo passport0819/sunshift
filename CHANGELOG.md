@@ -6,9 +6,11 @@ A calmer panel. The schedule, the settings and the commands are as in 2.2.
 
 ### Changed
 
-- The panel shows **Hold a colour** as one button; a click opens the slider and the lengths. They repeated the lengths
-  of a pause right under it, so the panel had the same buttons twice at first sight. While a colour is held the part is
-  open, and it folds when the panel opens again. With the keyboard, Enter on the button goes on to the slider.
+- Pause and Hold share one row of lengths. A switch above it says what you want for that time: **True colours** (a
+  pause) or **Own colour** (a colour you hold, with its slider and **Until you let go**). Each had buttons of its own, so
+  the panel showed the same lengths twice. It opens on True colours, or on what runs.
+- A pause over a held colour says what comes after it: the held colour again and until when, or your schedule when the
+  hold is over by then.
 - The daemon's loop in `share/loop.py` is divided into a method for each step of a round; it was one function of 466
   lines. It does the same as before.
 

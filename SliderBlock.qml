@@ -9,7 +9,6 @@ import "PanelRules.js" as Rules
 Column {
   id: block
   required property var root
-  property alias stopItem: sliderStop
   readonly property var scrollArea: root.scrollItem
   property string title: ""
   property string unit: ""

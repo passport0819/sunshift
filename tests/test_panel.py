@@ -27,10 +27,12 @@ def binding(name):
 
 def head_value(title):
     """The value expression of the section head with this title, its lines joined."""
-    head = re.search(rf'SectionHead \{{\s*title: root\.tr\("{title}"\)\s*value: (.*?)\n\s*\}}', QML, re.S)[1]
+    head = re.search(rf'SectionHead \{{\s*title: [^\n]*root\.tr\("{title}"\)[^\n]*\s*value: (.*?)\n\s*\}}', QML, re.S)[1]
     return ' '.join(line.strip() for line in head.split('\n'))
 
 
+# The head over the switch between true colours and a colour of your own names the pause while there is one, or none can be.
+HEAD_TITLE = 'title: root.notRunning || root.info.paused || root.info.app ? root.tr("PAUSE") : root.tr("FOR A WHILE")'
 RULES = library('PanelRules.js', 'Rules')
 LOGIC = library('ServiceLogic.js', 'Logic')
 
@@ -534,7 +536,7 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
 
     def test_the_hold_slider_starts_afresh_when_the_panel_opens(self):
         # Review 04.12. (F-005): a choice made once stayed for good, though the slider starts at the screen's colour.
-        self.assertIn('Connections { target: root; function onOpenedChanged() { if (root.opened) holdBlock.chosen = 0 } }', QML)
+        self.assertIn('Connections { target: root; function onOpenedChanged() { if (root.opened) timesBlock.chosen = 0 } }', QML)
 
     def test_the_bar_says_hold_without_the_kelvin_twice(self):
         # Review 04.12. (F-008): "Hold 3500 K · 3500 K · day".
@@ -557,7 +559,7 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         self.assertIn('root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0', QML)
         self.assertIn('Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; '
                       'onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }', QML)
-        self.assertIn('override: root.holding ? (holdBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + '
+        self.assertIn('override: root.holding ? (timesBlock.timed ? root.clock(root.holdRemaining) + " · " : "") + '
                       'String(root.info.profile.until_text) : ""', QML)
 
     def test_the_hold_slider_shows_the_new_colour_at_once(self):
@@ -575,46 +577,60 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         for line in ('anchors.left: blockHeader.right', 'horizontalAlignment: Text.AlignRight', 'elide: Text.ElideRight'):
             self.assertIn(line, value)
 
-    def test_the_hold_buttons_are_the_pauses(self):
-        # The user's choice, 04.12.: the same lengths as a pause, and until you let go.
-        block = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]
-        for minutes in ('15', '60', '180', '0'):
-            self.assertIn(f'root.hold(["--minutes", "{minutes}"]', block)
+    def test_pause_and_hold_share_one_row_of_lengths(self):
+        # The user's choice, 04.12.: the same lengths for both, and a colour until you let go. Since 24.12. they are the
+        # same buttons: each had its own, and the panel showed the lengths twice.
+        block = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
+        for text in ('15 min', '1 hour', '3 hours', 'Until this evening', 'Until tomorrow evening', 'Until you let go', '+5 min',
+                     '+1 hour', 'Let go', 'Resume', 'True colours', 'Own colour'):
+            self.assertEqual(QML.count(f'root.tr("{text}")'), 1, text)
+            self.assertIn(f'root.tr("{text}")', block)
+        for minutes in ('15', '60', '180'):
+            self.assertIn(f'root.takeFor({minutes})', block)
         for until in ('evening', 'tomorrow'):
-            self.assertIn(f'root.hold(["--until", "{until}"]', block)
-        for text in ('root.tr("15 min")', 'root.tr("1 hour")', 'root.tr("3 hours")', 'root.tr("Until this evening")', 'root.tr("Until tomorrow evening")',
-                     'root.tr("Until you let go")', 'root.tr("+5 min")', 'root.tr("+1 hour")', 'root.tr("Let go")'):
-            self.assertIn(text, block)
-        self.assertIn('root.run(["hold", "extend", "--minutes", "5"]', block)
-        self.assertIn('root.run(["hold", "extend", "--minutes", "60"]', block)
-        self.assertIn('root.run(["hold", "off"]', block)
+            self.assertIn(f'root.takeUntil("{until}")', block)
+        self.assertIn('visible: timesBlock.choosing && root.ownColour\n', block)  # until you let go: only a colour
+        self.assertIn('root.hold(["--minutes", "0"])', block)
         self.assertIn('root.run(["hold", "colour", String(k)]', block)  # a held colour moved: same end
 
-    def test_the_hold_is_one_button_until_asked_for(self):
-        # The user's choice, 24.12.: open at once, Hold showed the pause's lengths a second time. One button opens it, a
-        # running hold is always open (its end and Let go must be in sight), and the panel folds it when it opens again.
-        self.assertIn('readonly property bool holdShown: root.holdOpen || root.holding', QML)
-        self.assertIn('root.holdOpen = false;', function('panelOpened'))
-        # The cursor goes on from the hidden button to the slider. Laid out first: in the running panel it landed on
-        # "15 min" of the pause, as the new controls had no places yet.
-        self.assertIn('function onHoldShownChanged() { Qt.callLater(root.holdFolded) }', QML)
-        self.assertEqual(function('holdFolded'), 'function holdFolded() { holdBox.forceLayout(); panelColumn.forceLayout(); root.navCheck(holdBox.sliderItem) }')
-        block = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]
-        opens = block[:block.index('onClicked: root.holdOpen = true')]
-        self.assertIn('visible: !root.holdShown', opens)
-        self.assertIn('text: root.tr("Hold a colour")', opens)
-        # Everything else in it waits for that click or a running hold.
-        rest = block[block.index('onClicked: root.holdOpen = true'):]
-        self.assertEqual(re.findall(r'^ +visible: (root\.(?:hold|hints).*)$', rest, re.M),
-                         ['root.holdShown', 'root.holdShown && !root.holding',
-                          'root.holdShown && !root.holding && !!root.info.tomorrow_sunset',
-                          'root.holdShown && !root.holding', 'root.holding', 'root.hints && root.holdShown'])
+    def test_the_lengths_act_on_the_side_the_switch_shows(self):
+        script = 'const ran = []; const root = { ownColour: false, side: "", run: a => ran.push(a.join(" ")), ' \
+                 'hold: a => ran.push(["hold", "K"].concat(a).join(" ")), pause: m => ran.push("pause " + m) }\n' + \
+                 '\n'.join(function(name) for name in ('takeFor', 'takeUntil', 'extend', 'endIt')) + \
+                 '\nfunction all() { takeFor(15); takeUntil("evening"); takeUntil("tomorrow"); extend("5"); endIt() }' \
+                 '\nall(); const before = root.side; root.ownColour = true; all(); console.log(JSON.stringify([ran, before, root.side]))'
+        self.assertEqual(self.node(script), [
+            ['pause 15', 'evening', 'tomorrow', 'extend --minutes 5', 'resume',
+             'hold K --minutes 15', 'hold K --until evening', 'hold K --until tomorrow', 'hold extend --minutes 5', 'hold off'],
+            '', 'own'])  # after Let go the own colour stays in sight
+
+    def test_the_switch_shows_true_colours_first_and_then_what_runs(self):
+        # The user's choice, 24.12.: the panel opens on the true colours, else on what runs.
+        self.assertIn('readonly property bool ownColour: Rules.ownColour(root.side, !!root.info.paused, root.holding)', QML)
+        self.assertIn('root.side = "";', function('panelOpened'))
+        # What starts comes into sight; what ends leaves a side clicked for its lengths alone.
+        pausing = re.search(r'^  onPausingChanged: (.*)$', QML, re.M)[1]
+        holding = re.search(r'^  onHoldingChanged: (.*)$', QML, re.M)[1]
+        cases = [(pausing, True, False, 'own'), (pausing, True, True, 'true'), (pausing, False, True, 'true'), (pausing, False, False, 'own'),
+                 (holding, False, True, 'true'), (holding, False, True, 'own'), (holding, False, False, 'own')]
+        for handler, paused, hold, side in cases:
+            after = self.node(f'const root = {json.dumps(dict(pausing=paused, holding=hold, side=side))}\n{handler}\nconsole.log(JSON.stringify(root.side))')
+            kept = (handler is pausing and not paused and not hold) or (handler is holding and side == 'own')
+            self.assertEqual(after, side if kept else '', (handler, paused, hold, side))
+        # The cursor is looked after once the other side is laid out.
+        self.assertIn('function onOwnColourChanged() { Qt.callLater(root.sideShown) }', QML)
+        self.assertEqual(function('sideShown'), 'function sideShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck() }')
+
+    def test_a_pause_over_a_held_colour_says_what_comes_after_it(self):
+        block = QML[QML.index('id: afterNote'):QML.index('// Both sides show the same length buttons')]
+        self.assertIn('root.ownColour || root.notRunning ? "" : Rules.afterPause(root.info)', block)
+        self.assertIn('visible: after !== ""', block)  # not a hint: it stays with the hints switched off
+        self.assertIn('root.tr("Then %1 K again, %2", root.info.profile.temperature, root.info.profile.until_text)', block)
 
     def test_until_buttons_say_evening_not_sunset(self):
         # The evening start follows the schedule, at fixed times as well (20:00 by default), so the
         # pause and hold buttons name the evening, as the German labels and the tooltips already do.
-        for block in (QML[QML.index('id: eveningRow'):QML.index('id: pausedRow')],
-                      QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]):
+        for block in (QML[QML.index('id: eveningRow'):QML.index('id: runningRow')],):
             # When the evening has begun only the tomorrow button is left, and it says tomorrow.
             self.assertEqual(block.count('root.tr("Until this evening")'), 1)
             self.assertEqual(block.count('text: root.tr("Until tomorrow evening")'), 1)
@@ -633,7 +649,7 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
     def test_heads_without_a_pause_or_profile_do_not_read_as_off(self):
         # UX A5: "PROFILE · OFF" read as "Sunshift is off" and "PAUSE · FILTER ON" as "pause: filter on"; the heads say
         # what is missing instead. Bedtime keeps OFF, as it is a real switch.
-        self.assertIn(': (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.tr("NOT PAUSED"))', QML)
+        self.assertIn(': (root.info.app ? root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()) : root.ownColour ? "" : root.tr("NOT PAUSED"))', QML)
         self.assertNotIn('root.tr("FILTER ON")', QML)
         self.assertIn('value: bedtimeBlock.on ? root.tr("FROM %1", root.cfg.bedtime_start || "23:00") : root.tr("OFF")', QML)
 
@@ -666,15 +682,15 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
             ['NOT RUNNING', 'NOT RUNNING']])
 
     def test_the_pause_has_a_hint_of_its_own(self):
-        # UX A2: Pause and Hold show the same length buttons; only the hold said what it does. The pause's note sits
-        # at the foot of its block, before the profiles, and goes with "Hide hints" like every note.
+        # UX A2: Pause and Hold show the same length buttons; only the hold said what it does. Each side's note sits
+        # at the foot of the block, before the profiles, and goes with "Hide hints" like every note.
         pause = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
-        note = re.search(r'\n +Note \{(.*?)\n +\}', pause, re.S)
+        note = re.search(r'\n +Note \{((?:(?!Note \{).)*?True colours for a while.*?)\n +\}', pause, re.S)
         self.assertIsNotNone(note)
         self.assertIn('brief: root.tr("True colours for a while: the filter is off, then fades back.")', note[1])
-        self.assertIn('visible: root.hints && !root.notRunning', note[1])  # review R5-1: only beside pause buttons
+        self.assertIn('visible: root.hints && !root.notRunning && !root.ownColour', note[1])  # review R5-1: only beside pause buttons
         # The English heads stay as they are.
-        self.assertIn('title: root.tr("PAUSE")', QML)
+        self.assertIn(HEAD_TITLE, QML)
         self.assertIn('title: root.tr("HOLD")', QML)
 
     def test_tooltip_names_the_brightness_when_dimmed(self):
@@ -811,7 +827,7 @@ console.log(JSON.stringify([keys[0] === keys[1], new Set(keys.slice(1)).size, st
         fold = QML[QML.index('id: settingsBlock'):QML.index('// ---------- End of the settings')]
         for part in ('title: root.tr("SCHEDULE")', 'key: "day"', 'key: "brightness"', 'id: locationField'):
             self.assertIn(part, fold)
-        for part in ('title: root.tr("PAUSE")', 'title: root.tr("PROFILE")', 'Quit Sunshift'):
+        for part in (HEAD_TITLE, 'title: root.tr("PROFILE")', 'Quit Sunshift'):
             self.assertNotIn(part, fold)
 
     def test_the_first_place_keeps_the_settings_open_at_the_schedule(self):
@@ -1117,7 +1133,7 @@ console.log(JSON.stringify([actionProc.running, actionProc.parts, actionProc.cha
         # The user's choice, 02.12.: at the very bottom, folded or not; pause, profiles, apps and Quit above them.
         # Since 02.12. late: a "Show settings" button between Quit and the hints button; the settings unfold
         # right under these buttons.
-        order = [QML.index(mark) for mark in ('title: root.tr("PAUSE")', 'title: root.tr("PROFILE")', '// ---------- True colours',
+        order = [QML.index(mark) for mark in (HEAD_TITLE, 'title: root.tr("PROFILE")', '// ---------- True colours',
                                               'text: root.tr("Quit Sunshift")', 'id: settingsButton',
                                               'text: root.hints ? root.tr("Hide hints") : root.tr("Show hints")', 'id: settingsBlock',
                                               '// ---------- End of the settings')]
@@ -1279,13 +1295,16 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertIn('readonly property bool notRunning: root.stopped || root.barError === Logic.NOT_RUNNING', QML)
         self.assertIn('readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0', QML)
         pause = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
-        self.assertIn('visible: !root.notRunning && !root.info.paused\n', pause)
-        self.assertIn('visible: !root.notRunning && !root.info.paused && !!root.info.tomorrow_sunset', pause)
-        self.assertIn('visible: !root.notRunning && !!root.info.paused', pause)
+        # Every row of the block, the switch and the own colour's slider with it, waits for a running Sunshift; the
+        # head stays, and Start has its own rule.
+        self.assertIn('readonly property bool choosing: !root.notRunning && !runs\n', pause)
+        self.assertIn('readonly property string after: root.ownColour || root.notRunning ? ""', pause)
+        self.assertEqual(re.findall(r'^ {14}visible: (.*)$', pause, re.M),
+                         ['root.canStart', '!root.notRunning', '!root.notRunning && root.ownColour', 'timesBlock.choosing',
+                          'timesBlock.choosing && !!root.info.tomorrow_sunset', 'timesBlock.choosing && root.ownColour',
+                          '!root.notRunning && timesBlock.runs', 'after !== ""',
+                          'root.hints && !root.notRunning && !root.ownColour', 'root.hints && !root.notRunning && root.ownColour'])
         self.assertNotIn('!root.stopped', pause)
-        hold = QML[QML.index('// ---------- Hold a colour ----------'):QML.index('// ---------- True colours')]
-        self.assertEqual(hold.count('visible: !root.notRunning'), 2)
-        self.assertNotIn('!root.stopped', hold)
         self.assertIn('id: appsBlock\n            visible: !root.stopped\n', QML)
         self.assertIn('id: fullscreenRow\n            visible: !root.stopped\n', QML)
         # The head names the state: off after Quit, not running after a crash.
@@ -1444,7 +1463,7 @@ console.log(JSON.stringify({json.dumps(names)}.map(n => {{ root.cfg = {{location
         self.assertNotIn('function noteText', QML)
         # Every note has its short sentence; none is one long block any more.
         uses = re.findall(r'\n +Note \{(.*?)\n +\}', QML, re.S)
-        self.assertEqual(len(uses), 14)  # 2.2: under the laptop's switch; 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons, Screens, Bedtime and Pause
+        self.assertEqual(len(uses), 15)  # 2.3: what comes after a pause over a held colour; 2.2: under the laptop's switch; 1.9.0: one under the hold slider; 2.0: under the shortcuts and indicator buttons, Screens, Bedtime and Pause
         for use in uses:
             self.assertIn('brief: ', use)
             self.assertNotIn('text: ', use)
@@ -1692,10 +1711,12 @@ infoProc.end('{"ok": true}'); out.push(state())            // that answer knows 
         # Review of U8 (R5-1): the pause note showed under PAUSE while Sunshift was off or not running, where there
         # are no pause buttons. It follows the hints and Sunshift running.
         pause = QML[QML.index('// ---------- Pause ----------'):QML.index('// ---------- Profiles ----------')]
-        note = re.search(r'\n +Note \{(.*?)\n +\}', pause, re.S)[1]
-        states = [{'hints': True, 'notRunning': False}, {'hints': True, 'notRunning': True},
-                  {'hints': False, 'notRunning': False}]
-        self.assertEqual(self.bindings(note, 'visible', states), [[True], [False], [False]])
+        notes = re.findall(r'\n +Note \{([^{}]*visible: root\.hints.*?)\n +\}', pause, re.S)
+        self.assertEqual(len(notes), 2)
+        for own, note in zip((False, True), notes, strict=True):  # one for each side of the switch
+            states = [{'hints': True, 'notRunning': False, 'ownColour': own}, {'hints': True, 'notRunning': False, 'ownColour': not own},
+                      {'hints': True, 'notRunning': True, 'ownColour': own}, {'hints': False, 'notRunning': False, 'ownColour': own}]
+            self.assertEqual(self.bindings(note, 'visible', states), [[True], [False], [False], [False]])
 
     def test_the_quit_note_goes_with_the_quit_button(self):
         # Review of U10 (R5-2): the note explained Quit also when the button was hidden for the old service.
@@ -2321,7 +2342,7 @@ console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { pre
         self.assertEqual([manifest['license'], manifest['repository'], manifest['barWidget']['category']],
                          ['MIT', 'https://github.com/passport0819/sunshift', 'Appearance'])
         self.assertEqual(sorted(p.name for p in ROOT.rglob('*.qml') if '.git' not in p.parts and 'tests' not in p.parts),
-                         ['BedtimeBlock.qml', 'Hero.qml', 'HoldBlock.qml', 'LocationBlock.qml', 'Note.qml', 'Panel.qml', 'PanelButton.qml', 'PauseBlock.qml',
+                         ['BedtimeBlock.qml', 'Hero.qml', 'LocationBlock.qml', 'Note.qml', 'Panel.qml', 'PanelButton.qml', 'PauseBlock.qml',
                           'ScheduleBlock.qml', 'ScreensBlock.qml', 'SectionHead.qml', 'Service.qml', 'SliderBlock.qml', 'Strings.qml', 'TimeRow.qml',
                           'WifiBlock.qml'])
         if shutil.which('omarchy-plugin-validate'):
@@ -2546,7 +2567,7 @@ console.log(JSON.stringify(new Set(keys).size))"""
         return re.search(r'component SectionHead:.*?id: headValue(.*?)\n    \}', QML, re.S)[1]
 
     def test_long_app_names_are_cut(self):
-        self.assertRegex(QML, r'SectionHead \{\s*title: root\.tr\("PAUSE"\)')
+        self.assertRegex(QML, r'SectionHead \{\s*' + re.escape(HEAD_TITLE))
         block = self.head_value()
         self.assertIn('elide: Text.ElideRight', block)
         self.assertIn('anchors.left: headTitle.right', block)

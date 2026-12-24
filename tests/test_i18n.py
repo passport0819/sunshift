@@ -655,7 +655,7 @@ class Fits(unittest.TestCase):
         # A section's title (10 px bold caps) and its value share a line; the value is cut short only when a name
         # in it (an app, a place) is long.
         room = self.chars(self.WIDTH - 6 - 10, 10)
-        heads = [('PAUSE', 'UNTIL YOU RESUME'), ('PAUSE', 'SUNSHIFT IS OFF'), ('PAUSE', 'NOT RUNNING'), ('PAUSE', 'NOT PAUSED'), ('PROFILE', 'NONE'),
+        heads = [('PAUSE', 'UNTIL YOU RESUME'), ('PAUSE', 'SUNSHIFT IS OFF'), ('PAUSE', 'NOT RUNNING'), ('FOR A WHILE', 'NOT PAUSED'), ('PROFILE', 'NONE'),
                  ('SCHEDULE', 'SAME TIMES EVERY DAY'), ('SCREENS', 'ALL ALIKE · SEE BELOW'), ('SCREENS', 'EACH ON ITS OWN'),
                  ('BEDTIME', 'OFF')]
         self.assertLessEqual(len(self.de('BEDTIME')) + len(self.de('FROM %1', '23:00')), room)

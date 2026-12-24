@@ -53,7 +53,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(asked, [('temperature',)])
 
 
-BLOCKS = ('Hero', 'PauseBlock', 'HoldBlock', 'ScheduleBlock', 'BedtimeBlock', 'ScreensBlock', 'LocationBlock', 'WifiBlock')
+BLOCKS = ('Hero', 'PauseBlock', 'ScheduleBlock', 'BedtimeBlock', 'ScreensBlock', 'LocationBlock', 'WifiBlock')
 
 
 class PanelParts(unittest.TestCase):

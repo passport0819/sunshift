@@ -10,7 +10,7 @@ import "ServiceLogic.js" as Logic
 import "PanelNav.js" as Nav
 import "PanelRules.js" as Rules
 
-// The parts of the panel in files of their own (HoldBlock.qml and the like) are handed the panel as their `root`. The
+// The parts of the panel in files of their own (PauseBlock.qml and the like) are handed the panel as their `root`. The
 // bodies of those used in this file say `root` as well: the panel's id and the part's property are the same object.
 // qmllint disable id-shadows-member
 
@@ -32,7 +32,7 @@ Panel {
   // Parts of the panel that are files of their own, with their old names (ids of those files are not seen here).
   readonly property var rootItem: root
   readonly property var eveningRow: pauseBox.eveningRowItem
-  readonly property var holdBlock: holdBox
+  readonly property var holdBlock: pauseBox
   readonly property var scheduleHead: scheduleBox.scheduleHeadItem
   readonly property var locationColumn: locationBox
   readonly property var locationField: locationBox.locationFieldItem
@@ -73,8 +73,16 @@ Panel {
   property bool sliderHeld: false
   readonly property bool showProfiles: !root.notRunning && (root.info.profiles || []).length > 0
   readonly property bool holding: !!root.info.profile && root.info.profile.key === "hold"
-  property bool holdOpen: false       // "Hold a colour" unfolded, folded again whenever the panel opens
-  readonly property bool holdShown: root.holdOpen || root.holding
+  // The switch over the shared lengths (the user's choice, 24.12.): "true" (true colours, a pause) or "own" (a colour of
+  // your own, a hold), as clicked; "" follows what runs, a pause before a hold, as on the screen. True colours otherwise,
+  // and whenever the panel opens.
+  property string side: ""
+  readonly property bool ownColour: Rules.ownColour(root.side, !!root.info.paused, root.holding)
+  // What starts, also from a key, the wheel or a terminal, comes into sight; so does the hold under a pause that ends.
+  readonly property bool pausing: !!root.info.paused
+  // A side clicked for its lengths stays when something ends, so nothing moves away under the pointer.
+  onPausingChanged: if (root.pausing || (root.holding && root.side === "true")) root.side = ""
+  onHoldingChanged: if (root.holding && root.side === "true") root.side = ""
   property int remaining: 0          // seconds of pause left, counted down here between reads
   property int holdRemaining: 0      // seconds a held colour has left, the same way (FEAT-001)
   property string barError: ""
@@ -462,6 +470,11 @@ Panel {
   function withPending(config, running, queue) { var c = Object.assign({}, config); [running].concat(queue.map(function (j) { return j.changes })).forEach(function (ch) { if (ch) Object.assign(c, ch) }); return c }
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], root.tr("Paused · the filter fades out")) }
+  // The lengths and what follows them act on the side the switch shows. After Let go the own colour stays in sight.
+  function takeFor(minutes: int) { if (root.ownColour) root.hold(["--minutes", String(minutes)]); else root.pause(minutes) }
+  function takeUntil(which: string) { if (root.ownColour) root.hold(["--until", which]); else root.run([which], which === "evening" ? root.tr("Paused until the evening starts") : root.tr("Paused until tomorrow evening")) }
+  function extend(minutes: string) { if (root.ownColour) root.run(["hold", "extend", "--minutes", minutes], root.tr("Hold extended")); else root.run(["extend", "--minutes", minutes], root.tr("Pause extended")) }
+  function endIt() { if (root.ownColour) { root.side = "own"; root.run(["hold", "off"], root.tr("Back to your schedule")) } else root.run(["resume"], root.tr("Filter returns gradually")) }
   // The hold slider before a hold: the screen's colour now, on the slider's steps (4000 K before the first read).
   // With Fade through twilight the morning starts at dawn and the evening fades until dusk: the detail line names them
   // (review 04.12., F-002), so "Day starts 04:48" does not stand beside a sunrise at 05:29 alone.
@@ -894,8 +907,8 @@ Panel {
     if (to < 0) { root.navItem = null; return }
     root.navGo(list, to)
   }
-  // Hold unfolded: laid out first, as the cursor goes by where the controls are, and on to its slider.
-  function holdFolded() { holdBox.forceLayout(); panelColumn.forceLayout(); root.navCheck(holdBox.sliderItem) }
+  // The other side of the switch: laid out first, as the cursor goes by where the controls are.
+  function sideShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck() }
   function navLater(prefer) { Qt.callLater(root.navCheck, prefer || null) }
   function navKey(event) {
     var a = Nav.action(event.key, event.text, event.modifiers, Qt.application.layoutDirection === Qt.RightToLeft)
@@ -927,7 +940,7 @@ Panel {
     function onInfoChanged() { root.navLater() }
     function onResultsChanged() { root.navLater() }
     function onSettingsShownChanged() { root.navLater() }
-    function onHoldShownChanged() { Qt.callLater(root.holdFolded) }
+    function onOwnColourChanged() { Qt.callLater(root.sideShown) }
     function onStoppedChanged() { root.navLater() }
     function onSetupChanged() { root.navLater() }
     function onCanStartChanged() { root.navLater() }
@@ -1033,7 +1046,7 @@ Panel {
   onOpenedChanged: if (opened) root.panelOpened(); else root.editingLocation = false
   // An error from the last opening is not shown again at once: "Loading …" and the 15-second limit start afresh (UX review R2-2).
   // A read that hangs since the panel was last open is replaced at once (review 13.12., Codex F-003).
-  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.holdOpen = false; root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
+  function panelOpened() { root.loadError = ""; root.readTick(); root.checkSetup(); root.navReset(); root.dayClear(); root.side = ""; root.note = ""; root.settingsOpen = false; root.landing = ""; root.prepareFirstPlace() }
   Component.onCompleted: Registry.addPanel(root)
   Component.onDestruction: Registry.removePanel(root)
   // On settingsNeeded, not on loaded alone: a settings file repaired or removed while the panel is loaded makes a first
@@ -1542,6 +1555,8 @@ Panel {
           }
 
           // ---------- Pause ----------
+          // True colours or a colour of your own, day and night, for the same lengths; a colour also until you let go (the
+          // user's choice, 04.12. and 24.12.). Before a hold the slider only chooses; while one runs it changes the colour.
           PanelSeparator { foreground: root.fg }
 
           PauseBlock { id: pauseBox; root: rootItem }
@@ -1590,13 +1605,6 @@ Panel {
               }
             }
           }
-
-          // ---------- Hold a colour ----------
-          // A colour of your own, day and night, for the lengths a pause has or until you let go (the user's choice,
-          // 04.12.). Before a hold the slider only chooses; while one runs, moving it changes the held colour.
-          PanelSeparator { foreground: root.fg; visible: !root.notRunning }
-
-          HoldBlock { id: holdBox; root: rootItem }
 
           // ---------- True colours: apps and full screen ----------
           PanelSeparator { visible: !root.stopped; foreground: root.fg }
