@@ -223,11 +223,12 @@ def _kept_end(state, now):
     return kept
 
 
-def _end_hold():
+def _end_hold(now):
     """Beside a pause no colour is held: it is let go, under both locks. The pause is saved and rules by then, so a file
-    that cannot be written does not fail it; the daemon's next round tries again (end_expired)."""
+    that cannot be written does not fail it; the daemon's next round tries again (end_expired). A
+    damaged file holds nothing and stays as it is, for save_profile to set aside."""
     with contextlib.suppress(OSError):
-        if S.read_json(S.STATE / 'profile.json', {}).get('key') == 'hold':
+        if (S.active_profile(now) or {}).get('key') == 'hold':
             S.atomic_json(S.STATE / 'profile.json', {})
 
 
@@ -241,7 +242,7 @@ def hold_pause(now=None):
         with _pause_lock():
             state = _kept_end(hold, now)
             S.atomic_json(S.STATE / 'pause.json', state)
-            _end_hold()
+            _end_hold(now)
         S.end_preview()
     return state
 
@@ -699,10 +700,11 @@ def end_expired(now):
     A colour held beside a running pause is let go: 2.3 kept both, and a write that failed can leave both (external
     review of 2.4, F-001, F-007)."""
     try:
-        if S.read_json(S.STATE / 'profile.json', {}).get('key') == 'hold' and S.paused(read_pause(), now):
+        if (S.active_profile(now) or {}).get('key') == 'hold' and S.paused(read_pause(), now):
             with S.config_lock(), _pause_lock():
-                if S.paused(read_pause(), now):
-                    _end_hold()
+                later = max(now, S.time.time())  # it may have waited: a hold begun after the pause's end stays
+                if S.paused(read_pause(), later):
+                    _end_hold(later)
         with open_lock(S.STATE / 'pause.lock') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = read_pause()
@@ -770,7 +772,7 @@ def pause_action(action, duration=60):
                 state['day'] = day
         S.atomic_json(S.STATE / 'pause.json', state)
         if until or active:  # resume with nothing paused leaves a held colour alone
-            _end_hold()
+            _end_hold(now)
         # The pause is saved and counts: a preview that cannot be ended (a runtime folder that cannot be written)
         # does not make the command a failed one. That preview then runs out by itself within its ten seconds.
         with contextlib.suppress(OSError):

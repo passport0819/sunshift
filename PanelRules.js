@@ -90,7 +90,6 @@ function runsWait(running, queue) {
 }
 // A read's answer with the pause and the profile the panel shows already, for one older than they are.
 function keptRun(d, shown) {
-  if (!shown || !shown.config) return d
   return Object.assign({}, d, { paused: shown.paused, profile: shown.profile, until: shown.until, until_text: shown.until_text, remaining: shown.remaining })
 }
 // The panel's data after the slider was moved while a pause or a hold runs, before the next read: at the right end what

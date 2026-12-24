@@ -560,8 +560,8 @@ console.log(JSON.stringify(out))'''
         shown = '{ ok: true, config: {}, paused: false, until: 0, until_text: "", remaining: 0, profile: { key: "hold", temperature: 3000 } }'
         steps = f"""
 const old = '{{"ok": true, "status": "Old", "paused": true, "until": 900, "until_text": "until 20:00", "remaining": 60, "profile": null}}'
-const seen = () => [root.info.status, root.info.paused, root.info.profile && root.info.profile.key]
-function go(queue, running, again) {{ root.info = {shown}; root.queue = queue; actionProc.args = running || []; actionProc.parts = {{ done: !running }}
+const seen = () => [root.info.status, root.info.paused, root.info.profile && root.info.profile.key, root.remaining, root.holdRemaining]
+function go(queue, running, again) {{ root.info = {shown}; root.queue = queue; actionProc.args = running || []; actionProc.parts = {{ done: !running }}; root.remaining = 0; root.holdRemaining = 110  // counted down since the read
   root.refresh(); root.refreshAgain = again; infoProc.end(old); out.push(seen()); root.queue = []; actionProc.parts = {{ done: true }}
   if (infoProc.running) {{ infoProc.end(old); out.push(seen()) }} }}
 go([{{ args: ["hold", "colour", "3000"] }}], null, false)   // waits
@@ -570,8 +570,9 @@ go([], null, true)                                         // done, and the read
 go([{{ args: ["set", "{{}}"] }}], ["locate"], false)         // commands that change neither
 root.info = {{}}; root.queue = [{{ args: ["pause"] }}]; root.refresh(); infoProc.end(old); out.push(seen())  // the first read
 """
-        self.assertEqual(self.reading(steps), [['Old', False, 'hold'], ['Old', False, 'hold'], ['Old', False, 'hold'],
-                                               ['Old', True, None], ['Old', True, None], ['Old', True, None]])
+        self.assertEqual(self.reading(steps), [['Old', False, 'hold', 0, 110], ['Old', False, 'hold', 0, 110],
+                                               ['Old', False, 'hold', 0, 110], ['Old', True, None, 60, 0],
+                                               ['Old', True, None, 60, 0], ['Old', True, None, 60, 0]])
 
     def test_at_the_right_end_a_dragged_colour_is_the_true_colours(self):
         # External review of 2.4, F-004. A colour held at 6500 K from a terminal still says its number.

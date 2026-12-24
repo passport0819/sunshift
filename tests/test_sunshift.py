@@ -2722,11 +2722,17 @@ class Hold(TempCase):
     def during(self, first, name, second):
         """first() runs, and as it writes the file name, second() starts beside it. Both take the locks through files of
         their own, as two processes do. The wait gives second() the time to come in between, were it let."""
-        write, beside = sunshift.atomic_json, []
+        write, beside, failed = sunshift.atomic_json, [], []
+
+        def run():
+            try:
+                second()
+            except BaseException as error:  # a thread keeps its own: raised below
+                failed.append(error)
 
         def writing(path, *rest):
             if path.name == name and not beside:
-                beside.append(threading.Thread(target=second, daemon=True))
+                beside.append(threading.Thread(target=run, daemon=True))
                 beside[0].start()
                 beside[0].join(.3)
             write(path, *rest)
@@ -2734,6 +2740,8 @@ class Hold(TempCase):
             first()
             beside[0].join(20)
         self.assertFalse(beside[0].is_alive())
+        if failed:
+            raise failed[0]
         now = time.time()
         return sunshift.paused(sunshift.read_pause(), now), sunshift.active_profile(now)
 
@@ -2779,6 +2787,31 @@ class Hold(TempCase):
                 self.assertEqual((answer['step'], answer['kelvin'], answer['note']), ('day', c['day'], 'Paused'))
                 self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
                 self.assertIsNone(sunshift.active_profile(time.time()))
+
+    def test_a_hold_begun_while_the_round_waited_stays(self):
+        # CodeRabbit on 2.4: the round looked at the pause with the time from before its wait for the locks.
+        now = time.time()
+        sunshift.hold_action(3000, 0)
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': now + 1})
+        lock = sunshift.config_lock
+
+        @contextlib.contextmanager
+        def waited():
+            with lock():
+                sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=4000, until=-1, started=now + 2))
+                with mock.patch.object(sunshift.time, 'time', return_value=now + 2):
+                    yield
+        with mock.patch.object(sunshift, 'config_lock', waited):
+            sunshift.end_expired(now)
+        self.assertEqual(sunshift.active_profile(now + 2)['temperature'], 4000)
+
+    def test_a_pause_leaves_a_damaged_hold_for_the_copy_beside_it(self):
+        # CodeRabbit on 2.4: the file was emptied without the copy save_profile keeps.
+        broken = dict(key='hold', temperature=3500, until='invalid')
+        sunshift.atomic_json(sunshift.STATE / 'profile.json', broken)
+        sunshift.pause_action('pause', 15)
+        sunshift.end_expired(time.time())
+        self.assertEqual(sunshift.read_json(sunshift.STATE / 'profile.json', {}), broken)
 
     def test_a_colour_left_beside_a_pause_does_not_come_back_after_it(self):
         # External review of 2.4, F-001 and F-007: 2.3 kept both, and a write that failed can leave both.
