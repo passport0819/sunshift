@@ -1137,7 +1137,7 @@ SETTING_NAMES = dict(
     pause_fullscreen='Pause in full screen', hints='Hints', osm_search='Online search also asks OpenStreetMap',
     twilight='Fade through twilight', neutral_screens='Neutral screens', bedtime='Bedtime',
     bedtime_start='Bedtime starts', bedtime_night='Late colour', bedtime_brightness='Late brightness',
-    preview_tried='Day preview hint', place_later='Keep fixed times', laptop_low='Laptop screen at 0 % while dimmed')
+    preview_tried='Day preview hint', place_later='Keep fixed times', laptop_low='Laptop screen at 1 % while dimmed')
 
 
 def setting_names(keys):

@@ -15,6 +15,8 @@ One slider for pause and hold.
   a full-screen window still only interrupts a hold.
 - `holdColour` during a pause turns it into a hold of that colour, with the pause's end.
 - A colour still held under a running pause when this version starts is let go; it does not come back after the pause.
+- **Laptop screen at 1 % while dimmed** (was 0 %): at 0 % many screens are black and look switched off or crashed.
+  Omarchy's brightness keys stop at 1 % too. A level you set yourself, also 0 %, stays as before.
 
 ### New
 

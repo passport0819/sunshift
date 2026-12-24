@@ -199,15 +199,16 @@ enables the plugin once more and changes no file; from a terminal the same is
   hour, or later in one go, was not turned up: an idle dimmer or a light sensor did that, and the slider stays. `Super` + brightness down during a timed pause ends the pause and dims;
   during a pause for an app it only moves the slider. After "Quit Sunshift" the keys do nothing. While dimmed, the
   bar icon's tooltip says how bright the screen is. Off (100 %) by default.
-- **The laptop's own brightness at 0 % while dimmed, if you like.** On a laptop, **Laptop screen at 0 % while dimmed** in
-  the settings takes the screen's own brightness to 0 % once a quick profile or the bedtime dims, and puts it back where
+- **The laptop's own brightness at 1 % while dimmed, if you like.** On a laptop, **Laptop screen at 1 % while dimmed** in
+  the settings takes the screen's own brightness to 1 % once a quick profile or the bedtime dims, and puts it back where
   it stood when that dimming ends: with the profile, in the morning, for a pause, or when Sunshift is quit or switched
   off (then after about 15 seconds). It does not follow the Brightness slider, which is yours. Change the laptop's
   brightness meanwhile and yours stays, also afterwards, until the next dimming begins; above half it ends the dimming,
-  as always. Make the screen darker still with `Super` + brightness or the slider, and it stays at 0 % until that profile
+  as always. Make the screen darker still with `Super` + brightness or the slider, and it stays at 1 % until that profile
   or the night ends; brighter brings the laptop's own brightness back. It stays as it is while the laptop's screen is
-  set to stay neutral. It is off until you switch it on, as some screens are black at 0 %: the brightness-up key helps then. It
-  uses `brightnessctl`, which Omarchy brings along, and leaves external monitors alone.
+  set to stay neutral. It is off until you switch it on, as some screens are very dark at 1 %: the brightness-up key
+  helps then. Sunshift does not go to 0 %, where many screens are black. It uses `brightnessctl`, which Omarchy brings
+  along, and leaves external monitors alone.
 - **Every screen, also ones you plug in later.** When a monitor or TV is connected, Sunshift sets the colour of all
   screens again, so a newly plugged-in screen follows the schedule instead of keeping an old color.
 - **Quit with one click.** "Quit Sunshift" in the panel turns the filter off on every screen until you
@@ -347,7 +348,7 @@ omarchy-shell passport0819.sunshift appList                                  # t
 omarchy-shell passport0819.sunshift set '{"pause_fullscreen": true}'         # true colours while a window fills the screen
 omarchy-shell passport0819.sunshift set '{"twilight": true}'                 # with sun times: fade through dawn and dusk
 omarchy-shell passport0819.sunshift set '{"bedtime": true, "bedtime_start": "23:30"}'   # the late stage from 23:30
-omarchy-shell passport0819.sunshift set '{"laptop_low": true}'  # the laptop's own brightness at 0 % while a profile or the bedtime dims
+omarchy-shell passport0819.sunshift set '{"laptop_low": true}'  # the laptop's own brightness at 1 % while a profile or the bedtime dims
 omarchy-shell passport0819.sunshift set '{"bedtime_night": 2500, "bedtime_brightness": 70}'  # its colour (1000-6500 K)
                                                                              # and brightness (40-100 %)
 omarchy-shell passport0819.sunshift set '{"hints": false}'                   # as "Hide hints": no grey notes, except what is sent
@@ -572,7 +573,7 @@ Your settings and what Sunshift remembers stay for a later install. Not after an
 finished yet: `~/.local/state/sunshift/install-backup` then holds your files from before Sunshift 1.9 (your earlier
 `hyprsunset.conf` and menu file), in their only copy, until **Finish the update** (or the uninstaller of 1.9, see above) has put
 them back. To remove the settings and what Sunshift remembers too, wait about twenty seconds after removing the plugin,
-until the keys are gone, the icon is back and a laptop's screen at 0 % is as bright as before: the tidying starts from the folder this deletes. Once it has started it
+until the keys are gone, the icon is back and a laptop's screen at 1 % is as bright as before: the tidying starts from the folder this deletes. Once it has started it
 finishes without that folder; deleted before that, the keys and the icon stay as they are.
 
 ```bash
@@ -687,7 +688,7 @@ Like any web request, these services see your IP address. Their own privacy poli
   path is occupied by another file, the keys and icon can stay as they are. See [Removing](#removing) for manual steps.
 - Quit lasts until you start Sunshift again or log in next time; a restart of the computer starts it again.
 - When an idle dimmer (hypridle, say) already holds the laptop's screen down as a profile or the bedtime begins to dim,
-  its way back counts as yours, and **Laptop screen at 0 % while dimmed** leaves it there until the next dimming begins.
+  its way back counts as yours, and **Laptop screen at 1 % while dimmed** leaves it there until the next dimming begins.
 - Sunshift cannot tell who made a laptop's screen brighter. A screen that comes back from a dip to at most where it
   stood, within half an hour, counts as an idle dimmer's or a light sensor's doing, also when you did it by hand;
   turn it up further, or use the slider, to end the dimming. After half an hour only a return to exactly where it

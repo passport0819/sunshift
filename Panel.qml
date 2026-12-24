@@ -1842,24 +1842,24 @@ Panel {
               more: root.tr("Brightness dims below the screen's own minimum, day and night. Turning a laptop screen above half brightness sets the Brightness slider back to 100 % and ends the dimming.")
             }
 
-            // Only with a screen of the laptop's own whose brightness can be set. Off at first: at 0 % some screens are black.
+            // Only with a screen of the laptop's own whose brightness can be set. Off at first: at 1 % some screens are hardly readable.
             PanelButton {
               root: rootItem
               id: laptopButton
               visible: !!root.info.laptop
               width: parent.width
               enabled: root.loaded
-              text: root.tr("Laptop screen at 0 % while dimmed")
+              text: root.tr("Laptop screen at 1 % while dimmed")
               choice: true
               active: !!root.cfg.laptop_low
-              tooltipText: root.tr("While a profile or the bedtime dims, the laptop's own brightness goes to 0 %, and back afterwards")
-              onClicked: root.change({ laptop_low: !root.cfg.laptop_low }, root.cfg.laptop_low ? root.tr("Laptop brightness stays as you set it") : root.tr("Laptop brightness goes to 0 % while a profile or the bedtime dims"))
+              tooltipText: root.tr("While a profile or the bedtime dims, the laptop's own brightness goes to 1 %, and back afterwards")
+              onClicked: root.change({ laptop_low: !root.cfg.laptop_low }, root.cfg.laptop_low ? root.tr("Laptop brightness stays as you set it") : root.tr("Laptop brightness goes to 1 % while a profile or the bedtime dims"))
             }
 
             Note {
               root: rootItem
               visible: !!root.info.laptop && root.hints
-              brief: root.tr("Leave this off if your screen is black at 0 %.")
+              brief: root.tr("Leave this off if your screen is too dark at 1 %.")
               more: root.tr("Change the laptop's brightness while it is down and yours stays, until the next dimming begins. Above half, it ends the dimming too.")
             }
 
