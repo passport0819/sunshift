@@ -619,7 +619,15 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
             self.assertEqual(after, side if kept else '', (handler, paused, hold, side))
         # The cursor is looked after once the other side is laid out.
         self.assertIn('function onOwnColourChanged() { Qt.callLater(root.sideShown) }', QML)
-        self.assertEqual(function('sideShown'), 'function sideShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck() }')
+        self.assertIn('function onInfoChanged() { Qt.callLater(root.rowsShown) }', QML)
+        self.assertEqual(function('rowsShown'), 'function rowsShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck() }')
+        # External review of 2.3, F-002: a timed pause ended over a colour held until you let go, and the cursor stayed on
+        # "+5 min", which both share and which rests then. navCheck first notes where the button is now, and once it is let
+        # go finds the next one from there.
+        script = 'const seen = []; const root = { rowsShown: () => seen.push("rows"), navCheck: () => seen.push(root.navItem) }\n' + function('sideShown') + \
+                 '\nfor (const i of [{ n: 1, enabled: true }, { n: 2, enabled: false }, null]) { root.navItem = i; sideShown() }' \
+                 '\nconsole.log(JSON.stringify(seen))'
+        self.assertEqual(self.node(script), ['rows', 'rows', None, 'rows'])
 
     def test_a_pause_over_a_held_colour_says_what_comes_after_it(self):
         block = QML[QML.index('id: afterNote'):QML.index('// Both sides show the same length buttons')]
@@ -2122,8 +2130,8 @@ class KeyboardInPanel(unittest.TestCase):
         # Hidden controls (and those in hidden rows) are no stops; one that hides under the cursor hands it on.
         self.assertIn('function walk(item) { if (!item || !item.visible) return;', QML)
         self.assertIn('function navShows(item): bool { return root.navOn && root.navItem === item && !!item && item.visible }', QML)
-        watch = QML[QML.index('function onInfoChanged() { root.navLater() }') - 200:QML.index('// ------------------------------------------------------------ ipc')]
-        for name in ('Info', 'Results', 'SettingsShown', 'Stopped', 'Setup', 'CanStart', 'CanSearchOnline', 'CanForget',
+        watch = QML[QML.index('function onInfoChanged() { Qt.callLater(root.rowsShown) }') - 200:QML.index('// ------------------------------------------------------------ ipc')]
+        for name in ('Results', 'SettingsShown', 'Stopped', 'Setup', 'CanStart', 'CanSearchOnline', 'CanForget',
                      'OldService'):
             self.assertIn(f'function on{name}Changed() {{ root.navLater() }}', watch)
         # Closing the search puts the cursor back where it was opened from, else on Change.

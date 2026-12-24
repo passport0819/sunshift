@@ -907,8 +907,11 @@ Panel {
     if (to < 0) { root.navItem = null; return }
     root.navGo(list, to)
   }
-  // The other side of the switch: laid out first, as the cursor goes by where the controls are.
-  function sideShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck() }
+  // Rows of the shared lengths came or went: laid out first, as the cursor goes by where the controls are.
+  function rowsShown() { pauseBox.forceLayout(); panelColumn.forceLayout(); root.navCheck() }
+  // The other side of the switch: both share their buttons, and the one under the cursor may rest now (+5 min of a colour
+  // held until you let go). The cursor goes on from there (external review of 2.3, F-002).
+  function sideShown() { root.rowsShown(); if (root.navItem && !root.navItem.enabled) { root.navItem = null; root.navCheck() } }
   function navLater(prefer) { Qt.callLater(root.navCheck, prefer || null) }
   function navKey(event) {
     var a = Nav.action(event.key, event.text, event.modifiers, Qt.application.layoutDirection === Qt.RightToLeft)
@@ -937,7 +940,7 @@ Panel {
   // What shows or hides controls: the cursor is checked once the panel has settled.
   Connections {
     target: root
-    function onInfoChanged() { root.navLater() }
+    function onInfoChanged() { Qt.callLater(root.rowsShown) }
     function onResultsChanged() { root.navLater() }
     function onSettingsShownChanged() { root.navLater() }
     function onOwnColourChanged() { Qt.callLater(root.sideShown) }
