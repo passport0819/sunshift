@@ -1543,7 +1543,7 @@ def open_panel():
 from holds import (
     _next_turn, next_evening, tomorrow_evening, next_morning, hold_kelvin, end_stamp, active_hold,
     evening_day, morning_day, planned_evening, _with_day, hold_follows_schedule, hold_action, _change_hold,
-    hold_extend, hold_colour, hold_pause, _kept_end, _end_pause, _end_hold,
+    hold_extend, hold_colour, hold_pause, _pause_lock, _kept_end, _end_hold,
     preview_kelvin, sunshift_runs, preview_lock, end_preview, preview_action,
     active_preview, night_step, wheel_step, wheel_hold, active_profile, active_profile_of, PROFILE_DAMAGED,
     profile_problem, save_profile, set_profile_aside, end_profile_brightness, pause_follows_schedule, profile_follows_morning,
@@ -1594,7 +1594,7 @@ def read_stdin():
 def main():
     parser = argparse.ArgumentParser(prog='sunshift', description=__doc__)
     parser.add_argument('command', nargs='?', default='open', choices=['open', 'daemon', 'status', 'pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow', 'panel', 'set', 'locate', 'relocate', 'quit', 'brightness', 'profile', 'hold', 'app', 'keys', 'indicator', 'nightlight', 'preview', 'warmer', 'cooler', 'screen', 'screens', 'repair'])
-    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1000-6500), off, extend, or colour <Kelvin> for the hold in use · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1000-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps, 1 if not given (by day for a colour held until the evening, else for the evening colour)')
+    parser.add_argument('value', nargs='?', help='set: JSON object of settings · locate: city or postal code · brightness: up, down or key (the plain brightness-up key) · profile: ' + ', '.join([*PROFILES, 'off']) + ' · hold: a colour in Kelvin (1000-6500), off, extend, colour <Kelvin> for the hold in use (a pause becomes a hold), or pause (the hold becomes a pause) · app: add (the app in front pauses Sunshift), list or remove · keys: add, remove or status (the optional Super + brightness shortcuts) · indicator: hide, show or status (the night-light icon of Omarchy in the bar) · nightlight: refresh (said by the bar when the night-light key of Omarchy was used) · screen: the name of a screen (see screens) · pause, extend: minutes, as with --minutes · preview: a colour in Kelvin (1000-6500) to show for ten seconds, or off · warmer, cooler: how many 100 K steps, 1 if not given (by day for a colour held until the evening, else for the evening colour)')
     parser.add_argument('name', nargs='?', help='app remove: the window class to take off the list · hold colour: the new Kelvin · screen: follow or neutral')
     parser.add_argument('--minutes', type=int, help='pause, extend, hold: how long, 60 if not given; 0 = until you resume or let go')
     parser.add_argument('--until', choices=['evening', 'tomorrow'], help='hold: until the evening starts, today or tomorrow')

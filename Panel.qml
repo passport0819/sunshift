@@ -312,7 +312,9 @@ Panel {
   // The answer of a read. The empty end of one that was ended for hanging is dropped, so it brings back no error: it
   // comes before the next read starts, while the read number is still the ended one's. An ended read that answers
   // nothing at all leaves nothing behind that could drop a later answer (UX review fix 2, E).
-  function infoRead(text) { if (infoProc.endedRead === infoProc.reads) return; var d = root.parse(text); if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }; if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }; if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue); root.info = d; root.placeSettled(); root.loadError = ""; root.suggestionSeen = infoProc.prepared; root.remaining = Number(d.remaining) || 0; root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0 }
+  // While a command for the pause or the hold waits or runs, or another read is due, the answer is older than what the
+  // panel shows: what runs stays as shown until the read after it (external review of 2.4, F-003).
+  function infoRead(text) { if (infoProc.endedRead === infoProc.reads) return; var d = root.parse(text); if (!d) { root.loadFailed(root.tr("The answer could not be read.")); return }; if (d.ok === false) { root.say(d.error, true); root.loadFailed(d.error); return }; if (d.config) d.config = root.withPending(d.config, actionProc.parts.done ? null : actionProc.changes, root.queue); if (root.refreshAgain || Rules.runsWait(actionProc.parts.done ? null : actionProc.args, root.queue)) d = Rules.keptRun(d, root.info); root.info = d; root.placeSettled(); root.loadError = ""; root.suggestionSeen = infoProc.prepared; root.remaining = Number(d.remaining) || 0; root.holdRemaining = d.profile && Number(d.profile.remaining) > 0 ? Number(d.profile.remaining) : 0 }
 
   FileView {
     id: statusFile
@@ -419,6 +421,7 @@ Panel {
     actionProc.okText = job.okText
     actionProc.locates = job.locates
     actionProc.changes = job.changes
+    actionProc.args = job.args
     actionProc.parts = ({})
     root.launch(actionProc, job.args)
   }
@@ -460,10 +463,10 @@ Panel {
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], root.tr("Paused · the filter fades out")) }
   // The one slider's lengths and what follows them: a pause at its right end, else a held colour.
-  function takeFor(minutes: int) { if (pauseBox.ownColour) root.hold(["--minutes", String(minutes)]); else { pauseBox.chosen = 0; root.pause(minutes) } }
-  function takeUntil(which: string) { if (pauseBox.ownColour) root.hold(["--until", which]); else root.run([which], which === "evening" ? root.tr("Paused until the evening starts") : root.tr("Paused until tomorrow evening")) }
-  function extend(minutes: string) { if (pauseBox.holds) root.run(["hold", "extend", "--minutes", minutes], root.tr("Hold extended")); else root.run(["extend", "--minutes", minutes], root.tr("Pause extended")) }
-  function endIt() { if (pauseBox.holds) root.run(["hold", "off"], root.tr("Back to your schedule")); else root.run(["resume"], root.tr("Filter returns gradually")) }
+  function takeFor(minutes: int) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--minutes", String(minutes)]); else { pauseBox.chosen = 0; root.pause(minutes) } }
+  function takeUntil(which: string) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--until", which]); else root.run([which], which === "evening" ? root.tr("Paused until the evening starts") : root.tr("Paused until tomorrow evening")) }
+  function extend(minutes: string) { pauseBox.settle(); if (pauseBox.holds) root.run(["hold", "extend", "--minutes", minutes], root.tr("Hold extended")); else root.run(["extend", "--minutes", minutes], root.tr("Pause extended")) }
+  function endIt() { pauseBox.settle(); if (pauseBox.holds) root.run(["hold", "off"], root.tr("Back to your schedule")); else root.run(["resume"], root.tr("Filter returns gradually")) }
   // The slider let go: with nothing running a choice for the lengths; else what runs becomes the other colour, or the
   // pause, with the end it has. Shown at once, not only after the next read (reaudit 05.12., F-004).
   function pickColour(k: int, right: int) { if (root.info.paused ? k >= right : k >= right && !root.holding) { pauseBox.chosen = 0; return }; if (!root.info.paused && !root.holding) { pauseBox.chosen = k; return }; root.info = Rules.recoloured(root.info, k, right); root.remaining = root.info.paused ? Number(root.info.remaining) : 0; root.holdRemaining = root.info.paused ? 0 : Math.max(0, Number(root.info.profile.remaining)); if (k >= right) root.run(["hold", "pause"], root.tr("Paused · the filter fades out")); else root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k)) }
@@ -747,6 +750,7 @@ Panel {
     property var okText: ""  // shown on success, unless the command's answer brings its own "note"; or a function making it
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
     property var changes: null  // the settings this command saves, until its answer is in
+    property var args: []
     // The command's output, error text and exit code come in any order: the message waits for all three, so a
     // failure is never covered by the success text, and the next command waits for the message.
     property var parts: ({ done: true })

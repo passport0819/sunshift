@@ -14,6 +14,7 @@ One slider for pause and hold.
   a key or a terminal. Before, a pause ran over a hold, and the held colour came back after it. A pause for an app or
   a full-screen window still only interrupts a hold.
 - `holdColour` during a pause turns it into a hold of that colour, with the pause's end.
+- A colour held under a pause since before the update is let go; it does not come back after the pause.
 
 ### New
 

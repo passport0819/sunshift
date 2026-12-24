@@ -16,6 +16,7 @@ Column {
   property string saved: ""  // said once a moved slider is saved
   property string override: ""  // what rules the screen instead of the slider for now
   property var words: null  // instead of the number and the unit: what the header says for a value
+  function settle() { sliderStop.keysDone() }  // what the keys chose counts now, not once they rest
   property var pick: null  // instead of saving a setting: what the chosen value does
   property bool preview: false  // a colour: the screen shows it while the slider moves (N5)
   property real minimum: 0
@@ -78,6 +79,7 @@ Column {
     width: parent.width
     height: slider.implicitHeight + Style.spacing.controlGap
     hasCursor: root.navShows(sliderStop)
+    onHasCursorChanged: if (!hasCursor) sliderStop.keysDone()  // the next button goes by the value shown
     foreground: root.fg
     outline: true
 

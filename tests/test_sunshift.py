@@ -2100,10 +2100,11 @@ class Pause(TempCase):
     def test_what_has_not_ended_stays(self):
         start = 1_800_000_000.0
         sunshift.hold_action(3300, minutes=0, now=start)
-        sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': -1})  # both at once, as 2.3 could leave them
+        sunshift.end_expired(start + 10 ** 6)
+        self.assertEqual(sunshift.active_profile(start + 10 ** 6)['temperature'], 3300)
+        sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': -1})
         sunshift.end_expired(start + 10 ** 6)
         self.assertEqual(sunshift.read_pause(), {'until': -1})
-        self.assertEqual(sunshift.active_profile(start + 10 ** 6)['temperature'], 3300)
         sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': start + 60})
         sunshift.profile_action('reading', start)
         sunshift.end_expired(start + 30)
@@ -2718,13 +2719,89 @@ class Hold(TempCase):
         sunshift.pause_action('pause', 15)
         self.assertEqual(sunshift.active_profile(time.time())['key'], 'reading')
 
-    def test_a_hold_begun_after_the_pause_was_saved_stays(self):
+    def during(self, first, name, second):
+        """first() runs, and as it writes the file name, second() starts beside it. Both take the locks through files of
+        their own, as two processes do. The wait gives second() the time to come in between, were it let."""
+        write, beside = sunshift.atomic_json, []
+
+        def writing(path, *rest):
+            if path.name == name and not beside:
+                beside.append(threading.Thread(target=second, daemon=True))
+                beside[0].start()
+                beside[0].join(.3)
+            write(path, *rest)
+        with mock.patch.object(sunshift, 'atomic_json', writing):
+            first()
+            beside[0].join(20)
+        self.assertFalse(beside[0].is_alive())
         now = time.time()
-        sunshift.hold_action(3000, 60, None, now)
-        sunshift._end_hold(now - 1)
-        self.assertEqual(sunshift.active_profile(now)['key'], 'hold')
-        sunshift._end_hold(now)
-        self.assertIsNone(sunshift.active_profile(now))
+        return sunshift.paused(sunshift.read_pause(), now), sunshift.active_profile(now)
+
+    def test_a_pause_and_a_hold_at_the_same_moment_leave_the_later_one(self):
+        # External review of 2.4, F-002: each ended the other, and the schedule ruled.
+        paused, held = self.during(lambda: sunshift.hold_action(3000, 60), 'profile.json', lambda: sunshift.pause_action('pause', 180))
+        self.assertEqual((paused, held), (True, None))
+        paused, held = self.during(lambda: sunshift.pause_action('pause', 180), 'pause.json', lambda: sunshift.hold_action(3000, 60))
+        self.assertEqual((paused, held['temperature']), (False, 3000))
+
+    def test_a_pause_that_becomes_a_colour_loses_no_change_made_meanwhile(self):
+        # External review of 2.4, F-001 and F-006: a pause ended at that moment lived on as a hold, and one extended
+        # lost its new end. Now the later command finds what the first one left.
+        def late(action):
+            with contextlib.suppress(ValueError):  # no pause to extend any more, and it says so
+                sunshift.pause_action(action, 60)
+        sunshift.pause_action('pause', 15)
+        until = sunshift.read_pause()['until']
+        paused, held = self.during(lambda: sunshift.hold_colour(3000), 'profile.json', lambda: late('extend'))
+        self.assertEqual((paused, held['until']), (False, until))
+        sunshift.pause_action('pause', 15)
+        until = sunshift.read_pause()['until']
+        paused, held = self.during(lambda: late('extend'), 'pause.json', lambda: sunshift.hold_colour(3000))
+        self.assertEqual((paused, held['until']), (False, until + 3600))
+        sunshift.pause_action('pause', 15)
+
+        def refused():
+            with self.assertRaisesRegex(ValueError, 'Hold a colour first'):
+                sunshift.hold_colour(3000)
+        self.assertEqual(self.during(lambda: sunshift.pause_action('resume'), 'pause.json', refused), (False, None))
+
+    def test_a_pause_that_overtakes_the_wheel_stays(self):
+        c, now = sunshift.load_config(), time.time()
+        for held in (False, True):
+            with self.subTest(held=held):
+                sunshift.pause_action('resume')
+                if held:
+                    sunshift.hold_action(3000, 60)
+                seen = sunshift.active_profile(now)
+                sunshift.pause_action('pause', 15)
+                with mock.patch.object(sunshift, 'active_profile', return_value=seen):
+                    answer = holds.wheel_hold(1, c, now)
+                self.assertEqual((answer['step'], answer['kelvin'], answer['note']), ('day', c['day'], 'Paused'))
+                self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
+                self.assertIsNone(sunshift.active_profile(time.time()))
+
+    def test_a_colour_left_beside_a_pause_does_not_come_back_after_it(self):
+        # External review of 2.4, F-001 and F-007: 2.3 kept both, and a write that failed can leave both.
+        def both():
+            sunshift.pause_action('resume')
+            sunshift.hold_action(3000, 0)
+            sunshift.atomic_json(sunshift.STATE / 'pause.json', {'until': -1})
+        for ends in (lambda: sunshift.end_expired(time.time()), lambda: sunshift.pause_action('resume')):
+            both()
+            ends()
+            self.assertIsNone(sunshift.active_profile(time.time()))
+        both()
+        write = sunshift.atomic_json
+
+        def full(path, *rest):
+            if path.name == 'profile.json':
+                raise OSError('No space left on device')
+            write(path, *rest)
+        with mock.patch.object(sunshift, 'atomic_json', full):
+            sunshift.pause_action('pause', 15)  # saved all the same
+        self.assertTrue(sunshift.paused(sunshift.read_pause(), time.time()))
+        sunshift.end_expired(time.time())
+        self.assertIsNone(sunshift.active_profile(time.time()))
 
     def test_moved_between_pause_and_colour_the_end_stays(self):
         # The one slider of 2.4: its right end is the pause, the rest a colour, and what runs keeps its end.
@@ -7765,17 +7842,15 @@ class ReleaseAuditPause(TempCase):
         return json.loads(out.getvalue())
 
     def pause_right_after_the_save(self):
-        """A pause that overtakes a wheel step: it lands between the step's save and its preview. The step holds the
-        settings lock then. The pause, a process of its own, waits for it only to let go of a held colour, after it was
-        saved; here, in one process, that wait would never end, and no colour is held."""
-        write = sunshift.atomic_json
+        """A pause that overtakes a wheel step: it lands between the step's save and its preview, as soon as the step
+        lets go of the settings lock."""
+        change = sunshift.change_config
 
-        def interleave(path, data, *read):
-            write(path, data, *read)
-            if path.name == 'config.json':
-                with mock.patch.object(holds, '_end_hold'):
-                    sunshift.pause_action('pause')
-        return mock.patch.object(sunshift, 'atomic_json', interleave)
+        def interleave(save):
+            saved = change(save)
+            sunshift.pause_action('pause')
+            return saved
+        return mock.patch.object(sunshift, 'change_config', interleave)
 
     def test_a_wheel_step_overtaken_by_a_pause_shows_no_preview(self):
         # F-303: the step was turned before the right-click, and its process got to the preview after the pause.

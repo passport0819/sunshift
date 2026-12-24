@@ -545,6 +545,38 @@ console.log(JSON.stringify(out))'''
             [1, 'hold colour 3800', False, ['hold', 3800, 900, 'until 20:00'], 0], [1, 'hold pause', True, None, 900],
             [3000, '', False, ['reading', 4500, 900, 'until 20:00'], 0]])
 
+    def test_what_the_keys_chose_counts_before_the_next_button(self):
+        # External review of 2.4, F-003: the keys' value was taken 0.6 s later, so Left, Down and Enter paused instead
+        # of holding the colour shown.
+        slider = (ROOT / 'SliderBlock.qml').read_text()
+        self.assertIn('onHasCursorChanged: if (!hasCursor) sliderStop.keysDone()', slider)
+        self.assertIn('function settle() { sliderStop.keysDone() }', slider)
+        self.assertIn('function settle() { holdSlider.settle() }', QML)
+        for name in ('takeFor', 'takeUntil', 'extend', 'endIt'):
+            self.assertRegex(function(name), r'\{ pauseBox\.settle\(\); if \(pauseBox\.')
+
+    def test_an_answer_older_than_the_slider_does_not_bring_back_what_ran(self):
+        # External review of 2.4, F-003 (Codex): "Resume" came back for a moment, and a click on it ended nothing.
+        shown = '{ ok: true, config: {}, paused: false, until: 0, until_text: "", remaining: 0, profile: { key: "hold", temperature: 3000 } }'
+        steps = f"""
+const old = '{{"ok": true, "status": "Old", "paused": true, "until": 900, "until_text": "until 20:00", "remaining": 60, "profile": null}}'
+const seen = () => [root.info.status, root.info.paused, root.info.profile && root.info.profile.key]
+function go(queue, running, again) {{ root.info = {shown}; root.queue = queue; actionProc.args = running || []; actionProc.parts = {{ done: !running }}
+  root.refresh(); root.refreshAgain = again; infoProc.end(old); out.push(seen()); root.queue = []; actionProc.parts = {{ done: true }}
+  if (infoProc.running) {{ infoProc.end(old); out.push(seen()) }} }}
+go([{{ args: ["hold", "colour", "3000"] }}], null, false)   // waits
+go([], ["hold", "colour", "3000"], false)                  // runs
+go([], null, true)                                         // done, and the read after it is due: that one counts
+go([{{ args: ["set", "{{}}"] }}], ["locate"], false)         // commands that change neither
+root.info = {{}}; root.queue = [{{ args: ["pause"] }}]; root.refresh(); infoProc.end(old); out.push(seen())  // the first read
+"""
+        self.assertEqual(self.reading(steps), [['Old', False, 'hold'], ['Old', False, 'hold'], ['Old', False, 'hold'],
+                                               ['Old', True, None], ['Old', True, None], ['Old', True, None]])
+
+    def test_at_the_right_end_a_dragged_colour_is_the_true_colours(self):
+        # External review of 2.4, F-004. A colour held at 6500 K from a terminal still says its number.
+        self.assertIn('k >= timesBlock.range.maximum && !(timesBlock.holds && k === timesBlock.kelvin)', QML)
+
     def test_the_schedule_names_dawn_and_dusk_when_the_fades_follow_them(self):
         # Review 04.12. (F-002): "Day starts 04:48" stood beside "sunrise 05:29" alone.
         script = 'const root = {cfg: {twilight: true}}\n' + function('offsetText') + '\nroot.offsetText = offsetText\n' + \
@@ -560,7 +592,7 @@ console.log(JSON.stringify(out))'''
 
     def test_the_hold_slider_starts_afresh_when_the_panel_opens(self):
         # Review 04.12. (F-005): a choice made once stayed for good, though the slider starts at the screen's colour.
-        self.assertIn('Connections { target: root; function onOpenedChanged() { if (root.opened) timesBlock.chosen = 0 } }', QML)
+        self.assertIn('Connections { target: root; function onOpenedChanged() { holdSlider.settle(); if (root.opened) timesBlock.chosen = 0 } }', QML)
 
     def test_the_bar_says_hold_without_the_kelvin_twice(self):
         # Review 04.12. (F-008): "Hold 3500 K · 3500 K · day".
@@ -611,7 +643,7 @@ console.log(JSON.stringify(out))'''
         self.assertIn('root.takeFor(0)', block)  # until you let go, or resume
 
     def test_the_lengths_act_on_what_the_slider_shows(self):
-        script = 'const ran = []; const pauseBox = { ownColour: false, holds: false, chosen: 0 }; const root = { run: a => ran.push(a.join(" ")), ' \
+        script = 'const ran = []; const pauseBox = { ownColour: false, holds: false, chosen: 0, settle() {} }; const root = { run: a => ran.push(a.join(" ")), ' \
                  'hold: a => ran.push(["hold", "K"].concat(a).join(" ")), pause: m => ran.push("pause " + m) }\n' + \
                  '\n'.join(function(name) for name in ('takeFor', 'takeUntil', 'extend', 'endIt')) + \
                  '\nfunction all() { takeFor(15); takeFor(0); takeUntil("evening"); takeUntil("tomorrow"); extend("5"); endIt() }' \

@@ -17,7 +17,8 @@ Column {
 
   readonly property var range: Rules.holdRange(root.info)
   property int chosen: 0  // the slider's choice before anything runs, until the panel closes; 0: the right end
-  Connections { target: root; function onOpenedChanged() { if (root.opened) timesBlock.chosen = 0 } }
+  Connections { target: root; function onOpenedChanged() { holdSlider.settle(); if (root.opened) timesBlock.chosen = 0 } }
+  function settle() { holdSlider.settle() }
   readonly property bool pausing: !!root.info.paused
   readonly property bool holds: root.holding && !pausing
   readonly property int kelvin: Rules.sliderColour(root.info, chosen, range.maximum)
@@ -57,7 +58,7 @@ Column {
     maximum: timesBlock.range.maximum
     step: timesBlock.range.step
     value: timesBlock.kelvin
-    words: function(k) { return root.whileWords(k, k >= timesBlock.range.maximum && !timesBlock.holds) }
+    words: function(k) { return root.whileWords(k, k >= timesBlock.range.maximum && !(timesBlock.holds && k === timesBlock.kelvin)) }  // a colour held at 6500 K from a terminal is still a colour
     pick: function(k) { root.pickColour(k, timesBlock.range.maximum) }
   }
 

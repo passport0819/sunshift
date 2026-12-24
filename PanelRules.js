@@ -83,6 +83,16 @@ function sliderColour(info, chosen, right) {
   return info && info.profile && info.profile.key === "hold" ? Number(info.profile.temperature) : chosen || right
 }
 
+// Whether a command that starts, changes or ends a pause or a hold runs (running: its words, or null) or waits.
+function runsWait(running, queue) {
+  return [running].concat(queue.map(function(job) { return job.args }))
+    .some(function(args) { return !!args && ["pause", "resume", "toggle", "extend", "evening", "tomorrow", "hold", "profile"].indexOf(args[0]) >= 0 })
+}
+// A read's answer with the pause and the profile the panel shows already, for one older than they are.
+function keptRun(d, shown) {
+  if (!shown || !shown.config) return d
+  return Object.assign({}, d, { paused: shown.paused, profile: shown.profile, until: shown.until, until_text: shown.until_text, remaining: shown.remaining })
+}
 // The panel's data after the slider was moved while a pause or a hold runs, before the next read: at the right end what
 // runs is a pause, else a hold of that colour, and either way with the end it had.
 function recoloured(info, kelvin, right) {
