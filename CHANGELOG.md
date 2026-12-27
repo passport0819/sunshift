@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.2 (2026-12-27)
+
+Rare cases that reviews had named and earlier versions left as they were.
+
+### Fixed
+
+- Omarchy's own night light no longer goes on counting as switched on when hyprsunset refuses to be told 6500 K as
+  Sunshift is removed: Sunshift says it again, up to three times, and starts hyprsunset afresh if that does not help. A
+  colour somebody sets meanwhile stays. **Quit** and the end of Sunshift's background process from outside say it again,
+  too, and name the command that helps when it is refused each time.
+- A restart of the bar by day no longer turns the screen a trace warmer (2 % less blue) for half a second.
+- **Laptop screen at 1 % while dimmed**: a screen whose driver goes no lower than 5 % or more, or rounds 1 % down to 0,
+  stayed that dark after the dimming. It now comes back to where it stood, also when Sunshift was cut off just then.
+- With a settings file that cannot be read, the helper for single screens that ended is started again, with the screens
+  and the colour last used. Before, every screen stayed neutral until the file was repaired.
+- When the helper for single screens ends by accident, a screen that is to stay neutral is no longer coloured for the
+  seconds until the next one starts; every screen is neutral meanwhile.
+- A helper for single screens that hangs is ended after a few seconds also when it does not answer at all. It reads the
+  settings again once a file it was not allowed to read can be read.
+
 ## 2.4.1 (2026-12-27)
 
 Omarchy's night light is off once Sunshift is gone.

@@ -46,6 +46,27 @@ def least(device):
         return 1
 
 
+def ask_again(saved, now):
+    """The screen stands at now, not at the level Sunshift set (saved['low']): because its driver goes no lower (or rounds
+    down to 0), or because the user set that. Told once more, a driver stops at the same level again; what the user set
+    gives way, and is put back at once. Notes in saved what it was. False when that is still not known."""
+    device, seen = saved['device'], level(saved['device'])
+    if seen is None:
+        return False
+    if seen != now:
+        return True  # changed since: the user's
+    done, seen = put(device, saved['low']), level(device)
+    if done and seen == now:
+        saved['low'] = now
+        return True
+    if not done and seen == now:
+        return False
+    if not put(device, now) and seen is not None:
+        saved.update(before=now, low=seen)  # the user's level is the one to go back to, as soon as that works
+        return True
+    return done and seen is not None
+
+
 def lower():
     """Remember where the laptop's screen stands and set it to 1 %. Nothing when it is no brighter already, or when
     Omarchy names no screen of the laptop's own."""
@@ -54,20 +75,48 @@ def lower():
     if before is None or before <= (count := least(device)):
         return
     # First, and also kept when the call fails: a run cut off right after finds it, and so does the end when the change
-    # arrives after brightnessctl was given up on.
-    S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=count))
-    if put(device, count):
-        low = level(device)
-        # A driver that goes no lower than this. More than a few percent is the user's, set in this very moment.
-        if low and low != count and (low == 1 or S.backlight().get(device, 100) < 5):
-            S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=low))
+    # arrives after brightnessctl was given up on. pending: which level it came to is not known yet (settle).
+    saved = dict(device=device, before=before, low=count)
+    S.atomic_json(S.STATE / LAPTOP, saved | dict(pending=True))
+    low = level(device) if put(device, count) else None
+    if low is None:
+        return  # which level it came to, or will yet, is not known: looked at when it is put back
+    if low != count and not ask_again(saved, low):
+        return  # still not known: asked again when it is put back
+    try:
+        S.atomic_json(S.STATE / LAPTOP, saved)
+    except OSError:
+        if level(device) == saved['low']:
+            put(device, saved['before'])  # not without knowing the way back
+        if level(device) not in (None, saved['low']):  # else what the file says is still needed
+            with contextlib.suppress(OSError):
+                (S.STATE / LAPTOP).unlink(missing_ok=True)
+        raise
+
+
+def settle():
+    """A run was cut off before it noted which level the screen came to: that is the one it stands at, unless the user set
+    it since. What the file says after that, or None; still pending when the screen could not be asked."""
+    saved = remembered()
+    if saved and saved.get('pending') is True:
+        now = level(saved['device'])
+        if now is None:
+            return saved
+        if now not in (saved['low'], saved['before']) and not ask_again(saved, now):
+            return saved
+        del saved['pending']
+        with contextlib.suppress(OSError):  # still pending there, and asked again; what comes after this has to go on
+            S.atomic_json(S.STATE / LAPTOP, saved)
+    return saved
 
 
 def restore(keep=False):
     """Back where it stood, unless somebody changed it meanwhile: then what the file said, with that level as `held`.
     What did not go through leaves the file for the next try. keep: leave it too when somebody changed the level, for
     the process that starts after this one in the same dimming."""
-    saved, path = remembered(), S.STATE / LAPTOP
+    saved, path = settle(), S.STATE / LAPTOP
+    if saved and saved.get('pending') is True:
+        return None
     now = level(saved['device']) if saved else None
     if saved and now == saved['low']:
         if not put(saved['device'], saved['before']):
@@ -112,6 +161,8 @@ class Laptop:
             self.low, self.held, self.tries = True, None, 0
             if fresh:  # else still in the dimming a run before began; what the user did since then counts
                 lower()
+            else:
+                settle()
             return fresh
         if not (S.STATE / LAPTOP).exists():
             self.low = False

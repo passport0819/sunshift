@@ -135,18 +135,213 @@ class Follows(LoopCase):
         self.at(23)
         self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [3, 70, 70])
 
+    def test_a_driver_whose_lowest_is_more_than_a_few_percent(self):
+        # CodeRabbit on 2.2: a lowest of 5 % or more was taken for the user's own level, and the screen stayed dark.
+        for lowest in (5, 12, 40):
+            with self.subTest(lowest=lowest):
+                (self.tmp / 'lowest').write_text(str(lowest))
+                self.backlight(70)
+                self.at(23)
+                self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [lowest, 70, 70])
+
     def test_a_level_set_in_the_moment_it_goes_down_is_the_users(self):
         # Device test: 20 % set as the screen reached 0 was taken for the driver's lowest, and gave way to the old level.
         real = laptop.put
 
+        presses = [20]
+
         def meanwhile(device, count):
             done = real(device, count)
-            if count == 1:
-                self.backlight(20)
+            if count == 1 and presses:
+                self.backlight(presses.pop())
             return done
         self.patch(laptop, 'put', meanwhile)
         self.at(23)
         self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [20, 20, 20, 20])
+
+    def test_a_driver_that_rounds_1_percent_down_to_0(self):
+        # External review of 2.4.2, F-005: 0 counted as "not known", and the screen stayed black.
+        fake = self.tmp / 'laptop-bin/brightnessctl'
+        fake.write_text(fake.read_text().replace('echo "$n" >', '(( n < 5 )) && n=0\necho "$n" >'))
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [0, 70, 70])
+
+    def test_a_level_set_in_that_moment_comes_back_also_with_a_lowest_of_the_drivers(self):
+        (self.tmp / 'lowest').write_text('12')
+        real, presses = laptop.put, [30]
+
+        def meanwhile(device, count):
+            done = real(device, count)
+            if presses:
+                self.backlight(presses.pop())
+            return done
+        self.patch(laptop, 'put', meanwhile)
+        self.at(23)
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [30, 30, 30, 30])
+
+    def test_a_level_set_between_the_two_looks_is_the_users(self):
+        # External review of 2.4.2, F-006: the driver stops at 5, and the key is pressed before Sunshift asks once more.
+        (self.tmp / 'lowest').write_text('5')
+        real, looks = laptop.level, []
+
+        def pressed(device):
+            found = real(device)
+            if found == 5:
+                looks.append(found)
+                if len(looks) == 1:
+                    self.backlight(20)
+            return found
+        self.patch(laptop, 'level', pressed)
+        self.at(23)
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [20, 20, 20, 20])
+
+    def test_a_run_cut_off_before_it_noted_the_level_finds_the_way_back(self):
+        # External review of 2.4.2, F-007: the driver stopped at 12, the file still said 1, and 12 counted as the user's.
+        noted = dict(device='intel_backlight', before=70, low=1, pending=True)
+        (self.tmp / 'lowest').write_text('12')
+        for steps, found in (([lambda: self.advance(12 * 3600)], [12, 70, 70]), ([lambda: (self.backlight(30), self.advance()), lambda: self.advance(12 * 3600)], [12, 30, 30, 30])):
+            with self.subTest(found=found):
+                self.backlight(12)
+                self.at(23)
+                self.assertEqual(self.seen(*steps, prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted)), found)
+        # Set by the user before the next start: theirs (CodeRabbit on 2.4.2).
+        self.backlight(40)
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600), prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted)), [40, 40, 40])
+        # Over before the next start.
+        self.backlight(12)
+        self.at(12)
+        self.assertEqual(self.seen(prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted))[-1], 70)
+
+    def test_a_screen_that_cannot_be_asked_once_more_is_asked_when_it_is_put_back(self):
+        # Re-audit of 2.4.2, F-007: the second call failed, 12 counted as the user's, and the screen stayed dark.
+        (self.tmp / 'lowest').write_text('12')
+        real, calls = laptop.put, []
+
+        def second_fails(device, count):
+            calls.append(count)
+            return False if len(calls) == 2 else real(device, count)
+        self.patch(laptop, 'put', second_fails)
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [12, 70, 70])
+        self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())
+
+    def cut_off(self):
+        """The driver stopped at 12, and the run ended before it noted that."""
+        (self.tmp / 'lowest').write_text('12')
+        self.backlight(12)
+        sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, dict(device='intel_backlight', before=70, low=1, pending=True))
+
+    def test_a_level_that_cannot_be_read_for_a_moment_stays_pending(self):
+        # CodeRabbit on 2.4.2: the mark went, and 12 counted as the user's afterwards.
+        self.cut_off()
+        with mock.patch.object(laptop, 'level', lambda device: None):
+            laptop.settle()
+        self.assertTrue(laptop.remembered()['pending'])
+        laptop.restore()
+        self.assertEqual(self.level(), 70)
+
+    def test_a_level_that_cannot_be_read_right_after_it_was_set_stays_pending(self):
+        (self.tmp / 'lowest').write_text('12')
+        real, looks = laptop.level, []
+
+        def second_fails(device):
+            looks.append(device)
+            return None if len(looks) == 2 else real(device)
+        with mock.patch.object(laptop, 'level', second_fails):
+            laptop.lower()
+        self.assertEqual(self.level(), 12)
+        laptop.restore()
+        self.assertEqual(self.level(), 70)
+
+    def test_a_change_that_arrives_after_a_failed_call_is_put_back_also_from_the_drivers_own_lowest(self):
+        # CodeRabbit on 2.4.2: brightnessctl was given up on, the change came all the same, and the driver made 0 or 12 of it.
+        real = laptop.put
+        for lowest in (0, 12):
+            with self.subTest(lowest=lowest):
+                (self.tmp / 'lowest').write_text(str(lowest))
+                self.backlight(70)
+                with mock.patch.object(laptop, 'put', lambda device, count: False):
+                    laptop.lower()
+                self.backlight(lowest)
+                # Asked once more, the driver of this screen makes the same of it.
+                with mock.patch.object(laptop, 'put', lambda device, count, lowest=lowest: real(device, lowest if count == 1 else count)):
+                    laptop.restore()
+                self.assertEqual(self.level(), 70)
+
+    def test_a_level_of_the_users_that_cannot_be_put_back_at_once_is_the_one_to_go_back_to(self):
+        # CodeRabbit on 2.4.2: asked whether 30 was the driver's, the 30 did not come back, and at the end it was 70.
+        self.cut_off()
+        self.backlight(30)
+        real, refuse = laptop.put, [True]
+
+        def put(device, count):
+            return False if count == 30 and refuse else real(device, count)
+        with mock.patch.object(laptop, 'put', put):
+            laptop.settle()
+            self.assertEqual(self.level(), 12)
+            refuse.clear()
+            laptop.restore()
+        self.assertEqual(self.level(), 30)
+
+    def test_a_level_that_cannot_be_read_while_asking_stays_pending(self):
+        # cubic on 2.4.2.
+        real = laptop.level
+        for blind in (2, 3):
+            with self.subTest(blind=blind):
+                self.cut_off()
+                looks = []
+
+                def level(device, looks=looks, blind=blind):
+                    looks.append(device)
+                    return None if len(looks) == blind else real(device)
+                with mock.patch.object(laptop, 'level', level):
+                    laptop.settle()
+                self.assertTrue(laptop.remembered()['pending'])
+                laptop.restore()
+                self.assertEqual(self.level(), 70)
+
+    def test_a_full_disk_does_not_keep_the_screen_dark_nor_the_end_from_going_on(self):
+        # CodeRabbit on 2.4.2: the error went on through restore(), and the colours were not reset.
+        self.cut_off()
+
+        def full(*args, **more):
+            raise OSError(28, 'No space left on device')
+        with mock.patch.object(sunshift, 'atomic_json', full):
+            laptop.restore()
+        self.assertEqual(self.level(), 70)
+
+    def test_a_level_that_cannot_be_taken_back_either_stays_remembered(self):
+        # CodeRabbit on 2.4.2: neither noted nor put back, and the way back was deleted.
+        real, writes = sunshift.atomic_json, []
+
+        def full(path, data, *rest, **more):
+            writes.append(data)
+            if len(writes) == 2:
+                (self.tmp / 'refuse').touch()
+                raise OSError(28, 'No space left on device')
+            return real(path, data, *rest, **more)
+        with mock.patch.object(sunshift, 'atomic_json', full), self.assertRaises(OSError):
+            laptop.lower()
+        self.assertEqual(self.level(), 1)
+        (self.tmp / 'refuse').unlink()
+        laptop.restore()
+        self.assertEqual(self.level(), 70)
+
+    def test_a_level_that_cannot_be_noted_is_taken_back(self):
+        real, writes = sunshift.atomic_json, []
+
+        def full(path, data, *rest, **more):
+            if path.name == laptop.LAPTOP:
+                writes.append(data)
+                if len(writes) == 2:
+                    raise OSError(28, 'No space left on device')
+            return real(path, data, *rest, **more)
+        self.patch(sunshift, 'atomic_json', full)
+        with self.assertRaises(OSError):
+            laptop.lower()
+        self.assertEqual(self.level(), 70)
+        self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())  # else a level of the user's gave way to it later (re-audit, F-016)
 
     def test_a_screen_of_few_levels_with_a_lowest_of_its_own(self):
         (self.tmp / 'lowest').write_text('1')

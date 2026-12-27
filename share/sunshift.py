@@ -1480,12 +1480,11 @@ def quit_sunshift(patience=QUIT_PATIENCE):
             atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
         # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).
         neutral = restart_colors()
-        if neutral:
-            try:
-                ipc('identity')
-                ipc('gamma', 100)
-            except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                neutral = False
+        neutral = leave_neutral() and neutral  # also one that did not end may still take a colour
+        try:
+            ipc('gamma', 100)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            neutral = False
     if not neutral:
         # Said also later, when the panel is opened again: the screen may still be warm or dim (review of 1.9.2, F-009).
         with contextlib.suppress(OSError):
@@ -1554,7 +1553,7 @@ from desktop import (
     ensure_hyprsunset, restart_colors, hyprland_events, Watch, front_info, SHARE, IN_CLOSE_WRITE, IN_MOVED_FROM,
     IN_MOVED_TO, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MOVE_SELF, IN_IGNORED, WATCH_MASK, POLL_FILES,
     watched_names, code_version, Sleeper, LOOK_AGAIN, next_wait, pidfd, close_fd, backlight_files, schedule_wait,
-    profile_wait, forget_old_searches, screen_temperature, KEY_WINDOW, screen_gamma, key_pressed, hyprsunset_conf,
+    profile_wait, forget_old_searches, leave_neutral, stands_neutral, screen_temperature, KEY_WINDOW, screen_gamma, key_pressed, hyprsunset_conf,
     PROFILE_TIME, REASSERT_AFTER_PROFILE, profile_times, read_profile_times, after_profile_time, quit_marked
 )  # noqa: E402,F401
 from screens import (

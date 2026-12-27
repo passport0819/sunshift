@@ -709,6 +709,8 @@ class Teardown(unittest.TestCase):
         self.pgrep(0)  # a hyprsunset runs: never the desktop's own answer
         (self.fake / 'omarchy-shell').write_text(f'#!/bin/sh\necho "omarchy-shell $*" >> {self.tmp / "told"}\n')  # never the real bar
         (self.fake / 'omarchy-shell').chmod(0o755)
+        (self.fake / 'omarchy-restart-hyprsunset').write_text(f'#!/bin/sh\necho restart >> {self.log}\n')
+        (self.fake / 'omarchy-restart-hyprsunset').chmod(0o755)
         self.status = self.tmp / 'status.json'
         self.status.write_text('{"updated": 1, "temperature": 3000}')
         self.lock = self.tmp / 'daemon.lock'
@@ -716,6 +718,12 @@ class Teardown(unittest.TestCase):
     def hyprctl(self, code):
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexit {code}\n')
         (self.fake / 'hyprctl').chmod(0o755)
+
+    # What a hyprsunset is asked and told: one that takes everything (at 3000 K, Sunshift's own), one that says nothing
+    # of its colour, and one that refuses everything, hangs, or is neutral already.
+    RESET = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
+    SILENT = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100']
+    PLAIN = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
 
     def pgrep(self, code):
         (self.fake / 'pgrep').write_text(f'#!/bin/sh\nexit {code}\n')
@@ -762,7 +770,7 @@ class Teardown(unittest.TestCase):
         self.assertEqual(json.loads(self.status.read_text())['temperature'], 3000)
 
     def test_with_no_new_process_the_screens_go_neutral(self):
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), self.SILENT)
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, None))
         self.assertGreater(said['updated'], 1)
@@ -797,25 +805,26 @@ class Teardown(unittest.TestCase):
         # Astra on 2.0, open risks (R1): an update ends the process and leaves the colours for the next one. Switched
         # off in that moment, the service had no process and reset nothing: a warm screen with nothing behind it.
         self.quickly()
-        self.assertEqual(self.run_it(running=False), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(running=False), self.SILENT)
         self.assertTrue(json.loads(self.status.read_text())['stopped'])
 
     def test_a_colour_someone_else_set_meanwhile_stays(self):
         # R1, the other order: Omarchy's own night light (here 4000 K) switched on while the reset waited for a next
         # process. Sunshift's last colour was 3000 K: the reset leaves hyprsunset's colour and resets only the gamma.
         self.quickly()
-        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n'
-                                          '[ "$*" = "hyprsunset temperature" ] && echo 4000\nexit 0\n')
+        self.answers(4000)
         self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset gamma 100'])
         self.assertTrue(json.loads(self.status.read_text())['stopped'])
         # Sunshift's own colour still shown: reset as before.
         self.status.write_text('{\n  "temperature": 4000,\n  "night": 3000\n}')
         self.log.unlink()
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), self.RESET)
 
-    def answers(self, kelvin):
-        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n'
-                                          f'[ "$*" = "hyprsunset temperature" ] && echo {kelvin}\nexit 0\n')
+    def answers(self, kelvin, more=''):
+        """A hyprsunset that stands at this colour and takes the next one; more: what else it does, before that."""
+        (self.tmp / 'kelvin').write_text(f'{kelvin}\n')
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n{more}\n[ "$*" = "hyprsunset temperature" ] && cat {self.tmp}/kelvin\n'
+                                          f'[ "$2" = temperature ] && [ -n "$3" ] && echo "$3" > {self.tmp}/kelvin\nexit 0\n')
 
     def test_omarchys_night_light_reads_off_after_a_warm_colour_was_reset(self):
         # Measured on a full desktop on 27.12.: removed with 2300 K on the screen, the screen went neutral, but hyprsunset
@@ -829,15 +838,117 @@ class Teardown(unittest.TestCase):
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n[ "$*" = "hyprsunset temperature" ] && cat {kelvin}\n'
                                           f'[ "$2" = temperature ] && [ -n "$3" ] && echo "$3" > {kelvin}\nexit 0\n')
         (self.fake / 'omarchy-shell').write_text(f'#!/bin/sh\necho "$* at $(cat {kelvin})" >> {told}\n')
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), self.RESET)
         self.assertEqual(told.read_text(), '-q nightlight refresh at 6500\n')
+
+    def refuses(self, times, how='exit 1'):
+        """hyprsunset names 2300 K and refuses the first so many times to be told another colour."""
+        self.quickly()
+        self.log.unlink(missing_ok=True)
+        (self.tmp / 'refused').write_text('')
+        self.status.write_text('{"temperature": 2300, "sent": 2300}')
+        self.answers(2300, f'[ "$*" = "hyprsunset temperature 6500" ] && [ $(wc -c < {self.tmp}/refused) -lt {times} ] && '
+                           f'{{ printf x >> {self.tmp}/refused; {how}; }}')
+
+    def test_a_refused_6500_is_said_again_so_omarchys_night_light_reads_off(self):
+        # CodeRabbit on 2.4.1: hyprsunset answered the question and refused the next command. The screen went neutral by
+        # `identity`, but the number stayed at 2300 K, and with it Omarchy's icon at on. hyprctl may also end with 0 and
+        # only say so (external review of 2.4.2, F-008): the number is looked at, not how the command ended.
+        for how in ('exit 1', 'echo "error"; exit 0'):
+            for times in (1, 2):
+                with self.subTest(how=how, times=times):
+                    self.refuses(times, how)
+                    self.assertEqual(self.run_it()[-3:], ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+                    self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
+                    self.assertNotIn('restart', self.log.read_text())
+            with self.subTest(how=how, times='always'):  # refused for good: a new hyprsunset forgets the number
+                # It may start with a warm time of its own profile (re-audit of 2.4.2, F-020): told as well. And when even
+                # that fails, it is said.
+                for profile, error in ((6000, None), (4000, None), (None, sunshift.NOT_NEUTRAL)):
+                    self.refuses(99, how)
+                    (self.fake / 'omarchy-restart-hyprsunset').write_text(
+                        f'#!/bin/sh\necho restart >> {self.log}\n' + (f'echo {profile} > {self.tmp}/kelvin; printf %0100d 0 > {self.tmp}/refused\n' if profile else 'exit 1\n'))
+                    calls = self.run_it()
+                    self.assertEqual(calls[:calls.index('restart')].count('hyprsunset temperature 6500'), 4)
+                    self.assertEqual(calls[-2:], ['hyprsunset identity', 'hyprsunset gamma 100'])
+                    self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n' if profile else '2300\n')
+                    self.assertEqual(json.loads(self.status.read_text())['error'], error)
+
+    def test_a_colour_someone_sets_between_two_tries_stays(self):
+        # External review of 2.4.2, F-009: Omarchy's night light, switched on while a refused reset waited, was undone.
+        self.refuses(1, f'echo 4000 > {self.tmp}/kelvin; exit 1')
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset temperature', 'hyprsunset gamma 100'])
+        self.assertEqual((self.tmp / 'kelvin').read_text(), '4000\n')
+
+    def test_a_hyprsunset_that_says_its_colour_only_later_is_told_6500_too(self):
+        # External review of 2.4.2, F-008: without an answer to the first question 6500 K was never sent.
+        self.quickly()
+        self.status.write_text('{"temperature": 2300, "sent": 2300}')
+        self.answers(2300, f'[ "$*" = "hyprsunset temperature" ] && [ ! -e {self.tmp}/asked ] && {{ touch {self.tmp}/asked; exit 0; }}')
+        self.assertNotIn('restart', self.run_it())
+        self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
+        self.assertIsNone(json.loads(self.status.read_text())['error'])
+
+    def test_no_answer_between_two_tries_does_not_end_them(self):
+        # Re-audit of 2.4.2, F-019: refused, then no answer to the next question, and 2300 K stayed.
+        self.refuses(1, f'touch {self.tmp}/mute; exit 1')
+        self.answers(2300, f'[ "$*" = "hyprsunset temperature 6500" ] && [ ! -e {self.tmp}/once ] && {{ touch {self.tmp}/once {self.tmp}/mute; exit 1; }}\n'
+                           f'[ "$*" = "hyprsunset temperature" ] && [ -e {self.tmp}/mute ] && {{ rm {self.tmp}/mute; exit 0; }}')
+        self.run_it()
+        self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
+
+    def test_a_dimming_cut_off_before_its_level_was_noted_is_undone(self):
+        # External review of 2.4.2, F-007: the driver stopped at 12, the file still said 1.
+        self.quickly()
+        light = self.tmp / 'backlight/intel_backlight'
+        light.mkdir(parents=True)
+        self.command = self.command.replace('/sys/class/backlight/', f'{self.tmp}/backlight/')
+        (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\nn=$5; [ "$n" -lt 12 ] && n=12; echo "$n" > {light}/brightness\n')
+        (self.fake / 'brightnessctl').chmod(0o755)
+        # A level the user set before the next start is theirs (CodeRabbit on 2.4.2).
+        # One that refuses the question for now is left for the next start (re-audit of 2.4.2, F-022).
+        light.joinpath('brightness').write_text('30\n')
+        noted = dict(device='intel_backlight', before=70, low=1, pending=True)
+        sunshift.atomic_json(self.tmp / 'laptop.json', noted)
+        plain = (self.fake / 'brightnessctl').read_text()
+        (self.fake / 'brightnessctl').write_text(plain.replace('n=$5;', f'[ -e {self.tmp}/second ] || {{ touch {self.tmp}/second; exit 1; }}; n=$5;'))
+        self.run_it()
+        self.assertEqual((light / 'brightness').read_text().strip(), '30')
+        self.assertEqual(json.loads((self.tmp / 'laptop.json').read_text()), noted)
+        # Asked, but the user's 30 could not be put back at once (cubic on 2.4.2): tried again, else noted for the next start.
+        for failures, level in ((1, '30'), (9, '12')):
+            with self.subTest(failures=failures):
+                (light / 'brightness').write_text('30\n')
+                (self.tmp / 'n').write_text('')
+                sunshift.atomic_json(self.tmp / 'laptop.json', noted)
+                (self.fake / 'brightnessctl').write_text(plain.replace('n=$5;', f'[ "$5" = 30 ] && [ $(wc -c < {self.tmp}/n) -lt {failures} ] && {{ printf x >> {self.tmp}/n; exit 1; }}; n=$5;'))
+                self.run_it()
+                self.assertEqual((light / 'brightness').read_text().strip(), level)
+                left = self.tmp / 'laptop.json'
+                self.assertEqual(json.loads(left.read_text()) if left.exists() else None,
+                                 None if failures == 1 else dict(device='intel_backlight', before=30, low=12, pending=False))
+        (self.fake / 'brightnessctl').write_text(plain)
+        # A 0 of the user's that could not be put back is a level like any other (CodeRabbit on 2.4.2).
+        (light / 'brightness').write_text('12\n')
+        sunshift.atomic_json(self.tmp / 'laptop.json', dict(device='intel_backlight', before=0, low=12))
+        (self.fake / 'brightnessctl').write_text(plain.replace('n=12', 'n=$5'))
+        self.run_it()
+        self.assertEqual((light / 'brightness').read_text().strip(), '0')
+        (self.fake / 'brightnessctl').write_text(plain)
+        for pending, stood, level in ((True, '12', '70'), (False, '12', '12'), (True, '40', '40'), (True, '70', '70')):
+            with self.subTest(pending=pending, stood=stood):
+                (light / 'brightness').write_text(f'{stood}\n')
+                sunshift.atomic_json(self.tmp / 'laptop.json', dict(device='intel_backlight', before=70, low=1) | (dict(pending=True) if pending else {}))
+                self.run_it()
+                self.assertEqual((light / 'brightness').read_text().strip(), level)
+                self.assertFalse((self.tmp / 'laptop.json').exists())
 
     def test_a_screen_already_neutral_is_not_sent_through_6500(self):
         # hyprsunset's 6500 K is a trace warmer than neutral (F-420).
         self.quickly()
         self.status.write_text('{"temperature": 6500, "sent": 6500}')
         self.answers(6500)
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), self.PLAIN)
 
     def test_the_bar_is_not_told_to_look_when_a_next_process_took_over(self):
         # To the next Sunshift a `nightlight refresh` would be a press of the night-light key.
@@ -857,7 +968,7 @@ class Teardown(unittest.TestCase):
         # Switched off in such a moment, the reset took Sunshift's own colour for someone else's and left the screen
         # warm, with no error said. The status now names the colour sent, and the reset compares with that one.
         self.quickly()
-        reset = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100']
+        reset = self.RESET
         for status, shown, own in (('{"temperature": 6064, "sent": 6067}', 6067, True),
                                    ('{\n  "sent": 6067,\n  "temperature": 6064\n}', 6067, True),
                                    ('{"temperature": 6064, "sent": 6067}', 6064, False),  # the fade's step: never on the screen
@@ -867,7 +978,7 @@ class Teardown(unittest.TestCase):
                 self.status.write_text(status)
                 self.log.unlink(missing_ok=True)
                 self.answers(shown)
-                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[3]])
+                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[4]])
                 said = json.loads(self.status.read_text())
                 self.assertEqual((said['stopped'], said['error']), (True, None))
 
@@ -875,7 +986,7 @@ class Teardown(unittest.TestCase):
         # A status that names no colour sent (written by a process of a version before, or by hand): the colour of
         # the fade counts, and one less than the 4 K of a fade's step away from it is still Sunshift's own.
         self.quickly()
-        reset = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100']
+        reset = self.RESET
         for status, shown, own in (('{"temperature": 3000}', 3002, True), ('{"temperature": 3000}', 2997, True),
                                    ('{"temperature": 3000}', 3004, False), ('{"temperature": 3000}', 2996, False),
                                    ('{"temperature": 3000, "sent": null}', 3003, True),
@@ -884,7 +995,7 @@ class Teardown(unittest.TestCase):
                 self.status.write_text(status)
                 self.log.unlink(missing_ok=True)
                 self.answers(shown)
-                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[3]])
+                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[4]])
 
     def test_the_service_tears_down_also_when_its_last_process_left_the_colours(self):
         self.assertIn('if (!daemon.running && !root.coloursLeft) return', SERVICE)
@@ -923,7 +1034,7 @@ class Teardown(unittest.TestCase):
         (self.fake / 'timeout').write_text(f'#!/bin/sh\n[ "$1" = 3 ] || exit 99\nshift\nexec {shutil.which("timeout")} 0.3 "$@"\n')
         (self.fake / 'timeout').chmod(0o755)
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexec {shutil.which("timeout")} 40 tail -f /dev/null\n')
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), self.SILENT)
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, sunshift.NOT_NEUTRAL))
 
@@ -934,7 +1045,7 @@ class Teardown(unittest.TestCase):
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >> {left}\n')
         self.addCleanup(lambda: [os.kill(int(number), signal.SIGKILL) for number in (left.read_text().split() if left.exists() else [])])
         self.run_it()
-        self.assertEqual(len(left.read_text().split()), 3)
+        self.assertEqual(len(left.read_text().split()), len(self.SILENT))
         with open(self.lock, 'w') as free:
             fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -946,7 +1057,7 @@ class Teardown(unittest.TestCase):
         self.quickly()
         self.hyprctl(3)
         self.pgrep(1)
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), self.SILENT)
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, None))
 
@@ -971,7 +1082,7 @@ class Teardown(unittest.TestCase):
         # status, and the reset then wrote over both. Now the reset happens under the lock.
         flock = shutil.which('flock')
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\n{flock} -n {self.lock} true; echo "$* free=$?" >> {self.log}\n')
-        self.assertEqual(self.run_it(), ['hyprsunset temperature free=1', 'hyprsunset identity free=1', 'hyprsunset gamma 100 free=1'])
+        self.assertEqual(self.run_it(), [f'{line} free=1' for line in self.SILENT])
         self.assertTrue(json.loads(self.status.read_text())['stopped'])
         with open(self.lock, 'w') as free:
             fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)  # and it is let go of afterwards
@@ -980,7 +1091,7 @@ class Teardown(unittest.TestCase):
         (self.fake / 'sleep').write_text('#!/bin/sh\nexit 0\n')
         (self.fake / 'sleep').chmod(0o755)
         self.lock = self.tmp / 'gone' / 'daemon.lock'
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), self.SILENT)
         self.assertTrue(json.loads(self.status.read_text())['stopped'])
 
     def test_a_process_that_starts_after_the_last_look_keeps_its_colours(self):

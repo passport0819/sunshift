@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import signal
+import subprocess
 import time
 import types
 from unittest import mock
@@ -29,7 +30,7 @@ class EachScreenStandIn:
     """The screens' helper of the daemon, as a stand-in that says what it was asked."""
 
     def __init__(self, active=False):
-        self.active, self.error, self.fd = active, None, None
+        self.active, self.error, self.fd, self.wish = active, None, None, ()
         self.calls = []
 
     def step(self, neutral, now):
@@ -529,7 +530,7 @@ class Waits(LoopCase):
 
         def ipc(*args):
             if len(args) == 2 and args[0] in ('temperature', 'gamma'):
-                if woke and args[0] == 'temperature':
+                if woke and args[0] == 'temperature' and not shown:
                     told.append(self.mono - woke[0])
                 if woke and tries[0]:
                     tries[0] -= 1
@@ -585,6 +586,304 @@ class Waits(LoopCase):
         self.drive([self.advance, reassertion, look, lambda: reassertion(True), look])
         self.assertEqual(told, [[('identity',)], [('temperature', 6500), ('identity',)]])
 
+    def test_a_start_by_day_finds_the_screen_neutral_and_leaves_it_so(self):
+        # A restart of the bar by day showed hyprsunset's 6500 K for half a second (F-420, left in 2.2 to 2.4).
+        for screen, first in ((dict(temperature='6500', identity='true'), [('identity',)]),
+                              (dict(temperature='6500', identity='false'), [('temperature', 6500), ('identity',)]),
+                              # Started with --identity it names 6000 K: Omarchy's night light reads the number.
+                              (dict(temperature='6000', identity='true'), [('temperature', 6500), ('identity',)])):
+            with self.subTest(screen=screen):
+                self.sent.clear()
+                self.rounds.clear()
+                self.screen.update(screen)
+                self.drive([self.advance])
+                self.assertEqual([args for args in self.told() if args in (('temperature', 6500), ('identity',))], first)
+
+    def test_a_colour_set_between_the_start_and_the_first_send_is_seen(self):
+        # External review of 2.4.2, F-004 and F-014: the start remembered "neutral", and 6500 K was not sent.
+        self.screen.update(temperature='6500', identity='true')
+
+        def other():
+            self.screen.update(temperature='4000', identity='false')
+            (sunshift.CONFIG / 'config.json').write_text(json.dumps(test_sunshift.config(morning='07:00', evening='20:00')))
+            self.advance()
+        self.drive([other, self.advance], prepare=lambda: (sunshift.CONFIG / 'config.json').write_text('{broken'))
+        self.assertIn(('temperature', 6500), self.told())
+
+    def test_a_helper_taken_over_by_day_is_not_sent_through_6500(self):
+        # External review of 2.4.2, F-001.
+        self.each = EachScreenStandIn(active=True)
+        self.each.step = mock.Mock(side_effect=[True, False, False])
+        self.patch(loop, 'hyprsunset_answers', lambda: True)
+        self.screen.update(temperature='6500', identity='true')
+        self.drive([self.advance])
+        self.assertNotIn(('temperature', 6500), self.told())
+        self.assertIn(('identity',), self.told())
+
+    def test_asked_to_end_before_it_sent_anything_it_leaves_hyprsunset_at_6500(self):
+        # External review of 2.4.2, F-002 and F-010; and when the first try is refused.
+        self.screen['temperature'] = '4000'
+        plain, refuse = self.ipc, [True]
+
+        def ipc(*args):
+            answer = plain(*args)
+            if args == ('temperature', 6500) and refuse:
+                refuse.clear()
+                raise RuntimeError('no answer')
+            return answer
+        self.ipc = ipc
+        self.patch(sunshift.time, 'sleep', lambda seconds: None)
+        self.drive(prepare=lambda: (sunshift.CONFIG / 'config.json').write_text('{broken'))
+        self.assertEqual([args for args in self.sent if args in (('temperature', 6500), ('identity',))],
+                         [('temperature', 6500), ('temperature', 6500), ('identity',)])
+
+    def test_a_helper_that_hangs_is_ended_also_when_the_question_runs_out_of_time(self):
+        # External review of 2.4.2, F-003: with good settings, and in a pause with broken ones.
+        plain = self.ipc
+        for broken in (False, True):
+            with self.subTest(broken=broken):
+                self.at(23)
+                self.rounds.clear()
+                self.with_helpers()
+
+                def ipc(*args):
+                    if self.rounds and len(self.helpers) == 1:
+                        raise subprocess.TimeoutExpired('hyprctl', 3)
+                    return plain(*args)
+                self.ipc = ipc
+
+                def hangs(broken=broken):
+                    if broken:
+                        (sunshift.CONFIG / 'config.json').write_text('{broken')
+                    sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+                    self.advance(sunshift.REASSERT_EVERY + 1)
+                self.drive([hangs, self.advance, self.advance, *[lambda: self.advance(20)] * 3], config=dict(neutral_screens=['DP-1']))
+                self.assertEqual(self.helpers[0].signals, ['TERM'])
+                self.assertEqual(len(self.helpers), 2)  # and the next one took its place
+                (sunshift.STATE / 'pause.json').unlink()
+
+    def test_the_next_helper_gets_a_colour_whose_brightness_was_refused_and_no_more_than_100_percent(self):
+        # cubic on 2.4.2.
+        for gamma, refused, told in (('100', True, range(80, 100)), ('150', False, [100])):
+            with self.subTest(gamma=gamma):
+                self.at(23)
+                self.rounds.clear()
+                self.screen.update(temperature='4000', gamma=gamma)
+                self.with_helpers()
+                plain = LoopCase.ipc.__get__(self)
+
+                def ipc(*args, plain=plain, refused=refused):
+                    if refused and len(self.helpers) == 1 and args[0] == 'gamma' and len(args) == 2:
+                        raise RuntimeError('no')
+                    return plain(*args)
+                self.ipc = ipc
+
+                def broken():
+                    (sunshift.CONFIG / 'config.json').write_text('{broken')
+                    self.helpers[0].returncode = 1
+                    self.sent.clear()
+                    self.advance()
+
+                def reasserted(gamma=gamma):
+                    self.screen['gamma'] = gamma
+                    self.advance(sunshift.REASSERT_EVERY)
+                self.drive([reasserted, broken, *[lambda: self.advance(20)] * 3], config=dict(neutral_screens=['DP-1'], brightness=80 if refused else 100))
+                colour, brightness = [args for args in self.told() if len(args) == 2 and args[0] in ('temperature', 'gamma')][:2]
+                self.assertEqual((colour, brightness[0]), (('temperature', 4000), 'gamma'))
+                self.assertIn(brightness[1], told)  # somewhere on the fade to 80 % it was refused
+
+    def test_a_start_whose_question_is_refused_tells_neutral_all_the_same(self):
+        # Re-audit of 2.4.2, F-021: `identity get` refused each time kept every colour and brightness from being sent.
+        self.screen.update(temperature='6500', gamma='60')
+        plain = self.ipc
+
+        def ipc(*args):
+            if args == ('identity', 'get'):
+                raise RuntimeError('unknown request')
+            return plain(*args)
+        self.ipc = ipc
+        self.drive([self.advance])
+        self.assertIn(('identity',), self.told())
+        self.assertTrue([args for args in self.told() if args[0] == 'gamma' and len(args) == 2])
+
+    def test_an_end_that_is_refused_each_time_says_so(self):
+        # Re-audit of 2.4.2, F-018.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        plain, tries = self.ipc, []
+
+        def ipc(*args):
+            if args == ('temperature', 6500):
+                tries.append(args)
+                raise RuntimeError('no')
+            return plain(*args)
+        self.ipc = ipc
+        self.patch(sunshift.time, 'sleep', lambda seconds: None)
+        self.drive([self.advance])
+        self.assertEqual(len(tries), 3)
+        self.assertEqual(self.sent[-1], ('identity',))  # the screen is neutral all the same
+        self.assertEqual(json.loads((sunshift.RUNTIME / 'status.json').read_text())['error'], sunshift.NOT_NEUTRAL)
+
+    def test_an_end_after_a_question_without_an_answer_asks_again(self):
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        plain, mute = self.ipc, []
+
+        def ipc(*args):
+            if args == ('temperature',) and mute:
+                mute.pop()
+                raise RuntimeError('busy')
+            return plain(*args)
+        self.ipc = ipc
+        self.patch(sunshift.time, 'sleep', lambda seconds: None)
+        self.drive([lambda: (self.advance(), mute.append(True))])
+        self.assertIn(('temperature', 6500), self.sent[self.rounds[-1].sent:])
+
+    def test_asked_to_end_while_warm_it_leaves_hyprsunset_at_6500(self):
+        # `identity` alone leaves the warm number, which Omarchy's night light reads as switched on.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.drive([self.advance])
+        self.assertEqual(self.sent[self.rounds[-1].sent:][:3], [('temperature',), ('temperature', 6500), ('identity',)])
+
+    def with_helpers(self):
+        """The daemon's real EachScreen, with stand-ins for the helper's process."""
+        import ctm
+        import screens
+        self.patch(ctm, 'available', lambda: True)
+        self.patch(loop, 'hyprsunset_answers', lambda: True)
+        self.helpers = []
+
+        def spawn():
+            self.helpers.append(test_sunshift.FakeHelper())
+            return self.helpers[-1]
+        self.each = screens.EachScreen(spawn)
+
+    def broken_with_a_helper(self, *steps, config=None, prepare=None):
+        """A screen kept neutral by a helper; the settings break after the first round, and the helper ends in the next."""
+        self.with_helpers()
+
+        def broken():
+            (sunshift.CONFIG / 'config.json').write_text('{broken')
+            self.advance()
+
+        def ended():
+            self.helpers[0].returncode = 1
+            self.sent.clear()
+            self.advance()
+        return self.drive([broken, ended, *steps], config=dict(neutral_screens=['DP-1']) | (config or {}), prepare=prepare)
+
+    def test_a_helper_that_ends_while_the_settings_are_broken_is_replaced_and_told_the_colour(self):
+        # Left in 2.2 to 2.4: it was replaced only after the repair, and until then every screen was neutral.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.broken_with_a_helper(*[lambda: self.advance(20)] * 4)
+        self.assertEqual(len(self.helpers), 2)
+        self.assertIn(('temperature', 4000), self.told())
+        self.assertIn(('gamma', 100), self.told())
+        self.assertEqual(self.rounds[-1].status['error'][:8], self.rounds[2].status['error'][:8])  # and the error stays
+
+    def test_a_replaced_helper_is_told_the_brightness_somebody_else_set(self):
+        # CodeRabbit on 2.4.2: 60 % set by another program stays with good settings, and became 100 % here.
+        self.at(23)
+        self.screen.update(temperature='4000', gamma='100')
+        self.with_helpers()
+
+        def dimmed():
+            self.screen['gamma'] = '60'
+            self.advance(sunshift.REASSERT_EVERY)
+
+        def broken():
+            (sunshift.CONFIG / 'config.json').write_text('{broken')
+            self.helpers[0].returncode = 1
+            self.sent.clear()
+            self.advance()
+        self.drive([dimmed, broken, *[lambda: self.advance(20)] * 3], config=dict(neutral_screens=['DP-1']))
+        self.assertIn(('temperature', 4000), self.told())
+        self.assertEqual([args for args in self.told() if args[0] == 'gamma' and len(args) == 2], [('gamma', 60)])
+
+    def test_a_helper_that_crashes_leaves_the_neutral_screen_neutral_until_the_next_one_starts(self):
+        # Re-audit of 2.4.2, F-011: with good settings hyprsunset was given the warm colour for those seconds.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.with_helpers()
+        started = []
+        real = sunshift.ensure_hyprsunset
+
+        def crashed():
+            self.patch(sunshift, 'ensure_hyprsunset', lambda: started.append(True) or real())
+            self.helpers[0].returncode = 1
+            self.sent.clear()
+            self.advance()
+
+        def look():
+            self.assertEqual((len(self.helpers), [args for args in self.sent if len(args) == 2], started), (1, [], []))
+            self.advance(20)
+        self.drive([crashed, look, self.advance], config=dict(neutral_screens=['DP-1']))
+        self.assertEqual(len(self.helpers), 2)
+        self.assertIn(('temperature', 4000), self.told())
+
+    def test_until_the_next_helper_starts_hyprsunset_is_not_told_the_warm_colour(self):
+        # External review of 2.4.2, F-011: it would colour the screen that stays neutral, too.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.broken_with_a_helper(self.advance)  # the guard waits 2 seconds before the next start
+        self.assertEqual(len(self.helpers), 1)
+        self.assertNotIn(('temperature', 4000), self.told())
+
+    def test_a_helper_that_never_took_the_colour_leaves_it_known(self):
+        # External review of 2.4.2, F-012: a hand-over that failed forgot the colour, and with the settings broken after
+        # that the next helper was told nothing.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        plain, refuse = self.ipc, []
+
+        def ipc(*args):
+            if args == ('temperature', 4000) and refuse:
+                raise RuntimeError('no answer')
+            return plain(*args)
+        self.ipc = ipc
+
+        def chosen():
+            refuse.append(True)
+            sunshift.atomic_json(sunshift.CONFIG / 'config.json', test_sunshift.config(morning='07:00', evening='20:00', neutral_screens=['DP-1']))
+            self.advance()
+
+        def broken():
+            refuse.clear()
+            self.sent.clear()
+            self.helpers[0].returncode = 1
+            (sunshift.CONFIG / 'config.json').write_text('{broken')
+            self.advance()
+        self.with_helpers()
+        self.drive([chosen, broken, *[lambda: self.advance(20)] * 3])
+        self.assertEqual(len(self.helpers), 2)
+        self.assertIn(('temperature', 4000), self.told())
+
+    def test_the_replaced_helper_is_told_neutral_in_a_pause(self):
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.broken_with_a_helper(*[lambda: self.advance(20)] * 4,
+                                  prepare=lambda: sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1)))
+        self.assertEqual(len(self.helpers), 2)
+        self.assertIn(('identity',), self.told())
+        self.assertNotIn(('temperature', 4000), self.told())
+
+    def test_a_replaced_helper_that_does_not_answer_yet_is_told_the_colour_a_round_later(self):
+        self.at(23)
+        plain, refuse = self.ipc, [True]
+
+        def ipc(*args):
+            if args == ('temperature', 4000) and len(self.helpers) == 2 and refuse:
+                refuse.clear()
+                raise RuntimeError('no answer')
+            return plain(*args)
+        self.ipc = ipc
+        self.screen['temperature'] = '4000'
+        self.broken_with_a_helper(*[lambda: self.advance(20)] * 5)
+        self.assertEqual(refuse, [])
+        self.assertIn(('temperature', 4000), self.told())
+
     def test_a_brightness_refused_after_the_colour_went_through_is_tried_again_in_the_next_round(self):
         # External review 22.12., F-007 (F-419): the colour alone counted as sent, the brightness came 5 minutes later.
         self.at(22)
@@ -628,7 +927,7 @@ class Waits(LoopCase):
         ended, other = os.pipe()
         self.addCleanup(os.close, ended)
         self.addCleanup(os.close, other)
-        self.each = mock.Mock(active=False, error=None, fd=ended)
+        self.each = mock.Mock(active=False, error=None, fd=ended, wish=())
         self.each.step.return_value = False
         self.each.due.return_value = None
         watched = []
