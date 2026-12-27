@@ -591,7 +591,7 @@ Item {
       'if grep -q "\\"pending\\": *true" "$l" && [ -r "$b" ] && x=$(cat "$b") && [ "$x" != "$low" ] && [ "$x" != "$was" ]; then timeout 3 brightnessctl -q -d "$v" set "$low" >/dev/null 2>&1 9>&- || open=1; ' +
       'if [ -n "$open" ]; then :; elif [ "$(cat "$b")" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&- || { was=$x; low=$(cat "$b"); ' +
       'sed -i "s/\\(before\\": *\\)[0-9]*/\\1$x/; s/\\(low\\": *\\)[0-9]*/\\1$low/; s/\\(pending\\": *\\)true/\\1false/" "$l"; }; fi; fi; ' +
-      'if [ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$low" ] && [ "$was" -gt 0 ] 2>/dev/null; then ' +
+      'if [ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$low" ] && [ "$was" -ge 0 ] 2>/dev/null; then ' +
       'n=1; until [ "$(cat "$b")" != "$low" ] || timeout 3 brightnessctl -q -d "$v" set "$was" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; [ "$(cat "$b")" = "$low" ] || rm -f "$l"; elif [ -z "$open" ]; then rm -f "$l"; fi; fi; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       't=$(mktemp "$2.XXXXXX") && printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$t" && mv -f "$t" "$2" || rm -f "$t"; }; ' +

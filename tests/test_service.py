@@ -928,6 +928,13 @@ class Teardown(unittest.TestCase):
                 self.assertEqual(json.loads(left.read_text()) if left.exists() else None,
                                  None if failures == 1 else dict(device='intel_backlight', before=30, low=12, pending=False))
         (self.fake / 'brightnessctl').write_text(plain)
+        # A 0 of the user's that could not be put back is a level like any other (CodeRabbit on 2.4.2).
+        (light / 'brightness').write_text('12\n')
+        sunshift.atomic_json(self.tmp / 'laptop.json', dict(device='intel_backlight', before=0, low=12))
+        (self.fake / 'brightnessctl').write_text(plain.replace('n=12', 'n=$5'))
+        self.run_it()
+        self.assertEqual((light / 'brightness').read_text().strip(), '0')
+        (self.fake / 'brightnessctl').write_text(plain)
         for pending, stood, level in ((True, '12', '70'), (False, '12', '12'), (True, '40', '40'), (True, '70', '70')):
             with self.subTest(pending=pending, stood=stood):
                 (light / 'brightness').write_text(f'{stood}\n')
