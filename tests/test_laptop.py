@@ -483,6 +483,39 @@ class Follows(LoopCase):
         self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance())), [1, 30, 30])
         self.assertEqual(self.seen(self.advance), [30, 30, 30])
 
+    def test_the_next_nights_dimming_is_set_though_the_computer_went_off_in_the_last_one(self):
+        # Review of 2.5: turned up during the dimming, then switched off; started again in the next night's bedtime, the
+        # note of the night before counted as this one's, and the screen stayed bright.
+        self.at(23)
+        self.assertEqual(self.seen(lambda: (self.backlight(40), self.advance())), [1, 40, 40])
+        self.advance(1800)  # the same night: the user's level stays
+        self.assertEqual(self.seen(), [40, 40])
+        self.advance(23 * 3600)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [1, 40, 40])
+        # Still at Sunshift's own level: the way back is the one from before.
+        self.at(23)
+        self.backlight(70)
+        (self.tmp / 'refuse').unlink(missing_ok=True)
+        self.end_signal = signal.SIGUSR1
+        self.assertEqual(self.seen(), [1, 1])
+        self.advance(24 * 3600)
+        self.end_signal = signal.SIGTERM
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [1, 70, 70])
+
+    def test_a_dimming_another_profile_took_over_is_still_the_same_after_a_restart(self):
+        self.at(12)
+        self.assertEqual(self.seen(self.candlelight, lambda: (self.backlight(30), self.advance(600)), lambda: (sunshift.profile_action('late-night'), self.advance(5)),
+                                   config=dict(laptop_low=True)), [70, 1, 30, 30, 30])
+        self.assertEqual(self.seen(config=dict(laptop_low=True)), [30, 30])
+
+    def test_a_dimming_with_no_known_start_never_makes_a_note_too_old(self):
+        for profile, late in ((None, False), (dict(started=None), False), (dict(started=5), True)):
+            with self.subTest(profile=profile):
+                self.assertEqual(laptop.began(profile, late, 50, []), 0)
+        self.assertEqual(laptop.began(dict(started=5), False, 50, []), 5)
+        self.assertEqual(laptop.began(dict(started=5000), True, 90000, [(80000, 'sunset', None), (100000, 'sunrise', None)]), 5000)
+        self.assertEqual(laptop.since(dict(device='x')), float('inf'))
+
     def test_what_cannot_be_put_back_is_tried_again_at_the_next_start(self):
         self.at(23)
         self.assertEqual(self.seen((self.tmp / 'refuse').touch), [1, 1, 1])

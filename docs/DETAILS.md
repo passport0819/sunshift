@@ -483,7 +483,18 @@ commands and settings, and machine-readable output such as the JSON of `status`,
 Up to 1.9, `install.sh` set up a background service, a `sunshift` command and changes to the menu, the shortcuts and
 hyprsunset's settings. Sunshift 2 needs none of them, and while that service is installed it does not start beside it:
 the panel says so. Versions 2.0 to 2.4.2 could take 1.9 away; from 2.5 on that tool is no longer part of Sunshift. It
-still works from a copy of 2.4.2. Run these two lines in a terminal of your desktop session:
+still works from a copy of 2.4.2.
+
+First put this version in place, because the tool only switches it on at the end, and restart the bar:
+
+```bash
+omarchy plugin update passport0819.sunshift
+omarchy restart shell
+```
+
+If you installed 1.9 with its `install.sh`, the first line is
+`omarchy plugin add https://github.com/passport0819/sunshift.git --enable` instead. Then run these two lines in a
+terminal of your desktop session:
 
 ```bash
 git clone --depth 1 --branch v2.4.2 https://github.com/passport0819/sunshift.git ~/sunshift-2.4.2

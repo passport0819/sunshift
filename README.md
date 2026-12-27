@@ -51,8 +51,9 @@ the panel is new as well.
 
 ### From Sunshift 1.9.x
 
-Sunshift 1.9 set up a background service, which this version does not start beside. Two lines in a terminal take it away
-and keep your settings: [Updating from Sunshift 1.9](docs/DETAILS.md#updating-from-sunshift-19).
+Sunshift 1.9 set up a background service, which this version does not start beside. Update as above (if you installed 1.9
+with its `install.sh`, use the install command instead) and restart the bar. Then two lines in a terminal take 1.9 away and
+keep your settings: [Updating from Sunshift 1.9](docs/DETAILS.md#updating-from-sunshift-19).
 
 ## Remove
 

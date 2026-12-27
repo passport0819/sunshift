@@ -19,6 +19,8 @@ The slider for pause and hold shows the colour now, and a preview ends when you 
 
 - The laptop's own brightness comes back after a dimming also when its level cannot be read at that very moment. Before,
   Sunshift then forgot where it had stood, and the screen stayed at 1 %.
+- A laptop screen you turned up during the bedtime, on a computer then switched off, is dimmed again the next night, also
+  when the computer is started only after that night's bedtime.
 - Taking the Super + brightness keys out keeps a command of your own that stands behind Sunshift's line in
   `hyprland.lua`, after a comment closed on the same line.
 - **Let Sunshift take over** gives up after a minute also when the command it runs never comes back.

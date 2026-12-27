@@ -416,8 +416,9 @@ class Loop:
         r.goal = target_temperature(r.c, r.is_paused, r.now, r.profile, self.days)
         r.gamma_goal, r.brightness_by = brightness_rule(r.c, r.is_paused, r.now, r.profile, self.days, None if r.timed else r.app)
         may = laptop.allowed(r.c)
-        if self.dark.step(may and laptop.wanted(r.gamma_goal, r.brightness_by), r.gamma_goal,
-                          may and not r.is_paused and (bool(r.profile) or late_share(r.c, r.now, self.days) > 0)):
+        late = late_share(r.c, r.now, self.days) > 0
+        if self.dark.step(may and laptop.wanted(r.gamma_goal, r.brightness_by), r.gamma_goal, may and not r.is_paused and (bool(r.profile) or late),
+                          laptop.began(r.profile, late, r.now, self.days)):
             self.screens = backlight()  # set by Sunshift: not the user turning the screen up or down
         self.matters = self.matters or self.dark.low is None  # putting it back failed: again soon
         # A preview shows its colour at once, over everything else, and leaves quickly when it ends.
