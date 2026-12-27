@@ -4,7 +4,7 @@ Sunshift takes Omarchy's night light over, so its own icon in the bar already sh
 beside it says the same again. Sunshift changes the bar only on that click: "hide" takes "NightLight" out of the list
 of the bar's indicators (`omarchy.indicators` in ~/.config/omarchy/shell.json) and remembers the entry and its place
 in Sunshift's state folder (indicator.json); "show" puts it back there and forgets it. The list is read as Omarchy
-reads it (Indicators.qml), the same way the update from Sunshift 1.9 reads it (migration/common.sh)."""
+reads it (Indicators.qml)."""
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ import time
 
 NAME = 'NightLight'
 WIDGET = 'omarchy.indicators'
-# Omarchy's own list when the bar has none of its own, should Indicators.qml not say (as in migration/common.sh).
+# Omarchy's own list when the bar has none of its own, should Indicators.qml not say.
 FALLBACK = ['PasswordlessSudo', 'ScreenRecording', 'RemoteSession', 'Reminder', 'NightLight', 'Dnd', 'StayAwake']
 PAUSE = 0.3  # between two asks while the bar does not answer
 # Seconds after which no hide is still under way. It writes the memory again before each ask, one ask takes at most 10
@@ -33,7 +33,7 @@ NOT_SURE = ("The bar did not confirm the change to Omarchy's night-light icon in
 
 
 def omarchy_dirs():
-    """Where Omarchy may live, the session's own choice first (OMARCHY_DIRS in migration/common.sh)."""
+    """Where Omarchy may live, the session's own choice first."""
     return [os.environ.get('OMARCHY_PATH') or '/usr/share/omarchy', '/usr/share/omarchy',
             str(Path.home() / '.local/share/omarchy')]
 
@@ -199,8 +199,8 @@ def remembered():
 
 def set_items(build):
     """Write the list with Omarchy's own command, which asks the bar to save it. The bar does not answer while it
-    loads a changed plugin, so ask again for a while (SUNSHIFT_BAR_PATIENCE seconds, 60 if not set), as the update
-    from 1.9 does. Before each ask build(late) reads the bar file again and gives the list to write, or the answer
+    loads a changed plugin, so ask again for a while (SUNSHIFT_BAR_PATIENCE seconds, 60 if not set).
+    Before each ask build(late) reads the bar file again and gives the list to write, or the answer
     when nothing is left to write; late says that an earlier ask ran out of time, which the bar may still have carried
     out. So an indicator added or moved while the bar was busy is not written over (review of 13.12., Codex F-002).
     Omarchy has no way to change one entry or to write only when nothing changed, so a change in the moment between

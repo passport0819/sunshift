@@ -4,7 +4,7 @@ extend-exclude = ["share/vendor"]
 
 [lint]
 select = ["S", "B"]
-# Sunshift is a desktop tool that starts the desktop's own programs (hyprctl, systemctl, omarchy-*)
+# Sunshift is a desktop tool that starts the desktop's own programs (hyprctl, omarchy-*)
 # by name from PATH with fixed argument lists, never through a shell. These two rules flag every such call.
 ignore = ["S603", "S607"]
 

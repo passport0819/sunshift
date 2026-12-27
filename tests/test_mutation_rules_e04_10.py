@@ -150,21 +150,5 @@ sleeper.close()
         self.assertEqual(done.stderr, '')
 
 
-class MenuOfTheOldVersion(TempCase):
-    def test_the_lines_the_old_install_wrote_for_a_home_folder_with_accents_are_still_its_own(self):
-        # The old installer wrote its shortcuts with the home folder's name as it is (jq does not escape accents).
-        spec = importlib.util.spec_from_file_location('menu_of_1_9', ROOT / 'migration' / 'menu.py')
-        menu = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(menu)
-        self.env(HOME='/home/ümlaut')
-        os.environ.pop('XDG_DATA_HOME', None)
-        shortcuts = self.tmp / 'shortcuts.lua'
-        shortcuts.write_text('o.bind("SUPER + ALT + N", "Sunshift: pause / resume", "\'/home/ümlaut/.local/bin/sunshift\' toggle")\n',
-                             encoding='utf-8')
-        self.assertEqual(menu.own_lines(shortcuts), 1, 'nothing in the file is the user\'s own')
-        shortcuts.write_text(shortcuts.read_text(encoding='utf-8') + '-- my own line\n', encoding='utf-8')
-        self.assertEqual(menu.own_lines(shortcuts), 0)
-
-
 if __name__ == '__main__':
     unittest.main()

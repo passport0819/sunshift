@@ -411,70 +411,6 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         self.assertEqual(started, before + [f'queue {off}.001', f'queue {on}'])
         self.assertEqual((revoking, queued), (0, 0))
 
-    def test_the_update_button_names_the_script_it_runs(self):
-        # Final review of 2.1, doku-1: one tooltip named finish-update.sh for all three labels of the button, also for
-        # "Let Sunshift take over", which runs take-over.sh. "Try again" runs what updateScript says at the click.
-        button = re.search(r'PanelButton \{\n(.*?)onClicked: if \(root\.svc\) root\.svc\.finishUpdate\(\)', QML, re.S)[1]
-        tip = re.search(r'tooltipText: (.*)\n', button)[1]
-        script = 'const Logic = (() => { ' + (ROOT / 'ServiceLogic.js').read_text().replace('.pragma library', '') + \
-            '\nreturn { updateScript } })()\n' \
-            'const root = { here: "/plugin/", svc: null }\n' \
-            f'const tip = () => {tip}\n' \
-            'console.log(JSON.stringify(["service", "leftovers", "", "ok"].map(c => { root.svc = { check: c }; return tip() })))'
-        self.assertEqual(self.node(script), ['Runs migration/finish-update.sh from /plugin/'] * 2 +
-                         ['Runs migration/take-over.sh from /plugin/'] * 2)
-
-    def test_the_notes_of_the_update_are_shown_after_it(self):
-        # Final review of 2.1, update-1: where the earlier hyprsunset.conf went, what stays and a step to do by hand
-        # were told only in a terminal; the panel threw them away. They are shown under the update's place, in the
-        # panel's language, until hidden or the next run.
-        box = QML.split('// ---------- What the update noted')[1].split('// ----------')[0]
-        visible = re.search(r'visible: (.*)', box)[1]
-        text = re.search(r'id: updateNotesText\n\s+textFormat: Text.PlainText\n\s+text: (.*)', box)[1]
-        script = f'const root = {{ svc: null, setup: "" }}\nObject.defineProperty(root, "updateNotes", {{ get: () => {binding("updateNotes")} }})\n' \
-            'const seen = []\nfor (const [svc, setup] of [[null, ""], [{}, ""], [{ updateNotes: [] }, ""], ' \
-            '[{ updateNotes: ["a is in b.", "c stays."] }, ""], [{ updateNotes: ["a is in b."] }, "failed"], [{ updateNotes: ["a"] }, "finishing"]]) ' \
-            f'{{ root.svc = svc; root.setup = setup; seen.push([!!({visible}), {text}]) }}\n' \
-            'console.log(JSON.stringify(seen))'
-        seen = self.node(script)
-        self.assertEqual([shown for shown, _ in seen], [False, False, False, True, True, False])
-        self.assertEqual(seen[3][1], 'The update is finished. On the way it noted:\n· a is in b.\n· c stays.')
-        self.assertEqual(seen[4][1], 'Before it stopped, the update noted:\n· a is in b.')
-        self.assertIn('text: root.tr("Hide these notes")', box)
-        self.assertIn('onClicked: if (root.svc) root.svc.updateNotes = []', box)
-
-    def test_the_panel_shows_what_the_update_will_change_before_the_click(self):
-        # FEAT-001: a button opens the list the service got from finish-update.sh --preview, in the panel's language,
-        # above the "Finish the update" button; it shows only where the update from 1.9 can be previewed.
-        shown = binding('canPreview')
-        script = 'const Logic = (() => { ' + (ROOT / 'ServiceLogic.js').read_text().replace('.pragma library', '') + \
-            '\nreturn { canPreview, updateScript } })()\n' \
-            'const root = { svc: null, setup: "" }\nObject.defineProperty(root, "canPreview", { get: () => ' + shown + ' })\n' \
-            'console.log(JSON.stringify([[null, "legacy"], [{ check: "service" }, "legacy"], [{ check: "leftovers" }, "failed"], ' \
-            '[{ check: "" }, "takeover"], [{ check: "service" }, "finishing"], [{ check: "service" }, ""]].map(([svc, setup]) => ' \
-            '{ root.svc = svc; root.setup = setup; return root.canPreview })))'
-        self.assertEqual(self.node(script), [False, True, True, False, False, False])
-        text = re.search(r'  function planText\(\): string \{.*?\n  \}', QML, re.S)[0].replace(': string', '')
-        script = text + '\nconst root = { svc: null, planSteps: [], planNotes: [] }\nroot.planText = planText\n' \
-            'const said = []\n' \
-            'for (const svc of [null, { planning: true }, { planning: false, planned: false }, ' \
-            '{ planning: false, planned: true, planError: "the menu file cannot be read" }, ' \
-            '{ planning: false, planned: true, planError: "" }]) { root.svc = svc; root.planSteps = ["Remove /a", "Reload Hyprland\'s settings"]; ' \
-            'root.planNotes = svc && svc.planned && svc.planError === "" ? ["/b stays."] : []; said.push(root.planText()) }\n' \
-            'console.log(JSON.stringify(said))'
-        said = self.node(script)
-        self.assertEqual(said[:3], ['', 'Looking at what the update would change …', ''])
-        self.assertEqual(said[3], 'No changes were made by this preview. Fix this before updating: the menu file cannot be read\n\n'
-                                  'Steps planned before the problem:\n· Remove /a\n· Reload Hyprland\'s settings')
-        self.assertEqual(said[4], 'Nothing has been changed yet. The update will do this, one step after the other:\n· Remove /a\n'
-                                  '· Reload Hyprland\'s settings\n\nThese stay as they are:\n· /b stays.')
-        box = QML.split('// ---------- Finish the update (only after an update')[1].split('// ----------')[0]
-        self.assertIn('text: root.planOpen ? root.tr("Hide what will change") : root.tr("Show what will change")', box)
-        self.assertIn('onClicked: { root.planOpen = !root.planOpen; if (root.planOpen && root.svc) root.svc.previewUpdate() }', box)
-        self.assertLess(box.index('root.svc.previewUpdate()'), box.index('root.svc.finishUpdate()'))  # before the click
-        self.assertIn('text: root.planText()', box)
-        self.assertIn('onSetupChanged: if (root.setup === "finishing") root.planOpen = false', QML)
-
     def test_fixed_times_say_that_wifi_location_rests(self):
         # Final review of 2.1, datenschutz-1: with fixed times the background lookup sends nothing; the toast of the
         # change and the note under the switch say so, while the switch stays on as saved.
@@ -2023,7 +1959,7 @@ class DayPreviewInPanel(unittest.TestCase):
         curve = self.curve()
         self.assertIn('text: (root.info.curve || []).length < 2 ? root.tr("Today\'s colour curve is not read yet.")\n'
                       '                  : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")\n'
-                      '                  : root.oldService ? root.tr("Finish the update first: until then the screen shows no preview.")\n'
+                      '                  : root.oldService ? root.tr("Sunshift 1.9 rules the screen, so there is no preview.")\n'
                       '                  : root.tr("Sunshift is not running, so there is no screen colour to preview.")', curve)
 
     def test_the_keys_reach_the_curve(self):
@@ -2427,26 +2363,24 @@ console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { pre
         for text in (QML, service, program_text(), (ROOT / 'share/keys.py').read_text()):
             self.assertNotIn('systemctl', text)
 
-    def test_finish_the_update_is_offered_by_the_service(self):
-        # After an update from 1.9.x the service says what is left; the panel only shows it and passes the click on,
-        # so the update goes on when the bar reloads the panel.
+    def test_what_is_left_to_do_comes_from_the_service(self):
+        # The service says what is left; the panel only shows it and passes the click on.
         self.assertIn('readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")', QML)
         self.assertIn('visible: root.setup !== ""', QML)
-        self.assertIn('text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? '
-                      'root.tr("Let Sunshift take over") : root.tr("Finish the update")', QML)
-        self.assertIn('onClicked: if (root.svc) root.svc.finishUpdate()', QML)
+        self.assertIn('onClicked: if (root.svc) root.svc.takeOver()', QML)
         self.assertIn('root.readTick(); root.checkSetup();', function('panelOpened'))
         self.assertIn('function checkSetup() { if (root.svc) root.svc.recheck() }', QML)
-        script = function('setupText') + '\nconst root = { svc: { updateError: "The bar did not answer." } }\n' \
-                 'console.log(JSON.stringify(["legacy", "takeover", "failed", "finishing", "restart", ""].map(setupText)))'
+        script = function('setupText') + '\nconst root = { svc: { takeError: "The bar did not answer." } }\n' \
+                 'console.log(JSON.stringify(["legacy", "takeover", "failed", "taking", "restart", ""].map(setupText)))'
         texts = Functions.node(self, script)
-        self.assertIn('Finish the update takes them away', texts[0])
-        self.assertIn('your Sunshift settings stay', texts[0])
+        # Sunshift 1.9 is only told of; DETAILS says how to take it away, under the heading named here.
+        self.assertIn('“Updating from Sunshift 1.9”', texts[0])
+        self.assertIn('\n## Updating from Sunshift 1.9\n', README)
         # A first install without 1.9 lands in "takeover" too: no word of an update, but the key it is about.
         self.assertEqual(texts[1], "Omarchy's own night light still answers the night-light key (Super + Alt + N). "
                                    'Sunshift can take it over.')
         self.assertNotIn('update', texts[1])
-        self.assertEqual(texts[2], 'The update did not finish: The bar did not answer.')
+        self.assertEqual(texts[2], 'Sunshift could not take over: The bar did not answer.')
         # The button restarts the bar; the command stays named for when the button does nothing.
         self.assertEqual(texts[4:], ['Sunshift was updated. Restart the bar to finish loading it. If the button does '
                                      'nothing, run: omarchy restart shell', ''])
@@ -2470,35 +2404,25 @@ console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { pre
         self.assertIn('onClicked: Quickshell.execDetached(["omarchy", "restart", "shell"])', block)
         self.assertIn('tooltipText: root.tr("Runs omarchy restart shell")', block)
         # Inside the setup block, beside the update's own button.
-        self.assertLess(QML.index('id: restartButton') - QML.index('onClicked: if (root.svc) root.svc.finishUpdate()'), 1200)
+        self.assertLess(QML.index('id: restartButton') - QML.index('onClicked: if (root.svc) root.svc.takeOver()'), 1200)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_the_setup_block_shows_one_button_per_state(self):
         # Review of U13: the check above that the restart button stands apart was always true. The buttons' own
         # visible: and text: expressions, run for each state: which buttons show and what they say.
-        setup = QML[QML.index('// ---------- Finish the update'):QML.index('// ---------- What the update noted')]
+        setup = QML[QML.index('// ---------- What is left to do before'):QML.index('// ---------- The first read failed')]
         buttons = [b for b in re.findall(r'PanelButton \{(.*?)\n {12}\}', setup, re.S)]
-        # The list of what the update will change has its own button, shown by canPreview and tested on its own
-        # (test_the_panel_shows_what_the_update_will_change_before_the_click).
-        self.assertEqual(len([b for b in buttons if 'visible: root.canPreview' in b]), 1)
-        buttons = [b for b in buttons if 'visible: root.canPreview' not in b]
         self.assertEqual(len(buttons), 2)
         exprs = [(re.search(r'\n\s*visible: (.*)', b)[1], re.search(r'\n\s*text: (.*)', b)[1]) for b in buttons]
         script = 'const root = {}\nconst seen = {}\n' \
-                 'for (const state of ["legacy", "takeover", "failed", "finishing", "restart"]) { root.setup = state; ' \
+                 'for (const state of ["legacy", "takeover", "failed", "taking", "restart"]) { root.setup = state; ' \
                  'seen[state] = [' + ', '.join(f'({v}) ? ({t}) : null' for v, t in exprs) + '].filter(x => x !== null) }\n' \
                  'console.log(JSON.stringify(seen))'
         self.assertEqual(Functions.node(self, script), {
-            'legacy': ['Finish the update'], 'takeover': ['Let Sunshift take over'], 'failed': ['Try again'],
-            'finishing': [], 'restart': ['Restart the bar']})
-        # The errors of finish-update.sh are shown in "failed", under "Try again": they ask to try again, and name
-        # no button the panel does not show then.
-        script = (ROOT / 'migration/finish-update.sh').read_text()
-        errors = re.findall(r'(?:echo "Error: |stop_here ")(.*)', script)
-        self.assertNotIn('Finish the update again', ' '.join(errors))
-        self.assertEqual([e for e in errors if 'again' in e and 'try again' not in e.lower() and 'did not start again' not in e], [])
+            'legacy': [], 'takeover': ['Let Sunshift take over'], 'failed': ['Try again'],
+            'taking': [], 'restart': ['Restart the bar']})
 
-    def test_the_service_of_1_9_is_left_alone_until_the_update_is_finished(self):
+    def test_the_service_of_1_9_is_left_alone(self):
         # It would not hear Quit, and Start would put a second Sunshift beside it.
         self.assertIn('readonly property bool oldService: !!root.svc && String(root.svc.check || "") === "service"', QML)
         self.assertIn('visible: !root.stopped && !root.oldService', QML)

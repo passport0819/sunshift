@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.5.0 (2026-12-27)
+
+The slider for pause and hold shows the colour now, and a preview ends when you let go.
+
+### Changed
+
+- While nothing runs, the slider under **FOR A WHILE** stands at the colour the screen shows and follows it. Before, it
+  stood at its right end, whatever the screen showed. A click on a length now keeps the colour shown: in the evening the
+  warm one. For a pause, move the slider to its right end first; a right-click on the bar icon still pauses for an hour
+  at once. As before, moving the slider while a pause or a held colour runs changes the colour and not the end.
+- A preview ends as soon as you let the slider go, and the screen fades back within about a second (before: ten seconds
+  after the last move). That goes for the Evening, Hold and late colour sliders and for today's curve; with the arrow
+  keys it ends about half a second after the last press. The wheel over the bar icon, Enter on the curve and the
+  `preview` command, which have nothing to let go, still show their colour for ten seconds.
+
+### Removed
+
+- **Finish the update**, the tool that took Sunshift 1.9 away after an update to 2.x. With it went every `systemctl`
+  call. Where the service of 1.9 is still installed,
+  Sunshift does not start beside it and the panel says so;
+  [two lines in a terminal](docs/DETAILS.md#updating-from-sunshift-19) take it away with the tool of 2.4.2.
+- The bar command `finishUpdate`. `takeOver` does what the button **Let Sunshift take over** does.
+
 ## 2.4.2 (2026-12-27)
 
 Rare cases that reviews had named and earlier versions left as they were.

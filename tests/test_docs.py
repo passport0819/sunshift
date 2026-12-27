@@ -36,7 +36,7 @@ class Readme(unittest.TestCase):
     def test_install_update_remove_and_the_update_from_1_9(self):
         for line in ('omarchy plugin add https://github.com/passport0819/sunshift.git --enable',
                      'omarchy plugin update passport0819.sunshift', 'omarchy plugin remove passport0819.sunshift',
-                     'Finish the update'):
+                     '](docs/DETAILS.md#updating-from-sunshift-19)'):
             self.assertIn(line, README)
         # Install comes before anything long: within the first 40 lines.
         self.assertLess(README.index('omarchy plugin add'), len('\n'.join(README.splitlines()[:40])))
@@ -65,17 +65,16 @@ class Readme(unittest.TestCase):
         self.assertIn('`"NightLight"`', details)
 
     def test_remove_names_what_an_update_needs_first(self):
-        # migration-1: removed before "Finish the update", the service, keys and command of 1.9 stay and go on, and
+        # migration-1: removed while 1.9 is still installed, the service, keys and command of 1.9 stay and go on, and
         # the command that deletes the state folder takes the only copy of the files from before 1.9 with it.
         # doku-2: the tidying is the work of a 2.1 the bar has loaded, which a 2.0 still running is not.
         part = ' '.join(README[README.index('## Remove'):README.index('## Commands')].split())
-        self.assertIn('**Finish the update** first', part)
+        self.assertIn('take it away first', part)
         self.assertIn('does not end Sunshift 1.9', part)
         self.assertRegex(part, r'After an update from 2\.0[^.]*`omarchy restart shell`')
         details = ' '.join(read(DETAILS_PATH).split('## Removing')[1].split('## Privacy')[0].split())
-        self.assertIn('**Finish the update** first', details)
+        self.assertIn('take it away first', details)
         self.assertIn('does not end Sunshift 1.9', details)
-        self.assertIn('~/.local/share/sunshift/uninstall.sh', details)
         self.assertRegex(details, r'update from 2\.0[^.]*`omarchy restart shell`')
         # The copy is kept by 2.2 and later: "an update changes none of it" held only from there on.
         self.assertIn('from 2.2 on', details)
@@ -245,17 +244,12 @@ class Details(unittest.TestCase):
                       'again once you choose sun times.', part)
 
     def test_the_take_over_names_the_script_it_runs(self):
-        # Final review of 2.1, doku-1: DETAILS said "Let Sunshift take over" runs finish-update.sh. It runs
-        # take-over.sh (ServiceLogic.updateScript), which only enables the plugin again; finish-update.sh by hand
-        # does nothing on a first install without 1.9.
+        # Final review of 2.1, doku-1: DETAILS named another script.
         details = ' '.join(read(DETAILS_PATH).split())
         part = details[details.index('**Let Sunshift take over**'):details.index('## In detail')]
-        self.assertIn('`migration/take-over.sh`', part)
-        self.assertNotIn('finish-update.sh', part)
-        logic = (ROOT / 'ServiceLogic.js').read_text()
-        for name in re.findall(r'migration/[\w.-]+\.sh(?:a256)?\b', read(DETAILS_PATH)):
-            self.assertTrue((ROOT / name).exists(), name)
-        self.assertIn('"migration/take-over.sh"', logic)
+        self.assertIn('`share/take-over.sh`', part)
+        self.assertTrue((ROOT / 'share/take-over.sh').is_file())
+        self.assertIn('"share/take-over.sh"', (ROOT / 'Service.qml').read_text())
 
     def test_what_ends_a_preview_and_drops_wheel_notches_is_said_as_the_bar_does_it(self):
         # Final review of 2.1, doku-2 and leiste-2: DETAILS said the brightness keys do not end a preview, although

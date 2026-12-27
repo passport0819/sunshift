@@ -1,0 +1,155 @@
+"""Lines of the user's own hyprland.lua, found, added and taken out with care, for the optional brightness shortcuts
+(share/keys.py): what stands in a comment or a long string is text, line ends and bytes that are no UTF-8 stay as they
+are, a linked file stays linked, and a file that something else saved meanwhile is left as it is. (Up to 2.4 also what
+took Sunshift 1.9's own lines out again.) The pattern given is that of the line meant; its group "note" is the comment
+behind it."""
+import os
+import re
+import sys
+import tempfile
+
+LONG_COMMENT = re.compile(r'--\[(=*)\[')
+# A long comment (--[[ ... ]], --[==[ ... ]==]) or a long string ([[ ... ]], [=[ ... ]=]): both may span lines, and
+# a line inside them is text, not code (release audit 14.12., A14).
+LONG = re.compile(r'(?:--)?\[(=*)\[')
+
+
+def _sync_folder(folder):
+    # The folder's entry reaches the disk too; a file system that refuses is no error, the file is in place.
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
+def _umask():
+    """The process umask, read without changing it (os.umask can only read by setting). 0o022 when it cannot be read."""
+    try:
+        with open('/proc/self/status', encoding='ascii') as stream:
+            for line in stream:
+                if line.startswith('Umask:'):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0o022
+
+
+class Changed(Exception):
+    """The file is not the one that was read any more: something else saved it meanwhile, so it is left as it is."""
+
+
+def write(path, text, expected=None):
+    """The file's new text. expected: the text it was made from ('' when there was no file), looked at once more right
+    before the file is replaced, so that a version saved meanwhile is not lost (what is left is the moment between
+    that look and the replacement, which no program can close)."""
+    # Beside the real file, so a linked file stays linked and is replaced on its own disk. A temporary file
+    # with a name nobody can guess (F-016 of the 1.8.1 audit), taken away again when anything fails.
+    target = os.path.realpath(path)
+    descriptor, new = tempfile.mkstemp(prefix=os.path.basename(target) + '.', suffix='.sunshift-new', dir=os.path.dirname(target))
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8', errors='surrogateescape', newline='') as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())  # on the disk before it replaces the user's file
+        if os.path.exists(target):
+            os.chmod(new, os.stat(target).st_mode & 0o7777)
+        else:
+            # mkstemp makes the file private; a file made by open() would have followed the umask.
+            os.chmod(new, 0o666 & ~_umask())
+        if expected is not None and (os.path.realpath(path) != target or (lua_text(target) if os.path.exists(target) else '') != expected):
+            raise Changed(f'{path} was changed meanwhile')
+        os.replace(new, target)
+        _sync_folder(os.path.dirname(target))
+    except BaseException:
+        try:
+            os.unlink(new)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def scan(line, closing=None):
+    """Where a line of Lua leaves off: the closing bracket of a long comment or long string still open at its end,
+    or None. Quoted strings and line comments end with the line."""
+    i, n = 0, len(line)
+    while True:
+        if closing:
+            end = line.find(closing, i)
+            if end < 0:
+                return closing
+            i, closing = end + len(closing), None
+            continue
+        if i >= n:
+            return None
+        if line[i] in '"\'':
+            quote, i = line[i], i + 1
+            while i < n and line[i] != quote:
+                i += 2 if line[i] == '\\' else 1
+            i += 1
+            continue
+        opened = LONG.match(line, i)
+        if opened:
+            closing, i = f']{opened[1]}]', opened.end()
+            continue
+        if line.startswith('--', i):
+            return None
+        i += 1
+
+
+def require_lines(lines, pattern):
+    """Where the lines are that the pattern matches. One inside a long comment or a long string is text: it neither
+    loads anything nor is it Sunshift's to remove."""
+    found, closing = [], None
+    for i, line in enumerate(lines):
+        if closing is None and pattern.match(line):
+            found.append(i)
+        closing = scan(line, closing)
+    return found
+
+
+def lua_text(path):
+    """hyprland.lua as text. Line ends stay as they are, and bytes that are not UTF-8 (a comment
+    saved in an older encoding) are carried through and written back as they were: they must not make the file look as
+    if it did not load Sunshift's shortcuts (Codex re-audit 15.12., F-013)."""
+    with open(path, encoding='utf-8', errors='surrogateescape', newline='') as stream:
+        return stream.read()
+
+
+def required(path, pattern):
+    """Exit 0: the line is there; 1: it is not; 2: the file could not be read, which is neither."""
+    try:
+        text = lua_text(path)
+    except OSError as error:
+        print(f'Error: {path} could not be read: {error.strerror}', file=sys.stderr)
+        return 2
+    return 0 if require_lines(text.split('\n'), pattern) else 1
+
+
+def unrequire(path, pattern):
+    """Take the lines the pattern matches out again."""
+    text = lua_text(path)
+    lines = text.split('\n')
+    at = require_lines(lines, pattern)
+    if at:
+        kept = 0
+        for i in reversed(at):
+            note = pattern.match(lines[i])['note'] or ''
+            opened = LONG_COMMENT.match(note)
+            if opened and f']{opened[1]}]' not in note[opened.end():]:
+                lines[i], kept = note, kept + 1  # a long comment that goes on below: its start stays
+            else:
+                del lines[i]
+        i = at[-1] - (len(at) - 1)  # where the last one stood
+        # The line was added after a blank line; take that away again.
+        if not kept and i > 0 and lines[i - 1] in ('', '\r') and lines[i:] in ([], ['']):
+            del lines[i - 1]
+        if lines and not text.endswith('\r'):
+            lines[-1] = lines[-1].removesuffix('\r')  # half a line end, when the last line went and had none
+        write(path, '\n'.join(lines), text)
+    return 0

@@ -2,7 +2,7 @@
 """Mutation testing for the Sunshift program files, on a throw-away copy of the repository.
 
 Why not mutmut alone: most tests of the service start the program as a process of its own (python3 share/sunshift.py ...)
-or run its scripts (migration/menu.py), and mutmut's trampolines are only known to the process that its stats run
+or run its scripts (share/removal.py), and mutmut's trampolines are only known to the process that its stats run
 watches. This tool changes the source text itself, so a started process runs the changed code too.
 
   mutation.py prepare WORK            copy HEAD of this repository to WORK (never touches the repository itself)
@@ -35,13 +35,13 @@ import time
 import tokenize
 
 FILES = ['share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/loop.py', 'share/panel_data.py',
-         'share/solar.py', 'share/removal.py', 'share/keys.py', 'share/indicator.py', 'migration/cleanup.py', 'migration/menu.py']
+         'share/solar.py', 'share/removal.py', 'share/keys.py', 'share/indicator.py', 'share/lualines.py']
 # What the tests of these files do is run the program; the others read texts or the panel and are not meant for this.
 # The tests written against mutants that an earlier run left unnoticed belong here too: without them those mutants
 # come back as survivors, and a test that stopped catching its mutant would never be noticed.
-TEST_FILES = ['test_ctm', 'test_durability', 'test_indicator', 'test_keys', 'test_migration', 'test_places', 'test_removal',
+TEST_FILES = ['test_ctm', 'test_durability', 'test_indicator', 'test_keys', 'test_places', 'test_removal',
               'test_service', 'test_solar', 'test_sunshift', 'test_mutation_desktop', 'test_mutation_gaps', 'test_mutation_holds',
-              'test_mutation_loop', 'test_mutation_migration', 'test_mutation_solar', 'test_mutation_sunshift',
+              'test_mutation_loop', 'test_mutation_lualines', 'test_mutation_solar', 'test_mutation_sunshift',
               'test_mutation_rules_e01_03', 'test_mutation_rules_e04_10', 'test_mutation_rules_e07', 'test_mutation_rules_e09_13',
               'test_mutation_rules_e14_15']
 # What reads the program's text instead of running it: the only tests that can catch a changed message nobody runs.
@@ -286,7 +286,7 @@ def instrument(copy, site, data):
     """Put a few lines at the start of every program file of a copy that start line coverage in whatever process runs it.
     (The tests start programs with a settings of their own, so an environment variable could not reach them.)"""
     rc = copy.parent / f'{copy.name}.coveragerc'
-    rc.write_text('[run]\nsigterm = True\ninclude =\n    */share/*.py\n    */migration/*.py\nomit =\n    */vendor/*\n')
+    rc.write_text('[run]\nsigterm = True\ninclude =\n    */share/*.py\nomit =\n    */vendor/*\n')
     code = ("import atexit as _a, coverage as _c\n"
             "if _c.Coverage.current() is None:\n"
             f"    _v = _c.Coverage(config_file={str(rc)!r}, data_file={str(data / 'd')!r}, data_suffix=True)\n"
@@ -295,7 +295,7 @@ def instrument(copy, site, data):
     # One physical line, so that the lines of the program keep their numbers apart from one shift that is taken back.
     snippet = f"import sys as _s; _s.path.append({str(site)!r}); exec({code!r}); del _s"
     inserted = {}
-    for path in [*(copy / 'share').glob('*.py'), *(copy / 'migration').glob('*.py')]:
+    for path in (copy / 'share').glob('*.py'):
         text = path.read_text()
         tree = ast.parse(text)
         lines = text.split('\n')
@@ -327,7 +327,7 @@ def cover_one(work, python, name, slot):
         stored = coverage.CoverageData(basename=str(file))
         stored.read()
         for measured in stored.measured_files():
-            tail = re.search(r'((?:share|migration)/[^/]+\.py)$', measured)
+            tail = re.search(r'(share/[^/]+\.py)$', measured)
             if tail:
                 at = inserted[tail[1]]
                 lines[tail[1]].update(n if n <= at else n - 1 for n in (stored.lines(measured) or []) if n != at + 1)

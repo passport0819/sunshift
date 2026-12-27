@@ -29,6 +29,9 @@ Sunshift 2.0 was tested on 12 December 2026 on one laptop with one screen, with:
 - hyprsunset 0.4.0
 - Python 3.14
 
+Sunshift 2.5 differs from 2.4 in where the panel's slider for pause and hold stands, in when a preview ends, and in that
+it no longer takes Sunshift 1.9 away.
+
 Sunshift 2.4 differs from 2.3 in the panel's one slider for pause and hold and in that only one of the two runs at a
 time. The panel and the daemon ran in a private Wayland session without a screen on 24 December 2026, by keyboard in
 English and German and by mouse in English.
@@ -110,9 +113,8 @@ so while the plugin is on, the bar switches Omarchy's night light off and hands 
   the night light back to Omarchy.
 
 If the panel says that Omarchy's own night light still answers the key, **Let Sunshift take over** gives the key to
-Sunshift. This can also come on a first install, without Sunshift 1.9. It runs `migration/take-over.sh`, which only
-enables the plugin once more and changes no file; from a terminal the same is
-`omarchy plugin enable passport0819.sunshift`.
+Sunshift. It runs `share/take-over.sh`, which only enables the plugin once more and changes no file; from a terminal
+the same is `omarchy plugin enable passport0819.sunshift`.
 
 ## In detail
 
@@ -147,8 +149,8 @@ enables the plugin once more and changes no file; from a terminal the same is
   late brightness of 60 % and the slider at 100 %, brightness up gives 100 % at once and brightness down 55 %.
   Under a held colour or a profile without its own brightness the screen shows the slider's brightness, so the keys
   step from that.
-- **Pause when you need true colors.** With the slider in the panel at its right end, where it stands when the panel
-  opens, pause for 15 minutes, an hour or three hours, until this evening, until tomorrow evening (the evening starts
+- **Pause when you need true colors.** Move the slider in the panel to its right end (by day it usually stands there
+  already) and pause for 15 minutes, an hour or three hours, until this evening, until tomorrow evening (the evening starts
   as your schedule says, at fixed times as well), or until you resume. A running pause can be extended by 5 minutes or an hour.
   Pausing sets every connected screen back to neutral, external monitors and TVs included.
   A pause file (`~/.local/state/sunshift/pause.json`) changed by hand to an end no clock can show is ignored and
@@ -179,7 +181,8 @@ enables the plugin once more and changes no file; from a terminal the same is
   profile runs moves its end, too. With fixed times the morning is the one on your computer's clock: when its time
   zone changes while Sunshift runs (a trip), the profile ends at the morning of the new clock, on the day it was
   chosen for, or at once if that has passed there. A colour held until the evening follows the new clock the same way.
-- **Hold a colour of your own.** Move the same slider to the left (1000 to 6400 K; its right end is the pause)
+- **Hold a colour of your own.** While nothing runs, the slider stands at the colour the screen shows now, so a click
+  on a length keeps just that. Move it for another colour (1000 to 6400 K; its right end is the pause)
   and choose how long to keep it, with the same choices as a pause: 15 minutes, an hour,
   three hours, until this evening, until tomorrow evening, or until you let go. It holds day and night. While it
   runs, +5 min and +1 hour make it last longer, moving the slider changes the colour but not the end, and **Let go**
@@ -190,8 +193,8 @@ enables the plugin once more and changes no file; from a terminal the same is
   the bar icon by day, `holdColour`) shows at once; a new hold fades in within seconds. The bar icon shows a light bulb and its tooltip says "Hold" while a
   colour is held; a timed hold counts down in the panel like a pause.
 - **See a colour before the evening.** Moving the Evening slider, the Hold slider or the late colour slider under
-  Bedtime shows its colour on the screen at once, also by day, until 10 seconds after the slider last moved; then the screen goes back to what the schedule
-  says. The wheel over the bar icon does the same for the evening colour from the evening on. A preview shows over a pause, a profile or
+  Bedtime shows its colour on the screen at once, also by day, until you let the slider go; then the screen fades back within
+  about a second to what the schedule says. With the arrow keys that is about half a second after the last press. The wheel over the bar icon shows the evening colour for 10 seconds after its last notch, from the evening on. A preview shows over a pause, a profile or
   a held colour. Pausing, resuming, making a pause longer (+5 min, +1 hour), choosing a profile, holding or letting
   go of a colour, the night-light key and Quit end it at once, as does a restart of the bar; so does `Super` +
   brightness down during a timed pause, which ends the pause. Saving a setting does not, nor do the brightness keys
@@ -229,9 +232,9 @@ enables the plugin once more and changes no file; from a terminal the same is
   low is warm, as its two captions at the left say; "now" stands at the dot where there is room. Hovering over the
   big Kelvin number says that lower Kelvin is warmer light.
   **The curve is also a preview of the day** (since 2.2): the pointer over it marks a time with its clock and
-  colour; held and dragged along it, the screen shows the colour of each time for a moment, 10 seconds after the
-  last move, as the colour sliders do. With the keyboard the cursor stops on the curve: Left and Right walk the day
-  by a quarter of an hour, Shift + Left or Right by an hour, Enter shows the time under the cursor (at first now).
+  colour; held and dragged along it, the screen shows the colour of each time until you let go, as
+  the colour sliders do. With the keyboard the cursor stops on the curve: Left and Right walk the day
+  by a quarter of an hour, Shift + Left or Right by an hour, Enter shows the time under the cursor (at first now) for 10 seconds.
   Only the colour is previewed, not the brightness; while Sunshift is not running, the curve says so instead. Schedule, colours and location,
   set once and rarely changed, are behind **Show settings** at the bottom of the panel, beside Quit, so pause,
   profiles, hold, apps and Quit fit on a small screen.
@@ -261,8 +264,8 @@ Click the icon in the bar to open the panel. The icon shows the time of day: sun
 sign while paused, a light bulb during a profile or a held colour, a warning sign when something went wrong, and a
 power sign after you quit Sunshift. Right-click the icon to pause for an hour or resume, or to start Sunshift again
 after quitting it. While a listed app or a full-screen window pauses Sunshift, the right click starts no pause of
-its own: that pause ends when the app leaves the front. While Sunshift is not running and this bar cannot start it (an update from 1.9 that is not
-finished), the right click opens the panel instead.
+its own: that pause ends when the app leaves the front. While Sunshift is not running and this bar cannot start it (Sunshift 1.9 is still
+installed), the right click opens the panel instead.
 
 Turn the mouse wheel over the icon to make the screen warmer (up) or cooler (down) by 100 K a notch, without opening
 the panel; while the wheel turns, the new value stands beside the icon, and the tooltip names it too. A touchpad's
@@ -364,7 +367,7 @@ omarchy-shell passport0819.sunshift locateOnline Bern                        # a
 omarchy-shell passport0819.sunshift set '{"osm_search": true}'               # online searches also ask OpenStreetMap
 omarchy-shell passport0819.sunshift forgetSearches                           # remove the saved online searches
 omarchy-shell passport0819.sunshift repairSettings                          # set a damaged settings file aside, start with defaults
-omarchy-shell passport0819.sunshift finishUpdate                             # as the panel's button, after an update from 1.9
+omarchy-shell passport0819.sunshift takeOver                                 # as the button "Let Sunshift take over"
 omarchy-shell passport0819.sunshift screens                                  # the screens and their choice (see result)
 omarchy-shell passport0819.sunshift screen DP-1 neutral                      # DP-1 stays neutral; follow: it follows again
 ```
@@ -477,60 +480,22 @@ commands and settings, and machine-readable output such as the JSON of `status`,
 
 ## Updating from Sunshift 1.9
 
-Up to 1.9, `install.sh` set up a background service, a `sunshift` command and changes to the menu, the shortcuts
-and hyprsunset's settings. Sunshift 2 needs none of them. After the update (`omarchy plugin update
-passport0819.sunshift`, or `omarchy plugin add` as in the README if you installed with `install.sh`) restart the bar
-(`omarchy restart shell`), open the panel and click **Finish the update**. It stops and removes the old service and
-command, puts back your earlier `hyprsunset.conf` and menu file, takes Sunshift's line and shortcut file out of
-Hyprland's settings and removes the old panel, as the `uninstall.sh` of 1.9.3 did. Your Sunshift settings, a running
-pause and your saved searches stay. Omarchy's night-light icon, which 1.9 took out of the bar, stays out: Sunshift's
-own icon shows the state. **Show Omarchy's night-light icon** in the panel's settings brings it back to where it was
-(see [Omarchy's night-light icon](#omarchys-night-light-icon)). Until you click it, the old service keeps the schedule and
-Sunshift 2 does not start beside it.
+Up to 1.9, `install.sh` set up a background service, a `sunshift` command and changes to the menu, the shortcuts and
+hyprsunset's settings. Sunshift 2 needs none of them, and while that service is installed it does not start beside it:
+the panel says so. Versions 2.0 to 2.4.2 could take 1.9 away; from 2.5 on that tool is no longer part of Sunshift. It
+still works from a copy of 2.4.2. Run these two lines in a terminal of your desktop session:
 
-Before you click, **Show what will change** lists what the update would do: the service it would stop, each file or
-folder it would remove (a folder that goes with everything in it is one line), each file it would put back or take
-lines out of, and what stays as it is and why. Nothing is changed by looking: the panel runs the same script with
-`--preview` (`bash migration/finish-update.sh --preview` from a terminal prints every file, one `Would:` line each),
-which checks the menu file and whether the old program folder can be marked for removal before the service stops.
-If the preview stops with an error, you can still see the steps it had already listed. The list is made again
-each time you open it. A preview cannot predict a failed write or a service that refuses to
-stop. The real update may already have completed some steps when a later step fails. Fix the problem and run it
-again. The script takes no other option.
+```bash
+git clone --depth 1 --branch v2.4.2 https://github.com/passport0819/sunshift.git ~/sunshift-2.4.2
+bash ~/sunshift-2.4.2/migration/finish-update.sh
+```
 
-The button runs `migration/finish-update.sh` from the plugin's folder; you can run it from a terminal of your
-desktop session too, or say `omarchy-shell passport0819.sunshift finishUpdate`. It can be run again: what is already
-undone is left alone, and a run that failed is finished by the next one once the cause is gone, also one cut off (a
-power cut, say) while it removed the old program: a mark it leaves in that folder first says that it is 1.9's. From the old
-program folder `~/.local/share/sunshift` and the install backup only the files Sunshift 1.9 put there go, one by
-one, never a whole folder and never through a link: a file of your own there, or one behind a link, stays, and
-the output names the folder that stays with it. A file of 1.9 that you changed since is not lost either. The files are judged by what they hold:
-
-- The service file `sunshift.service`: when you changed a line and it still starts the program of 1.9, the service is
-  stopped and disabled, because its program goes, and your file is kept beside it as
-  `sunshift.service.before-sunshift-2`, a name systemd does not read. A `sunshift.service` that starts anything else,
-  also a `sunshift.py` in a folder of your own, is yours: it is neither stopped nor removed. If it runs a Sunshift of
-  your own, the one in the bar cannot start beside it; the output says so and how to end it.
-- The files of the old program in `~/.local/share/sunshift`: each one that is not as a release from 1.3.0 to 1.9.4
-  installed it (`migration/program-of-1-9.sha256` lists them) is kept in `~/.local/share/sunshift-changed-files`. The
-  index of the place list and Python's compiled copies, which the program made itself, are not kept.
-- The menu file: when a line between Sunshift's marks is not one 1.9 wrote, the whole file as it was is kept beside it
-  as `omarchy-menu.jsonc.before-sunshift-2` before the rows go.
-- The addition for hyprsunset's service (`hyprsunset.service.d/sunshift.conf`) and the old panel folder
-  `~/.config/omarchy/plugins/sunshift.panel` stay where they are when you changed them; the panel folder stays whole
-  when its `Panel.qml` or `manifest.json` was changed.
-
-When one of these names is taken, a number is put behind it. The files are kept before anything is removed; when one
-cannot be kept, nothing is changed. The output and the preview name each of them, and the panel does not offer
-**Finish the update** again because of them. `hyprland.lua`, the menu file and `hyprsunset.conf` are compared once more
-with what was read right before they are replaced: when something else saved one meanwhile, it stays as it is and the
-update asks you to try again. Only a save in the very moment between that look and the replacement cannot be seen. A menu file that cannot be read, or one that is a link to a file
-that cannot be reached right now (on a drive that is not mounted, say), stops the update before anything changes:
-Sunshift's rows may be in it, and they would come back with it. After a run from the button the panel shows these notes (where an
-earlier `hyprsunset.conf` was put, what stays and why, a step left to do by hand) until you hide them or the bar
-restarts. The `Super` + brightness keys of 1.9 go with the old shortcut file: add them again with the
-button in the panel's settings. A shortcut file with lines of your own stays; the keys of 1.9 in it do nothing any more,
-because the command they run is gone, so you can delete those lines. The `sunshift` command is gone; see [Commands](#commands).
+It stops and removes the old service and command, puts back your earlier `hyprsunset.conf` and menu file, takes
+Sunshift's line and shortcut file out of Hyprland's settings and removes the old panel. Your Sunshift settings, a
+running pause and your saved searches stay, and files of 1.9 that you changed are kept; the output says where. With
+`--preview` behind the second line it only lists what it would do. Then open the panel: Sunshift starts by itself. The
+folder `~/sunshift-2.4.2` can go. [The DETAILS of 2.4.2](https://github.com/passport0819/sunshift/blob/v2.4.2/docs/DETAILS.md#updating-from-sunshift-19)
+describe every step.
 
 ## Removing
 
@@ -539,7 +504,7 @@ night-light key and menu entries back to Omarchy. A colour that is not the one S
 own night light was switched on meanwhile. Removed while it is switched on, Sunshift also tidies up after
 itself: it takes its `Super` + brightness keys out of Hyprland's settings (a key or note of your own in
 `~/.config/hypr/sunshift_keys.lua` stays, and the file with it), and it puts Omarchy's night-light icon back at its
-place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-light icon** or in the update from 1.9.
+place if Sunshift took it out of the bar, by the button **Hide Omarchy's night-light icon** or in the update from 1.9 (up to 2.4.2).
 An icon you hid in Omarchy's own settings stays hidden. As the plugin's folder is gone at once, this runs from a copy
 of the few files it needs, kept in Sunshift's state folder (`~/.local/state/sunshift/removal`) whenever the bar
 starts Sunshift, from 2.2 on; switching it off (`omarchy plugin disable`), an update or a restart of the bar changes
@@ -557,15 +522,8 @@ switch it on, or start it yourself, for example for the times in your `hyprsunse
 
 After an update, two things come first:
 
-- After an update from 1.9, click **Finish the update** first: removing the plugin does not end Sunshift 1.9. Until
-  that click the old service keeps the schedule and colours the screens, and its keys, its menu entries and the
-  `sunshift` command stay, also after the plugin is gone. If you removed the plugin without the click,
-  install Sunshift again (the install command in the README), open the panel, click **Finish the update**, and then
-  remove the plugin. The uninstaller of 1.9, `~/.local/share/sunshift/uninstall.sh`, ends 1.9 too, but it removes the
-  service, the addition for hyprsunset's service, the program, the `sunshift` command, the old panel and the shortcut
-  file `~/.config/hypr/sunshift.lua` by their names, with everything between Sunshift's marks in the menu file, and the one of 1.9.1 and older puts the `hyprsunset.conf`
-  from before Sunshift over yours without a look at it. Copy any of these files you changed before you run it. What
-  Sunshift remembers (`~/.local/state/sunshift`) goes with it; your settings stay.
+- Is Sunshift 1.9 still installed, take it away first (see [Updating from Sunshift 1.9](#updating-from-sunshift-19)):
+  removing the plugin does not end Sunshift 1.9, whose service, keys, menu entries and `sunshift` command stay.
 - After an update from 2.0, restart the bar once (`omarchy restart shell`, or log in anew) before you remove
   Sunshift. The tidying is the work of the 2.2 that the bar has loaded; a bar that still runs the 2.0 it loaded
   before the update keeps no copy and tidies nothing. Removed without the restart: see "Already removed" below.
@@ -575,10 +533,9 @@ then remove it. Already removed: take the keys out by hand (see [Super + brightn
 and add `"NightLight"` to the `items` of `omarchy.indicators` in `~/.config/omarchy/shell.json`
 (`omarchy bar set omarchy.indicators items '<the list>' --json`).
 
-Your settings and what Sunshift remembers stay for a later install. Not after an update from 1.9 that is not
-finished yet: `~/.local/state/sunshift/install-backup` then holds your files from before Sunshift 1.9 (your earlier
-`hyprsunset.conf` and menu file), in their only copy, until **Finish the update** (or the uninstaller of 1.9, see above) has put
-them back. To remove the settings and what Sunshift remembers too, wait about twenty seconds after removing the plugin,
+Your settings and what Sunshift remembers stay for a later install. While Sunshift 1.9 is still installed, do not delete
+what Sunshift remembers: `~/.local/state/sunshift/install-backup` then holds your files from before Sunshift 1.9 (your
+earlier `hyprsunset.conf` and menu file), in their only copy. To remove the settings and what Sunshift remembers too, wait about twenty seconds after removing the plugin,
 until the keys are gone, the icon is back and a laptop's screen at 1 % is as bright as before: the tidying starts from the folder this deletes. Once it has started it
 finishes without that folder; deleted before that, the keys and the icon stay as they are.
 

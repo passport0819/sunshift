@@ -127,21 +127,12 @@ Panel {
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
   readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
-  // What is left to do after an update, as the service says it (ServiceLogic.updateState): "legacy" (Sunshift 1.9.x
-  // is still installed), "takeover" (Omarchy's own night light still answers the night-light key), "finishing",
-  // "failed", or "" when all is done. "restart": this panel is newer than the running bar, which has no Sunshift
-  // service yet.
-  // The notes of the update's last run (an older service, until the bar restarts after an update, has none).
-  readonly property var updateNotes: root.svc && Array.isArray(root.svc.updateNotes) ? root.svc.updateNotes : []
-  // "Show what will change": what finish-update.sh --preview said (the service asks it; it changes nothing).
-  property bool planOpen: false
-  readonly property var planSteps: root.svc && Array.isArray(root.svc.planSteps) ? root.svc.planSteps : []
-  readonly property var planNotes: root.svc && Array.isArray(root.svc.planNotes) ? root.svc.planNotes : []
-  readonly property bool canPreview: !!root.svc && (root.setup === "legacy" || root.setup === "failed") && Logic.canPreview(root.svc.check)
-  onSetupChanged: if (root.setup === "finishing") root.planOpen = false
+  // What is left to do, as the service says it (ServiceLogic.updateState): "legacy" (the service of Sunshift 1.9 is still
+  // installed), "takeover" (Omarchy's own night light still answers the night-light key), "taking", "failed", or ""
+  // when all is done. "restart": this panel is newer than the running bar, which has no Sunshift service yet.
   readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")
   property bool svcWaited: false  // the service is loaded beside the panel: "restart" is said only once it had its time
-  // The service of Sunshift 1.9 is still in charge of the screen, until "Finish the update".
+  // The service of Sunshift 1.9 is still in charge of the screen, until the user takes that version away.
   readonly property bool oldService: !!root.svc && String(root.svc.check || "") === "service"
 
   readonly property color fg: root.bar ? root.bar.foreground : Commons.Color.foreground
@@ -359,7 +350,7 @@ Panel {
   Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }
   // Whether Sunshift 1.9.x is still installed is asked by the service when the bar starts; opening the panel asks
   // again, and so does every few seconds of an open panel while something is left to do.
-  Timer { interval: 4000; running: root.opened && root.setup !== "" && root.setup !== "finishing"; repeat: true; onTriggered: root.checkSetup() }
+  Timer { interval: 4000; running: root.opened && root.setup !== "" && root.setup !== "taking"; repeat: true; onTriggered: root.checkSetup() }
   function checkSetup() { if (root.svc) root.svc.recheck() }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
   // Suggestions come from the place list on this computer, once typing pauses for a moment.
@@ -371,21 +362,7 @@ Panel {
   readonly property string preparing: root.tr("Preparing the place list on this computer, once per version …")
   function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.searchFailed(root.tr("Location search took too long. Check your connection and try again. Your saved location is unchanged.")) }
 
-  function planText(): string {
-    if (!root.svc) return ""
-    if (root.svc.planning) return root.tr("Looking at what the update would change …")
-    if (!root.svc.planned) return ""
-    var failed = root.svc.planError !== ""
-    var message = failed
-      ? root.tr("No changes were made by this preview. Fix this before updating: %1", root.loc(root.svc.planError))
-      : root.tr("Nothing has been changed yet. The update will do this, one step after the other:")
-    if (failed && root.planSteps.length) message += "\n\n" + root.tr("Steps planned before the problem:")
-    root.planSteps.forEach(function (step) { message += "\n" + "· " + root.loc(step) })
-    if (root.planNotes.length) message += "\n\n" + root.tr("These stay as they are:")
-    root.planNotes.forEach(function (note) { message += "\n" + "· " + root.loc(note) })
-    return message
-  }
-  function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("The update did not finish: %1", root.loc(root.svc ? root.svc.updateError : "")) : state === "finishing" ? root.tr("Finishing the update …") : state === "restart" ? (root.svc && root.svc.newVersion ? root.tr("Sunshift %1 is installed, but this bar still runs %2. Restart the bar to load it. If the button does nothing, run: omarchy restart shell", root.svc.newVersion, root.svc.loadedVersion) : root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell")) : "" }
+  function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 1.9 is still installed and rules the screen, so this version does not start beside it. How to take it away: github.com/passport0819/sunshift, docs/DETAILS.md, “Updating from Sunshift 1.9”.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("Sunshift could not take over: %1", root.loc(root.svc ? root.svc.takeError : "")) : state === "taking" ? root.tr("Sunshift takes over …") : state === "restart" ? (root.svc && root.svc.newVersion ? root.tr("Sunshift %1 is installed, but this bar still runs %2. Restart the bar to load it. If the button does nothing, run: omarchy restart shell", root.svc.newVersion, root.svc.loadedVersion) : root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell")) : "" }
 
   Process {
     id: infoProc
@@ -1172,7 +1149,7 @@ Panel {
           width: scrollArea.availableWidth
           spacing: Style.space(12)
 
-          // ---------- Finish the update (only after an update from Sunshift 1.9.x) ----------
+          // ---------- What is left to do before Sunshift has the screen and the key ----------
           Column {
             visible: root.setup !== ""
             width: parent.width
@@ -1188,37 +1165,14 @@ Panel {
               width: parent.width
             }
 
-            // What the update would change, before the click: the same rules as the update, nothing is written.
             PanelButton {
               root: rootItem
-              visible: root.canPreview
+              visible: root.setup === "takeover" || root.setup === "failed"
               width: parent.width
-              text: root.planOpen ? root.tr("Hide what will change") : root.tr("Show what will change")
-              onClicked: { root.planOpen = !root.planOpen; if (root.planOpen && root.svc) root.svc.previewUpdate() }
-            }
-
-            Text {
-              id: planListText
-              visible: root.canPreview && root.planOpen && text !== ""
-              textFormat: Text.PlainText
-              text: root.planText()
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.Wrap
-              width: parent.width
-            }
-
-            PanelButton {
-              root: rootItem
-              visible: root.setup !== "finishing" && root.setup !== "restart"
-              width: parent.width
-              // "takeover" also comes on a first install without 1.9, when nothing was updated: the button says what it does.
-              text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? root.tr("Let Sunshift take over") : root.tr("Finish the update")
+              text: root.setup === "failed" ? root.tr("Try again") : root.tr("Let Sunshift take over")
               active: true
-              // The script that runs at the click: finish-update.sh after 1.9, else take-over.sh, also for "Try again".
-              tooltipText: root.tr("Runs %1 from %2", Logic.updateScript(root.svc ? root.svc.check : ""), root.here)
-              onClicked: if (root.svc) root.svc.finishUpdate()
+              tooltipText: root.tr("Runs %1 from %2", "share/take-over.sh", root.here)
+              onClicked: if (root.svc) root.svc.takeOver()
             }
 
             // The panel is newer than the running bar, which has no Sunshift service yet. The restart ends the bar and
@@ -1232,33 +1186,6 @@ Panel {
               active: true
               tooltipText: root.tr("Runs omarchy restart shell")
               onClicked: Quickshell.execDetached(["omarchy", "restart", "shell"])
-            }
-          }
-
-          // ---------- What the update noted (final review of 2.1, update-1) ----------
-          // Where an earlier hyprsunset.conf was put, what stays and why, a step left to do by hand: before, only a run
-          // from a terminal showed it. Kept by the service until the next run, the bar's restart or Hide.
-          Column {
-            visible: root.updateNotes.length > 0 && root.setup !== "finishing"
-            width: parent.width
-            spacing: Style.space(8)
-
-            Text {
-              id: updateNotesText
-              textFormat: Text.PlainText
-              text: (root.setup === "failed" ? root.tr("Before it stopped, the update noted:") : root.tr("The update is finished. On the way it noted:")) + root.updateNotes.map(function (note) { return "\n" + "· " + root.loc(note) }).join("")
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.Wrap
-              width: parent.width
-            }
-
-            PanelButton {
-              root: rootItem
-              width: parent.width
-              text: root.tr("Hide these notes")
-              onClicked: if (root.svc) root.svc.updateNotes = []
             }
           }
 
@@ -1374,7 +1301,7 @@ Panel {
                 visible: dayArea.containsMouse && !dayArea.pressed
                 text: (root.info.curve || []).length < 2 ? root.tr("Today's colour curve is not read yet.")
                   : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")
-                  : root.oldService ? root.tr("Finish the update first: until then the screen shows no preview.")
+                  : root.oldService ? root.tr("Sunshift 1.9 rules the screen, so there is no preview.")
                   : root.tr("Sunshift is not running, so there is no screen colour to preview.")
                 fontFamily: root.fontFamily
               }

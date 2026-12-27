@@ -6462,6 +6462,16 @@ class DaemonPreview(TempCase):
         self.assertEqual((shown['temperature'], shown['paused']), (3000, True))
         self.assertEqual((after['target'], after['paused'], after['preview']), (6500, True, None))
 
+    def test_a_preview_of_neutral_starts_no_fresh_hyprsunset(self):
+        # 27.12.: after a warm colour the first neutral one restarts hyprsunset, up to 3 seconds in which the slider was
+        # let go and the screen did not go back. A pause after it still does.
+        def hold(clock):
+            sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3300, until=-1))
+            self.patch(sunshift, 'restart_colors', lambda: self.sent.append(('restart',)) or True)
+        self.run_daemon([lambda clock: sunshift.preview_action(6500), lambda clock: sunshift.preview_action('off')], prepare=hold)
+        self.assertIn(('temperature', 6500), self.sent)
+        self.assertNotIn(('restart',), self.sent)
+
     def test_it_shows_over_a_hold_and_the_hold_comes_back(self):
         def hold(clock):
             sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3300, until=-1))

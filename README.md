@@ -51,9 +51,8 @@ the panel is new as well.
 
 ### From Sunshift 1.9.x
 
-1. Update as above (or run the install command if you installed 1.9 with its `install.sh`), then restart the bar: `omarchy restart shell`, or **Restart the bar** when the panel offers it.
-2. Open the panel, look at **Show what will change** if you like, and click **Finish the update**: it removes the old service, command and changes to the menu, the shortcuts and hyprsunset's settings, and puts your earlier files back. A file of 1.9 that you changed yourself stays, or is kept under another name when it cannot stay in use; the panel then says where.
-3. Your settings, a running pause and your saved searches stay; `sunshift …` is now `omarchy-shell passport0819.sunshift …`. [More](docs/DETAILS.md#updating-from-sunshift-19)
+Sunshift 1.9 set up a background service, which this version does not start beside. Two lines in a terminal take it away
+and keep your settings: [Updating from Sunshift 1.9](docs/DETAILS.md#updating-from-sunshift-19).
 
 ## Remove
 
@@ -63,12 +62,12 @@ omarchy plugin remove passport0819.sunshift
 
 This ends Sunshift, sets every screen back to neutral, and gives the night-light key back to Omarchy. It also takes
 out the `Super` + brightness keys if you added them (lines of your own in their file stay), and brings Omarchy's
-night-light icon back if Sunshift took it out of the bar (by its button, or the update from 1.9 did). That needs
+night-light icon back if Sunshift took it out of the bar (by its button, or in the update from 1.9). That needs
 Sunshift switched on while you remove it; [DETAILS](docs/DETAILS.md#removing) says what to do otherwise, and how to
 remove your settings and the place index (about 51 MB in `~/.cache/sunshift`), which stay for a later install.
 
-Two things come first after an update. After an update from 1.9, click **Finish the update** first: removing the
-plugin does not end Sunshift 1.9, whose service, keys and command stay until then. After an update from 2.0, restart
+Two things come first. Is Sunshift 1.9 still installed, take it away first (see above): removing the
+plugin does not end Sunshift 1.9, whose service, keys and command stay. After an update from 2.0, restart
 the bar once (`omarchy restart shell`) before you remove Sunshift, so that the bar runs the version that tidies up.
 
 ## Commands

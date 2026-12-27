@@ -35,9 +35,8 @@ TAKEN = 'Super + brightness keys are already used on your desktop, so Sunshift a
 
 
 def lua():
-    """The handling of lines in hyprland.lua (comments, long comments, a careful write) that took Sunshift 1.9's own
-    line out again: the same code, used here with another line."""
-    spec = importlib.util.spec_from_file_location('sunshift_lua_lines', Path(__file__).resolve().parent.parent / 'migration' / 'menu.py')
+    """The handling of lines in hyprland.lua (comments, long comments, a careful write)."""
+    spec = importlib.util.spec_from_file_location('sunshift_lua_lines', Path(__file__).resolve().parent / 'lualines.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

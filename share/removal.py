@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Sunshift's changes outside its own folders go with it when the plugin is removed: the optional Super + brightness
 keys (keys.remove, which keeps lines of the user's own) and, when Sunshift took it out, Omarchy's night-light icon,
-back at its place (by the panel's button, or by the update from 1.9: both remember it). An icon the user hid in
+back at its place (by the panel's button, or by the update from 1.9 up to 2.4: both remember it). An icon the user hid in
 Omarchy is not Sunshift's to show, so it stays hidden.
 
 `omarchy plugin remove` switches the plugin off and deletes its folder right after, so what tidies up cannot run from
@@ -23,7 +23,8 @@ import time
 
 # As the bar named it, links not followed: a plugin installed as a link is removed by unlinking it.
 HERE = Path(os.path.abspath(__file__)).parent
-FILES = ('share/removal.py', 'share/keys.py', 'share/indicator.py', 'migration/menu.py')
+FILES = ('share/removal.py', 'share/keys.py', 'share/indicator.py', 'share/lualines.py')
+BEFORE = 'migration/menu.py'  # in a copy that 2.2 to 2.4 kept, in the place of share/lualines.py
 WAIT = 10.0  # seconds for the folder to go; `omarchy plugin remove` deletes it within moments
 STEP = 0.1
 SURE = 2.0  # seconds the folder must stay gone
@@ -57,7 +58,7 @@ def ours(folder):
             return False
         if path.is_dir():
             return name in ('share', 'migration', 'share/__pycache__', 'migration/__pycache__')
-        return name in (*FILES, 'plugin') or path.parent.name == '__pycache__' and path.suffix == '.pyc'
+        return name in (*FILES, BEFORE, 'plugin') or path.parent.name == '__pycache__' and path.suffix == '.pyc'
     return all(known(path) for path in folder.rglob('*'))
 
 
@@ -202,7 +203,7 @@ def main(argv):
         return 0
     import indicator  # loaded now, from this copy
     import keys
-    tools = keys.lua()  # loaded once: keys.py reads migration/menu.py at each use
+    tools = keys.lua()  # loaded once: keys.py reads share/lualines.py at each use
     keys.lua = lambda: tools
     wait = number('SUNSHIFT_REMOVAL_WAIT', WAIT)
     try:

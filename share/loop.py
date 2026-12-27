@@ -48,7 +48,7 @@ def daemon(resume=False, child=False):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        # Also the service of Sunshift 1.9, until "Finish the update" took it away: never two at the screens.
+        # Also the service of Sunshift 1.9, until the user took it away: never two at the screens.
         lock.close()
         raise SystemExit(LOCKED) from None
     if resume:
@@ -511,10 +511,12 @@ class Loop:
     def clean(self, r):
         """Back at neutral after a warm time: hyprsunset is started afresh, so that every screen is neutral."""
         self.warm_sent = self.warm_sent or r.value < 6500 or r.percent < 100
-        if self.warm_sent and r.value == 6500 and r.percent == 100 and r.app is None and not self.between_helpers():
+        if self.warm_sent and r.value == 6500 and r.percent == 100 and r.app is None and not self.preview and not self.between_helpers():
             # Fully neutral now, after a pause or in the morning: make sure every screen is,
             # not only the ones hyprsunset still knows. Not halfway (the screen would flash
             # bright), and not for a listed app, which comes and goes: the screens are the same.
+            # Nor in a preview of neutral, which is over once the slider is let go: the start of a fresh
+            # hyprsunset takes up to 3 seconds, and the way back would wait for it (27.12.).
             # The helper sets every screen at each change, also those it holds neutral.
             self.warm_sent = False  # first: a send that fails below must not restart it again next round
             if not self.each.active:

@@ -1,5 +1,5 @@
 """Tests for what a mutation run (tools/mutation.py, L12 of the 2.1 review, group "migration") found nobody checked in the
-update helpers (migration/menu.py, migration/cleanup.py) and in the two files that share their code or their habits
+careful handling of hyprland.lua (share/lualines.py) and in the two files that use it or share its habits
 (share/keys.py, share/indicator.py). Each test names the behaviour a user or a file on disk would see."""
 import contextlib
 import importlib.util
@@ -40,10 +40,16 @@ def synced_folders(write):
     return folders
 
 
-class MenuLines(TempCase):
+class LuaLines(TempCase):
     def setUp(self):
         super().setUp()
-        self.menu = load('menu_migration_under_test', 'migration/menu.py')
+        self.lines = load('lualines_under_test', 'share/lualines.py')
+
+    def required(self, path):
+        return self.lines.required(path, keys.LOADS)
+
+    def unrequire(self, path):
+        return self.lines.unrequire(path, keys.LOADS)
 
     def file(self, text, name='file.lua'):
         path = self.tmp / name
@@ -59,7 +65,7 @@ class MenuLines(TempCase):
             seen.append((Path(source), Path(destination)))
             return real(source, destination, *args, **options)
         with mock.patch.object(os, 'replace', replace):
-            self.menu.write(str(target), 'x\n')
+            self.lines.write(str(target), 'x\n')
         (source, destination), = seen
         self.assertEqual(destination, target)
         self.assertEqual(source.parent, self.tmp)
@@ -79,17 +85,15 @@ class MenuLines(TempCase):
 
     def test_a_file_saved_by_someone_else_after_it_was_read_is_not_replaced(self):
         # Last audit of 2.2, migration-2: the newer version was overwritten with the older one minus Sunshift's lines.
-        for call, text in ((self.menu.unrequire, 'a\nrequire("hypr.sunshift")\n'),
-                           (self.menu.remove, '{\n// sunshift:begin\nb\n// sunshift:end\n}\n')):
-            with self.subTest(call=call.__name__):
-                path = self.file(text)
-                with self.saved_meanwhile(path, '-- mine\n'), self.assertRaisesRegex(self.menu.Changed, 'was changed meanwhile'):
-                    call(path)
-                self.assertEqual(Path(path).read_text(), text + '-- mine\n')
-                self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.startswith('file.lua')], ['file.lua'])
-                Path(path).write_text(text)
-                self.assertEqual(call(path), 0)
-                self.assertNotIn('sunshift', Path(path).read_text())
+        text = 'a\nrequire("hypr.sunshift_keys")\n'
+        path = self.file(text)
+        with self.saved_meanwhile(path, '-- mine\n'), self.assertRaisesRegex(self.lines.Changed, 'was changed meanwhile'):
+            self.unrequire(path)
+        self.assertEqual(Path(path).read_text(), text + '-- mine\n')
+        self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.startswith('file.lua')], ['file.lua'])
+        Path(path).write_text(text)
+        self.assertEqual(self.unrequire(path), 0)
+        self.assertEqual(Path(path).read_text(), 'a\n')
 
     def test_a_link_that_leads_elsewhere_meanwhile_or_a_file_that_came_or_went_counts_as_changed(self):
         one, two, link = self.tmp / 'one.lua', self.tmp / 'two.lua', self.tmp / 'link.lua'
@@ -102,43 +106,22 @@ class MenuLines(TempCase):
             link.unlink()
             link.symlink_to(two)
             return real(descriptor)
-        with mock.patch.object(os, 'fsync', turned), self.assertRaises(self.menu.Changed):
-            self.menu.write(str(link), 'b\n', 'a\n')
+        with mock.patch.object(os, 'fsync', turned), self.assertRaises(self.lines.Changed):
+            self.lines.write(str(link), 'b\n', 'a\n')
         self.assertEqual((one.read_text(), two.read_text()), ('a\n', 'a\n'))
         fresh = self.tmp / 'fresh.lua'
-        with self.saved_meanwhile(fresh, 'mine\n'), self.assertRaises(self.menu.Changed):
-            self.menu.write(str(fresh), 'b\n', '')
+        with self.saved_meanwhile(fresh, 'mine\n'), self.assertRaises(self.lines.Changed):
+            self.lines.write(str(fresh), 'b\n', '')
         self.assertEqual(fresh.read_text(), 'mine\n')
-        with self.assertRaises(self.menu.Changed):
-            self.menu.write(str(self.tmp / 'gone.lua'), 'b\n', 'a\n')
+        with self.assertRaises(self.lines.Changed):
+            self.lines.write(str(self.tmp / 'gone.lua'), 'b\n', 'a\n')
         self.assertFalse((self.tmp / 'gone.lua').exists())
-        self.menu.write(str(self.tmp / 'gone.lua'), 'b\n', '')
+        self.lines.write(str(self.tmp / 'gone.lua'), 'b\n', '')
         self.assertEqual((self.tmp / 'gone.lua').read_text(), 'b\n')
-
-    def test_a_row_of_the_users_own_between_the_marks_is_told_from_the_rows_of_1_9(self):
-        with mock.patch.dict(os.environ, HOME="/home/it's me", XDG_DATA_HOME='/data'):
-            command = """'/home/it'\"'\"'s me/.local/bin/sunshift'"""
-            status = '/data/sunshift/omarchy-bin/omarchy-toggle-nightlight'
-            # As the menu.py of 1.3 to 1.9.4 wrote them, for an Omarchy with one row and for one with two.
-            old = f'''  "trigger.toggle.nightlight": {{"icon": "\\udb81\\udda8", "label": "Sunshift pause / resume", "action": {json.dumps(command + " toggle")}}},\n'''
-            new = ''.join(f'''  "trigger.toggle.nightlight-{key}": {{"icon": "{icon}", "label": "{label} Sunshift", "when": ''' +
-                          json.dumps(f"""[[ $({status} --status) {test} *'"enabled":true'* ]]""") + f', "action": {json.dumps(command + " toggle")}}},\n'
-                          for key, icon, label, test in (('on', r'\udb81\udd94', 'Resume', '!='), ('off', r'\udb81\udda8', 'Pause', '==')))
-            begin, end = '{\n  // sunshift:begin (removed by Sunshift uninstall.sh)\n', '  // sunshift:end'
-            for rows in (old, new, new.splitlines(True)[1], '\n' + new.replace('\n', '\r\n')):
-                for closing in (end + '\n}\n', end + ' (and this line break)\n "x": 1}\n'):
-                    with self.subTest(rows=rows, closing=closing):
-                        self.assertEqual(self.menu.own_rows(self.file(begin + rows + closing)), 1)
-            for text in (begin + new + '  "mine": {"label":"Mine"},\n' + end + '\n}\n', begin + new.replace('Pause', 'Stop') + end + '\n}\n',
-                         begin + new + '  // mine\n' + end + '\n}\n', begin + new + end + ' mine\n}\n',
-                         begin.replace('(removed', 'mine (removed') + new + end + '\n}\n'):
-                with self.subTest(text=text):
-                    self.assertEqual(self.menu.own_rows(self.file(text)), 0)
-            self.assertEqual(self.menu.own_rows(self.file('{\n}\n')), 1)
 
     def test_line_ends_of_windows_stay_as_they_are(self):
         # Last audit of 2.2, migration-9: the whole file came back with other line ends.
-        require = 'require("hypr.sunshift")'
+        require = 'require("hypr.sunshift_keys")'
         for before, after in ((f'-- x\r\n{require}\r\n-- y\r\n', '-- x\r\n-- y\r\n'),
                               (f'-- x\r\n\r\n{require} -- Sunshift\r\n', '-- x\r\n'),
                               (f'-- x\r\n\r\n{require}', '-- x'),
@@ -147,35 +130,29 @@ class MenuLines(TempCase):
             with self.subTest(before=before):
                 path = self.tmp / 'file.lua'
                 path.write_bytes(before.encode())
-                self.assertEqual(self.menu.required(str(path)), 0)
-                self.assertEqual(self.menu.unrequire(str(path)), 0)
+                self.assertEqual(self.required(str(path)), 0)
+                self.assertEqual(self.unrequire(str(path)), 0)
                 self.assertEqual(path.read_bytes(), after.encode())
-        rows = '  // sunshift:begin\r\n  "x": 1,\r\n  // sunshift:end'
-        for before, after in ((f'{{\r\n{rows}\r\n}}\r\n', '{\r\n}\r\n'),
-                              (f'{{\r\n{rows} (and this line break)\r\n "y": 1}}\r\n', '{ "y": 1}\r\n')):
-            with self.subTest(before=before):
-                path = self.tmp / 'menu.jsonc'
-                path.write_bytes(before.encode())
-                self.assertEqual((self.menu.removable(str(path)), self.menu.remove(str(path))), (0, 0))
-                self.assertEqual(path.read_bytes(), after.encode())
+
+    def test_a_line_inside_lua_text_is_text_and_the_real_one_after_it_goes(self):
+        # Release audit 14.12., A14: long strings and long comments of any level; a module of a similar name stays.
+        require, similar = 'require("hypr.sunshift_keys")\n', 'require("hypr.sunshift")\nrequire("hypr.sunshift_keysx")\n'
+        for opening, closing in (('[[', ']]'), ('[=[', ']=]'), ('[==[', ']==]'), ('--[[', ']]'), ('--[=[', ']=]')):
+            with self.subTest(opening=opening):
+                literal = f'local note = {opening}\n{require}{closing}\n'
+                path = self.file(literal + similar)
+                self.assertEqual((self.required(path), self.unrequire(path)), (1, 0))
+                self.assertEqual(Path(path).read_text(), literal + similar)
+                path = self.file(literal + require + similar)
+                self.assertEqual((self.required(path), self.unrequire(path)), (0, 0))
+                self.assertEqual(Path(path).read_text(), literal + similar)
 
     def test_the_folder_of_a_written_file_is_synced_also_where_the_system_has_no_directory_flag(self):
-        folders = synced_folders(lambda: self.menu.write(str(self.tmp / 'file.lua'), 'x\n'))
+        folders = synced_folders(lambda: self.lines.write(str(self.tmp / 'file.lua'), 'x\n'))
         self.assertEqual(len(folders), 1, 'the folder was opened and synced')
 
-    def test_two_whole_blocks_are_neither_removable_nor_removed(self):
-        text = 'a\n// sunshift:begin\nb\n// sunshift:end\nc\n// sunshift:begin\nd\n// sunshift:end\n'
-        path = self.file(text)
-        self.assertEqual(self.menu.removable(path), 1)
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(self.menu.remove(path), 1)
-        self.assertEqual(Path(path).read_text(), text)
-        one = self.file('a\n// sunshift:begin\nb\n// sunshift:end\nc\n', 'one.lua')
-        self.assertEqual((self.menu.removable(one), self.menu.remove(one)), (0, 0))
-        self.assertEqual(Path(one).read_text(), 'a\nc\n')
-
     def test_a_line_that_requires_sunshift_is_found_or_not_by_what_stands_before_it(self):
-        require = 'require("hypr.sunshift")'
+        require = 'require("hypr.sunshift_keys")'
         inside = {
             'a letter that is a quote mark in a mutant': 'X = [[',
             'an empty string before the bracket': 'x = "" [[',
@@ -185,7 +162,7 @@ class MenuLines(TempCase):
         }
         for why, opening in inside.items():
             with self.subTest(why):
-                self.assertEqual(self.menu.required(self.file(f'{opening}\n{require}\n]]\n')), 1)
+                self.assertEqual(self.required(self.file(f'{opening}\n{require}\n]]\n')), 1)
         found = {
             'a string that is not closed': 'x = "abc',
             'a bracket inside a string': 'x = "[[ text"',
@@ -193,11 +170,11 @@ class MenuLines(TempCase):
         }
         for why, line in found.items():
             with self.subTest(why):
-                self.assertEqual(self.menu.required(self.file(f'{line}\n{require}\n')), 0)
-        self.assertIsNone(self.menu.scan('"abc'))
+                self.assertEqual(self.required(self.file(f'{line}\n{require}\n')), 0)
+        self.assertIsNone(self.lines.scan('"abc'))
 
     def test_the_line_that_loaded_sunshift_takes_its_blank_line_with_it_only_at_the_end_of_the_file(self):
-        require = 'require("hypr.sunshift")'
+        require = 'require("hypr.sunshift_keys")'
         cases = [
             ('two of them at the end', f'-- x\n\n{require}\n{require}\n', '-- x\n'),
             ('one at the end without a line break', f'-- x\n\n{require}', '-- x'),
@@ -208,72 +185,8 @@ class MenuLines(TempCase):
         for why, before, after in cases:
             with self.subTest(why):
                 path = self.file(before)
-                self.assertEqual(self.menu.unrequire(path), 0)
+                self.assertEqual(self.unrequire(path), 0)
                 self.assertEqual(Path(path).read_text(), after)
-
-    def test_the_lines_of_1_9_are_known_by_the_home_and_data_folders_of_this_session(self):
-        def filled(**env):
-            with mock.patch.dict(os.environ):
-                for name in ('HOME', 'XDG_DATA_HOME'):
-                    os.environ.pop(name, None)
-                os.environ.update(env)
-                return self.menu.filled_of_1_9()
-        bare = filled()
-        self.assertIn('o.bind("SUPER + ALT + N", "Sunshift: pause / resume", "\'/.local/bin/sunshift\' toggle")', bare)
-        self.assertIn('local first = { "/.local/share/sunshift/omarchy-bin", omarchy .. "/bin" }', bare)
-        moved = filled(HOME='/home/someone', XDG_DATA_HOME='/data/place')
-        self.assertIn('local first = { "/data/place/sunshift/omarchy-bin", omarchy .. "/bin" }', moved)
-        self.assertNotIn('local first = { "/home/someone/.local/share/sunshift/omarchy-bin", omarchy .. "/bin" }', moved)
-        quoted = filled(HOME="/home/it's")
-        self.assertIn(r'''o.bind("SUPER + ALT + N", "Sunshift: pause / resume", "'/home/it'\\''s/.local/bin/sunshift' toggle")''', quoted)
-        path = self.tmp / 'sunshift.lua'
-        path.write_text('\n'.join(sorted(quoted)) + '\n')
-        with mock.patch.dict(os.environ, HOME="/home/it's"):
-            os.environ.pop('XDG_DATA_HOME', None)
-            self.assertEqual(self.menu.own_lines(str(path)), 1)
-
-
-class CleanupMore(TempCase):
-    def setUp(self):
-        super().setUp()
-        self.cleanup = load('cleanup_migration_under_test', 'migration/cleanup.py')
-        self.folder = self.tmp / 'plugin'
-        self.folder.mkdir()
-
-    def run_main(self, *names):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.cleanup.main(str(self.folder), *names)
-        return out.getvalue().splitlines()
-
-    def test_a_name_with_a_capital_x_in_the_place_list_folder_is_a_plain_name_and_goes(self):
-        places = self.folder / 'places'
-        places.mkdir()
-        (places / 'Xlist.txt').write_text('x')
-        (places / 'mine.txt').write_text('x')
-        self.run_main('places/Xlist.txt')
-        self.assertEqual(sorted(p.name for p in places.iterdir()), ['mine.txt'])
-
-    def test_a_link_is_removed_itself_whatever_it_points_to(self):
-        outside = self.tmp / 'outside.txt'
-        outside.write_text('mine')
-        (self.folder / 'dangling.py').symlink_to(self.tmp / 'nowhere')
-        (self.folder / 'linked.py').symlink_to(outside)
-        (self.folder / 'dir.py').symlink_to(self.tmp)
-        self.run_main('dangling.py', 'linked.py', 'dir.py')
-        self.assertFalse(self.folder.exists())
-        self.assertEqual(outside.read_text(), 'mine')
-
-    def test_a_closed_folder_deeper_down_does_not_make_its_parent_look_like_a_folder_of_the_users(self):
-        (self.folder / 'sub/locked').mkdir(parents=True)
-        (self.folder / 'sub/locked/x.py').write_text('x')
-        (self.folder / 'sub/locked').chmod(0)
-        self.addCleanup((self.folder / 'sub/locked').chmod, 0o755)
-        shown = f'{self.folder}/sub/locked'
-        self.assertEqual(self.run_main('sub/locked/x.py'), [
-            f'Note: {shown} could not be opened, so it stays as it is. Files of Sunshift 1.9 that may be in it are not removed; '
-            'to remove them yourself, make the folder readable and writable first.'])
-
 
 class KeysAndHyprland(TempCase):
     def setUp(self):
