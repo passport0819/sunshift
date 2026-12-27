@@ -360,9 +360,9 @@ ended(beside[1]); ended(actionProc); ended(actionProc); ended(actionProc)
 console.log(JSON.stringify([atClick, whileRevoking, started, root.queue.length, root.revoking]))
 '''
         at_click, while_revoking, started, queued, revoking = self.node(script)
-        off, on, wifi = ('set {"osm_search":false} --asked 1.002', 'set {"osm_search":true} --asked 1.003',
-                         'set {"auto_locate":false} --asked 1.001')
-        self.assertEqual(at_click, ['queue pause', f'beside {wifi}', f'beside {off}'], 'each handed over at its click')
+        off, on, wifi = ('set {"osm_search":false} --asked 1.005', 'set {"osm_search":true} --asked 1.007',
+                         'set {"auto_locate":false} --asked 1.003')  # the clock goes on by one at each look
+        self.assertEqual(at_click, ['queue pause --asked 1', f'beside {wifi}', f'beside {off}'], 'each handed over at its click')
         self.assertEqual(while_revoking, at_click, 'the queue waits for all of them')
         self.assertEqual(started, at_click + [f'queue {wifi}', f'queue {off}', f'queue {on}'])
         self.assertEqual((queued, revoking), (0, 0))
@@ -405,10 +405,10 @@ ended(actionProc); ended(actionProc)
 console.log(JSON.stringify([before, late, started, root.revoking, root.queue.length]))
 '''.replace('LIMIT', limit)
         before, late, started, revoking, queued = self.node(script)
-        off, on = 'set {"osm_search":false} --asked 1', 'set {"osm_search":true} --asked 1.002'
-        self.assertEqual(before, [f'beside {off}', f'queue {off}', f'beside {off}.001'])
+        off, on = 'set {"osm_search":false} --asked 1', 'set {"osm_search":true} --asked 1.004'
+        self.assertEqual(before, [f'beside {off}', f'queue {off}', f'beside {off}.002'])
         self.assertEqual(late, {'started': before, 'revoking': 1, 'queue': 2}, 'the late end of A counts for nothing')
-        self.assertEqual(started, before + [f'queue {off}.001', f'queue {on}'])
+        self.assertEqual(started, before + [f'queue {off}.002', f'queue {on}'])
         self.assertEqual((revoking, queued), (0, 0))
 
     def test_fixed_times_say_that_wifi_location_rests(self):
@@ -746,7 +746,7 @@ root.info = {{}}; root.queue = [{{ args: ["pause"] }}]; root.refresh(); infoProc
         for title in ('DAYTIME', 'FADE', 'BRIGHTNESS'):
             self.assertNotIn('preview:', block(title), title)
         self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }', QML)
-        self.assertIn('if (root.svc && !root.stopped && !root.canStart && !root.oldService) { root.previewTurn++; root.svc.showPreview(kelvin) }', function('previewColour'))
+        self.assertIn('if (root.svc && !root.stopped && !root.canStart && !root.oldService) { root.previewTurn++; root.previewSaves = 0; root.svc.showPreview(kelvin) }', function('previewColour'))
         # The keyboard moves the slider as well (gate N8): each key press previews the colour as a drag does.
         adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML[QML.index('component SliderBlock: Column {'):]).group(1)
         self.assertIn('if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))', adjust)
@@ -770,9 +770,13 @@ root.info = {{}}; root.queue = [{{ args: ["pause"] }}]; root.refresh(); infoProc
                  '// Another command runs or waits, before or after (F-007): not waited for; one saved before it still is.\n' \
                  'step(() => { root.queue = [{ n: ++root.jobs }]; start(); root.queue = [{ n: ++root.jobs }]; root.previewColour(3500); go() })\n' \
                  'step(() => { root.previewColour(3600); go(true); go(); root.queue = [{ n: ++root.jobs }]; root.previewSettle() })\n' \
+                 '// The curve after a slider whose colour still waits to be saved: that is not its own (re-audit, F-007).\n' \
+                 'step(() => { root.previewColour(3700); go(true); root.previewColour(3800); go() })\n' \
+                 'step(() => { root.previewColour(3900); go(true); root.previewColour(4000); go(true); root.queue.splice(0, 2); root.previewSettle() })\n' \
+                 'step(() => { root.queue = []; root.previewSettle() })\n' \
                  'step(() => { root.queue = []; root.previewColour(3400); delete root.svc.endPreview; go() })\n' \
                  'console.log(JSON.stringify(out))'
-        self.assertEqual(self.node(script), [[], [3000, 'end'], [3100], ['end'], [3200, 3300], ['end'], [3500, 'end'], [3600, 'end'], [3400]])
+        self.assertEqual(self.node(script), [[], [3000, 'end'], [3100], ['end'], [3200, 3300], ['end'], [3500, 'end'], [3600, 'end'], [3700, 3800, 'end'], [3900, 4000], ['end'], [3400]])
         nexts = QML[QML.index('\n  function next() {'):]
         self.assertLess(nexts.index('root.previewSettle()'), nexts.index('var job'))
 

@@ -391,7 +391,7 @@ Panel {
     // A preview still waiting in the service would bring the colour back after the command ended it (F-005). An older
     // service, still running until the bar restarts after an update, has no dropPreview: the command runs all the same.
     if (root.svc && typeof root.svc.dropPreview === "function" && Logic.endsPreview(args[0])) root.svc.dropPreview()
-    root.queue = root.queue.concat([{ n: ++root.jobs, args: args, okText: okText || "", locates: !!locates, changes: changes || null }])
+    root.queue = root.queue.concat([{ n: ++root.jobs, args: Logic.stamped(args, Date.now() / 1000), okText: okText || "", locates: !!locates, changes: changes || null }])
     root.next()
   }
 
@@ -569,13 +569,13 @@ Panel {
   // most for 10 seconds after the last move: the program ends it by itself, should nobody say so.
   property int previewTurn: 0   // counts what was shown
   property int previewEnds: 0   // the last one shown when the slider was let go, until its end was said; 0: none
-  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) { root.previewTurn++; root.svc.showPreview(kelvin) } }
+  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) { root.previewTurn++; root.previewSaves = 0; root.svc.showPreview(kelvin) } }
   // Let go: over once what the slider changed is saved, so the screen does not go back to the colour before on its way
   // to the new one. Only that command is waited for (made: jobs before the slider saved), not another one that happens
   // to run: a place asked for over Wi-Fi kept the curve's colour on the screen (review of 2.5, F-007). One shown
   // meanwhile (the slider taken again, or from a terminal) stays until it is let go itself: the end carries the moment
   // of letting go (F-006).
-  property int previewSaves: 0    // the command that saves the slider's colour; 0: none
+  property int previewSaves: 0    // the command that saves the colour shown last; 0: none (yet)
   property real previewLeft: 0    // when the slider was let go, in seconds since 1970
   function previewLetGo(turn: int, made: int) { root.previewEnds = turn; root.previewLeft = Date.now() / 1000; if (root.jobs > made) root.previewSaves = root.jobs; root.previewSettle() }
   function previewSaving(): bool { var n = root.previewSaves; return n > 0 && (root.queue.some(function(job) { return job.n === n }) || actionProc.n === n && (actionProc.running || !actionProc.parts.done)) }

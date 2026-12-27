@@ -12,6 +12,8 @@ LONG_COMMENT = re.compile(r'--\[(=*)\[')
 # A long comment (--[[ ... ]], --[==[ ... ]==]) or a long string ([[ ... ]], [=[ ... ]=]): both may span lines, and
 # a line inside them is text, not code (release audit 14.12., A14).
 LONG = re.compile(r'(?:--)?\[(=*)\[')
+QUOTES = ('"', "'")
+BLANKS = ' \t\r\v\f'
 
 
 def _sync_folder(folder):
@@ -74,11 +76,41 @@ def write(path, text, expected=None):
         raise
 
 
+def quoted(line, i, quote):
+    """The rest of a quoted string from i on: where it ends, and what is still open at the end of the line (or None). It
+    goes on below after a backslash before the line end, or after \\z, which skips the blanks and line ends that follow
+    (re-audit of 2.5, F-013); quote is then the quote mark, with a z while those are skipped."""
+    n = len(line.removesuffix('\r'))
+    while True:
+        if quote.endswith('z'):
+            while i < n and line[i] in BLANKS:
+                i += 1
+            if i >= n:
+                return n, quote
+            quote = quote[0]
+        if i >= n:
+            return n, None  # not closed on its line, which Lua refuses: the next line is code again
+        if line[i] == quote:
+            return i + 1, None
+        if line[i] != '\\':
+            i += 1
+        elif i + 1 >= n:
+            return n, quote
+        else:
+            quote += 'z' * (line[i + 1] == 'z')
+            i += 2
+
+
 def scan(line, closing=None):
-    """Where a line of Lua leaves off: the closing bracket of a long comment or long string still open at its end,
-    or None. Quoted strings and line comments end with the line."""
+    """Where a line of Lua leaves off: the closing bracket of a long comment or long string still open at its end, the
+    quote mark of a string that goes on below (quoted), or None. Line comments end with the line."""
     i, n = 0, len(line)
     while True:
+        if closing and closing[0] in QUOTES:
+            i, closing = quoted(line, i, closing)
+            if closing:
+                return closing
+            continue
         if closing:
             end = line.find(closing, i)
             if end < 0:
@@ -87,11 +119,8 @@ def scan(line, closing=None):
             continue
         if i >= n:
             return None
-        if line[i] in '"\'':
-            quote, i = line[i], i + 1
-            while i < n and line[i] != quote:
-                i += 2 if line[i] == '\\' else 1
-            i += 1
+        if line[i] in QUOTES:
+            i, closing = i + 1, line[i]
             continue
         opened = LONG.match(line, i)
         if opened:
@@ -103,8 +132,8 @@ def scan(line, closing=None):
 
 
 def require_lines(lines, pattern):
-    """Where the lines are that the pattern matches. One inside a long comment or a long string is text: it neither
-    loads anything nor is it Sunshift's to remove."""
+    """Where the lines are that the pattern matches. One inside a long comment, a long string or a quoted string over
+    several lines is text: it neither loads anything nor is it Sunshift's to remove."""
     found, closing = [], None
     for i, line in enumerate(lines):
         if closing is None and pattern.match(line):

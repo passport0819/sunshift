@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import unittest
@@ -159,6 +160,45 @@ class LuaLines(TempCase):
                 path = self.file(literal + require + similar)
                 self.assertEqual((self.required(path), self.unrequire(path)), (0, 0))
                 self.assertEqual(Path(path).read_text(), literal + similar)
+
+    def test_a_line_inside_a_quoted_text_over_several_lines_is_text(self):
+        # Re-audit of 2.5, F-013: a backslash before the line end, or \\z, carries a quoted text on to the next line.
+        require = 'require("hypr.sunshift_keys") -- as before \\'
+        for end in ('\n', '\r\n'):
+            for quote in ('"', "'"):
+                if quote == '"':
+                    require = require.replace('"', "'")
+                for opening, closing in (('x = Qone\\', 'twoQ'), ('x = Qone\\', '\\Q still Q'), ('x = "a" .. [[b]] .. Qone \\\\\\', 'Q'),
+                                         ('x = Qone \\z', 'two \\z' + end + ' ' + end + '  Q'), ('x = Qone \\z  ', 'Q'),
+                                         ('x = Qone \\z' + end + '  \\', 'Q')):
+                    text = f'{opening}{end}{require}{end}{closing}{end}'.replace('Q', quote)
+                    with self.subTest(text=text):
+                        path = self.tmp / 'file.lua'
+                        path.write_bytes(text.encode())
+                        self.assertEqual((self.required(str(path)), self.unrequire(str(path))), (1, 0))
+                        self.assertEqual(path.read_bytes(), text.encode())
+                        path.write_bytes((text + 'require("hypr.sunshift_keys")' + end).encode())
+                        self.assertEqual((self.required(str(path)), self.unrequire(str(path))), (0, 0))
+                        self.assertEqual(path.read_bytes(), text.encode())
+        # An escaped backslash carries nothing on, and neither does one in a comment.
+        for line in ('x = "one\\\\"', '-- "one\\', 'x = "one\\\\'):
+            with self.subTest(line=line):
+                self.assertEqual(self.required(self.file(f'{line}\nrequire("hypr.sunshift_keys")\n')), 0)
+
+    @unittest.skipUnless(shutil.which('lua') or shutil.which('luajit'), 'Lua is not installed')
+    def test_quoted_texts_go_on_where_lua_says_so(self):
+        # The same texts, read by Lua: what counts as text here is text there.
+        for text in ('return "one\\\ntwo"', 'return "one\\\r\ntwo"', 'return "one \\z\n \n  two"', "return 'one \\z  \n  \\\ntwo'"):
+            with self.subTest(text=text):
+                path = self.tmp / 'text.lua'
+                path.write_bytes(text.encode())
+                done = subprocess.run([shutil.which('lua') or shutil.which('luajit'), str(path)], capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stderr), (0, ''))
+                state = None
+                for line in text.split('\n')[:-1]:
+                    state = self.lines.scan(line, state)
+                    self.assertIsNotNone(state)
+                self.assertIsNone(self.lines.scan(text.split('\n')[-1], state))
 
     def test_the_folder_of_a_written_file_is_synced_also_where_the_system_has_no_directory_flag(self):
         folders = synced_folders(lambda: self.lines.write(str(self.tmp / 'file.lua'), 'x\n'))

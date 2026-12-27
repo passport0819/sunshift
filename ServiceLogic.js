@@ -327,6 +327,9 @@ function drop(q) { return { busy: q.busy, waiting: null } }
 // every case: it leaves out a preview asked for before the last end (--asked). A test measures this list on the
 // program (test_service.py, PreviewEnders).
 function endsPreview(name) { return ["pause", "resume", "extend", "evening", "tomorrow", "profile", "hold", "quit", "toggle", "brightness"].indexOf(name) >= 0 }
+// Such a command as it goes into a queue, with the moment it was asked for: a colour shown while it waits came after it
+// and stays (re-audit of 2.5, F-006).
+function stamped(args, now) { return endsPreview(args[0]) && args.indexOf("--asked") < 0 ? args.concat(["--asked", String(now)]) : args }
 // The one running has ended: the next to run, if any.
 function dequeue(q) {
   if (q.waiting === null) return { q: idle(), send: null }
@@ -405,5 +408,5 @@ if (typeof module !== "undefined") {
   module.exports = { removalCommand: removalCommand, apart: apart, overStdin: overStdin, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
     oldService: oldService, updateState: updateState, newerVersion: newerVersion, takeOutcome: takeOutcome, command: command, result: result, lastError: lastError,
-    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
+    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview, stamped: stamped }
 }

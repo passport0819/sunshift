@@ -400,6 +400,22 @@ return [sent, root.stepQueue]""", 'root.launch = (name, args, done) => { sent.pu
                          + '\n'.join(functions) + '\n'
                          + f'Object.assign(root, {{ {", ".join(names)} }}); {root}\n{body} }})()')
 
+    def test_a_command_that_ends_a_preview_says_when_it_was_asked_for(self):
+        # Re-audit of 2.5, F-006: it may wait behind another one, and a colour shown meanwhile stays. One that says so
+        # already keeps its time; a preview and a set are stamped where they are asked for.
+        sent = self.service(('run', 'nextJob', 'dropPreview'), """
+root.run("set", ["set", "{}"])
+const args = ["pause", "--minutes", "60"]
+root.run("pause", args)
+tick = 2500
+root.run("hold", ["hold", "colour", "3000", "--asked", "2"])
+root.run("preview", ["preview", "3000"])
+root.run("resume", ["resume"])
+while (replies.length) replies.shift()({ok:true})
+return [sent, args]""", 'root.launch = (name, args, done) => { sent.push(args); replies.push(done) }')
+        self.assertEqual(sent, [[['set', '{}'], ['pause', '--minutes', '60', '--asked', '1'], ['hold', 'colour', '3000', '--asked', '2'],
+                                 ['preview', '3000'], ['resume', '--asked', '2.5']], ['pause', '--minutes', '60']])
+
     def test_a_pause_drops_the_wheel_steps_waiting_but_not_later_ones(self):
         # F-303: steps turned before a pause and not yet started must not run after it (by day they would change the
         # evening colour instead of holding a colour, and show it over the pause). A step turned later runs, with the
@@ -1133,7 +1149,8 @@ const jobLimit = { restart() {}, stop() {} }
 const limit = []
 const withdrawLimit = { restart() { limit.push("restart") }, stop() { limit.push("stop") } }
 const runner = { createObject: (parent, o) => { const job = { name: o.name, done: o.done, set running(v) {
-  started.push(job.command.slice(3).map(word => word === "--stdin" ? job.input : word).join(" ")); waiting.push(job) } }; return job } }
+  // Without the moment that run() notes for a command ending a preview: that has a test of its own.
+  started.push(job.command.slice(3).map(word => word === "--stdin" ? job.input : word).join(" ").replace(/^(?!set)(.*) --asked \\S+$/, "$1")); waiting.push(job) } }; return job } }
 const root = { jobs: [], withdrawing: 0, withdrawRound: 0, jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
 FUNCTIONS
 Object.assign(root, { run, withdraw, nextJob, launch })

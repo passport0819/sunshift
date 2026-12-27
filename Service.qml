@@ -200,7 +200,7 @@ Item {
     var keys = Logic.revokedKeys(args)
     if (keys.length && root.withdraw(name, args, keys, done)) return
     if (Logic.apart(args)) { root.launch(name, args, done || null); return }
-    root.jobs = root.jobs.concat([{ name: name, args: args, done: done || null }])
+    root.jobs = root.jobs.concat([{ name: name, args: Logic.stamped(args, Date.now() / 1000), done: done || null }])
     root.nextJob()
   }
   // Starts the "off" of these consents at once. Returns whether that was the whole command.
@@ -522,15 +522,16 @@ Item {
       // Refused for good: a new hyprsunset forgets the number. It may bring a colour of its own profile, once it has started.
       'neutral || { timeout 5 omarchy-restart-hyprsunset >/dev/null 2>&1 9>&- && mine=; k=0; now=; while [ -z "$now" ] && [ "$k" -lt 10 ]; do k=$((k + 1)); sleep 0.3; ask; done; sleep 1; neutral || e=1; }; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
       // The laptop's brightness back where it stood before the dimming, unless somebody changed it since (laptop.py).
-      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); case "$v" in .|..) v=;; esac; b="/sys/class/backlight/$v/brightness"; low=$(of low); was=$(of before); open=; ' +
+      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); case "$v" in .|..) v=;; esac; b="/sys/class/backlight/$v/brightness"; low=$(of low); was=$(of before); open=; y=$(cat "$b" 2>/dev/null); ' +
+      // Each step goes by one look at the level (y): with two, one that failed in between lost the way back (re-audit, F-009).
       // Cut off before it noted the level: the driver's own lowest if it stops there again, else the user's (settle).
-      'if grep -q "\\"pending\\": *true" "$l" && [ -r "$b" ] && x=$(cat "$b") && [ "$x" != "$low" ] && [ "$x" != "$was" ]; then timeout 3 brightnessctl -q -d "$v" set "$low" >/dev/null 2>&1 9>&- || open=1; ' +
-      'if [ -n "$open" ]; then :; elif y=$(cat "$b" 2>/dev/null); [ -z "$y" ]; then open=1; elif [ "$y" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&- || { was=$x; low=$(cat "$b"); ' +
-      'sed -i "s/\\(before\\": *\\)[0-9]*/\\1$x/; s/\\(low\\": *\\)[0-9]*/\\1$low/; s/\\(pending\\": *\\)true/\\1false/" "$l"; }; fi; fi; ' +
-      'if [ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$low" ] && [ "$was" -ge 0 ] 2>/dev/null; then ' +
+      'if [ -n "$y" ] && grep -q "\\"pending\\": *true" "$l" && [ "$y" != "$low" ] && [ "$y" != "$was" ]; then x=$y; timeout 3 brightnessctl -q -d "$v" set "$low" >/dev/null 2>&1 9>&- || open=1; ' +
+      'if [ -n "$open" ]; then :; elif y=$(cat "$b" 2>/dev/null); [ -z "$y" ]; then open=1; elif [ "$y" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&- || { was=$x; low=$y; ' +
+      'sed -i "s/\\(before\\": *\\)[0-9]*/\\1$x/; s/\\(low\\": *\\)[0-9]*/\\1$low/; s/\\(pending\\": *\\)true/\\1false/" "$l"; }; fi; y=$(cat "$b" 2>/dev/null); [ -n "$y" ] || open=1; fi; ' +
+      'if [ -n "$y" ] && [ "$y" = "$low" ] && [ "$was" -ge 0 ] 2>/dev/null; then ' +
       'n=1; until [ "$(cat "$b")" != "$low" ] || timeout 3 brightnessctl -q -d "$v" set "$was" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; y=$(cat "$b" 2>/dev/null); [ -z "$y" ] || [ "$y" = "$low" ] || rm -f "$l"; ' +
       // A level that cannot be read just now is kept for the next start (review of 2.5, F-009).
-      'elif [ -z "$open" ] && { [ -z "$v" ] || [ -n "$(cat "$b" 2>/dev/null)" ]; }; then rm -f "$l"; fi; fi; ' +
+      'elif [ -z "$open" ] && { [ -z "$v" ] || [ -n "$y" ]; }; then rm -f "$l"; fi; fi; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       't=$(mktemp "$2.XXXXXX") && printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$t" && mv -f "$t" "$2" || rm -f "$t"; }; ' +
       // Last, Omarchy's night light looks at the screen again: it did when it came back, before the reset.

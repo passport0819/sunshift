@@ -5320,7 +5320,7 @@ class Robustness(TempCase):
     def test_a_pause_that_is_saved_is_not_reported_as_failed(self):
         # robustheit-2: the pause was written, then ending the preview failed (a runtime folder that cannot be
         # written), and the command reported an error for a pause that counted.
-        def locked():
+        def locked(asked=None):
             raise PermissionError(13, 'Permission denied')
         self.patch(sunshift, 'end_preview', locked)
         now = time.time()
@@ -7893,6 +7893,32 @@ class ReleaseAuditPause(TempCase):
         sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW, dict(temperature=3000, until=time.time() + 9, asked=time.time() + 3600))
         sunshift.preview_action('off', asked=left)
         self.assertIsNone(sunshift.active_preview(time.time()))
+
+    def test_a_command_that_waited_leaves_a_colour_asked_for_after_the_click(self):
+        # Re-audit of 2.5, F-006: a command of the panel or the bar waits while another runs (a place looked up over
+        # Wi-Fi). A colour shown meanwhile, from a terminal or with the slider taken again, came after it and stays.
+        self.running()
+        self.zone('UTC')
+        hold, pause = (lambda: sunshift.hold_action(3400, 30)), (lambda: sunshift.pause_action('pause', 30))
+        for prepare, words in ((hold, ('hold', 'colour', '3000')), (hold, ('hold', 'pause')), (hold, ('hold', 'extend')), (hold, ('hold', 'off')),
+                               (pause, ('hold', 'colour', '3000')), (pause, ('hold', '3000')), (pause, ('resume',)), (pause, ('extend',)),
+                               (pause, ('toggle',)), (pause, ('evening',)), (pause, ('brightness', 'down')), (hold, ('profile', 'reading')),
+                               (hold, ('profile', 'off')), (hold, ('warmer',)), (lambda: sunshift.hold_action(6400, 30), ('cooler', '1'))):
+            with self.subTest(words=words):
+                # By day, so that the wheel holds a colour.
+                clock = self.local(2026, 6, 1, 12, 0)
+                with mock.patch.object(sunshift.time, 'time', lambda: clock):
+                    self.running()
+                    for shown, stays in ((clock - 1, True), (clock - 3, False)):
+                        prepare()
+                        (sunshift.RUNTIME / sunshift.PREVIEW_ENDED).unlink(missing_ok=True)
+                        sunshift.preview_action(2700, asked=shown)
+                        with mock.patch.object(sys, 'argv', ['sunshift', *words, '--asked', str(clock - 2)]), contextlib.redirect_stdout(io.StringIO()):
+                            sunshift.main()
+                        self.assertIs(sunshift.active_preview(clock) is not None, stays)
+                        # Noted for the moment of the click: one from before it, still on its way, comes too late.
+                        self.assertEqual(sunshift.preview_action(2700, asked=clock - 2.5), dict(late=True))
+                        self.assertEqual(sunshift.preview_action(2700, asked=clock - 1.5)['temperature'], 2700)
 
     def test_a_slider_let_go_does_not_take_back_a_later_end(self):
         self.running()

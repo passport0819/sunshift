@@ -1,7 +1,10 @@
 """The laptop's own brightness while Sunshift dims (share/laptop.py): the daemon's real rounds, with a made-up backlight
 and a stand-in brightnessctl that writes it."""
+import json
+import os
 import shutil
 import signal
+import subprocess
 import unittest
 from unittest import mock
 
@@ -634,6 +637,36 @@ class LeftBehind(test_service.Teardown):
                 self.assertEqual(self.saved.read_text(), before)
                 self.assertFalse((self.tmp / 'set').exists())
         self.assertEqual(self.left(0), 700)
+
+    def test_a_level_that_cannot_be_read_once_never_costs_the_way_back(self):
+        # Re-audit of 2.5, F-009: one look failed and the next worked, so the file went and the screen stayed dark. The
+        # driver here goes no lower than 3; `cat` fails at one look (or two in a row), whichever that is.
+        (self.fake / 'cat').write_text(f'#!/bin/sh\necho x >> {self.tmp}/looks\nn=$(wc -l < {self.tmp}/looks)\n'
+                                       f'[ "$n" -ge "$FROM" ] && [ "$n" -le "$TO" ] && exit 1\nexec /usr/bin/cat "$@"\n')
+        (self.fake / 'cat').chmod(0o755)
+        # Only the part about the laptop, as it stands there: the whole command takes half a second each time.
+        part = self.command[self.command.index('l="${3%/*}/laptop.json"'):self.command.index('s="${XDG_RUNTIME_DIR')]
+        works = f'#!/bin/sh\n[ "$5" -lt 3 ] && set -- 1 2 3 4 3\necho "$5" > {self.device}/brightness\n'
+        refuses = f'#!/bin/sh\n[ "$5" -lt 3 ] && {{ echo 3 > {self.device}/brightness; exit 0; }}\nexit 1\n'
+        for driver in (works, refuses):
+            (self.fake / 'brightnessctl').write_text(driver)
+            for level, saved in ((3, dict(low=3)), (3, dict(low=0, pending=True)), (300, dict(low=0, pending=True))):
+                for first in range(1, 9):
+                    for last in (first, first + 1):
+                        with self.subTest(refuses=driver is refuses, level=level, saved=saved, first=first, last=last):
+                            (self.tmp / 'looks').unlink(missing_ok=True)
+                            (self.device / 'brightness').write_text(f'{level}\n')
+                            sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700) | saved)
+                            with mock.patch.dict(os.environ, FROM=str(first), TO=str(last)):
+                                subprocess.run(['sh', '-c', part, 'part', '', '', str(self.lock)], check=True, timeout=30,
+                                               env=dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}'))
+                            now = int((self.device / 'brightness').read_text())
+                            if self.saved.exists():
+                                kept = json.loads(self.saved.read_text())  # whole, and it still says the way back
+                                self.assertIn(kept['before'], (700, level))
+                                self.assertIs(type(kept['low']), int)
+                            else:
+                                self.assertEqual(now, 700 if level == 3 else 300)
 
     def test_a_level_set_between_two_tries_stays(self):
         (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho x >> {self.tmp}/tries\necho 40 > {self.device}/brightness\nexit 1\n')

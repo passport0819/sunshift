@@ -23,6 +23,9 @@ The slider for pause and hold shows the colour now, and a preview ends when you 
   when the computer is started only after that night's bedtime.
 - Taking the Super + brightness keys out keeps a command of your own that stands behind Sunshift's line in
   `hyprland.lua`, after a comment closed on the same line.
+  A line that stands in a quoted text of your own over several lines stays, too.
+- A colour you show from a terminal, or with a slider taken again, while an earlier click still waits for another command
+  (a place looked up over Wi-Fi) stays on the screen when that click is carried out. Before, the click ended it.
 - **Let Sunshift take over** gives up after a minute also when the command it runs never comes back.
 
 ### Removed
