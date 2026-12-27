@@ -15,11 +15,18 @@ The slider for pause and hold shows the colour now, and a preview ends when you 
   keys it ends about half a second after the last press. The wheel over the bar icon, Enter on the curve and the
   `preview` command, which have nothing to let go, still show their colour for ten seconds.
 
+### Fixed
+
+- The laptop's own brightness comes back after a dimming also when its level cannot be read at that very moment. Before,
+  Sunshift then forgot where it had stood, and the screen stayed at 1 %.
+- Taking the Super + brightness keys out keeps a command of your own that stands behind Sunshift's line in
+  `hyprland.lua`, after a comment closed on the same line.
+- **Let Sunshift take over** gives up after a minute also when the command it runs never comes back.
+
 ### Removed
 
 - **Finish the update**, the tool that took Sunshift 1.9 away after an update to 2.x. With it went every `systemctl`
-  call. Where the service of 1.9 is still installed,
-  Sunshift does not start beside it and the panel says so;
+  call. Where the service of 1.9 is still installed, Sunshift does not start beside it and the panel says so;
   [two lines in a terminal](docs/DETAILS.md#updating-from-sunshift-19) take it away with the tool of 2.4.2.
 - The bar command `finishUpdate`. `takeOver` does what the button **Let Sunshift take over** does.
 

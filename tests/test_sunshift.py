@@ -7877,6 +7877,23 @@ class ReleaseAuditPause(TempCase):
         self.assertEqual(sunshift.preview_action(2900, asked=now - 2.5), dict(late=True))
         self.assertEqual(sunshift.preview_action(2800, asked=now - 1)['temperature'], 2800)
 
+    def test_a_slider_let_go_leaves_a_colour_asked_for_after_it(self):
+        # Review of 2.5, F-006: the end waits for the slider's own command, and a preview from a terminal came meanwhile.
+        self.running()
+        left = time.time() - 1
+        for asked in (None, left + .5, float('nan')):
+            with self.subTest(asked=asked):
+                (sunshift.RUNTIME / sunshift.PREVIEW_ENDED).unlink(missing_ok=True)
+                sunshift.preview_action(3000, asked=asked)
+                sunshift.preview_action('off', asked=left)
+                self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3000)
+                sunshift.preview_action('off')  # one that names no time, and a pause, end every colour
+                self.assertIsNone(sunshift.active_preview(time.time()))
+        # One noted for later than now is from before the clock was set back.
+        sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW, dict(temperature=3000, until=time.time() + 9, asked=time.time() + 3600))
+        sunshift.preview_action('off', asked=left)
+        self.assertIsNone(sunshift.active_preview(time.time()))
+
     def test_a_slider_let_go_does_not_take_back_a_later_end(self):
         self.running()
         now = time.time()

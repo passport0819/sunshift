@@ -9,7 +9,9 @@ esac
 (( $# == 0 )) || { echo "Usage: take-over.sh" >&2; exit 2; }
 # The bar does not answer while it loads a changed panel, so ask again for a while.
 deadline=$((SECONDS + ${SUNSHIFT_BAR_PATIENCE:-60}))
-until omarchy plugin enable "$PLUGIN_ID" >/dev/null 2>&1; do
+# One ask that never comes back must not hold the panel's button up (review of 2.5, F-010).
+left() { local rest=$((deadline - SECONDS)); echo $((rest > 1 ? rest : 1)); }
+until timeout -k 2 "$(left)" omarchy plugin enable "$PLUGIN_ID" >/dev/null 2>&1; do
   if (( SECONDS >= deadline )); then
     echo "Error: the bar did not answer, so Omarchy's own night light is still in charge of the night-light key. Try again, or run: omarchy plugin enable $PLUGIN_ID" >&2
     exit 1

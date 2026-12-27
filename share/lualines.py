@@ -131,23 +131,33 @@ def required(path, pattern):
     return 0 if require_lines(text.split('\n'), pattern) else 1
 
 
+def kept(note):
+    """Whether the comment behind the line has to stay: a long one that goes on below, or one closed on this line with
+    code of the user's own behind it (review of 2.5, F-008)."""
+    while opened := LONG_COMMENT.match(note):
+        end = note.find(f']{opened[1]}]', opened.end())
+        if end < 0:
+            return True
+        note = note[end + len(opened[1]) + 2:].lstrip(' \t\r;')
+    return bool(note) and not note.startswith('--')
+
+
 def unrequire(path, pattern):
     """Take the lines the pattern matches out again."""
     text = lua_text(path)
     lines = text.split('\n')
     at = require_lines(lines, pattern)
     if at:
-        kept = 0
+        stay = 0
         for i in reversed(at):
             note = pattern.match(lines[i])['note'] or ''
-            opened = LONG_COMMENT.match(note)
-            if opened and f']{opened[1]}]' not in note[opened.end():]:
-                lines[i], kept = note, kept + 1  # a long comment that goes on below: its start stays
+            if kept(note):
+                lines[i], stay = note, stay + 1
             else:
                 del lines[i]
         i = at[-1] - (len(at) - 1)  # where the last one stood
         # The line was added after a blank line; take that away again.
-        if not kept and i > 0 and lines[i - 1] in ('', '\r') and lines[i:] in ([], ['']):
+        if not stay and i > 0 and lines[i - 1] in ('', '\r') and lines[i:] in ([], ['']):
             del lines[i - 1]
         if lines and not text.endswith('\r'):
             lines[-1] = lines[-1].removesuffix('\r')  # half a line end, when the last line went and had none

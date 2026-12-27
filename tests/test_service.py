@@ -1414,6 +1414,12 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         done, said, _ = self.take_over('exit 0', '--what')
         self.assertEqual((done.returncode, said), (2, []))
 
+    def test_the_take_over_gives_up_on_a_command_that_never_comes_back(self):
+        # Review of 2.5, F-010: only the time between two asks was limited.
+        done, said, _ = self.take_over('exec sleep 50')
+        self.assertEqual((done.returncode, len(said)), (1, 1))
+        self.assertIn('Error: the bar did not answer', done.stderr)
+
     def test_nothing_of_systemd_or_the_home_folder_is_used(self):
         for text in (SERVICE, LOGIC):
             for word in ('systemctl', '.local/bin', '.local/share/sunshift', 'journalctl'):

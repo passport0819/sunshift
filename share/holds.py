@@ -331,12 +331,16 @@ def end_preview(asked=None):
     """A preview ends at once: the user paused, chose a profile or a hold, quit, or the daemon started anew. The time
     is noted, so a preview asked for before it, still on its way (a slow start, one waiting in the bar), does not
     come back over the pause (release audit 14.12., A08). asked: when the user let the slider go (the bar says so); that
-    time is noted then, so a colour shown right after it, before this ran, still shows. A later end stays noted."""
+    time is noted then, so a colour shown right after it, before this ran, still shows, and one that shows already and was
+    asked for later (from a terminal) stays (review of 2.5, F-006). A later end stays noted."""
     with preview_lock():
         now = S.time.time()
-        (S.RUNTIME / PREVIEW).unlink(missing_ok=True)
+        known = type(asked) in (int, float) and 0 < asked < now
+        at = asked if known else now
+        shown = S.read_json(S.RUNTIME / PREVIEW, {}).get('asked')
+        if not (known and type(shown) in (int, float) and at < shown <= now):
+            (S.RUNTIME / PREVIEW).unlink(missing_ok=True)
         ended = S.read_json(S.RUNTIME / PREVIEW_ENDED, {}).get('at')
-        at = asked if type(asked) in (int, float) and 0 < asked < now else now
         if type(ended) in (int, float) and at < ended <= now:
             at = ended
         S.atomic_json(S.RUNTIME / PREVIEW_ENDED, dict(at=at))
@@ -356,12 +360,14 @@ def preview_action(kelvin, now=None, asked=None):
     if not S.sunshift_runs():
         raise ValueError('Sunshift is not running, so there is no screen colour to preview.')
     with preview_lock():
+        clock = S.time.time()
         ended = S.read_json(S.RUNTIME / PREVIEW_ENDED, {}).get('at')
         # An end noted in the future is a wall clock set back since: it no longer says what came first.
-        if type(asked) in (int, float) and type(ended) in (int, float) and asked < ended <= S.time.time() + 1:
+        if type(asked) in (int, float) and type(ended) in (int, float) and asked < ended <= clock + 1:
             return dict(late=True)
         state = dict(temperature=kelvin, until=now + PREVIEW_SECONDS)
-        S.atomic_json(S.RUNTIME / PREVIEW, state)
+        known = type(asked) in (int, float) and 0 < asked < clock
+        S.atomic_json(S.RUNTIME / PREVIEW, state | dict(asked=asked if known else clock))
     return state
 
 

@@ -134,6 +134,19 @@ class LuaLines(TempCase):
                 self.assertEqual(self.unrequire(str(path)), 0)
                 self.assertEqual(path.read_bytes(), after.encode())
 
+    def test_code_of_the_users_own_behind_the_line_stays(self):
+        # Review of 2.5, F-008: a comment closed on the line, and a command behind it.
+        require = 'pcall(require, "hypr.sunshift_keys")'
+        for note, stays in (('--[[ keys ]] o.bind("SUPER + K", "mine", "true")', True), ('--[==[ a ]] ]==] --[[ b ]]; mine()', True),
+                            ('--[[ keys ]]', False), ('--[[ keys ]] ; ', False), ('--[[ keys ]] -- and more', False),
+                            ('--[[ a ]] --[[ b', True), ('-- [[ a ]] text', False)):
+            for end in ('\n', '\r\n'):
+                with self.subTest(note=note, end=end):
+                    path = self.tmp / 'file.lua'
+                    path.write_bytes(f'-- x{end}{require} {note}{end}-- y{end}'.encode())
+                    self.assertEqual(self.unrequire(str(path)), 0)
+                    self.assertEqual(path.read_bytes(), f'-- x{end}{note + end if stays else ""}-- y{end}'.encode())
+
     def test_a_line_inside_lua_text_is_text_and_the_real_one_after_it_goes(self):
         # Release audit 14.12., A14: long strings and long comments of any level; a module of a similar name stays.
         require, similar = 'require("hypr.sunshift_keys")\n', 'require("hypr.sunshift")\nrequire("hypr.sunshift_keysx")\n'

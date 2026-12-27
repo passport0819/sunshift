@@ -3,8 +3,9 @@
 The README and `docs/DETAILS.md` show only pictures that exist. These are the ones still wanted for 2.5
 (`docs/panel.png` and the marketplace card `preview.png` show 2.5, taken in a private session without a screen, with
 made-up settings, on 27.12.2026; `docs/before-after.png` is a made-up page whose evening half is worked out with
-`matrix(3000)` of `share/ctm.py`, as a screenshot does not hold the night light's colour). Take them on a desktop running Sunshift 2.5 in English, with Omarchy's default
-theme, at a scale of 1, and save them as PNG under the names below. Then link each one where the last column says.
+`matrix(3000)` of `share/ctm.py`, as a screenshot does not hold the night light's colour). Take them on a
+desktop running Sunshift 2.5 in English, with Omarchy's default theme, at a scale of 1, and save them as PNG under the
+names below. Then link each one where the last column says.
 Crop to the panel or the part named; leave out other windows, notifications and anything personal (place names other
 than a big city, window titles, file names).
 

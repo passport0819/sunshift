@@ -90,13 +90,14 @@ Column {
     Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }
     function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue) }
     function save(v) {
+      var made = root.jobs
       if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))
       else {
         var changes = {}
         changes[block.key] = Nav.kept(v, block.step, block.ceiling)
         root.change(changes, block.saved)
       }
-      if (block.preview) root.previewLetGo(root.previewTurn)
+      if (block.preview) root.previewLetGo(root.previewTurn, made)
     }
 
     // Should the pointer be lost another way while a drag runs, the drag ends without saving, so the knob stops
@@ -104,7 +105,7 @@ Column {
     // when the panel closes. Omarchy's slider has no handler for a lost pointer of its own.
     // The button may still be down then: its release, when it comes, saves nothing either.
     property bool lost: false
-    function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value; if (block.preview) root.previewLetGo(root.previewTurn) }
+    function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value; if (block.preview) root.previewLetGo(root.previewTurn, root.jobs) }
     Connections { target: scrollArea.contentItem; function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() } }
     Connections { target: root; function onOpenedChanged() { if (!root.opened) sliderStop.letGo() } }
 

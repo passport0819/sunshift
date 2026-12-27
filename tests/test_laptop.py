@@ -241,6 +241,40 @@ class Follows(LoopCase):
         laptop.restore()
         self.assertEqual(self.level(), 70)
 
+    def test_a_level_that_cannot_be_read_as_the_dimming_ends_keeps_the_way_back(self):
+        # Review of 2.5, F-009: the file went, and the screen stayed at 1 %.
+        with mock.patch.object(laptop, 'level', wraps=laptop.level) as level:
+            laptop.lower()
+            self.assertEqual(self.level(), 1)
+            level.side_effect = lambda device: None
+            self.assertIsNone(laptop.restore())
+            self.assertEqual(laptop.remembered()['before'], 70)
+            level.side_effect = None
+            laptop.restore()
+        self.assertEqual((self.level(), laptop.remembered()), (70, None))
+
+    def test_a_screen_replaced_by_another_is_forgotten(self):
+        # Kept for good, the file would keep the new screen from being dimmed.
+        old = dict(device='old_backlight', before=70, low=1)
+        for pending in ({}, dict(pending=True)):
+            with self.subTest(pending=pending):
+                sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, old | pending)
+                with mock.patch.object(sunshift, 'panel_device', lambda: None):  # nobody says so: kept
+                    laptop.restore()
+                self.assertEqual(laptop.remembered(), old | pending)
+                self.assertIsNone(laptop.restore())
+                self.assertIsNone(laptop.remembered())
+
+    def test_a_level_that_cannot_be_read_after_an_idle_dimmer_is_looked_at_again(self):
+        follower = laptop.Laptop()
+        follower.low, follower.held = False, dict(device='intel_backlight', before=70, low=1, held=10)
+        with mock.patch.object(laptop, 'level', lambda device: None):
+            self.assertFalse(follower.step(False))
+        self.assertEqual(follower.held['held'], 10)
+        self.backlight(1)
+        self.assertTrue(follower.step(False))
+        self.assertEqual(self.level(), 70)
+
     def test_a_level_that_cannot_be_read_right_after_it_was_set_stays_pending(self):
         (self.tmp / 'lowest').write_text('12')
         real, looks = laptop.level, []
@@ -554,6 +588,18 @@ class LeftBehind(test_service.Teardown):
         self.assertTrue(self.saved.exists())
         self.assertEqual((self.tmp / 'tries').read_text().split(), ['x'] * 3)
         (self.fake / 'brightnessctl').write_text(works.replace('#!/bin/sh\n', f'#!/bin/sh\n[ -e {self.tmp}/once ] || {{ : > {self.tmp}/once; exit 1; }}\n'))
+        self.assertEqual(self.left(0), 700)
+
+    def test_a_level_that_cannot_be_read_is_kept_for_the_next_start(self):
+        # Review of 2.5, F-009.
+        for pending in ({}, dict(pending=True)):
+            with self.subTest(pending=pending):
+                sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700, low=0, **pending))
+                before = self.saved.read_text()
+                (self.device / 'brightness').unlink(missing_ok=True)
+                self.run_it()
+                self.assertEqual(self.saved.read_text(), before)
+                self.assertFalse((self.tmp / 'set').exists())
         self.assertEqual(self.left(0), 700)
 
     def test_a_level_set_between_two_tries_stays(self):

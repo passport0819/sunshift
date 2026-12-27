@@ -140,7 +140,7 @@ def atomic_json(path, data, read=False):
     """Replace a file in one step. read: the file_stamp() taken before it was read; when an editor or another program
     has saved it since, nothing is written (Outdated)."""
     import tempfile
-    path = Path(os.path.realpath(path))  # a linked file (dotfiles) stays a link, as the menu file does (DeepSeek R-004)
+    path = Path(os.path.realpath(path))  # a linked file (dotfiles) stays a link (DeepSeek R-004)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
     try:

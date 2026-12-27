@@ -21,7 +21,7 @@ Column {
   function settle() { holdSlider.settle() }
   readonly property bool pausing: !!root.info.paused
   readonly property bool holds: root.holding && !pausing
-  readonly property int kelvin: Rules.sliderColour(root.info, chosen, root.screenColour || root.temperature, range)
+  readonly property int kelvin: Rules.sliderColour(root.info, chosen, root.screenKelvin || root.temperature, range)
   readonly property bool ownColour: holds || kelvin < range.maximum
   readonly property bool runs: pausing || holds
   onRunsChanged: if (runs) chosen = 0  // once it ends, the slider follows the screen again

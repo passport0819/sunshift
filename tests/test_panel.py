@@ -345,7 +345,7 @@ function proc(label) { let on = false; return { parts: { done: true }, command: 
 const actionProc = proc("queue")
 const revokeLimit = { restart() {}, stop() {} }
 const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.round = o.round; beside.push(p); return p } }
-const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch, previewSettle() {} }
+const root = { queue: [], jobs: 0, revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch, previewSettle() {} }
 function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
 root.run(["pause"], "")                       // under way, holding up the queue
 root.change({ osm_search: true }, "")         // waits; the "off" below takes it out
@@ -389,7 +389,7 @@ function proc(label) { let on = false; return { parts: { done: true }, command: 
 const actionProc = proc("queue")
 const revokeLimit = { restart() {}, stop() {} }
 const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.round = o.round; beside.push(p); return p } }
-const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch, previewSettle() {} }
+const root = { queue: [], jobs: 0, revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch, previewSettle() {} }
 function limitPassed() { LIMIT }
 function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
 root.change({ osm_search: false }, "")   // revoke A hangs
@@ -462,9 +462,9 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
                          '[{ profile: { key: "reading", temperature: 4500 } }, 0, 4500], [{}, 0, 6500], [{}, 0, 6460], [{}, 0, 900], [{}, 0, 0], '
                          '[null, 0, 0]].map(([info, chosen, shown]) => Rules.sliderColour(info, chosen, shown, range))))')
         self.assertEqual(said, [3000, 3000, 6500, 3800, 3800, 6500, 4500, 6500, 6500, 1000, 6500, 6500])
-        self.assertIn('readonly property int kelvin: Rules.sliderColour(root.info, chosen, root.screenColour || root.temperature, range)', QML)
+        self.assertIn('readonly property int kelvin: Rules.sliderColour(root.info, chosen, root.screenKelvin || root.temperature, range)', QML)
         # Not the colour of a preview, which is over in a moment; and once something ran, the screen counts again.
-        self.assertIn('if (bar.preview === 0) root.screenColour = bar.temperature', QML)
+        self.assertIn('if (bar.preview === 0) root.screenKelvin = bar.temperature', QML)
         self.assertIn('onRunsChanged: if (runs) chosen = 0', QML)
         self.assertIn('value: keyed.running ? sliderStop.keyValue : block.value', QML)  # the keys' choice stays meanwhile
         self.assertIn('readonly property bool ownColour: holds || kelvin < range.maximum', QML)
@@ -754,32 +754,37 @@ root.info = {{}}; root.queue = [{{ args: ["pause"] }}]; root.refresh(); infoProc
     def test_a_slider_let_go_ends_its_preview_once_its_change_is_saved(self):
         # The user's choice, 27.12.: ten seconds after the last move were too long. Not before the change is saved: the
         # screen would go back to the colour before on its way to the new one. A colour shown meanwhile stays.
-        script = 'const said = [], actionProc = { running: false, parts: { done: true } }\n' \
-                 'const root = { svc: { showPreview: k => said.push(k), endPreview: () => said.push("end") }, queue: [], revoking: 0, previewTurn: 0, previewEnds: 0 }\n' + \
-                 ''.join(f'{function(name)}\nroot.{name} = {name}\n' for name in ('previewColour', 'previewLetGo', 'previewSettle')) + \
+        script = 'const said = [], actionProc = { n: 0, running: false, parts: { done: true } }\n' \
+                 'const root = { svc: { showPreview: k => said.push(k), endPreview: at => said.push(at > 1e9 && at <= Date.now() / 1000 ? "end" : at) }, queue: [], jobs: 0, revoking: 0, previewTurn: 0, previewEnds: 0, previewSaves: 0, previewLeft: 0 }\n' + \
+                 ''.join(f'{function(name)}\nroot.{name} = {name}\n' for name in ('previewColour', 'previewLetGo', 'previewSaving', 'previewSettle')) + \
                  'const out = []; const step = f => { said.length = 0; f(); out.push(said.slice()) }\n' \
-                 'const go = () => root.previewLetGo(root.previewTurn)\n' \
+                 '// saves: letting go queued a command that saves the colour\n' \
+                 'const go = saves => { const made = root.jobs; if (saves) root.queue = root.queue.concat([{ n: ++root.jobs }]); root.previewLetGo(root.previewTurn, made) }\n' \
+                 'const start = () => { actionProc.n = root.queue.shift().n; actionProc.running = true; actionProc.parts = {} }\n' \
                  'step(() => { go() })\n' \
                  'step(() => { root.previewColour(3000); go(); root.previewSettle() })\n' \
-                 'step(() => { root.previewColour(3100); actionProc.running = true; go() })\n' \
-                 'step(() => { actionProc.running = false; actionProc.parts = {}; root.previewSettle(); actionProc.parts = { done: true }; root.previewSettle() })\n' \
-                 'step(() => { root.previewColour(3200); root.queue = [1]; go(); root.previewColour(3300); root.queue = []; root.previewSettle() })\n' \
+                 'step(() => { root.previewColour(3100); go(true); start(); root.previewSettle() })\n' \
+                 'step(() => { actionProc.running = false; root.previewSettle(); actionProc.parts = { done: true }; root.previewSettle() })\n' \
+                 'step(() => { root.previewColour(3200); go(true); root.previewColour(3300); root.queue = []; root.previewSettle() })\n' \
                  'step(() => { go() })\n' \
-                 'step(() => { root.previewColour(3400); root.revoking = 1; go(); root.revoking = 0; delete root.svc.endPreview; root.previewSettle() })\n' \
+                 '// Another command runs or waits, before or after (F-007): not waited for; one saved before it still is.\n' \
+                 'step(() => { root.queue = [{ n: ++root.jobs }]; start(); root.queue = [{ n: ++root.jobs }]; root.previewColour(3500); go() })\n' \
+                 'step(() => { root.previewColour(3600); go(true); go(); root.queue = [{ n: ++root.jobs }]; root.previewSettle() })\n' \
+                 'step(() => { root.queue = []; root.previewColour(3400); delete root.svc.endPreview; go() })\n' \
                  'console.log(JSON.stringify(out))'
-        self.assertEqual(self.node(script), [[], [3000, 'end'], [3100], ['end'], [3200, 3300], ['end'], [3400]])
+        self.assertEqual(self.node(script), [[], [3000, 'end'], [3100], ['end'], [3200, 3300], ['end'], [3500, 'end'], [3600, 'end'], [3400]])
         nexts = QML[QML.index('\n  function next() {'):]
         self.assertLess(nexts.index('root.previewSettle()'), nexts.index('var job'))
 
     def test_every_way_to_let_a_colour_slider_or_the_curve_go_ends_the_preview(self):
         slider = (ROOT / 'SliderBlock.qml').read_text()
         save = slider[slider.index('    function save(v) {'):]
-        self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn)', save[:save.index('\n    }\n')])  # the pointer and the keys
+        self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn, made)', save[:save.index('\n    }\n')])  # the pointer and the keys
         lost = re.search(r'function letGo\(\) \{.*', slider)[0]
-        self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn)', lost)
+        self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn, root.jobs)', lost)
         for way in ('onReleased', 'onCanceled'):
-            self.assertIn(way + ': { root.sliderHeld = false; root.previewLetGo(root.previewTurn) }', QML)
-        self.assertIn('onTriggered: if (dayKeys.turn === root.previewTurn) root.previewLetGo(dayKeys.turn)', QML)
+            self.assertIn(way + ': { root.sliderHeld = false; root.previewLetGo(root.previewTurn, root.jobs) }', QML)
+        self.assertIn('onTriggered: if (dayKeys.turn === root.previewTurn) root.previewLetGo(dayKeys.turn, root.jobs)', QML)
 
     def test_no_preview_while_the_service_of_1_9_is_in_charge(self):
         # opencode review 15.12., F-202: until "Finish the update" the old service rules the screen and knows no
@@ -2150,7 +2155,7 @@ class KeyboardInPanel(unittest.TestCase):
         # themselves; a drag that begins while they wait saves it at once, and the drag is the pointer's alone.
         block = QML[QML.index('component SliderBlock: Column {'):]
         self.assertIn('property real keyValue: 0', block)
-        self.assertIn('function save(v) {\n        if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))\n', block)
+        self.assertIn('function save(v) {\n        var made = root.jobs\n        if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))\n', block)
         self.assertIn('function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue) }', block)
         self.assertIn('onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) { sliderStop.lost = false; sliderStop.keysDone() } }', block)
         self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }', block)
@@ -2666,7 +2671,8 @@ console.log(JSON.stringify(started))
 
     def test_opening_the_search_prepares_the_place_list(self):
         self.assertIn('Process { id: prepareProc; command: root.cmd.concat(["locate", "--prepare"])', QML)
-        self.assertIn('onVisibleChanged: if (visible && !prepareProc.running) prepareProc.running = true', QML)
+        self.assertIn('onVisibleChanged: if (visible) root.preparePlaces()', QML)
+        self.assertIn('if (!prepareProc.running) prepareProc.running = true', function('preparePlaces'))
 
     def test_the_whole_search_has_a_time_limit(self):
         # F-015: the panel gives up too, a little after Sunshift's own 20 seconds.

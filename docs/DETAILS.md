@@ -632,12 +632,12 @@ Like any web request, these services see your IP address. Their own privacy poli
   hand) stays until Sunshift sets its colour again, at most 5 minutes later.
 - `Super` + the brightness keys are not there until you add them in the panel: Hyprland's key bindings live in its
   own settings, which Sunshift changes only on that click.
-- Sunshift replaces a settings, state, calendar, menu or key file by writing a copy beside it, flushing the copy to the
+- Sunshift replaces a settings, state, calendar or key file by writing a copy beside it, flushing the copy to the
   disk, swapping it in and flushing the folder, so a power cut leaves the old or the new file, not an empty one. Where
   a file system refuses to flush a folder, the file is in place all the same. Only the index of the place list and its
   stamp, which are built again when lost, and the link to the removal helper are swapped in without that.
   A file that is replaced keeps its mode (a settings file you made `0644` stays `0644`); a new file (the home
-  coordinates, the Wi-Fi lookup result, the calendars) stays private, `0600`, whatever your umask is. The panel does not put the coordinates into the arguments of a command either, which other accounts could read. The one exception is a new Hyprland menu file, which gets the mode any new file would get from your umask (`0644` under the usual `022`); Sunshift only reads the umask and never sets it.
+  coordinates, the Wi-Fi lookup result, the calendars) stays private, `0600`, whatever your umask is. The panel does not put the coordinates into the arguments of a command either, which other accounts could read. The one exception is a new shortcut file for Hyprland (`~/.config/hypr/sunshift_keys.lua`), which gets the mode any new file would get from your umask (`0644` under the usual `022`); Sunshift only reads the umask and never sets it.
   This includes putting the remembered bar layout back after a hide that was refused or cancelled: it is written the same way, never in place.
 - When an editor or another program saves `config.json` while Sunshift is changing it, Sunshift makes its change once
   more on the newly saved file, so both stay. If the file changes a second time, Sunshift saves nothing and says so.

@@ -6,7 +6,6 @@ import "PanelRules.js" as Rules
 
 Column {
   required property var root
-  readonly property var curve: root.curveItem
   id: bedtimeBlock
   width: parent.width
   spacing: Style.space(10)

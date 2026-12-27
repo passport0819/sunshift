@@ -110,14 +110,20 @@ def settle():
     return saved
 
 
+def gone(device):
+    """Whether the screen the file names is no longer there and another has taken its place. One that only cannot be read
+    just now is not gone."""
+    return not (S.BACKLIGHT / device).is_dir() and S.panel_device() not in (None, device)
+
+
 def restore(keep=False):
     """Back where it stood, unless somebody changed it meanwhile: then what the file said, with that level as `held`.
-    What did not go through leaves the file for the next try. keep: leave it too when somebody changed the level, for
+    What did not go through, or a level that cannot be read just now (review of 2.5, F-009), leaves the file for the next try. keep: leave it too when somebody changed the level, for
     the process that starts after this one in the same dimming."""
     saved, path = settle(), S.STATE / LAPTOP
-    if saved and saved.get('pending') is True:
-        return None
     now = level(saved['device']) if saved else None
+    if saved and (now is None or saved.get('pending') is True) and not (now is None and gone(saved['device'])):
+        return None
     if saved and now == saved['low']:
         if not put(saved['device'], saved['before']):
             return None
@@ -180,7 +186,7 @@ class Laptop:
         """hypridle saved the 1 % and set a little more, the dimming ended, and now it puts the 1 % back: in one go from
         the level it held to exactly that. Any other change is the user's."""
         now = level(self.held['device'])
-        if now == self.held['held']:
+        if now is None or now == self.held['held']:  # not to be read just now: looked at again
             return False
         saved, self.held = self.held, None
         if now != saved['low']:
