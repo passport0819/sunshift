@@ -490,25 +490,22 @@ def leave_neutral():
     Omarchy's night light reads one below 6000 K as switched on. Tried up to three times. False when hyprsunset refused
     or did not answer; the screen may be neutral all the same."""
     import subprocess
-    seen = None
     for tried in range(3):
         if tried:
             S.time.sleep(.2)
         seen = screen_temperature()
         try:
-            if seen not in (None, 6500):  # 6500 K is a trace warmer than neutral (F-420)
+            if seen != 6500:  # which is a trace warmer than neutral (F-420)
                 S.ipc('temperature', 6500)
             S.ipc('identity')
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            if seen is None:
-                return False  # it answers nothing at all
-            continue
-        if seen is not None:
             return True
-    if seen is not None:
-        with contextlib.suppress(RuntimeError, OSError, subprocess.TimeoutExpired):
-            S.ipc('identity')
-    return seen is None  # it never said its number, but took each command
+        except subprocess.TimeoutExpired:
+            return False  # it hangs: each further question takes seconds
+        except (RuntimeError, OSError):
+            continue
+    with contextlib.suppress(RuntimeError, OSError, subprocess.TimeoutExpired):
+        S.ipc('identity')
+    return False
 
 
 def stands_neutral():

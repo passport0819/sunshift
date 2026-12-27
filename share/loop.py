@@ -287,9 +287,10 @@ class Loop:
     def follow_settings(self, r):
         """Settings changed since the last round: the helper for single screens, and a quick fade."""
         if self.each.step(r.c['neutral_screens'], S.time.monotonic()):
-            self.handed_over()
+            if not self.between_helpers():
+                self.handed_over()
             self.owed = True
-        if self.owed:
+        if self.owed and not self.between_helpers():
             self.owed, self.last_sent, self.sent_value, self.gamma_sent = False, float('-inf'), None, None
         if self.chosen is not None and chosen_values(r.c) != self.chosen:
             self.quick_transition = True  # the user moved a slider or pressed a key: follow at once
@@ -312,8 +313,8 @@ class Loop:
             self.owed = True
 
     def between_helpers(self):
-        """A helper ended and the next one starts in a moment. Until then every screen is neutral, and hyprsunset is left
-        alone: it would colour the screens that stay neutral, too."""
+        """A helper ended and the next one starts in a moment (ctm.Guard). Until then every screen is neutral, and hyprsunset is
+        left alone: it would colour the screens that stay neutral, too."""
         return bool(self.each.wish) and not self.each.active and self.each.error is None
 
     def tell_the_last_colour(self):
@@ -336,7 +337,9 @@ class Loop:
         """The helper did not answer: after a few rounds it is ended, and hyprsunset takes over for now."""
         if not self.each.unanswered(S.time.monotonic()):
             return False
-        S.ensure_hyprsunset()
+        self.owed = True
+        if not self.between_helpers():
+            S.ensure_hyprsunset()
         self.last_sent, self.sent_value, self.gamma_sent = float('-inf'), None, None
         return True
 
@@ -451,7 +454,7 @@ class Loop:
 
     def bind_screens(self, r):
         """A screen that came a moment ago: all screens are bound again."""
-        if self.restart_due and r.tick >= self.restart_due:
+        if self.restart_due and r.tick >= self.restart_due and not self.between_helpers():
             self.restart_due = 0.
             if not self.each.active:  # the helper gives a new screen its colour itself
                 S.restart_colors()
@@ -467,6 +470,9 @@ class Loop:
         due = (r.tick - self.last_sent >= REASSERT_EVERY or bool(self.resends) and r.tick >= self.resends[0]
                or after_profile_time(self.profiles, r.now))
         r.percent = round(r.next_gamma)
+        if self.between_helpers():
+            self.current, self.gamma = r.next_value, r.next_gamma
+            return
         told = due or self.neutral != (r.value == 6500) or send_temperature(self.sent_value, r.value, self.quick_transition)
         if told:
             seen = None
@@ -503,7 +509,7 @@ class Loop:
     def clean(self, r):
         """Back at neutral after a warm time: hyprsunset is started afresh, so that every screen is neutral."""
         self.warm_sent = self.warm_sent or r.value < 6500 or r.percent < 100
-        if self.warm_sent and r.value == 6500 and r.percent == 100 and r.app is None:
+        if self.warm_sent and r.value == 6500 and r.percent == 100 and r.app is None and not self.between_helpers():
             # Fully neutral now, after a pause or in the morning: make sure every screen is,
             # not only the ones hyprsunset still knows. Not halfway (the screen would flash
             # bright), and not for a listed app, which comes and goes: the screens are the same.
@@ -598,7 +604,7 @@ class Loop:
         # hyprsunset gone (ended by hand, crashed): started again, every 10 seconds for a minute, then once
         # a minute. One that is not there says so in a sentence instead of hyprctl's own words, and one that
         # is not installed is not started at all (robustheit-4).
-        elif isinstance(error, RuntimeError) and not self.each.active:
+        elif isinstance(error, RuntimeError) and not self.each.active and not self.between_helpers():
             self.missing = was_missing
             if S.time.monotonic() >= self.revive_due:
                 self.missing, again = None, 10

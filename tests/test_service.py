@@ -722,7 +722,7 @@ class Teardown(unittest.TestCase):
     # What a hyprsunset is asked and told: one that takes everything (at 3000 K, Sunshift's own), one that says nothing
     # of its colour, and one that refuses everything, hangs, or is neutral already.
     RESET = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
-    SILENT = ['hyprsunset temperature', 'hyprsunset identity'] * 4 + ['hyprsunset gamma 100']
+    SILENT = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100']
     PLAIN = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
 
     def pgrep(self, code):
@@ -905,6 +905,15 @@ class Teardown(unittest.TestCase):
         (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\nn=$5; [ "$n" -lt 12 ] && n=12; echo "$n" > {light}/brightness\n')
         (self.fake / 'brightnessctl').chmod(0o755)
         # A level the user set before the next start is theirs (CodeRabbit on 2.4.2).
+        # One that refuses the question for now is left for the next start (re-audit of 2.4.2, F-022).
+        light.joinpath('brightness').write_text('30\n')
+        sunshift.atomic_json(self.tmp / 'laptop.json', dict(device='intel_backlight', before=70, low=1, pending=True))
+        plain = (self.fake / 'brightnessctl').read_text()
+        (self.fake / 'brightnessctl').write_text(plain.replace('n=$5;', f'[ -e {self.tmp}/second ] || {{ touch {self.tmp}/second; exit 1; }}; n=$5;'))
+        self.run_it()
+        self.assertEqual((light / 'brightness').read_text().strip(), '30')
+        self.assertTrue((self.tmp / 'laptop.json').exists())
+        (self.fake / 'brightnessctl').write_text(plain)
         for pending, stood, level in ((True, '12', '70'), (False, '12', '12'), (True, '40', '40'), (True, '70', '70')):
             with self.subTest(pending=pending, stood=stood):
                 (light / 'brightness').write_text(f'{stood}\n')
@@ -1004,7 +1013,7 @@ class Teardown(unittest.TestCase):
         (self.fake / 'timeout').write_text(f'#!/bin/sh\n[ "$1" = 3 ] || exit 99\nshift\nexec {shutil.which("timeout")} 0.3 "$@"\n')
         (self.fake / 'timeout').chmod(0o755)
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexec {shutil.which("timeout")} 40 tail -f /dev/null\n')
-        self.assertEqual(self.run_it(), self.PLAIN)
+        self.assertEqual(self.run_it(), self.SILENT)
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, sunshift.NOT_NEUTRAL))
 
@@ -1027,7 +1036,7 @@ class Teardown(unittest.TestCase):
         self.quickly()
         self.hyprctl(3)
         self.pgrep(1)
-        self.assertEqual(self.run_it(), self.PLAIN)
+        self.assertEqual(self.run_it(), self.SILENT)
         said = json.loads(self.status.read_text())
         self.assertEqual((said['stopped'], said['error']), (True, None))
 

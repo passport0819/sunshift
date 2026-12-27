@@ -772,6 +772,27 @@ class Waits(LoopCase):
         self.assertIn(('temperature', 4000), self.told())
         self.assertEqual([args for args in self.told() if args[0] == 'gamma' and len(args) == 2], [('gamma', 60)])
 
+    def test_a_helper_that_crashes_leaves_the_neutral_screen_neutral_until_the_next_one_starts(self):
+        # Re-audit of 2.4.2, F-011: with good settings hyprsunset was given the warm colour for those seconds.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.with_helpers()
+        started = []
+        real = sunshift.ensure_hyprsunset
+
+        def crashed():
+            self.patch(sunshift, 'ensure_hyprsunset', lambda: started.append(True) or real())
+            self.helpers[0].returncode = 1
+            self.sent.clear()
+            self.advance()
+
+        def look():
+            self.assertEqual((len(self.helpers), [args for args in self.sent if len(args) == 2], started), (1, [], []))
+            self.advance(20)
+        self.drive([crashed, look, self.advance], config=dict(neutral_screens=['DP-1']))
+        self.assertEqual(len(self.helpers), 2)
+        self.assertIn(('temperature', 4000), self.told())
+
     def test_until_the_next_helper_starts_hyprsunset_is_not_told_the_warm_colour(self):
         # External review of 2.4.2, F-011: it would colour the screen that stays neutral, too.
         self.at(23)
@@ -876,7 +897,7 @@ class Waits(LoopCase):
         ended, other = os.pipe()
         self.addCleanup(os.close, ended)
         self.addCleanup(os.close, other)
-        self.each = mock.Mock(active=False, error=None, fd=ended)
+        self.each = mock.Mock(active=False, error=None, fd=ended, wish=())
         self.each.step.return_value = False
         self.each.due.return_value = None
         watched = []

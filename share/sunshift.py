@@ -1480,12 +1480,11 @@ def quit_sunshift(patience=QUIT_PATIENCE):
             atomic_json(RUNTIME / 'status.json', dict(updated=time.time(), stopped=True, error=None))
         # The panel says "all screens neutral" only when hyprsunset confirmed it (F-008).
         neutral = restart_colors()
-        if neutral:
-            try:
-                neutral = leave_neutral()
-                ipc('gamma', 100)
-            except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                neutral = False
+        neutral = leave_neutral() and neutral  # also one that did not end may still take a colour
+        try:
+            ipc('gamma', 100)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            neutral = False
     if not neutral:
         # Said also later, when the panel is opened again: the screen may still be warm or dim (review of 1.9.2, F-009).
         with contextlib.suppress(OSError):

@@ -15,6 +15,8 @@ Rare cases that reviews had named and earlier versions left as they were.
   stayed that dark after the dimming. It now comes back to where it stood, also when Sunshift was cut off just then.
 - With a settings file that cannot be read, the helper for single screens that ended is started again, with the screens
   and the colour last used. Before, every screen stayed neutral until the file was repaired.
+- When the helper for single screens ends by accident, a screen that is to stay neutral is no longer coloured for the
+  seconds until the next one starts; every screen is neutral meanwhile.
 - A helper for single screens that hangs is ended after a few seconds also when it does not answer at all. It reads the
   settings again once a file it was not allowed to read can be read.
 
