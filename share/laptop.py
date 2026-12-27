@@ -46,18 +46,25 @@ def least(device):
         return 1
 
 
-def stops_there(device, count, now):
-    """Whether the screen stands at now because its driver goes no lower when told count (or rounds it down to 0), and not
-    because the user set that. Asked once more, a driver stops at the same level again; what the user set gives way,
-    and is put back at once. None when it could not be asked."""
-    if level(device) != now:
+def ask_again(saved, now):
+    """The screen stands at now, not at the level Sunshift set (saved['low']): because its driver goes no lower (or rounds
+    down to 0), or because the user set that. Told once more, a driver stops at the same level again; what the user set
+    gives way, and is put back at once. Notes in saved what it was. False when that is still not known."""
+    device, seen = saved['device'], level(saved['device'])
+    if seen is None:
         return False
-    if not put(device, count):
-        return None
-    if level(device) == now:
+    if seen != now:
+        return True  # changed since: the user's
+    done, seen = put(device, saved['low']), level(device)
+    if done and seen == now:
+        saved['low'] = now
         return True
-    put(device, now)  # it went to count, or to the driver's own lowest
-    return False
+    if not done and seen == now:
+        return False
+    if not put(device, now) and seen is not None:
+        saved.update(before=now, low=seen)  # the user's level is the one to go back to, as soon as that works
+        return True
+    return done and seen is not None
 
 
 def lower():
@@ -74,17 +81,13 @@ def lower():
     low = level(device) if put(device, count) else None
     if low is None:
         return  # which level it came to, or will yet, is not known: looked at when it is put back
-    if low != count:
-        ours = stops_there(device, count, low)
-        if ours is None:
-            return  # still not known: asked again when it is put back
-        if ours:
-            saved['low'] = low
+    if low != count and not ask_again(saved, low):
+        return  # still not known: asked again when it is put back
     try:
         S.atomic_json(S.STATE / LAPTOP, saved)
     except OSError:
         if level(device) == saved['low']:
-            put(device, before)  # not without knowing the way back
+            put(device, saved['before'])  # not without knowing the way back
         if level(device) not in (None, saved['low']):  # else what the file says is still needed
             with contextlib.suppress(OSError):
                 (S.STATE / LAPTOP).unlink(missing_ok=True)
@@ -99,12 +102,8 @@ def settle():
         now = level(saved['device'])
         if now is None:
             return saved
-        if now not in (saved['low'], saved['before']):
-            ours = stops_there(saved['device'], saved['low'], now)
-            if ours is None:
-                return saved
-            if ours:
-                saved['low'] = now
+        if now not in (saved['low'], saved['before']) and not ask_again(saved, now):
+            return saved
         del saved['pending']
         with contextlib.suppress(OSError):  # still pending there, and asked again; what comes after this has to go on
             S.atomic_json(S.STATE / LAPTOP, saved)

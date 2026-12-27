@@ -885,8 +885,9 @@ class Teardown(unittest.TestCase):
         self.quickly()
         self.status.write_text('{"temperature": 2300, "sent": 2300}')
         self.answers(2300, f'[ "$*" = "hyprsunset temperature" ] && [ ! -e {self.tmp}/asked ] && {{ touch {self.tmp}/asked; exit 0; }}')
-        self.run_it()
+        self.assertNotIn('restart', self.run_it())
         self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
+        self.assertIsNone(json.loads(self.status.read_text())['error'])
 
     def test_no_answer_between_two_tries_does_not_end_them(self):
         # Re-audit of 2.4.2, F-019: refused, then no answer to the next question, and 2300 K stayed.
@@ -914,6 +915,18 @@ class Teardown(unittest.TestCase):
         self.run_it()
         self.assertEqual((light / 'brightness').read_text().strip(), '30')
         self.assertEqual(json.loads((self.tmp / 'laptop.json').read_text()), noted)
+        # Asked, but the user's 30 could not be put back at once (cubic on 2.4.2): tried again, else noted for the next start.
+        for failures, level in ((1, '30'), (9, '12')):
+            with self.subTest(failures=failures):
+                (light / 'brightness').write_text('30\n')
+                (self.tmp / 'n').write_text('')
+                sunshift.atomic_json(self.tmp / 'laptop.json', noted)
+                (self.fake / 'brightnessctl').write_text(plain.replace('n=$5;', f'[ "$5" = 30 ] && [ $(wc -c < {self.tmp}/n) -lt {failures} ] && {{ printf x >> {self.tmp}/n; exit 1; }}; n=$5;'))
+                self.run_it()
+                self.assertEqual((light / 'brightness').read_text().strip(), level)
+                left = self.tmp / 'laptop.json'
+                self.assertEqual(json.loads(left.read_text()) if left.exists() else None,
+                                 None if failures == 1 else dict(device='intel_backlight', before=30, low=12, pending=False))
         (self.fake / 'brightnessctl').write_text(plain)
         for pending, stood, level in ((True, '12', '70'), (False, '12', '12'), (True, '40', '40'), (True, '70', '70')):
             with self.subTest(pending=pending, stood=stood):

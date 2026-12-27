@@ -269,6 +269,38 @@ class Follows(LoopCase):
                     laptop.restore()
                 self.assertEqual(self.level(), 70)
 
+    def test_a_level_of_the_users_that_cannot_be_put_back_at_once_is_the_one_to_go_back_to(self):
+        # CodeRabbit on 2.4.2: asked whether 30 was the driver's, the 30 did not come back, and at the end it was 70.
+        self.cut_off()
+        self.backlight(30)
+        real, refuse = laptop.put, [True]
+
+        def put(device, count):
+            return False if count == 30 and refuse else real(device, count)
+        with mock.patch.object(laptop, 'put', put):
+            laptop.settle()
+            self.assertEqual(self.level(), 12)
+            refuse.clear()
+            laptop.restore()
+        self.assertEqual(self.level(), 30)
+
+    def test_a_level_that_cannot_be_read_while_asking_stays_pending(self):
+        # cubic on 2.4.2.
+        real = laptop.level
+        for blind in (2, 3):
+            with self.subTest(blind=blind):
+                self.cut_off()
+                looks = []
+
+                def level(device, looks=looks, blind=blind):
+                    looks.append(device)
+                    return None if len(looks) == blind else real(device)
+                with mock.patch.object(laptop, 'level', level):
+                    laptop.settle()
+                self.assertTrue(laptop.remembered()['pending'])
+                laptop.restore()
+                self.assertEqual(self.level(), 70)
+
     def test_a_full_disk_does_not_keep_the_screen_dark_nor_the_end_from_going_on(self):
         # CodeRabbit on 2.4.2: the error went on through restore(), and the colours were not reset.
         self.cut_off()

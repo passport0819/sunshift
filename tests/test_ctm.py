@@ -8,7 +8,6 @@ import socket
 import subprocess
 import sys
 import unittest
-from unittest import mock
 
 from common import PYTHON_ENV, ROOT, TempCase
 import ctm
@@ -232,7 +231,7 @@ class Loop(TempCase):
     """The helper's own loop (ctm.main) with a stand-in for the Wayland binding: what it hands to the screens when
     the settings file changes under it. No waiting: the stand-in drives the steps and the clock."""
 
-    def run_loop(self, contents, same_time=False, code=0, arguments=(), first=None, **state):
+    def run_loop(self, contents, same_time=False, code=0, arguments=(), first=None, rights=None, **state):
         """The plans the loop applies while the settings file takes each of `contents` in turn, one per pass.
         state: attributes of the stand-in; code: how the helper ends; arguments: more for its command line."""
         import signal
@@ -269,6 +268,8 @@ class Loop(TempCase):
                 content = next(steps, None)
                 if content is None:
                     os.kill(os.getpid(), signal.SIGTERM)
+                elif callable(content):
+                    content()
                 else:
                     save(content)
                 os.write(poke, b'x')  # the loop does not wait for the screens
@@ -292,6 +293,8 @@ class Loop(TempCase):
         for number in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
         save(json.dumps(dict(neutral_screens=['DP-1'])) if first is None else first)
+        if rights is not None:
+            config.chmod(rights)
         self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache'), *arguments]), code)
         self.assertTrue(self.closed, 'python-pywayland crashes at the end of the process with a connection left open')
         return plans
@@ -336,21 +339,19 @@ class Loop(TempCase):
         # Settings that can be read count, whatever the daemon said.
         self.assertEqual(self.run_loop([], first='{}', arguments=['--neutral=DP-1']), [dict(dp1=False, hdmi=False)])
 
+    @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
     def test_a_file_whose_rights_are_repaired_is_read_again(self):
         # External review of 2.4.2, F-013: the same contents, the same time and the same file, only readable now.
-        real, broken = Path.read_text, [True, True]
+        config, seen = self.tmp / 'config.json', []
 
-        def read(path, *args, **more):
-            if path == self.tmp / 'config.json' and broken:
-                broken.pop()
-                if not broken:
-                    os.chmod(path, 0o600)
-                    os.chmod(path, 0o644)  # `chmod`: the time of the contents stays
-                raise PermissionError(13, 'Permission denied')
-            return real(path, *args, **more)
-        first = json.dumps(dict(neutral_screens=['HDMI-A-1']))
-        with mock.patch.object(Path, 'read_text', read):
-            plans = self.run_loop([first, first], first=first, same_time=True, arguments=['--neutral=DP-1'])
+        def repaired():
+            before = config.stat()
+            config.chmod(0o600)
+            after = config.stat()
+            seen.append((before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns))
+        plans = self.run_loop([lambda: None, repaired, lambda: None], first=json.dumps(dict(neutral_screens=['HDMI-A-1'])), rights=0,
+                              arguments=['--neutral=DP-1'])
+        self.assertEqual(seen, [True])
         self.assertEqual(plans, [dict(dp1=True, hdmi=False), dict(dp1=False, hdmi=True)])
 
     def test_a_helper_whose_daemon_is_gone_waits_for_the_next_one_and_then_ends(self):

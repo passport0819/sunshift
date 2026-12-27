@@ -639,28 +639,58 @@ class Waits(LoopCase):
 
     def test_a_helper_that_hangs_is_ended_also_when_the_question_runs_out_of_time(self):
         # External review of 2.4.2, F-003: with good settings, and in a pause with broken ones.
+        plain = self.ipc
         for broken in (False, True):
             with self.subTest(broken=broken):
-                self.at(12)
+                self.at(23)
                 self.rounds.clear()
-                self.each = EachScreenStandIn(active=True)
-                self.each.unanswered = mock.Mock(return_value=False)
-                plain = LoopCase.ipc.__get__(self)
+                self.with_helpers()
 
-                def ipc(*args, plain=plain):
-                    if self.rounds and args[0] in ('temperature', 'identity'):
+                def ipc(*args):
+                    if self.rounds and len(self.helpers) == 1:
                         raise subprocess.TimeoutExpired('hyprctl', 3)
                     return plain(*args)
                 self.ipc = ipc
 
-                def first():
+                def hangs(broken=broken):
                     if broken:
                         (sunshift.CONFIG / 'config.json').write_text('{broken')
-                    sunshift.pause_action('pause', 30) if not broken else sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
+                    sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1))
                     self.advance(sunshift.REASSERT_EVERY + 1)
-                self.drive([first, self.advance, self.advance])
-                self.assertGreaterEqual(self.each.unanswered.call_count, 2)
-                (sunshift.STATE / 'pause.json').unlink(missing_ok=True)
+                self.drive([hangs, self.advance, self.advance, *[lambda: self.advance(20)] * 3], config=dict(neutral_screens=['DP-1']))
+                self.assertEqual(self.helpers[0].signals, ['TERM'])
+                self.assertEqual(len(self.helpers), 2)  # and the next one took its place
+                (sunshift.STATE / 'pause.json').unlink()
+
+    def test_the_next_helper_gets_a_colour_whose_brightness_was_refused_and_no_more_than_100_percent(self):
+        # cubic on 2.4.2.
+        for gamma, refused, told in (('100', True, range(80, 100)), ('150', False, [100])):
+            with self.subTest(gamma=gamma):
+                self.at(23)
+                self.rounds.clear()
+                self.screen.update(temperature='4000', gamma=gamma)
+                self.with_helpers()
+                plain = LoopCase.ipc.__get__(self)
+
+                def ipc(*args, plain=plain, refused=refused):
+                    if refused and len(self.helpers) == 1 and args[0] == 'gamma' and len(args) == 2:
+                        raise RuntimeError('no')
+                    return plain(*args)
+                self.ipc = ipc
+
+                def broken():
+                    (sunshift.CONFIG / 'config.json').write_text('{broken')
+                    self.helpers[0].returncode = 1
+                    self.sent.clear()
+                    self.advance()
+
+                def reasserted(gamma=gamma):
+                    self.screen['gamma'] = gamma
+                    self.advance(sunshift.REASSERT_EVERY)
+                self.drive([reasserted, broken, *[lambda: self.advance(20)] * 3], config=dict(neutral_screens=['DP-1'], brightness=80 if refused else 100))
+                colour, brightness = [args for args in self.told() if len(args) == 2 and args[0] in ('temperature', 'gamma')][:2]
+                self.assertEqual((colour, brightness[0]), (('temperature', 4000), 'gamma'))
+                self.assertIn(brightness[1], told)  # somewhere on the fade to 80 % it was refused
 
     def test_a_start_whose_question_is_refused_tells_neutral_all_the_same(self):
         # Re-audit of 2.4.2, F-021: `identity get` refused each time kept every colour and brightness from being sent.

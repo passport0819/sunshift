@@ -323,6 +323,8 @@ class Loop:
         if self.applied is None or self.between_helpers():
             return  # nothing was sent before the settings broke, or nobody is there to be told
         kelvin, percent = self.applied
+        if self.each.active:
+            percent = min(percent, 100)  # the helper takes no more; hyprsunset may have been set to more (F-412)
         try:
             S.ipc('temperature', kelvin)
             if kelvin == 6500:
@@ -488,7 +490,7 @@ class Loop:
                 S.ipc('temperature', r.value)
             if r.value == 6500:
                 S.ipc('identity')
-            self.neutral, self.sent_value = r.value == 6500, r.value
+            self.neutral, self.sent_value, self.applied = r.value == 6500, r.value, (r.value, r.percent)
         # Brightness is left alone until the user dims the night. A full one set elsewhere (hyprctl by hand,
         # another program) stays as it is, the user's choice of 14.12.; but the status says what the screen
         # shows, looked up at each reassertion, not every round (release audit 14.12., A10).

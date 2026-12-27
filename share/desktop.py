@@ -509,7 +509,7 @@ def leave_neutral():
 
 
 def stands_neutral():
-    """Whether hyprsunset stands at neutral, with 6500 K as its number. One that does not say is told both."""
+    """Whether hyprsunset stands at neutral, with 6500 K as its number. False also when it does not say."""
     import subprocess
     try:
         return screen_temperature() == 6500 and S.ipc('identity', 'get') == 'true'
