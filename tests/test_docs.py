@@ -136,7 +136,7 @@ class Details(unittest.TestCase):
         self.assertIn('Sunshift ' + '.'.join(version.split('.')[:2]), part)
         self.assertIn('Omarchy removal command', part)
         self.assertIn('temporary installation', part)
-        self.assertIn('Removal from a full everyday desktop is still untested', part)
+        self.assertIn('2.4.0 was removed from a full everyday desktop', part)
         self.assertIn('tests/test_removal.py', part)
 
     def test_the_key_line_by_hand_keeps_a_linked_file(self):
@@ -349,7 +349,7 @@ class Newest(unittest.TestCase):
         # doku-5: a blank line in the middle of "Fixed" made two groups of it in the text, and every point a
         # paragraph of its own once rendered. A part is its heading, a blank line, and then points only.
         parts = re.split(r'^### (.+)\n', self.section(), flags=re.M)
-        self.assertGreaterEqual(len(parts), 5)
+        self.assertGreaterEqual(len(parts), 3)  # a small release has one list
         for head, body in zip(parts[1::2], parts[2::2], strict=True):
             with self.subTest(part=head):
                 self.assertTrue(body.startswith('\n- '), body[:40])

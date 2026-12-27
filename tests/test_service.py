@@ -707,6 +707,8 @@ class Teardown(unittest.TestCase):
         self.log = self.tmp / 'log'
         self.hyprctl(0)
         self.pgrep(0)  # a hyprsunset runs: never the desktop's own answer
+        (self.fake / 'omarchy-shell').write_text(f'#!/bin/sh\necho "omarchy-shell $*" >> {self.tmp / "told"}\n')  # never the real bar
+        (self.fake / 'omarchy-shell').chmod(0o755)
         self.status = self.tmp / 'status.json'
         self.status.write_text('{"updated": 1, "temperature": 3000}')
         self.lock = self.tmp / 'daemon.lock'
@@ -809,18 +811,53 @@ class Teardown(unittest.TestCase):
         # Sunshift's own colour still shown: reset as before.
         self.status.write_text('{\n  "temperature": 4000,\n  "night": 3000\n}')
         self.log.unlink()
-        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100'])
 
     def answers(self, kelvin):
         (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n'
                                           f'[ "$*" = "hyprsunset temperature" ] && echo {kelvin}\nexit 0\n')
+
+    def test_omarchys_night_light_reads_off_after_a_warm_colour_was_reset(self):
+        # Measured on a full desktop on 27.12.: removed with 2300 K on the screen, the screen went neutral, but hyprsunset
+        # still named 2300 K (`identity` keeps the number), so Omarchy's own night light counted as switched on and the
+        # first click on its icon did nothing. So 6500 K first, as Omarchy's own script does it, and then the bar is told
+        # to look again: it had looked when its night light came back, 15 seconds before the reset.
+        self.quickly()
+        kelvin, told = self.tmp / 'kelvin', self.tmp / 'told'
+        kelvin.write_text('2300')
+        self.status.write_text('{"temperature": 2300, "sent": 2300}')
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n[ "$*" = "hyprsunset temperature" ] && cat {kelvin}\n'
+                                          f'[ "$2" = temperature ] && [ -n "$3" ] && echo "$3" > {kelvin}\nexit 0\n')
+        (self.fake / 'omarchy-shell').write_text(f'#!/bin/sh\necho "$* at $(cat {kelvin})" >> {told}\n')
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(told.read_text(), '-q nightlight refresh at 6500\n')
+
+    def test_a_screen_already_neutral_is_not_sent_through_6500(self):
+        # hyprsunset's 6500 K is a trace warmer than neutral (F-420).
+        self.quickly()
+        self.status.write_text('{"temperature": 6500, "sent": 6500}')
+        self.answers(6500)
+        self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+
+    def test_the_bar_is_not_told_to_look_when_a_next_process_took_over(self):
+        # To the next Sunshift a `nightlight refresh` would be a press of the night-light key.
+        with open(self.lock, 'w') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.run_it()
+        self.assertFalse((self.tmp / 'told').exists())
+
+    def test_a_bar_that_is_gone_does_not_fail_the_reset(self):
+        self.quickly()
+        (self.fake / 'omarchy-shell').write_text('#!/bin/sh\nexit 1\n')
+        self.run_it()  # check=True: it ends with 0
+        self.assertEqual(json.loads(self.status.read_text())['error'], None)
 
     def test_the_colour_sent_last_counts_not_the_one_the_fade_stands_at(self):
         # bildschirme-1 = leiste-1: a slow fade sends a colour only every 4 K, while the status named the step between.
         # Switched off in such a moment, the reset took Sunshift's own colour for someone else's and left the screen
         # warm, with no error said. The status now names the colour sent, and the reset compares with that one.
         self.quickly()
-        reset = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
+        reset = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100']
         for status, shown, own in (('{"temperature": 6064, "sent": 6067}', 6067, True),
                                    ('{\n  "sent": 6067,\n  "temperature": 6064\n}', 6067, True),
                                    ('{"temperature": 6064, "sent": 6067}', 6064, False),  # the fade's step: never on the screen
@@ -830,7 +867,7 @@ class Teardown(unittest.TestCase):
                 self.status.write_text(status)
                 self.log.unlink(missing_ok=True)
                 self.answers(shown)
-                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[2]])
+                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[3]])
                 said = json.loads(self.status.read_text())
                 self.assertEqual((said['stopped'], said['error']), (True, None))
 
@@ -838,7 +875,7 @@ class Teardown(unittest.TestCase):
         # A status that names no colour sent (written by a process of a version before, or by hand): the colour of
         # the fade counts, and one less than the 4 K of a fade's step away from it is still Sunshift's own.
         self.quickly()
-        reset = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
+        reset = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100']
         for status, shown, own in (('{"temperature": 3000}', 3002, True), ('{"temperature": 3000}', 2997, True),
                                    ('{"temperature": 3000}', 3004, False), ('{"temperature": 3000}', 2996, False),
                                    ('{"temperature": 3000, "sent": null}', 3003, True),
@@ -847,7 +884,7 @@ class Teardown(unittest.TestCase):
                 self.status.write_text(status)
                 self.log.unlink(missing_ok=True)
                 self.answers(shown)
-                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[2]])
+                self.assertEqual(self.run_it(), reset if own else [reset[0], reset[3]])
 
     def test_the_service_tears_down_also_when_its_last_process_left_the_colours(self):
         self.assertIn('if (!daemon.running && !root.coloursLeft) return', SERVICE)
