@@ -29,7 +29,7 @@ import laptop
 from desktop import (
     LOOK_AGAIN, Watch, after_profile_time, backlight_files, close_fd, code_version,
     forget_old_searches, hyprsunset_answers, key_pressed, next_wait, pidfd, profile_wait, quit_marked,
-    name_neutral, read_profile_times, schedule_wait, screen_gamma, screen_temperature, start_hyprsunset, stop_process,
+    leave_neutral, read_profile_times, schedule_wait, screen_gamma, screen_temperature, stands_neutral, start_hyprsunset, stop_process,
     watched_names
 )
 from screens import EachScreen
@@ -307,16 +307,20 @@ class Loop:
     def keep_the_helper(self):
         """While the settings cannot be used: a helper that ended is started again for the screens last chosen."""
         if self.each.wish and self.each.step(self.each.wish, S.time.monotonic()):
-            self.handed_over()
+            if not self.between_helpers():
+                self.handed_over()
             self.owed = True
+
+    def between_helpers(self):
+        """A helper ended and the next one starts in a moment. Until then every screen is neutral, and hyprsunset is left
+        alone: it would colour the screens that stay neutral, too."""
+        return bool(self.each.wish) and not self.each.active and self.each.error is None
 
     def tell_the_last_colour(self):
         """The colour and brightness sent last, for the helper that was replaced while the settings are broken."""
         import subprocess
-        if self.applied is None:
-            return  # nothing was sent before the settings broke
-        if not self.each.active and self.each.error is None:
-            return  # the next helper starts in a moment: hyprsunset would colour the screens that stay neutral, too
+        if self.applied is None or self.between_helpers():
+            return  # nothing was sent before the settings broke, or nobody is there to be told
         kelvin, percent = self.applied
         try:
             S.ipc('temperature', kelvin)
@@ -474,8 +478,7 @@ class Loop:
                     self.foreign_at = r.tick
             # hyprsunset's 6500 K is a trace warmer than neutral: a neutral screen is not sent through it (F-420).
             # Nor one found neutral when nothing is known to have been sent, as after a restart of the bar by day.
-            if r.value != 6500 or not (self.sent_value == seen == 6500 or self.sent_value is None and
-                                       screen_temperature() == 6500 and S.ipc('identity', 'get') == 'true'):
+            if r.value != 6500 or not (self.sent_value == seen == 6500 or self.sent_value is None and stands_neutral()):
                 S.ipc('temperature', r.value)
             if r.value == 6500:
                 S.ipc('identity')
@@ -573,7 +576,7 @@ class Loop:
                     # Set again as on a good day: every few minutes, and right after one of hyprsunset's
                     # own profile times, which would colour the screen behind the pause (Codex release
                     # review 15.12., F-008).
-                    if (self.owed or self.sent_value != 6500 or self.gamma_sent != 100 or not self.neutral
+                    if not self.between_helpers() and (self.owed or self.sent_value != 6500 or self.gamma_sent != 100 or not self.neutral
                             or S.time.monotonic() - self.last_sent >= REASSERT_EVERY or after_profile_time(self.profiles, r.now)):
                         S.ipc('temperature', 6500)
                         S.ipc('identity')
@@ -671,13 +674,13 @@ class Loop:
             # or the session ends, where a new hyprsunset would only get in the way.
             laptop.restore(keep=not self.quitting)
             reset = S.restart_colors() if self.quitting else True
-            if reset and (self.quitting or not handed):
-                name_neutral()
-            for command in [] if handed and not self.quitting else [('identity',)] + ([('gamma', 100)] if self.gamma_sent != 100 or self.quitting else []):
-                try:
-                    S.ipc(*command)
-                except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                    reset = False
+            if self.quitting or not handed:
+                reset = leave_neutral() and reset
+                if self.gamma_sent != 100 or self.quitting:
+                    try:
+                        S.ipc('gamma', 100)
+                    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                        reset = False
             # `quit` gave up waiting while the screens were reset (a hyprsunset that hangs), took its mark away and
             # said "it stays on": no "stopped" then, and an exit code the bar starts Sunshift again for (leiste-2).
             self.withdrawn = self.quitting and not quit_marked()

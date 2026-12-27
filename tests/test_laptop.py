@@ -213,6 +213,19 @@ class Follows(LoopCase):
         self.at(12)
         self.assertEqual(self.seen(prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted))[-1], 70)
 
+    def test_a_screen_that_cannot_be_asked_once_more_is_asked_when_it_is_put_back(self):
+        # Re-audit of 2.4.2, F-007: the second call failed, 12 counted as the user's, and the screen stayed dark.
+        (self.tmp / 'lowest').write_text('12')
+        real, calls = laptop.put, []
+
+        def second_fails(device, count):
+            calls.append(count)
+            return False if len(calls) == 2 else real(device, count)
+        self.patch(laptop, 'put', second_fails)
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [12, 70, 70])
+        self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())
+
     def test_a_level_that_cannot_be_noted_is_taken_back(self):
         real, writes = sunshift.atomic_json, []
 
@@ -226,6 +239,7 @@ class Follows(LoopCase):
         with self.assertRaises(OSError):
             laptop.lower()
         self.assertEqual(self.level(), 70)
+        self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())  # else a level of the user's gave way to it later (re-audit, F-016)
 
     def test_a_screen_of_few_levels_with_a_lowest_of_its_own(self):
         (self.tmp / 'lowest').write_text('1')

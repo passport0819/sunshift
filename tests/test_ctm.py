@@ -499,7 +499,7 @@ class Keeper(unittest.TestCase):
         service = (ROOT / 'Service.qml').read_text()
         end = service[service.index('Component.onDestruction'):]
         waits = [int(n) for n in re.findall(r'\[ "\$n" -lt (\d+) \]', end)]
-        self.assertEqual((waits, end.count('sleep 0.1;')), ([30, 150, 3], 2))  # two loops of tenths of a second
+        self.assertEqual((waits, end.count('sleep 0.1;')), ([30, 150], 2))  # two loops of tenths of a second
         self.assertGreater(ctm.HANDOVER, sum(waits) * .1 + 1)
 
     def test_the_next_daemon_takes_it_over(self):

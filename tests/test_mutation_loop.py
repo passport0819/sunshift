@@ -662,6 +662,53 @@ class Waits(LoopCase):
                 self.assertGreaterEqual(self.each.unanswered.call_count, 2)
                 (sunshift.STATE / 'pause.json').unlink(missing_ok=True)
 
+    def test_a_start_whose_question_is_refused_tells_neutral_all_the_same(self):
+        # Re-audit of 2.4.2, F-021: `identity get` refused each time kept every colour and brightness from being sent.
+        self.screen.update(temperature='6500', gamma='60')
+        plain = self.ipc
+
+        def ipc(*args):
+            if args == ('identity', 'get'):
+                raise RuntimeError('unknown request')
+            return plain(*args)
+        self.ipc = ipc
+        self.drive([self.advance])
+        self.assertIn(('identity',), self.told())
+        self.assertTrue([args for args in self.told() if args[0] == 'gamma' and len(args) == 2])
+
+    def test_an_end_that_is_refused_each_time_says_so(self):
+        # Re-audit of 2.4.2, F-018.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        plain, tries = self.ipc, []
+
+        def ipc(*args):
+            if args == ('temperature', 6500):
+                tries.append(args)
+                raise RuntimeError('no')
+            return plain(*args)
+        self.ipc = ipc
+        self.patch(sunshift.time, 'sleep', lambda seconds: None)
+        self.drive([self.advance])
+        self.assertEqual(len(tries), 3)
+        self.assertEqual(self.sent[-1], ('identity',))  # the screen is neutral all the same
+        self.assertEqual(json.loads((sunshift.RUNTIME / 'status.json').read_text())['error'], sunshift.NOT_NEUTRAL)
+
+    def test_an_end_after_a_question_without_an_answer_asks_again(self):
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        plain, mute = self.ipc, []
+
+        def ipc(*args):
+            if args == ('temperature',) and mute:
+                mute.pop()
+                raise RuntimeError('busy')
+            return plain(*args)
+        self.ipc = ipc
+        self.patch(sunshift.time, 'sleep', lambda seconds: None)
+        self.drive([lambda: (self.advance(), mute.append(True))])
+        self.assertIn(('temperature', 6500), self.sent[self.rounds[-1].sent:])
+
     def test_asked_to_end_while_warm_it_leaves_hyprsunset_at_6500(self):
         # `identity` alone leaves the warm number, which Omarchy's night light reads as switched on.
         self.at(23)

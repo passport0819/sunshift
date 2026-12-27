@@ -485,21 +485,39 @@ def screen_temperature():
     return int(answer) if answer.isdigit() else None
 
 
-def name_neutral():
-    """Before the screen is set neutral for good: hyprsunset names 6500 K. `identity` keeps the number it had, and Omarchy's
-    night light reads one below 6000 K as switched on. Said up to three times when it is refused; not at all when it
-    names 6500 K already (which is a trace warmer than neutral, F-420) or does not answer."""
+def leave_neutral():
+    """The screen neutral for good, and 6500 K as the number hyprsunset names: `identity` keeps the number it had, and
+    Omarchy's night light reads one below 6000 K as switched on. Tried up to three times. False when hyprsunset refused
+    or did not answer; the screen may be neutral all the same."""
     import subprocess
+    seen = None
     for tried in range(3):
         if tried:
             S.time.sleep(.2)
-        if screen_temperature() in (None, 6500):
-            return
+        seen = screen_temperature()
         try:
-            S.ipc('temperature', 6500)
-            return
+            if seen not in (None, 6500):  # 6500 K is a trace warmer than neutral (F-420)
+                S.ipc('temperature', 6500)
+            S.ipc('identity')
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            if seen is None:
+                return False  # it answers nothing at all
             continue
+        if seen is not None:
+            return True
+    if seen is not None:
+        with contextlib.suppress(RuntimeError, OSError, subprocess.TimeoutExpired):
+            S.ipc('identity')
+    return seen is None  # it never said its number, but took each command
+
+
+def stands_neutral():
+    """Whether hyprsunset stands at neutral, with 6500 K as its number. One that does not say is told both."""
+    import subprocess
+    try:
+        return screen_temperature() == 6500 and S.ipc('identity', 'get') == 'true'
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return False
 
 
 KEY_WINDOW = 3  # seconds: a colour set by someone else and overwritten this shortly before the request still counts

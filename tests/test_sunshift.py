@@ -5614,7 +5614,7 @@ class Robustness(TempCase):
     def test_quit_says_neutral_only_when_hyprsunset_confirmed_it(self):
         # F-008: "all screens neutral" showed even when hyprsunset did not come back.
         asked = []
-        self.assertEqual(self.quit_with(restart_colors=lambda: True, ipc=lambda *a: asked.append(a) or 'ok'), {})
+        self.assertEqual(self.quit_with(restart_colors=lambda: True, ipc=lambda *a: asked.append(a) or '6500'), {})
         self.assertEqual(asked, [('temperature',), ('identity',), ('gamma', 100)])
         # The new hyprsunset may stand at a time of its own profile, which Omarchy's night light reads as switched on.
         asked.clear()

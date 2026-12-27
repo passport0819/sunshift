@@ -8,8 +8,8 @@ Rare cases that reviews had named and earlier versions left as they were.
 
 - Omarchy's own night light no longer goes on counting as switched on when hyprsunset refuses to be told 6500 K as
   Sunshift is removed: Sunshift says it again, up to three times, and starts hyprsunset afresh if that does not help. A
-  colour somebody sets meanwhile stays. The same after **Quit**, and when Sunshift's background process is ended from
-  outside.
+  colour somebody sets meanwhile stays. **Quit** and the end of Sunshift's background process from outside say it again,
+  too, and name the command that helps when it is refused each time.
 - A restart of the bar by day no longer turns the screen a trace warmer (2 % less blue) for half a second.
 - **Laptop screen at 1 % while dimmed**: a screen whose driver goes no lower than 5 % or more, or rounds 1 % down to 0,
   stayed that dark after the dimming. It now comes back to where it stood, also when Sunshift was cut off just then.

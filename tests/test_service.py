@@ -722,7 +722,7 @@ class Teardown(unittest.TestCase):
     # What a hyprsunset is asked and told: one that takes everything (at 3000 K, Sunshift's own), one that says nothing
     # of its colour, and one that refuses everything, hangs, or is neutral already.
     RESET = ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
-    SILENT = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset temperature', 'hyprsunset gamma 100']
+    SILENT = ['hyprsunset temperature', 'hyprsunset identity'] * 4 + ['hyprsunset gamma 100']
     PLAIN = ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100']
 
     def pgrep(self, code):
@@ -862,13 +862,16 @@ class Teardown(unittest.TestCase):
                     self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
                     self.assertNotIn('restart', self.log.read_text())
             with self.subTest(how=how, times='always'):  # refused for good: a new hyprsunset forgets the number
-                for afresh, error in ((True, None), (False, sunshift.NOT_NEUTRAL)):  # and when even that fails, it is said
+                # It may start with a warm time of its own profile (re-audit of 2.4.2, F-020): told as well. And when even
+                # that fails, it is said.
+                for profile, error in ((6000, None), (4000, None), (None, sunshift.NOT_NEUTRAL)):
                     self.refuses(99, how)
                     (self.fake / 'omarchy-restart-hyprsunset').write_text(
-                        f'#!/bin/sh\necho restart >> {self.log}\n' + (f'echo 6000 > {self.tmp}/kelvin\n' if afresh else 'exit 1\n'))
+                        f'#!/bin/sh\necho restart >> {self.log}\n' + (f'echo {profile} > {self.tmp}/kelvin; printf %0100d 0 > {self.tmp}/refused\n' if profile else 'exit 1\n'))
                     calls = self.run_it()
-                    self.assertEqual(calls.count('hyprsunset temperature 6500'), 3)
-                    self.assertEqual(calls[-4:], ['hyprsunset identity', 'restart', 'hyprsunset temperature', 'hyprsunset gamma 100'])
+                    self.assertEqual(calls[:calls.index('restart')].count('hyprsunset temperature 6500'), 4)
+                    self.assertEqual(calls[-2:], ['hyprsunset identity', 'hyprsunset gamma 100'])
+                    self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n' if profile else '2300\n')
                     self.assertEqual(json.loads(self.status.read_text())['error'], error)
 
     def test_a_colour_someone_sets_between_two_tries_stays(self):
@@ -882,6 +885,14 @@ class Teardown(unittest.TestCase):
         self.quickly()
         self.status.write_text('{"temperature": 2300, "sent": 2300}')
         self.answers(2300, f'[ "$*" = "hyprsunset temperature" ] && [ ! -e {self.tmp}/asked ] && {{ touch {self.tmp}/asked; exit 0; }}')
+        self.run_it()
+        self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
+
+    def test_no_answer_between_two_tries_does_not_end_them(self):
+        # Re-audit of 2.4.2, F-019: refused, then no answer to the next question, and 2300 K stayed.
+        self.refuses(1, f'touch {self.tmp}/mute; exit 1')
+        self.answers(2300, f'[ "$*" = "hyprsunset temperature 6500" ] && [ ! -e {self.tmp}/once ] && {{ touch {self.tmp}/once {self.tmp}/mute; exit 1; }}\n'
+                           f'[ "$*" = "hyprsunset temperature" ] && [ -e {self.tmp}/mute ] && {{ rm {self.tmp}/mute; exit 0; }}')
         self.run_it()
         self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
 

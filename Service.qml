@@ -578,13 +578,13 @@ Item {
       'reset() { e=null; near=0; mine=$(sed -n "s/.*\\"sent\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); ' +
       '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; ' +
       // ask: the number hyprsunset names now, empty when it does not say. own: still the one Sunshift sent last.
-      'ask() { now=$(timeout 3 hyprctl hyprsunset temperature 2>/dev/null 9>&-); [ "$now" -gt 0 ] 2>/dev/null || now=; }; own() { [ -z "$mine" ] || [ -z "$now" ] || { d=$((now - mine)); [ "${d#-}" -le "$near" ]; }; }; warm() { [ -n "$now" ] && [ "$now" -ne 6500 ] && own; }; ask; for p in 1 2; do n=0; asked=$now; ' +
-      // `identity` leaves that number, and Omarchy's night light reads it as switched on: 6500 K first, up to three times
-      // when it is refused, and each time only while the number is still Sunshift's own.
-      'while warm && [ "$n" -lt 3 ]; do n=$((n + 1)); timeout 3 hyprctl hyprsunset temperature 6500 >/dev/null 2>&1 9>&-; ask; warm && { sleep 0.2; ask; }; done; ' +
-      '{ [ "$n" -gt 0 ] && [ "$now" = 6500 ]; } || own || break; timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&- || { e=1; break; }; [ -z "$asked" ] || break; ask; warm || break; done; ' +
-      // Refused for good: a new hyprsunset forgets the number.
-      '[ "$e" = null ] && [ "$n" -gt 0 ] && warm && { timeout 5 omarchy-restart-hyprsunset >/dev/null 2>&1 9>&-; ask; warm && e=1; }; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
+      'ask() { now=$(timeout 3 hyprctl hyprsunset temperature 2>/dev/null 9>&-); [ "$now" -gt 0 ] 2>/dev/null || now=; }; own() { [ -z "$mine" ] || [ -z "$now" ] || { d=$((now - mine)); [ "${d#-}" -le "$near" ]; }; }; ' +
+      // Neutral, and 6500 K as the number: `identity` leaves the number, and Omarchy's night light reads a warm one as
+      // switched on. Looked at again after each try; a colour somebody else set stays. Fails when it is refused each time.
+      'neutral() { said=; k=0; while [ "$k" -lt 4 ]; do k=$((k + 1)); ask; [ "$now" = 6500 ] && [ -n "$said" ] || own || return 0; [ -z "$now" ] || [ "$now" = 6500 ] || { said=1; timeout 3 hyprctl hyprsunset temperature 6500 >/dev/null 2>&1 9>&-; ask; [ "$now" = 6500 ] || own || return 0; }; ' +
+      'if timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&-; then [ "$now" != 6500 ] || return 0; elif [ -z "$now" ]; then e=1; return 0; fi; sleep 0.2; done; [ -z "$now" ]; }; ' +
+      // Refused for good: a new hyprsunset forgets the number. It may bring a colour of its own profile, once it has started.
+      'neutral || { timeout 5 omarchy-restart-hyprsunset >/dev/null 2>&1 9>&-; k=0; now=; while [ -z "$now" ] && [ "$k" -lt 10 ]; do k=$((k + 1)); sleep 0.3; ask; done; sleep 1; mine=; neutral || e=1; }; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
       // The laptop's brightness back where it stood before the dimming, unless somebody changed it since (laptop.py).
       'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; low=$(of low); ' +
       // Cut off before it noted the level: the driver's own lowest if it stops there again, else the user's (settle).
