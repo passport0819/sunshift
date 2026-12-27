@@ -226,6 +226,61 @@ class Follows(LoopCase):
         self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [12, 70, 70])
         self.assertFalse((sunshift.STATE / laptop.LAPTOP).exists())
 
+    def cut_off(self):
+        """The driver stopped at 12, and the run ended before it noted that."""
+        (self.tmp / 'lowest').write_text('12')
+        self.backlight(12)
+        sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, dict(device='intel_backlight', before=70, low=1, pending=True))
+
+    def test_a_level_that_cannot_be_read_for_a_moment_stays_pending(self):
+        # CodeRabbit on 2.4.2: the mark went, and 12 counted as the user's afterwards.
+        self.cut_off()
+        with mock.patch.object(laptop, 'level', lambda device: None):
+            laptop.settle()
+        self.assertTrue(laptop.remembered()['pending'])
+        laptop.restore()
+        self.assertEqual(self.level(), 70)
+
+    def test_a_level_that_cannot_be_read_right_after_it_was_set_stays_pending(self):
+        (self.tmp / 'lowest').write_text('12')
+        real, looks = laptop.level, []
+
+        def second_fails(device):
+            looks.append(device)
+            return None if len(looks) == 2 else real(device)
+        with mock.patch.object(laptop, 'level', second_fails):
+            laptop.lower()
+        self.assertEqual(self.level(), 12)
+        laptop.restore()
+        self.assertEqual(self.level(), 70)
+
+    def test_a_full_disk_does_not_keep_the_screen_dark_nor_the_end_from_going_on(self):
+        # CodeRabbit on 2.4.2: the error went on through restore(), and the colours were not reset.
+        self.cut_off()
+
+        def full(*args, **more):
+            raise OSError(28, 'No space left on device')
+        with mock.patch.object(sunshift, 'atomic_json', full):
+            laptop.restore()
+        self.assertEqual(self.level(), 70)
+
+    def test_a_level_that_cannot_be_taken_back_either_stays_remembered(self):
+        # CodeRabbit on 2.4.2: neither noted nor put back, and the way back was deleted.
+        real, writes = sunshift.atomic_json, []
+
+        def full(path, data, *rest, **more):
+            writes.append(data)
+            if len(writes) == 2:
+                (self.tmp / 'refuse').touch()
+                raise OSError(28, 'No space left on device')
+            return real(path, data, *rest, **more)
+        with mock.patch.object(sunshift, 'atomic_json', full), self.assertRaises(OSError):
+            laptop.lower()
+        self.assertEqual(self.level(), 1)
+        (self.tmp / 'refuse').unlink()
+        laptop.restore()
+        self.assertEqual(self.level(), 70)
+
     def test_a_level_that_cannot_be_noted_is_taken_back(self):
         real, writes = sunshift.atomic_json, []
 

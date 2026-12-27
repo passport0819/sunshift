@@ -71,8 +71,10 @@ def lower():
     # arrives after brightnessctl was given up on. pending: which level it came to is not known yet (settle).
     saved = dict(device=device, before=before, low=count)
     S.atomic_json(S.STATE / LAPTOP, saved | dict(pending=True))
-    low = level(device) if put(device, count) else None
-    if low is not None and low != count:
+    low = level(device) if put(device, count) else count
+    if low is None:
+        return  # which level it came to cannot be read: looked at again when it is put back
+    if low != count:
         ours = stops_there(device, count, low)
         if ours is None:
             return  # still not known: asked again when it is put back
@@ -83,8 +85,9 @@ def lower():
     except OSError:
         if level(device) == saved['low']:
             put(device, before)  # not without knowing the way back
-        with contextlib.suppress(OSError):
-            (S.STATE / LAPTOP).unlink(missing_ok=True)
+        if level(device) not in (None, saved['low']):  # else what the file says is still needed
+            with contextlib.suppress(OSError):
+                (S.STATE / LAPTOP).unlink(missing_ok=True)
         raise
 
 
@@ -94,14 +97,17 @@ def settle():
     saved = remembered()
     if saved and saved.get('pending') is True:
         now = level(saved['device'])
-        if now not in (None, saved['low'], saved['before']):
+        if now is None:
+            return saved
+        if now not in (saved['low'], saved['before']):
             ours = stops_there(saved['device'], saved['low'], now)
             if ours is None:
                 return saved
             if ours:
                 saved['low'] = now
         del saved['pending']
-        S.atomic_json(S.STATE / LAPTOP, saved)
+        with contextlib.suppress(OSError):  # still pending there, and asked again; what comes after this has to go on
+            S.atomic_json(S.STATE / LAPTOP, saved)
     return saved
 
 
