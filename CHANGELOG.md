@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.1 (2026-12-27)
+
+Omarchy's night light is off once Sunshift is gone.
+
+### Fixed
+
+- Removed or switched off while the screen was warm, Sunshift set the screen neutral, but Omarchy's own night light
+  still counted as switched on, so the first click on its icon did nothing. It now counts as off, and the icon in the
+  bar is told to look again.
+
 ## 2.4.0 (2026-12-24)
 
 One slider for pause and hold.
