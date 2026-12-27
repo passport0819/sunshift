@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.5.0 (2026-12-27)
+## 2.5.0 (2026-12-28)
 
 The slider for pause and hold shows the colour now, and a preview ends when you let go.
 
