@@ -584,9 +584,12 @@ Item {
       'while warm && [ "$n" -lt 3 ]; do n=$((n + 1)); timeout 3 hyprctl hyprsunset temperature 6500 >/dev/null 2>&1 9>&-; ask; warm && { sleep 0.2; ask; }; done; ' +
       '{ [ "$n" -gt 0 ] && [ "$now" = 6500 ]; } || own || break; timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&- || { e=1; break; }; [ -z "$asked" ] || break; ask; warm || break; done; ' +
       // Refused for good: a new hyprsunset forgets the number.
-      '[ "$e" = null ] && [ "$n" -gt 0 ] && warm && timeout 5 omarchy-restart-hyprsunset >/dev/null 2>&1 9>&-; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
+      '[ "$e" = null ] && [ "$n" -gt 0 ] && warm && { timeout 5 omarchy-restart-hyprsunset >/dev/null 2>&1 9>&-; ask; warm && e=1; }; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
       // The laptop's brightness back where it stood before the dimming, unless somebody changed it since (laptop.py).
-      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; low=$(of low); grep -q "\\"pending\\": *true" "$l" && low=$(cat "$b" 2>/dev/null); ' +
+      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; low=$(of low); ' +
+      // Cut off before it noted the level: the driver's own lowest if it stops there again, else the user's (settle).
+      'if grep -q "\\"pending\\": *true" "$l" && [ -r "$b" ] && x=$(cat "$b") && [ "$x" != "$low" ] && [ "$x" != "$(of before)" ]; then timeout 3 brightnessctl -q -d "$v" set "$low" >/dev/null 2>&1 9>&-; ' +
+      'if [ "$(cat "$b")" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&-; fi; fi; ' +
       'if [ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$low" ] && [ "$(of before)" -gt 0 ] 2>/dev/null; then ' +
       'n=1; until [ "$(cat "$b")" != "$low" ] || timeout 3 brightnessctl -q -d "$v" set "$(of before)" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; [ "$(cat "$b")" = "$low" ] || rm -f "$l"; else rm -f "$l"; fi; fi; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +

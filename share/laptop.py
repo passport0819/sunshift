@@ -46,6 +46,18 @@ def least(device):
         return 1
 
 
+def stops_there(device, count, now):
+    """Whether the screen stands at now because its driver goes no lower when told count (or rounds it down to 0), and not
+    because the user set that. Asked once more, a driver stops at the same level again; what the user set gives way,
+    and is put back at once."""
+    if level(device) != now or not put(device, count):
+        return False
+    if level(device) == now:
+        return True
+    put(device, now)  # it went to count, or to the driver's own lowest
+    return False
+
+
 def lower():
     """Remember where the laptop's screen stands and set it to 1 %. Nothing when it is no brighter already, or when
     Omarchy names no screen of the laptop's own."""
@@ -58,13 +70,8 @@ def lower():
     saved = dict(device=device, before=before, low=count)
     S.atomic_json(S.STATE / LAPTOP, saved | dict(pending=True))
     low = level(device) if put(device, count) else None
-    if low is not None and low != count:
-        # A driver that goes no lower than this (or rounds down to 0), or a level the user set in this very moment.
-        # Asked once more, a driver stops at the same level again; what the user set gives way, and is put back at once.
-        if level(device) == low and put(device, count) and level(device) == low:
-            saved['low'] = low
-        elif level(device) == count:
-            put(device, low)
+    if low is not None and low != count and stops_there(device, count, low):
+        saved['low'] = low
     try:
         S.atomic_json(S.STATE / LAPTOP, saved)
     except OSError:
@@ -73,21 +80,23 @@ def lower():
 
 
 def settle():
-    """A run was cut off between setting the level and noting which one it came to: that is the one it stands at."""
+    """A run was cut off before it noted which level the screen came to: that is the one it stands at, unless the user set
+    it since. What the file says after that, or None."""
     saved = remembered()
-    now = level(saved['device']) if saved and saved.get('pending') is True else None
-    if now is not None:
-        S.atomic_json(S.STATE / LAPTOP, {key: saved[key] for key in ('device', 'before')} | dict(low=now))
+    if saved and saved.pop('pending', None) is True:
+        now = level(saved['device'])
+        if now not in (None, saved['low'], saved['before']) and stops_there(saved['device'], saved['low'], now):
+            saved['low'] = now
+        S.atomic_json(S.STATE / LAPTOP, saved)
+    return saved
 
 
 def restore(keep=False):
     """Back where it stood, unless somebody changed it meanwhile: then what the file said, with that level as `held`.
     What did not go through leaves the file for the next try. keep: leave it too when somebody changed the level, for
     the process that starts after this one in the same dimming."""
-    saved, path = remembered(), S.STATE / LAPTOP
+    saved, path = settle(), S.STATE / LAPTOP
     now = level(saved['device']) if saved else None
-    if saved and saved.pop('pending', None) is True and now is not None:
-        saved['low'] = now  # as settle()
     if saved and now == saved['low']:
         if not put(saved['device'], saved['before']):
             return None

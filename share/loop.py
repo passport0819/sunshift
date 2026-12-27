@@ -490,7 +490,8 @@ class Loop:
             self.gamma_seen = screen_gamma()
             if self.gamma_seen == 100:
                 self.gamma_seen = None
-        self.applied = self.sent_value, r.percent
+        # A full brightness somebody else changed stays theirs, also when a new helper is told it.
+        self.applied = self.sent_value, r.percent if self.gamma_seen is None else self.gamma_seen
         if told:  # only now: a brightness that fails after its colour is due again in the next round (F-419)
             self.last_sent = r.tick
         self.current, self.gamma = r.next_value, r.next_gamma

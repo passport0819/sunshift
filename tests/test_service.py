@@ -862,11 +862,14 @@ class Teardown(unittest.TestCase):
                     self.assertEqual((self.tmp / 'kelvin').read_text(), '6500\n')
                     self.assertNotIn('restart', self.log.read_text())
             with self.subTest(how=how, times='always'):  # refused for good: a new hyprsunset forgets the number
-                self.refuses(99, how)
-                calls = self.run_it()
-                self.assertEqual(calls.count('hyprsunset temperature 6500'), 3)
-                self.assertEqual(calls[-3:], ['hyprsunset identity', 'restart', 'hyprsunset gamma 100'])
-                self.assertIsNone(json.loads(self.status.read_text())['error'])  # the screen is neutral all the same
+                for afresh, error in ((True, None), (False, sunshift.NOT_NEUTRAL)):  # and when even that fails, it is said
+                    self.refuses(99, how)
+                    (self.fake / 'omarchy-restart-hyprsunset').write_text(
+                        f'#!/bin/sh\necho restart >> {self.log}\n' + (f'echo 6000 > {self.tmp}/kelvin\n' if afresh else 'exit 1\n'))
+                    calls = self.run_it()
+                    self.assertEqual(calls.count('hyprsunset temperature 6500'), 3)
+                    self.assertEqual(calls[-4:], ['hyprsunset identity', 'restart', 'hyprsunset temperature', 'hyprsunset gamma 100'])
+                    self.assertEqual(json.loads(self.status.read_text())['error'], error)
 
     def test_a_colour_someone_sets_between_two_tries_stays(self):
         # External review of 2.4.2, F-009: Omarchy's night light, switched on while a refused reset waited, was undone.
@@ -888,11 +891,12 @@ class Teardown(unittest.TestCase):
         light = self.tmp / 'backlight/intel_backlight'
         light.mkdir(parents=True)
         self.command = self.command.replace('/sys/class/backlight/', f'{self.tmp}/backlight/')
-        (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho "$5" > {light}/brightness\n')
+        (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\nn=$5; [ "$n" -lt 12 ] && n=12; echo "$n" > {light}/brightness\n')
         (self.fake / 'brightnessctl').chmod(0o755)
-        for pending, level in ((True, '70'), (False, '12')):
-            with self.subTest(pending=pending):
-                (light / 'brightness').write_text('12\n')
+        # A level the user set before the next start is theirs (CodeRabbit on 2.4.2).
+        for pending, stood, level in ((True, '12', '70'), (False, '12', '12'), (True, '40', '40'), (True, '70', '70')):
+            with self.subTest(pending=pending, stood=stood):
+                (light / 'brightness').write_text(f'{stood}\n')
                 sunshift.atomic_json(self.tmp / 'laptop.json', dict(device='intel_backlight', before=70, low=1) | (dict(pending=True) if pending else {}))
                 self.run_it()
                 self.assertEqual((light / 'brightness').read_text().strip(), level)

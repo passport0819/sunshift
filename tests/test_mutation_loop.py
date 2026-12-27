@@ -706,6 +706,25 @@ class Waits(LoopCase):
         self.assertIn(('gamma', 100), self.told())
         self.assertEqual(self.rounds[-1].status['error'][:8], self.rounds[2].status['error'][:8])  # and the error stays
 
+    def test_a_replaced_helper_is_told_the_brightness_somebody_else_set(self):
+        # CodeRabbit on 2.4.2: 60 % set by another program stays with good settings, and became 100 % here.
+        self.at(23)
+        self.screen.update(temperature='4000', gamma='100')
+        self.with_helpers()
+
+        def dimmed():
+            self.screen['gamma'] = '60'
+            self.advance(sunshift.REASSERT_EVERY)
+
+        def broken():
+            (sunshift.CONFIG / 'config.json').write_text('{broken')
+            self.helpers[0].returncode = 1
+            self.sent.clear()
+            self.advance()
+        self.drive([dimmed, broken, *[lambda: self.advance(20)] * 3], config=dict(neutral_screens=['DP-1']))
+        self.assertIn(('temperature', 4000), self.told())
+        self.assertEqual([args for args in self.told() if args[0] == 'gamma' and len(args) == 2], [('gamma', 60)])
+
     def test_until_the_next_helper_starts_hyprsunset_is_not_told_the_warm_colour(self):
         # External review of 2.4.2, F-011: it would colour the screen that stays neutral, too.
         self.at(23)

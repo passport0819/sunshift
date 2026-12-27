@@ -166,6 +166,19 @@ class Follows(LoopCase):
         self.at(23)
         self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [0, 70, 70])
 
+    def test_a_level_set_in_that_moment_comes_back_also_with_a_lowest_of_the_drivers(self):
+        (self.tmp / 'lowest').write_text('12')
+        real, presses = laptop.put, [30]
+
+        def meanwhile(device, count):
+            done = real(device, count)
+            if presses:
+                self.backlight(presses.pop())
+            return done
+        self.patch(laptop, 'put', meanwhile)
+        self.at(23)
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [30, 30, 30, 30])
+
     def test_a_level_set_between_the_two_looks_is_the_users(self):
         # External review of 2.4.2, F-006: the driver stops at 5, and the key is pressed before Sunshift asks once more.
         (self.tmp / 'lowest').write_text('5')
@@ -185,11 +198,16 @@ class Follows(LoopCase):
     def test_a_run_cut_off_before_it_noted_the_level_finds_the_way_back(self):
         # External review of 2.4.2, F-007: the driver stopped at 12, the file still said 1, and 12 counted as the user's.
         noted = dict(device='intel_backlight', before=70, low=1, pending=True)
+        (self.tmp / 'lowest').write_text('12')
         for steps, found in (([lambda: self.advance(12 * 3600)], [12, 70, 70]), ([lambda: (self.backlight(30), self.advance()), lambda: self.advance(12 * 3600)], [12, 30, 30, 30])):
             with self.subTest(found=found):
                 self.backlight(12)
                 self.at(23)
                 self.assertEqual(self.seen(*steps, prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted)), found)
+        # Set by the user before the next start: theirs (CodeRabbit on 2.4.2).
+        self.backlight(40)
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600), prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted)), [40, 40, 40])
         # Over before the next start.
         self.backlight(12)
         self.at(12)
