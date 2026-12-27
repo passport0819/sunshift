@@ -7,7 +7,7 @@ import "PanelRules.js" as Rules
 
 // One slider and one row of lengths (the user's choice, 24.12.): its right end is the true colours, a pause; further
 // left it is a colour of your own, a hold. Only one of the two runs at a time, and moving the slider changes what runs
-// and not its end.
+// and not its end. While nothing runs it stands at the colour on the screen, until it is moved.
 Column {
   required property var root
   id: timesBlock
@@ -16,14 +16,15 @@ Column {
   spacing: Style.space(10)
 
   readonly property var range: Rules.holdRange(root.info)
-  property int chosen: 0  // the slider's choice before anything runs, until the panel closes; 0: the right end
+  property int chosen: 0  // the slider's choice before anything runs, until something runs or the panel closes; 0: none
   Connections { target: root; function onOpenedChanged() { holdSlider.settle(); if (root.opened) timesBlock.chosen = 0 } }
   function settle() { holdSlider.settle() }
   readonly property bool pausing: !!root.info.paused
   readonly property bool holds: root.holding && !pausing
-  readonly property int kelvin: Rules.sliderColour(root.info, chosen, range.maximum)
+  readonly property int kelvin: Rules.sliderColour(root.info, chosen, root.screenColour || root.temperature, range)
   readonly property bool ownColour: holds || kelvin < range.maximum
   readonly property bool runs: pausing || holds
+  onRunsChanged: if (runs) chosen = 0  // once it ends, the slider follows the screen again
   readonly property bool timed: runs && Number(pausing ? root.info.until : root.info.profile.until) !== -1
   readonly property bool choosing: !root.notRunning && !runs
   // Where the keyboard cursor goes when the length under it started something: the first button of what runs now.

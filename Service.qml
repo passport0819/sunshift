@@ -271,8 +271,8 @@ Item {
   // ------------------------------------------------------------ preview and the wheel
   // A dragged colour slider asks for a preview many times a second, and the wheel over the bar icon turns in quick
   // steps: one process at a time, then the latest colour (or the steps that came meanwhile, added up while they go
-  // the same way). The program shows a preview for 10 seconds and ends it itself, also when the panel closes or the
-  // bar restarts.
+  // the same way). The panel ends the preview once the slider is let go; the program ends it itself 10 seconds after
+  // the last colour, also when the panel closes or the bar restarts.
   property var previewQueue: Logic.idle()
   property var stepQueue: Logic.idle()
 
@@ -280,6 +280,8 @@ Item {
   // profile, a hold or Quit came after it, also one still on its way (release audit 14.12., A08).
   property real previewAsked: 0
   function showPreview(kelvin) { root.previewAsked = Date.now() / 1000; root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
+  // The slider was let go: the same way, so the end comes after every colour shown before it and before any after it.
+  function endPreview() { root.previewAsked = Date.now() / 1000; root.previewNext(Logic.enqueue(root.previewQueue, "off", false)) }
   // A command that ends the preview in the program: the one waiting here must not start after it (review 13.12., F-005).
   // The wheel's steps waiting here go as well: they were turned under what the wheel did before (by day it holds a
   // colour, during a pause it changes the evening colour) and would do something else after it (F-303). The step

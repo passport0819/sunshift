@@ -1606,7 +1606,7 @@ def main():
     parser.add_argument('--resume', action='store_true', help='daemon: started by the user, so a Quit from before no longer counts')
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
     parser.add_argument('--parent', type=int, help='relocate: the process that asks (the daemon); once it is gone, nothing is sent or saved')
-    parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it · set: when it was asked for; a permission taken back after that stays off')
+    parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it; preview off: when it was let go · set: when it was asked for; a permission taken back after that stays off')
     parser.add_argument('--stdin', action='store_true', help='set, locate, app remove: read the settings, the place or the app from standard input, as the panel does; an argument is visible to every account on this computer while the command runs')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()

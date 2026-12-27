@@ -1369,6 +1369,9 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         for name in ('pause', 'resume', 'extend', 'evening', 'tomorrow', 'profile', 'hold', 'quit', 'toggle', 'brightness'):
             self.assertTrue(self.node(f'L.endsPreview({json.dumps(name)})'), name)
         self.assertFalse(self.node('L.endsPreview("preview")'))
+        # The end of a slider let go takes the same queue: after the colours before it, before those after it.
+        self.assertIn('root.previewNext(Logic.enqueue(root.previewQueue, "off", false))', SERVICE)
+        self.assertEqual(self.node('L.dequeue(L.enqueue(L.enqueue(L.idle(), 3500, false).q, "off", false).q).send'), 'off')
         # The queue itself: the waiting colour goes, the running one is still counted.
         self.assertEqual(self.node('L.dequeue(L.drop(L.enqueue(L.enqueue(L.idle(), 3500, false).q, 3000, false).q))'),
                          dict(q=dict(busy=False, waiting=None), send=None))

@@ -327,24 +327,30 @@ def preview_lock():
         yield
 
 
-def end_preview():
+def end_preview(asked=None):
     """A preview ends at once: the user paused, chose a profile or a hold, quit, or the daemon started anew. The time
     is noted, so a preview asked for before it, still on its way (a slow start, one waiting in the bar), does not
-    come back over the pause (release audit 14.12., A08)."""
+    come back over the pause (release audit 14.12., A08). asked: when the user let the slider go (the bar says so); that
+    time is noted then, so a colour shown right after it, before this ran, still shows. A later end stays noted."""
     with preview_lock():
+        now = S.time.time()
         (S.RUNTIME / PREVIEW).unlink(missing_ok=True)
-        S.atomic_json(S.RUNTIME / PREVIEW_ENDED, dict(at=S.time.time()))
+        ended = S.read_json(S.RUNTIME / PREVIEW_ENDED, {}).get('at')
+        at = asked if type(asked) in (int, float) and 0 < asked < now else now
+        if type(ended) in (int, float) and at < ended <= now:
+            at = ended
+        S.atomic_json(S.RUNTIME / PREVIEW_ENDED, dict(at=at))
 
 
 def preview_action(kelvin, now=None, asked=None):
     """Show a colour for PREVIEW_SECONDS, then what the schedule says again; each call starts the time anew, so a
-    slider shows its colour until ten seconds after it last moved. 'off' ends it. Over everything that was there
+    slider nobody lets go shows its colour until ten seconds after it last moved. 'off' ends it. Over everything that was there
     before: the schedule, a pause, a profile or a hold. What the user does next (a pause, a profile, a hold, Quit)
     ends it. asked: when the user moved the slider (the bar says so); a preview asked for before the last end comes
     too late and is left out, with the answer {'late': True}. One asked for after it shows as always."""
     now = S.time.time() if now is None else now
     if kelvin == 'off':
-        S.end_preview()
+        S.end_preview(asked)
         return {}
     preview_kelvin(kelvin)
     if not S.sunshift_runs():

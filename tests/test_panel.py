@@ -345,7 +345,7 @@ function proc(label) { let on = false; return { parts: { done: true }, command: 
 const actionProc = proc("queue")
 const revokeLimit = { restart() {}, stop() {} }
 const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.round = o.round; beside.push(p); return p } }
-const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch }
+const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch, previewSettle() {} }
 function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
 root.run(["pause"], "")                       // under way, holding up the queue
 root.change({ osm_search: true }, "")         // waits; the "off" below takes it out
@@ -389,7 +389,7 @@ function proc(label) { let on = false; return { parts: { done: true }, command: 
 const actionProc = proc("queue")
 const revokeLimit = { restart() {}, stop() {} }
 const revoker = { createObject: (parent, o) => { const p = proc("beside"); p.round = o.round; beside.push(p); return p } }
-const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch }
+const root = { queue: [], revoking: 0, revokeRound: 0, loaded: true, cfg: {}, info: {}, svc: null, cmd: ["py"], run, next, change, takenBack, grants, revoked, launch, previewSettle() {} }
 function limitPassed() { LIMIT }
 function ended(p) { p.parts = { done: true }; p.running = false; if (p === actionProc) root.next(); else root.revoked(p.round) }
 root.change({ osm_search: false }, "")   // revoke A hangs
@@ -517,14 +517,20 @@ console.log(JSON.stringify([before, late, started, root.revoking, root.queue.len
         self.assertTrue(sun.startswith('On: nearby Wi-Fi router addresses'))
         self.assertTrue(sun_more.startswith('They are sent'))  # after the short note that names them
 
-    def test_the_slider_starts_at_its_right_end_and_follows_what_runs(self):
-        # The user's choice, 24.12.: a click on a length pauses at once after opening, as before the one slider.
+    def test_the_slider_stands_at_the_colour_on_the_screen_until_it_is_moved(self):
+        # The user's choice, 27.12.: it shows the colour now, and a click on a length keeps what it shows. Before (24.12.)
+        # it started at its right end. A pause, a hold and a choice go before the screen's colour.
         hold = '{ profile: { key: "hold", temperature: 3800 } }'
-        said = self.node(f'const hold = {hold}\nconsole.log(JSON.stringify([[{{}}, 0], [{{}}, 3000], [hold, 0], [hold, 3000], '
-                         '[{ ...hold, paused: true }, 3000], [{ profile: { key: "reading", temperature: 4500 } }, 0], [null, 0]]'
-                         '.map(([info, chosen]) => Rules.sliderColour(info, chosen, 6500))))')
-        self.assertEqual(said, [6500, 3000, 3800, 3800, 6500, 6500, 6500])
-        self.assertIn('readonly property int kelvin: Rules.sliderColour(root.info, chosen, range.maximum)', QML)
+        said = self.node(f'const hold = {hold}, range = Rules.holdRange({{}})\nconsole.log(JSON.stringify([[{{}}, 0, 2980], [{{}}, 3000, 4200], '
+                         '[{}, 6500, 3000], [hold, 0, 5000], [hold, 3000, 5000], [{ ...hold, paused: true }, 3000, 4000], '
+                         '[{ profile: { key: "reading", temperature: 4500 } }, 0, 4500], [{}, 0, 6500], [{}, 0, 6460], [{}, 0, 900], [{}, 0, 0], '
+                         '[null, 0, 0]].map(([info, chosen, shown]) => Rules.sliderColour(info, chosen, shown, range))))')
+        self.assertEqual(said, [3000, 3000, 6500, 3800, 3800, 6500, 4500, 6500, 6500, 1000, 6500, 6500])
+        self.assertIn('readonly property int kelvin: Rules.sliderColour(root.info, chosen, root.screenColour || root.temperature, range)', QML)
+        # Not the colour of a preview, which is over in a moment; and once something ran, the screen counts again.
+        self.assertIn('if (bar.preview === 0) root.screenColour = bar.temperature', QML)
+        self.assertIn('onRunsChanged: if (runs) chosen = 0', QML)
+        self.assertIn('value: keyed.running ? sliderStop.keyValue : block.value', QML)  # the keys' choice stays meanwhile
         self.assertIn('readonly property bool ownColour: holds || kelvin < range.maximum', QML)
 
     def test_moving_the_slider_changes_what_runs_and_keeps_its_end(self):
@@ -540,8 +546,8 @@ go({ profile: { key: "hold", temperature: 3000, ...end } }, 3800); go({ profile:
 go({ profile: { key: "reading", temperature: 4500, ...end } }, 3000)
 console.log(JSON.stringify(out))'''
         self.assertEqual(self.node(script), [
-            [3000, '', False, None, 0], [0, '', False, None, 0],
-            [1, 'hold colour 3000', False, ['hold', 3000, 900, 'until 20:00'], 0], [0, '', True, None, 900],
+            [3000, '', False, None, 0], [6500, '', False, None, 0],
+            [1, 'hold colour 3000', False, ['hold', 3000, 900, 'until 20:00'], 0], [1, '', True, None, 900],
             [1, 'hold colour 3800', False, ['hold', 3800, 900, 'until 20:00'], 0], [1, 'hold pause', True, None, 900],
             [3000, '', False, ['reading', 4500, 900, 'until 20:00'], 0]])
 
@@ -804,10 +810,40 @@ root.info = {{}}; root.queue = [{{ args: ["pause"] }}]; root.refresh(); infoProc
         for title in ('DAYTIME', 'FADE', 'BRIGHTNESS'):
             self.assertNotIn('preview:', block(title), title)
         self.assertIn('onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }', QML)
-        self.assertIn('function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) root.svc.showPreview(kelvin) }', QML)
+        self.assertIn('if (root.svc && !root.stopped && !root.canStart && !root.oldService) { root.previewTurn++; root.svc.showPreview(kelvin) }', function('previewColour'))
         # The keyboard moves the slider as well (gate N8): each key press previews the colour as a drag does.
         adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{(.*)\}\n', QML[QML.index('component SliderBlock: Column {'):]).group(1)
         self.assertIn('if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))', adjust)
+
+    def test_a_slider_let_go_ends_its_preview_once_its_change_is_saved(self):
+        # The user's choice, 27.12.: ten seconds after the last move were too long. Not before the change is saved: the
+        # screen would go back to the colour before on its way to the new one. A colour shown meanwhile stays.
+        script = 'const said = [], actionProc = { running: false, parts: { done: true } }\n' \
+                 'const root = { svc: { showPreview: k => said.push(k), endPreview: () => said.push("end") }, queue: [], revoking: 0, previewTurn: 0, previewEnds: 0 }\n' + \
+                 ''.join(f'{function(name)}\nroot.{name} = {name}\n' for name in ('previewColour', 'previewLetGo', 'previewSettle')) + \
+                 'const out = []; const step = f => { said.length = 0; f(); out.push(said.slice()) }\n' \
+                 'const go = () => root.previewLetGo(root.previewTurn)\n' \
+                 'step(() => { go() })\n' \
+                 'step(() => { root.previewColour(3000); go(); root.previewSettle() })\n' \
+                 'step(() => { root.previewColour(3100); actionProc.running = true; go() })\n' \
+                 'step(() => { actionProc.running = false; actionProc.parts = {}; root.previewSettle(); actionProc.parts = { done: true }; root.previewSettle() })\n' \
+                 'step(() => { root.previewColour(3200); root.queue = [1]; go(); root.previewColour(3300); root.queue = []; root.previewSettle() })\n' \
+                 'step(() => { go() })\n' \
+                 'step(() => { root.previewColour(3400); root.revoking = 1; go(); root.revoking = 0; delete root.svc.endPreview; root.previewSettle() })\n' \
+                 'console.log(JSON.stringify(out))'
+        self.assertEqual(self.node(script), [[], [3000, 'end'], [3100], ['end'], [3200, 3300], ['end'], [3400]])
+        nexts = QML[QML.index('\n  function next() {'):]
+        self.assertLess(nexts.index('root.previewSettle()'), nexts.index('var job'))
+
+    def test_every_way_to_let_a_colour_slider_or_the_curve_go_ends_the_preview(self):
+        slider = (ROOT / 'SliderBlock.qml').read_text()
+        save = slider[slider.index('    function save(v) {'):]
+        self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn)', save[:save.index('\n    }\n')])  # the pointer and the keys
+        lost = re.search(r'function letGo\(\) \{.*', slider)[0]
+        self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn)', lost)
+        for way in ('onReleased', 'onCanceled'):
+            self.assertIn(way + ': { root.sliderHeld = false; root.previewLetGo(root.previewTurn) }', QML)
+        self.assertIn('onTriggered: if (dayKeys.turn === root.previewTurn) root.previewLetGo(dayKeys.turn)', QML)
 
     def test_no_preview_while_the_service_of_1_9_is_in_charge(self):
         # opencode review 15.12., F-202: until "Finish the update" the old service rules the screen and knows no
@@ -1956,8 +1992,8 @@ class DayPreviewInPanel(unittest.TestCase):
         self.assertIn('preventStealing: true', curve)
         self.assertIn('readonly property bool dayPreviews: !root.notRunning && !root.oldService && !!root.svc && typeof root.svc.showPreview === "function"', QML)
         # The panel's scrolling is held while the button is down, and let go with it.
-        self.assertIn('onReleased: root.sliderHeld = false', curve)
-        self.assertIn('onCanceled: root.sliderHeld = false', curve)
+        self.assertIn('onReleased: { root.sliderHeld = false;', curve)
+        self.assertIn('onCanceled: { root.sliderHeld = false;', curve)
 
     def day_show(self, setup):
         # dayShow as the panel has it, with the panel, the curve and PanelNav.js stood in for.
@@ -1993,7 +2029,7 @@ class DayPreviewInPanel(unittest.TestCase):
     def test_the_keys_reach_the_curve(self):
         curve = self.curve()
         self.assertIn('readonly property bool navStop: true', curve)
-        self.assertIn('function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true) }', curve)
+        self.assertIn('function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true); dayKeys.turn = root.previewTurn; dayKeys.restart() }', curve)
         # Enter shows the colour of the time under the cursor, at first of now.
         self.assertIn('function navActivate() { root.dayShow(root.dayMinute >= 0 ? root.dayMinute : Nav.dayStep(-1, 0, false, root.info.now_minute), true) }', curve)
         self.assertIn('hasCursor: root.navShows(curveStop)', curve)
@@ -2178,7 +2214,7 @@ class KeyboardInPanel(unittest.TestCase):
         # themselves; a drag that begins while they wait saves it at once, and the drag is the pointer's alone.
         block = QML[QML.index('component SliderBlock: Column {'):]
         self.assertIn('property real keyValue: 0', block)
-        self.assertIn('function save(v) {\n        if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }', block)
+        self.assertIn('function save(v) {\n        if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))\n', block)
         self.assertIn('function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue) }', block)
         self.assertIn('onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) { sliderStop.lost = false; sliderStop.keysDone() } }', block)
         self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }', block)
@@ -2300,7 +2336,7 @@ console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { pre
                      'readonly property real now: Nav.kept(slider.dragging || keyed.running ? slider.liveValue : block.value, block.step, block.ceiling)',
                      'if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))',
                      'onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }',
-                     'if (block.pick) { block.pick(Nav.kept(v, block.step, block.ceiling)); return }',
+                     'if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))',
                      'onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }',
                      'changes[block.key] = Nav.kept(v, block.step, block.ceiling)'):
             self.assertIn(line, block)
@@ -2506,7 +2542,7 @@ console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { pre
         self.assertEqual(binding[1], 'panelColumn.implicitHeight > scrollArea.height && !root.sliderHeld')
         # A pointer lost another way ends the drag without saving: when the list moves, and when the panel closes.
         block = QML[QML.index('component SliderBlock: Column {'):]
-        self.assertIn('function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value }', block)
+        self.assertIn('function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value;', block)
         # The button's release after a lost drag saves nothing; the keys' save still saves (it does not pass the mark).
         self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }', block)
         self.assertIn('Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }', block)

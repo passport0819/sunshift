@@ -7856,6 +7856,32 @@ class ReleaseAuditPause(TempCase):
         sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW_ENDED, dict(at=time.time() + 3600))
         self.assertEqual(sunshift.preview_action(3000, asked=time.time())['temperature'], 3000)
 
+    def test_a_slider_taken_again_shows_its_colour_though_the_end_before_it_ran_late(self):
+        # 27.12.: "preview off" carries the moment the slider was let go. Noted with the time it ran, it left out the
+        # colour of the next drag, asked for while it was on its way.
+        self.running()
+        now = time.time()
+        sunshift.preview_action(3000, asked=now - 3)
+        sunshift.preview_action('off', asked=now - 2)
+        self.assertIsNone(sunshift.active_preview(time.time()))
+        self.assertEqual(sunshift.preview_action(2900, asked=now - 2.5), dict(late=True))
+        self.assertEqual(sunshift.preview_action(2800, asked=now - 1)['temperature'], 2800)
+
+    def test_a_slider_let_go_does_not_take_back_a_later_end(self):
+        self.running()
+        now = time.time()
+        sunshift.pause_action('pause')
+        sunshift.preview_action('off', asked=now - 2)
+        self.assertEqual(sunshift.preview_action(2800, asked=now - 1), dict(late=True))  # from before the pause
+        # An end from the future (the clock was set back) or a time that is none does not stay.
+        for noted, asked in ((time.time() + 3600, time.time()), (None, float('nan')), (None, float('-inf')), (None, time.time() + 3600)):
+            with self.subTest(noted=noted, asked=asked):
+                sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW_ENDED, dict(at=noted))
+                before = time.time()
+                sunshift.preview_action('off', asked=asked)
+                at = sunshift.read_json(sunshift.RUNTIME / sunshift.PREVIEW_ENDED, {})['at']
+                self.assertTrue(before - 1 <= at <= time.time(), at)
+
     def test_quit_lets_no_waiting_preview_back(self):
         self.running()
         asked = time.time()

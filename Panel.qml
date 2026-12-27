@@ -90,6 +90,7 @@ Panel {
   property string barWheel: "evening" // what the wheel over the icon changes now: "hold" by day, else "evening"
   property int barHeld: 0             // the colour held now (0: none)
   property bool barLate: false        // the late stage of the evening (bedtime) rules the screen now
+  property int screenColour: 0        // the screen's colour when it last showed no preview, 0: not known
   property int barPreview: 0          // a colour shown for a moment (a slider moved, the wheel turned), 0: none
   property int dayMinute: -1          // the time the curve's preview stands at, in minutes of the day; -1: none
   property real wheelRest: 0          // the wheel over the icon: what is left short of a whole notch
@@ -295,6 +296,7 @@ Panel {
     root.barHeld = bar.held
     root.barLate = bar.late
     root.barPreview = bar.preview
+    if (bar.preview === 0) root.screenColour = bar.temperature
     // A pause, an app in front, a profile, a new phase or an error: the open panel reads its data at once instead
     // of at the next 30-second read (IMP-03).
     var seen = root.statusKey(s, fresh)
@@ -415,6 +417,7 @@ Panel {
   }
 
   function next() {
+    root.previewSettle()
     if (root.revoking > 0 || actionProc.running || !actionProc.parts.done || root.queue.length === 0) return
     var job = root.queue[0]
     root.queue = root.queue.slice(1)
@@ -463,13 +466,13 @@ Panel {
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], root.tr("Paused · the filter fades out")) }
   // The one slider's lengths and what follows them: a pause at its right end, else a held colour.
-  function takeFor(minutes: int) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--minutes", String(minutes)]); else { pauseBox.chosen = 0; root.pause(minutes) } }
+  function takeFor(minutes: int) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--minutes", String(minutes)]); else root.pause(minutes) }
   function takeUntil(which: string) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--until", which]); else root.run([which], which === "evening" ? root.tr("Paused until the evening starts") : root.tr("Paused until tomorrow evening")) }
   function extend(minutes: string) { pauseBox.settle(); if (pauseBox.holds) root.run(["hold", "extend", "--minutes", minutes], root.tr("Hold extended")); else root.run(["extend", "--minutes", minutes], root.tr("Pause extended")) }
   function endIt() { pauseBox.settle(); if (pauseBox.holds) root.run(["hold", "off"], root.tr("Back to your schedule")); else root.run(["resume"], root.tr("Filter returns gradually")) }
   // The slider let go: with nothing running a choice for the lengths; else what runs becomes the other colour, or the
   // pause, with the end it has. Shown at once, not only after the next read (reaudit 05.12., F-004).
-  function pickColour(k: int, right: int) { if (root.info.paused ? k >= right : k >= right && !root.holding) { pauseBox.chosen = 0; return }; if (!root.info.paused && !root.holding) { pauseBox.chosen = k; return }; var left = root.info.paused ? root.remaining : root.holdRemaining; root.info = Rules.recoloured(root.info, k, right); root.remaining = root.info.paused ? left : 0; root.holdRemaining = root.info.paused ? 0 : left; if (k >= right) root.run(["hold", "pause"], root.tr("Paused · the filter fades out")); else root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k)) }
+  function pickColour(k: int, right: int) { if (root.info.paused && k >= right) return; if (!root.info.paused && !root.holding) { pauseBox.chosen = k; return }; var left = root.info.paused ? root.remaining : root.holdRemaining; root.info = Rules.recoloured(root.info, k, right); root.remaining = root.info.paused ? left : 0; root.holdRemaining = root.info.paused ? 0 : left; if (k >= right) root.run(["hold", "pause"], root.tr("Paused · the filter fades out")); else root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k)) }
   // What the slider's header says: the colour or, at the right end, the true colours, and how long what runs still lasts.
   function whileWords(k: int, trueColours: bool): string { var pausing = !!root.info.paused, p = pausing ? root.info : root.holding ? root.info.profile : null; if (!p && root.info.app && trueColours) return root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()); var parts = pausing && trueColours ? [] : [trueColours ? root.tr("TRUE COLOURS") : k + " K"]; if (p && Number(p.until) !== -1) parts.push(root.clock(pausing ? root.remaining : root.holdRemaining)); if (p) parts.push(pausing && Number(p.until) === -1 ? root.tr("UNTIL YOU RESUME") : String(p.until_text).toUpperCase()); return parts.filter(function(s) { return s }).join(" · ") }
   // With Fade through twilight the morning starts at dawn and the evening fades until dusk: the detail line names them
@@ -582,10 +585,17 @@ Panel {
   // Whether the colour on the screen for a moment is the evening colour the tooltip names. In the late stage a notch
   // of the wheel shows the late colour, as the schedule does, so only a preview of that very colour is one of it.
   function wheelPreviews(preview: int, value: int, late: bool): bool { return preview > 0 && (!late || preview === value) }
-  // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
-  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) root.svc.showPreview(kelvin) }
+  // A colour slider moved: the screen shows its colour until the slider is let go (the user's choice, 27.12.), and at
+  // most for 10 seconds after the last move: the program ends it by itself, should nobody say so.
+  property int previewTurn: 0   // counts what was shown
+  property int previewEnds: 0   // the last one shown when the slider was let go, until its end was said; 0: none
+  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) { root.previewTurn++; root.svc.showPreview(kelvin) } }
+  // Let go: over once what the slider changed is saved, so the screen does not go back to the colour before on its way
+  // to the new one. One shown meanwhile (the slider taken again) stays until it is let go itself.
+  function previewLetGo(turn: int) { root.previewEnds = turn; root.previewSettle() }
+  function previewSettle() { if (root.previewEnds === 0 || root.revoking > 0 || root.queue.length > 0 || actionProc.running || !actionProc.parts.done) return; var over = root.previewEnds === root.previewTurn; root.previewEnds = 0; if (over && root.svc && typeof root.svc.endPreview === "function") root.svc.endPreview() }
   // The day preview on the curve (2.1): the time under the pointer or the keys is marked with its colour, and with
-  // show the screen shows that colour for a moment, as a moved colour slider does (the program ends it after 10 s).
+  // show the screen shows that colour while the curve is held, as a colour slider does.
   // Only a time on a curve that is read counts (before, the preview asked for 0 K; Codex re-audit 15.12., F-014), and
   // only a running Sunshift with a service that previews shows it on the screen (F-015); not the service of 1.9,
   // which knows no preview (opencode review 15.12., F-202).
@@ -1323,12 +1333,13 @@ Panel {
           // ---------- Today's curve ----------
           // A control of its own since 2.1: the day preview. The keys walk the day on it, Left and Right a quarter of an
           // hour (Shift: an hour), Enter shows the colour of the time under the cursor (at first: now), and the screen
-          // shows each time's colour for a moment.
+          // shows each time's colour until the keys rest (after Enter for 10 seconds: it has nothing to let go).
           CursorSurface {
             id: curveStop
             readonly property bool navStop: true
             readonly property string navName: root.tr("Today's colour curve")
-            function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true) }
+            function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true); dayKeys.turn = root.previewTurn; dayKeys.restart() }
+            Timer { id: dayKeys; property int turn: 0; interval: 600; onTriggered: if (dayKeys.turn === root.previewTurn) root.previewLetGo(dayKeys.turn) }
             function navActivate() { root.dayShow(root.dayMinute >= 0 ? root.dayMinute : Nav.dayStep(-1, 0, false, root.info.now_minute), true) }
             width: parent.width
             height: Style.space(76)
@@ -1354,8 +1365,8 @@ Panel {
                 function minute(mx) { return Nav.minuteAt(mx, Style.space(6), curve.width - Style.space(6)) }
                 onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }
                 onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }
-                onReleased: root.sliderHeld = false
-                onCanceled: root.sliderHeld = false
+                onReleased: { root.sliderHeld = false; root.previewLetGo(root.previewTurn) }
+                onCanceled: { root.sliderHeld = false; root.previewLetGo(root.previewTurn) }
                 onExited: if (!dayArea.pressed && !root.navShows(curveStop)) root.dayClear()
                 Component.onDestruction: if (dayArea.pressed) root.sliderHeld = false
               }
