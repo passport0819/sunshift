@@ -907,12 +907,13 @@ class Teardown(unittest.TestCase):
         # A level the user set before the next start is theirs (CodeRabbit on 2.4.2).
         # One that refuses the question for now is left for the next start (re-audit of 2.4.2, F-022).
         light.joinpath('brightness').write_text('30\n')
-        sunshift.atomic_json(self.tmp / 'laptop.json', dict(device='intel_backlight', before=70, low=1, pending=True))
+        noted = dict(device='intel_backlight', before=70, low=1, pending=True)
+        sunshift.atomic_json(self.tmp / 'laptop.json', noted)
         plain = (self.fake / 'brightnessctl').read_text()
         (self.fake / 'brightnessctl').write_text(plain.replace('n=$5;', f'[ -e {self.tmp}/second ] || {{ touch {self.tmp}/second; exit 1; }}; n=$5;'))
         self.run_it()
         self.assertEqual((light / 'brightness').read_text().strip(), '30')
-        self.assertTrue((self.tmp / 'laptop.json').exists())
+        self.assertEqual(json.loads((self.tmp / 'laptop.json').read_text()), noted)
         (self.fake / 'brightnessctl').write_text(plain)
         for pending, stood, level in ((True, '12', '70'), (False, '12', '12'), (True, '40', '40'), (True, '70', '70')):
             with self.subTest(pending=pending, stood=stood):

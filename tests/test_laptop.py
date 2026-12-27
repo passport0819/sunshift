@@ -254,6 +254,21 @@ class Follows(LoopCase):
         laptop.restore()
         self.assertEqual(self.level(), 70)
 
+    def test_a_change_that_arrives_after_a_failed_call_is_put_back_also_from_the_drivers_own_lowest(self):
+        # CodeRabbit on 2.4.2: brightnessctl was given up on, the change came all the same, and the driver made 0 or 12 of it.
+        real = laptop.put
+        for lowest in (0, 12):
+            with self.subTest(lowest=lowest):
+                (self.tmp / 'lowest').write_text(str(lowest))
+                self.backlight(70)
+                with mock.patch.object(laptop, 'put', lambda device, count: False):
+                    laptop.lower()
+                self.backlight(lowest)
+                # Asked once more, the driver of this screen makes the same of it.
+                with mock.patch.object(laptop, 'put', lambda device, count, lowest=lowest: real(device, lowest if count == 1 else count)):
+                    laptop.restore()
+                self.assertEqual(self.level(), 70)
+
     def test_a_full_disk_does_not_keep_the_screen_dark_nor_the_end_from_going_on(self):
         # CodeRabbit on 2.4.2: the error went on through restore(), and the colours were not reset.
         self.cut_off()

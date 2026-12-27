@@ -71,9 +71,9 @@ def lower():
     # arrives after brightnessctl was given up on. pending: which level it came to is not known yet (settle).
     saved = dict(device=device, before=before, low=count)
     S.atomic_json(S.STATE / LAPTOP, saved | dict(pending=True))
-    low = level(device) if put(device, count) else count
+    low = level(device) if put(device, count) else None
     if low is None:
-        return  # which level it came to cannot be read: looked at again when it is put back
+        return  # which level it came to, or will yet, is not known: looked at when it is put back
     if low != count:
         ours = stops_there(device, count, low)
         if ours is None:
