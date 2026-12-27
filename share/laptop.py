@@ -58,9 +58,13 @@ def lower():
     S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=count))
     if put(device, count):
         low = level(device)
-        # A driver that goes no lower than this. More than a few percent is the user's, set in this very moment.
-        if low and low != count and (low == 1 or S.backlight().get(device, 100) < 5):
-            S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=low))
+        if low and low != count:
+            # A driver that goes no lower than this, or a level the user set in this very moment. Asked once more, a
+            # driver stops at the same level again; what the user set gives way, and is put back at once.
+            if put(device, count) and level(device) == low:
+                S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=low))
+            else:
+                put(device, low)
 
 
 def restore(keep=False):

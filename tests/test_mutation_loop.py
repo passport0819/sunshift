@@ -29,7 +29,7 @@ class EachScreenStandIn:
     """The screens' helper of the daemon, as a stand-in that says what it was asked."""
 
     def __init__(self, active=False):
-        self.active, self.error, self.fd = active, None, None
+        self.active, self.error, self.fd, self.wish = active, None, None, ()
         self.calls = []
 
     def step(self, neutral, now):
@@ -529,7 +529,7 @@ class Waits(LoopCase):
 
         def ipc(*args):
             if len(args) == 2 and args[0] in ('temperature', 'gamma'):
-                if woke and args[0] == 'temperature':
+                if woke and args[0] == 'temperature' and not shown:
                     told.append(self.mono - woke[0])
                 if woke and tries[0]:
                     tries[0] -= 1
@@ -584,6 +584,83 @@ class Waits(LoopCase):
             told.append([args for args in self.sent if args in (('temperature', 6500), ('identity',))])
         self.drive([self.advance, reassertion, look, lambda: reassertion(True), look])
         self.assertEqual(told, [[('identity',)], [('temperature', 6500), ('identity',)]])
+
+    def test_a_start_by_day_finds_the_screen_neutral_and_leaves_it_so(self):
+        # A restart of the bar by day showed hyprsunset's 6500 K for half a second (F-420, left in 2.2 to 2.4).
+        for screen, first in ((dict(temperature='6500', identity='true'), [('identity',)]),
+                              (dict(temperature='6500', identity='false'), [('temperature', 6500), ('identity',)]),
+                              # Started with --identity it names 6000 K: Omarchy's night light reads the number.
+                              (dict(temperature='6000', identity='true'), [('temperature', 6500), ('identity',)])):
+            with self.subTest(screen=screen):
+                self.sent.clear()
+                self.rounds.clear()
+                self.screen.update(screen)
+                self.drive([self.advance])
+                self.assertEqual([args for args in self.told() if args in (('temperature', 6500), ('identity',))], first)
+
+    def test_asked_to_end_while_warm_it_leaves_hyprsunset_at_6500(self):
+        # `identity` alone leaves the warm number, which Omarchy's night light reads as switched on.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.drive([self.advance])
+        self.assertEqual(self.sent[self.rounds[-1].sent:][:2], [('temperature', 6500), ('identity',)])
+
+    def broken_with_a_helper(self, *steps, config=None, prepare=None):
+        """A screen kept neutral by a helper; the settings break after the first round, and the helper ends in the next."""
+        import ctm
+        import screens
+        self.patch(ctm, 'available', lambda: True)
+        self.patch(loop, 'hyprsunset_answers', lambda: True)
+        self.helpers = []
+
+        def spawn():
+            self.helpers.append(test_sunshift.FakeHelper())
+            return self.helpers[-1]
+        self.each = screens.EachScreen(spawn)
+
+        def broken():
+            (sunshift.CONFIG / 'config.json').write_text('{broken')
+            self.advance()
+
+        def ended():
+            self.helpers[0].returncode = 1
+            self.sent.clear()
+            self.advance()
+        return self.drive([broken, ended, *steps], config=dict(neutral_screens=['DP-1']) | (config or {}), prepare=prepare)
+
+    def test_a_helper_that_ends_while_the_settings_are_broken_is_replaced_and_told_the_colour(self):
+        # Left in 2.2 to 2.4: it was replaced only after the repair, and until then every screen was neutral.
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.broken_with_a_helper(*[lambda: self.advance(20)] * 4)
+        self.assertEqual(len(self.helpers), 2)
+        self.assertIn(('temperature', 4000), self.told())
+        self.assertIn(('gamma', 100), self.told())
+        self.assertEqual(self.rounds[-1].status['error'][:8], self.rounds[2].status['error'][:8])  # and the error stays
+
+    def test_the_replaced_helper_is_told_neutral_in_a_pause(self):
+        self.at(23)
+        self.screen['temperature'] = '4000'
+        self.broken_with_a_helper(*[lambda: self.advance(20)] * 4,
+                                  prepare=lambda: sunshift.atomic_json(sunshift.STATE / 'pause.json', dict(until=-1)))
+        self.assertEqual(len(self.helpers), 2)
+        self.assertIn(('identity',), self.told())
+        self.assertNotIn(('temperature', 4000), self.told())
+
+    def test_a_replaced_helper_that_does_not_answer_yet_is_told_the_colour_a_round_later(self):
+        self.at(23)
+        plain, refuse = self.ipc, [True]
+
+        def ipc(*args):
+            if args == ('temperature', 4000) and len(self.helpers) == 2 and refuse:
+                refuse.clear()
+                raise RuntimeError('no answer')
+            return plain(*args)
+        self.ipc = ipc
+        self.screen['temperature'] = '4000'
+        self.broken_with_a_helper(*[lambda: self.advance(20)] * 5)
+        self.assertEqual(refuse, [])
+        self.assertIn(('temperature', 4000), self.told())
 
     def test_a_brightness_refused_after_the_colour_went_through_is_tried_again_in_the_next_round(self):
         # External review 22.12., F-007 (F-419): the colour alone counted as sent, the brightness came 5 minutes later.

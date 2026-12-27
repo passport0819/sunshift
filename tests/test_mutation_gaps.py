@@ -1244,8 +1244,11 @@ class ScreensGaps(TempCase):
     def test_the_helper_is_started_for_the_settings_file_and_its_own_parent(self):
         seen = []
         with mock.patch('subprocess.Popen', lambda command, **options: seen.append(command)):
-            sunshift.EachScreen._spawn()
-        self.assertEqual(seen[0][1:], ['-P', screens.CTM_HELPER, '--config', str(sunshift.CONFIG / 'config.json'), '--parent', str(os.getpid())])
+            each = sunshift.EachScreen(ask=lambda request: None)
+            each.wish = ('DP-1', 'HDMI-A-1')
+            each._spawn()
+        self.assertEqual(seen[0][1:], ['-P', screens.CTM_HELPER, '--config', str(sunshift.CONFIG / 'config.json'), '--parent', str(os.getpid()),
+                                       '--neutral=DP-1', '--neutral=HDMI-A-1'])
 
     def test_a_helper_that_cannot_be_started_is_a_failure_and_nothing_changed_hands(self):
         def refuse():

@@ -135,14 +135,25 @@ class Follows(LoopCase):
         self.at(23)
         self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [3, 70, 70])
 
+    def test_a_driver_whose_lowest_is_more_than_a_few_percent(self):
+        # CodeRabbit on 2.2: a lowest of 5 % or more was taken for the user's own level, and the screen stayed dark.
+        for lowest in (5, 12, 40):
+            with self.subTest(lowest=lowest):
+                (self.tmp / 'lowest').write_text(str(lowest))
+                self.backlight(70)
+                self.at(23)
+                self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [lowest, 70, 70])
+
     def test_a_level_set_in_the_moment_it_goes_down_is_the_users(self):
         # Device test: 20 % set as the screen reached 0 was taken for the driver's lowest, and gave way to the old level.
         real = laptop.put
 
+        presses = [20]
+
         def meanwhile(device, count):
             done = real(device, count)
-            if count == 1:
-                self.backlight(20)
+            if count == 1 and presses:
+                self.backlight(presses.pop())
             return done
         self.patch(laptop, 'put', meanwhile)
         self.at(23)

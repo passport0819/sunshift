@@ -231,7 +231,7 @@ class Loop(TempCase):
     """The helper's own loop (ctm.main) with a stand-in for the Wayland binding: what it hands to the screens when
     the settings file changes under it. No waiting: the stand-in drives the steps and the clock."""
 
-    def run_loop(self, contents, same_time=False, code=0, arguments=(), **state):
+    def run_loop(self, contents, same_time=False, code=0, arguments=(), first=None, **state):
         """The plans the loop applies while the settings file takes each of `contents` in turn, one per pass.
         state: attributes of the stand-in; code: how the helper ends; arguments: more for its command line."""
         import signal
@@ -290,7 +290,7 @@ class Loop(TempCase):
         self.env(XDG_RUNTIME_DIR=str(self.tmp / 'run'), HYPRLAND_INSTANCE_SIGNATURE='test')
         for number in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
-        save(json.dumps(dict(neutral_screens=['DP-1'])))
+        save(json.dumps(dict(neutral_screens=['DP-1'])) if first is None else first)
         self.assertEqual(ctm.main(['--config', str(config), '--cache', str(self.tmp / 'cache'), *arguments]), code)
         self.assertTrue(self.closed, 'python-pywayland crashes at the end of the process with a connection left open')
         return plans
@@ -328,6 +328,12 @@ class Loop(TempCase):
             with self.subTest(broken=broken):
                 plans = self.run_loop([broken, broken, json.dumps(dict(neutral_screens=['HDMI-A-1'])), '{}'])
                 self.assertEqual(plans, [dp1, hdmi, dict(dp1=False, hdmi=False)])
+
+    def test_started_while_the_settings_are_broken_it_goes_by_the_daemons_last_choice(self):
+        plans = self.run_loop(['{', json.dumps(dict(neutral_screens=['HDMI-A-1']))], first='{', arguments=['--neutral=DP-1'])
+        self.assertEqual(plans, [dict(dp1=True, hdmi=False), dict(dp1=False, hdmi=True)])
+        # Settings that can be read count, whatever the daemon said.
+        self.assertEqual(self.run_loop([], first='{}', arguments=['--neutral=DP-1']), [dict(dp1=False, hdmi=False)])
 
     def test_a_helper_whose_daemon_is_gone_waits_for_the_next_one_and_then_ends(self):
         # processes-2. The clock of this loop moves on by a second or two with each pass.

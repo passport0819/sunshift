@@ -132,11 +132,10 @@ class EachScreen:
     def error(self):
         return self.guard.error
 
-    @staticmethod
-    def _spawn():
+    def _spawn(self):
         import subprocess
         return subprocess.Popen([sys.executable, '-P', CTM_HELPER, '--config', str(S.CONFIG / 'config.json'),
-                                 '--parent', str(os.getpid())],
+                                 '--parent', str(os.getpid()), *(f'--neutral={name}' for name in self.wish)],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def step(self, neutral, now):

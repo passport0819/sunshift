@@ -517,6 +517,7 @@ def main(argv=None):
     parser.add_argument('--config', required=True, help="Sunshift's settings file, for neutral_screens")
     parser.add_argument('--cache', default=str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'sunshift'))
     parser.add_argument('--parent', type=int, help='end when this process (the daemon) is gone')
+    parser.add_argument('--neutral', action='append', default=[], help='a screen that stays neutral while the settings file cannot be read')
     args = parser.parse_args(argv)
     # Everything that can fail without changing the screens first: a failure here leaves hyprsunset in charge.
     try:
@@ -560,7 +561,7 @@ def hold(wayland, outputs, sunset, dirty, args, path):
     signal.signal(signal.SIGTERM, lambda *_: running.__setitem__(0, False))
     signal.signal(signal.SIGINT, lambda *_: running.__setitem__(0, False))
     listener, clients, keeper = Listener(path), [], Keeper(args.parent)
-    neutral, stamp, checked = neutral_screens(args.config), None, 0.
+    neutral, stamp, checked = neutral_screens(args.config, frozenset(args.neutral if valid_screens(args.neutral) else ())), None, 0.
     try:
         while running[0]:
             if dirty[0]:

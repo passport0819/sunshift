@@ -577,8 +577,9 @@ Item {
       'ours "$1" "$5" && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
       'reset() { e=null; near=0; mine=$(sed -n "s/.*\\"sent\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); ' +
       '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(timeout 3 hyprctl hyprsunset temperature 2>/dev/null 9>&-); ' +
-      // `identity` leaves the number hyprsunset names, and Omarchy's night light reads that one as switched on.
-      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else [ "$now" -gt 0 ] 2>/dev/null && [ "$now" -ne 6500 ] && timeout 3 hyprctl hyprsunset temperature 6500 >/dev/null 2>&1 9>&-; ' +
+      // `identity` leaves the number hyprsunset names, and Omarchy's night light reads that one as switched on: 6500 K
+      // first, up to three times when it is refused.
+      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else [ "$now" -gt 0 ] 2>/dev/null && [ "$now" -ne 6500 ] && { n=1; until timeout 3 hyprctl hyprsunset temperature 6500 >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ]; do n=$((n + 1)); sleep 0.2; done; }; ' +
       'timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&- || e=1; fi; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
       // The laptop's brightness back where it stood before the dimming, unless somebody changed it since (laptop.py).
       'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; ' +

@@ -832,6 +832,25 @@ class Teardown(unittest.TestCase):
         self.assertEqual(self.run_it(), ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100'])
         self.assertEqual(told.read_text(), '-q nightlight refresh at 6500\n')
 
+    def refuses(self, times):
+        """hyprsunset names 2300 K and refuses the first so many times to be told another colour."""
+        self.quickly()
+        self.log.unlink(missing_ok=True)
+        (self.tmp / 'refused').write_text('')
+        self.status.write_text('{"temperature": 2300, "sent": 2300}')
+        (self.fake / 'hyprctl').write_text(f'#!/bin/sh\necho "$*" >> {self.log}\n[ "$*" = "hyprsunset temperature" ] && echo 2300\n'
+                                          f'[ "$*" = "hyprsunset temperature 6500" ] && [ $(wc -c < {self.tmp}/refused) -lt {times} ] && printf x >> {self.tmp}/refused && exit 1\nexit 0\n')
+
+    def test_a_refused_6500_is_said_again_so_omarchys_night_light_reads_off(self):
+        # CodeRabbit on 2.4.1: hyprsunset answered the question and refused the next command. The screen went neutral by
+        # `identity`, but the number stayed at 2300 K, and with it Omarchy's icon at on.
+        for times, said in ((1, 2), (2, 3), (9, 3)):
+            with self.subTest(times=times):
+                self.refuses(times)
+                self.assertEqual(self.run_it(), ['hyprsunset temperature', *['hyprsunset temperature 6500'] * said, 'hyprsunset identity',
+                                                 'hyprsunset gamma 100'])
+                self.assertIsNone(json.loads(self.status.read_text())['error'])  # the screen is neutral all the same
+
     def test_a_screen_already_neutral_is_not_sent_through_6500(self):
         # hyprsunset's 6500 K is a trace warmer than neutral (F-420).
         self.quickly()
