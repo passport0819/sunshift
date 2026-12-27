@@ -3,6 +3,7 @@
 are, a linked file stays linked, and a file that something else saved meanwhile is left as it is. (Up to 2.4 also what
 took Sunshift 1.9's own lines out again.) The pattern given is that of the line meant; its group "note" is the comment
 behind it."""
+import itertools
 import os
 import re
 import sys
@@ -13,7 +14,8 @@ LONG_COMMENT = re.compile(r'--\[(=*)\[')
 # a line inside them is text, not code (release audit 14.12., A14).
 LONG = re.compile(r'(?:--)?\[(=*)\[')
 QUOTES = ('"', "'")
-BLANKS = ' \t\r\v\f'
+BLANKS = ' \t\v\f'
+LINE_END = re.compile('\r\n|\n\r|\n|\r')  # what ends a line for Lua: a carriage return alone, too (review of 2.5)
 
 
 def _sync_folder(folder):
@@ -80,7 +82,7 @@ def quoted(line, i, quote):
     """The rest of a quoted string from i on: where it ends, and what is still open at the end of the line (or None). It
     goes on below after a backslash before the line end, or after \\z, which skips the blanks and line ends that follow
     (re-audit of 2.5, F-013); quote is then the quote mark, with a z while those are skipped."""
-    n = len(line.removesuffix('\r'))
+    n = len(line)
     while True:
         if quote.endswith('z'):
             while i < n and line[i] in BLANKS:
@@ -157,7 +159,7 @@ def required(path, pattern):
     except OSError as error:
         print(f'Error: {path} could not be read: {error.strerror}', file=sys.stderr)
         return 2
-    return 0 if require_lines(text.split('\n'), pattern) else 1
+    return 0 if require_lines(LINE_END.split(text), pattern) else 1
 
 
 def kept(note):
@@ -167,14 +169,20 @@ def kept(note):
         end = note.find(f']{opened[1]}]', opened.end())
         if end < 0:
             return True
-        note = note[end + len(opened[1]) + 2:].lstrip(' \t\r;')
+        note = note[end + len(opened[1]) + 2:].lstrip(' \t;')
     return bool(note) and not note.startswith('--')
 
 
 def unrequire(path, pattern):
     """Take the lines the pattern matches out again."""
     text = lua_text(path)
-    lines = text.split('\n')
+    lines, ends = LINE_END.split(text), LINE_END.findall(text)  # one end less than lines
+
+    def drop(i):
+        # With its end; the last line, which may have none, with the end before it.
+        del lines[i]
+        if ends:
+            del ends[min(i, len(ends) - 1)]
     at = require_lines(lines, pattern)
     if at:
         stay = 0
@@ -183,12 +191,10 @@ def unrequire(path, pattern):
             if kept(note):
                 lines[i], stay = note, stay + 1
             else:
-                del lines[i]
+                drop(i)
         i = at[-1] - (len(at) - 1)  # where the last one stood
         # The line was added after a blank line; take that away again.
-        if not stay and i > 0 and lines[i - 1] in ('', '\r') and lines[i:] in ([], ['']):
-            del lines[i - 1]
-        if lines and not text.endswith('\r'):
-            lines[-1] = lines[-1].removesuffix('\r')  # half a line end, when the last line went and had none
-        write(path, '\n'.join(lines), text)
+        if not stay and i > 0 and lines[i - 1] == '' and lines[i:] in ([], ['']):
+            drop(i - 1)
+        write(path, ''.join(line + end for line, end in itertools.zip_longest(lines, ends, fillvalue='')), text)
     return 0

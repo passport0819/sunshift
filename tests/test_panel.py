@@ -782,13 +782,32 @@ root.info = {{}}; root.queue = [{{ args: ["pause"] }}]; root.refresh(); infoProc
 
     def test_every_way_to_let_a_colour_slider_or_the_curve_go_ends_the_preview(self):
         slider = (ROOT / 'SliderBlock.qml').read_text()
-        save = slider[slider.index('    function save(v) {'):]
-        self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn, made)', save[:save.index('\n    }\n')])  # the pointer and the keys
+        save = slider[slider.index('    function save(v, turn) {'):]
+        self.assertIn('if (block.preview && turn === root.previewTurn) root.previewLetGo(turn, made)', save[:save.index('\n    }\n')])  # the pointer and the keys
         lost = re.search(r'function letGo\(\) \{.*', slider)[0]
         self.assertIn('if (block.preview) root.previewLetGo(root.previewTurn, root.jobs)', lost)
         for way in ('onReleased', 'onCanceled'):
             self.assertIn(way + ': { root.sliderHeld = false; root.previewLetGo(root.previewTurn, root.jobs) }', QML)
         self.assertIn('onTriggered: if (dayKeys.turn === root.previewTurn) root.previewLetGo(dayKeys.turn, root.jobs)', QML)
+
+    def test_what_the_keys_chose_is_saved_without_ending_a_colour_shown_since(self):
+        # Own review of 2.5: the keys on a slider, then within their 0.6 seconds the curve pressed and held. The slider's
+        # save let go of the curve's colour while the button was still down.
+        slider = (ROOT / 'SliderBlock.qml').read_text()
+        save = slider[slider.index('    function save(v, turn) {'):]
+        adjust = re.search(r'function navAdjust\(delta: int, big: bool\) \{.*\}\n', slider)[0].replace(': int', '').replace(': bool', '')
+        script = 'const said = [], keyed = { running: false, restart() { this.running = true }, stop() { this.running = false } }\n' \
+                 'const Nav = { nudge: (v, low, high, step, delta) => v + delta * step, kept: v => v }\n' \
+                 'const block = { preview: true, pick: null, key: "night", saved: "", step: 100, minimum: 1000, maximum: 6500, ceiling: 6500 }\n' \
+                 'const slider = { liveValue: 3000 }\n' \
+                 'const root = { jobs: 0, previewTurn: 0, change: c => { root.jobs++; said.push(c.night) }, previewColour: k => { root.previewTurn++ }, ' \
+                 'previewLetGo: (turn, made) => said.push(["go", turn, made]) }\nconst sliderStop = {}\n' + \
+                 save[:save.index('\n    }\n') + 6] + adjust + re.search(r'function keysDone\(\) \{.*\}\n', slider)[0] + \
+                 'sliderStop.save = save\n' \
+                 'navAdjust(1, false); navAdjust(1, false); keysDone()\n' \
+                 'navAdjust(1, false); root.previewColour(4000); keysDone(); keysDone()\n' \
+                 'console.log(JSON.stringify(said))'
+        self.assertEqual(self.node(script), [3200, ['go', 2, 0], 3300])
 
     def test_no_preview_while_the_service_of_1_9_is_in_charge(self):
         # opencode review 15.12., F-202: until "Finish the update" the old service rules the screen and knows no
@@ -2147,7 +2166,7 @@ class KeyboardInPanel(unittest.TestCase):
 
     def test_sliders_save_once_the_keys_rest(self):
         block = QML[QML.index('component SliderBlock: Column {'):]
-        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }', block)
+        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue, sliderStop.keyTurn) }', block)
         self.assertIn('slider.dragging || keyed.running ? slider.liveValue : block.value', block)
         self.assertIn('slider.liveValue = Nav.nudge(slider.liveValue, block.minimum, Math.min(block.maximum, block.ceiling), block.step, delta, big); '
                       'sliderStop.keyValue = slider.liveValue; keyed.restart()', block)
@@ -2159,10 +2178,10 @@ class KeyboardInPanel(unittest.TestCase):
         # themselves; a drag that begins while they wait saves it at once, and the drag is the pointer's alone.
         block = QML[QML.index('component SliderBlock: Column {'):]
         self.assertIn('property real keyValue: 0', block)
-        self.assertIn('function save(v) {\n        var made = root.jobs\n        if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))\n', block)
-        self.assertIn('function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue) }', block)
+        self.assertIn('function save(v, turn) {\n        var made = root.jobs\n        if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))\n', block)
+        self.assertIn('function keysDone() { if (!keyed.running) return; keyed.stop(); sliderStop.save(sliderStop.keyValue, sliderStop.keyTurn) }', block)
         self.assertIn('onDraggingChanged: { root.sliderHeld = slider.dragging; if (slider.dragging) { sliderStop.lost = false; sliderStop.keysDone() } }', block)
-        self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }', block)
+        self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v, root.previewTurn) }', block)
         self.assertNotIn('slider.released(', block)  # nothing but the pointer lets the slider go
 
     def test_the_field_hands_the_keys_on(self):
@@ -2282,7 +2301,7 @@ console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { pre
                      'if (block.preview) root.previewColour(Nav.kept(slider.liveValue, block.step, block.ceiling))',
                      'onMoved: function(v) { if (block.preview) root.previewColour(Nav.kept(v, block.step, block.ceiling)) }',
                      'if (block.pick) block.pick(Nav.kept(v, block.step, block.ceiling))',
-                     'onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }',
+                     'onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v, root.previewTurn) }',
                      'changes[block.key] = Nav.kept(v, block.step, block.ceiling)'):
             self.assertIn(line, block)
         self.assertNotIn('Math.round(v / block.step) * block.step', block)
@@ -2477,8 +2496,8 @@ console.log(JSON.stringify([{}, { temperature: 1e40 }, { brightness: -5 }, { pre
         block = QML[QML.index('component SliderBlock: Column {'):]
         self.assertIn('function letGo() { if (!slider.dragging) return; sliderStop.lost = true; slider.dragging = false; slider.liveValue = slider.value;', block)
         # The button's release after a lost drag saves nothing; the keys' save still saves (it does not pass the mark).
-        self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v) }', block)
-        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue) }', block)
+        self.assertIn('onReleased: function(v) { if (sliderStop.lost) { sliderStop.lost = false; return } sliderStop.save(v, root.previewTurn) }', block)
+        self.assertIn('Timer { id: keyed; interval: 600; onTriggered: sliderStop.save(sliderStop.keyValue, sliderStop.keyTurn) }', block)
         self.assertIn('function onMovingChanged() { if (scrollArea.contentItem.moving) sliderStop.letGo() }', block)
         self.assertIn('function onOpenedChanged() { if (!root.opened) sliderStop.letGo() }', block)
         self.assertNotIn('released', block[block.index('function letGo()'):block.index('function letGo()') + 120])

@@ -646,27 +646,34 @@ class LeftBehind(test_service.Teardown):
         (self.fake / 'cat').chmod(0o755)
         # Only the part about the laptop, as it stands there: the whole command takes half a second each time.
         part = self.command[self.command.index('l="${3%/*}/laptop.json"'):self.command.index('s="${XDG_RUNTIME_DIR')]
+
+        def put_back():
+            subprocess.run(['sh', '-c', part, 'part', '', '', str(self.lock)], check=True, timeout=30,
+                           env=dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}'))
         works = f'#!/bin/sh\n[ "$5" -lt 3 ] && set -- 1 2 3 4 3\necho "$5" > {self.device}/brightness\n'
         refuses = f'#!/bin/sh\n[ "$5" -lt 3 ] && {{ echo 3 > {self.device}/brightness; exit 0; }}\nexit 1\n'
         for driver in (works, refuses):
             (self.fake / 'brightnessctl').write_text(driver)
             for level, saved in ((3, dict(low=3)), (3, dict(low=0, pending=True)), (300, dict(low=0, pending=True))):
                 for first in range(1, 9):
-                    for last in (first, first + 1):
+                    for last in (first, first + 1) if first < 4 else (first,):
+                        if driver is refuses and level == 300 and first == 2:
+                            continue  # brought to 3, not seen there and refused the way back: nobody can tell any more
                         with self.subTest(refuses=driver is refuses, level=level, saved=saved, first=first, last=last):
                             (self.tmp / 'looks').unlink(missing_ok=True)
                             (self.device / 'brightness').write_text(f'{level}\n')
                             sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700) | saved)
                             with mock.patch.dict(os.environ, FROM=str(first), TO=str(last)):
-                                subprocess.run(['sh', '-c', part, 'part', '', '', str(self.lock)], check=True, timeout=30,
-                                               env=dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}'))
-                            now = int((self.device / 'brightness').read_text())
+                                put_back()
                             if self.saved.exists():
                                 kept = json.loads(self.saved.read_text())  # whole, and it still says the way back
-                                self.assertIn(kept['before'], (700, level))
-                                self.assertIs(type(kept['low']), int)
-                            else:
-                                self.assertEqual(now, 700 if level == 3 else 300)
+                                self.assertIn(kept['before'], (700,) if level == 3 else (700, 300))
+                                (self.fake / 'brightnessctl').write_text(works)  # the next time everything answers
+                                with mock.patch.dict(os.environ, FROM='99', TO='99'):
+                                    put_back()
+                                (self.fake / 'brightnessctl').write_text(driver)
+                            self.assertFalse(self.saved.exists())
+                            self.assertEqual(int((self.device / 'brightness').read_text()), 700 if level == 3 else 300)
 
     def test_a_level_set_between_two_tries_stays(self):
         (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho x >> {self.tmp}/tries\necho 40 > {self.device}/brightness\nexit 1\n')

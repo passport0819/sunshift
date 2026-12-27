@@ -135,6 +135,19 @@ class LuaLines(TempCase):
                 self.assertEqual(self.unrequire(str(path)), 0)
                 self.assertEqual(path.read_bytes(), after.encode())
 
+    def test_a_carriage_return_alone_ends_a_line_as_it_does_for_lua(self):
+        # Own review of 2.5: what stood behind one was taken for the rest of the comment, and went with the line.
+        require = 'require("hypr.sunshift_keys")'
+        for before, after in ((f'a()\n\n{require} -- Sunshift\rmine()\n', 'a()\n\nmine()\n'), (f'a()\r{require}\r', 'a()\r'),
+                              (f'a()\r\r{require}', 'a()'), (f'a()\n\r{require}\n\rb()', 'a()\n\rb()'),
+                              (f'x = "one\\\r{require}\r"\r{require}\rb()\r', f'x = "one\\\r{require}\r"\rb()\r'),
+                              (f'--[[\r{require}\r]]\r{require}', f'--[[\r{require}\r]]')):
+            with self.subTest(before=before):
+                path = self.tmp / 'file.lua'
+                path.write_bytes(before.encode())
+                self.assertEqual((self.required(str(path)), self.unrequire(str(path))), (0, 0))
+                self.assertEqual(path.read_bytes(), after.encode())
+
     def test_code_of_the_users_own_behind_the_line_stays(self):
         # Review of 2.5, F-008: a comment closed on the line, and a command behind it.
         require = 'pcall(require, "hypr.sunshift_keys")'
@@ -185,20 +198,24 @@ class LuaLines(TempCase):
             with self.subTest(line=line):
                 self.assertEqual(self.required(self.file(f'{line}\nrequire("hypr.sunshift_keys")\n')), 0)
 
-    @unittest.skipUnless(shutil.which('lua') or shutil.which('luajit'), 'Lua is not installed')
     def test_quoted_texts_go_on_where_lua_says_so(self):
-        # The same texts, read by Lua: what counts as text here is text there.
+        # The same texts, read by Lua: what counts as text here is text there. Lua 5.1 knows no \\z.
+        lua = next((found for found in map(shutil.which, ('lua', 'luajit', 'lua5.5', 'lua5.4', 'lua5.3', 'lua5.2')) if found and
+                    subprocess.run([found, '-e', 'assert("a\\z  b" == "ab")'], capture_output=True).returncode == 0), None)
+        if not lua:
+            self.skipTest('no Lua that knows \\z is installed')
         for text in ('return "one\\\ntwo"', 'return "one\\\r\ntwo"', 'return "one \\z\n \n  two"', "return 'one \\z  \n  \\\ntwo'"):
             with self.subTest(text=text):
                 path = self.tmp / 'text.lua'
                 path.write_bytes(text.encode())
-                done = subprocess.run([shutil.which('lua') or shutil.which('luajit'), str(path)], capture_output=True, text=True)
+                done = subprocess.run([lua, str(path)], capture_output=True, text=True)
                 self.assertEqual((done.returncode, done.stderr), (0, ''))
                 state = None
-                for line in text.split('\n')[:-1]:
+                *above, last = self.lines.LINE_END.split(text)
+                for line in above:
                     state = self.lines.scan(line, state)
                     self.assertIsNotNone(state)
-                self.assertIsNone(self.lines.scan(text.split('\n')[-1], state))
+                self.assertIsNone(self.lines.scan(last, state))
 
     def test_the_folder_of_a_written_file_is_synced_also_where_the_system_has_no_directory_flag(self):
         folders = synced_folders(lambda: self.lines.write(str(self.tmp / 'file.lua'), 'x\n'))

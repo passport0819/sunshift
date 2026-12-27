@@ -526,7 +526,7 @@ Item {
       // Each step goes by one look at the level (y): with two, one that failed in between lost the way back (re-audit, F-009).
       // Cut off before it noted the level: the driver's own lowest if it stops there again, else the user's (settle).
       'if [ -n "$y" ] && grep -q "\\"pending\\": *true" "$l" && [ "$y" != "$low" ] && [ "$y" != "$was" ]; then x=$y; timeout 3 brightnessctl -q -d "$v" set "$low" >/dev/null 2>&1 9>&- || open=1; ' +
-      'if [ -n "$open" ]; then :; elif y=$(cat "$b" 2>/dev/null); [ -z "$y" ]; then open=1; elif [ "$y" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&- || { was=$x; low=$y; ' +
+      'if [ -n "$open" ]; then :; elif y=$(cat "$b" 2>/dev/null); [ -z "$y" ]; then open=1; timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&-; elif [ "$y" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&- || { was=$x; low=$y; ' +
       'sed -i "s/\\(before\\": *\\)[0-9]*/\\1$x/; s/\\(low\\": *\\)[0-9]*/\\1$low/; s/\\(pending\\": *\\)true/\\1false/" "$l"; }; fi; y=$(cat "$b" 2>/dev/null); [ -n "$y" ] || open=1; fi; ' +
       'if [ -n "$y" ] && [ "$y" = "$low" ] && [ "$was" -ge 0 ] 2>/dev/null; then ' +
       'n=1; until [ "$(cat "$b")" != "$low" ] || timeout 3 brightnessctl -q -d "$v" set "$was" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; y=$(cat "$b" 2>/dev/null); [ -z "$y" ] || [ "$y" = "$low" ] || rm -f "$l"; ' +
