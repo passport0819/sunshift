@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from common import PYTHON_ENV, ROOT, TempCase
 import ctm
@@ -335,6 +336,23 @@ class Loop(TempCase):
         # Settings that can be read count, whatever the daemon said.
         self.assertEqual(self.run_loop([], first='{}', arguments=['--neutral=DP-1']), [dict(dp1=False, hdmi=False)])
 
+    def test_a_file_whose_rights_are_repaired_is_read_again(self):
+        # External review of 2.4.2, F-013: the same contents, the same time and the same file, only readable now.
+        real, broken = Path.read_text, [True, True]
+
+        def read(path, *args, **more):
+            if path == self.tmp / 'config.json' and broken:
+                broken.pop()
+                if not broken:
+                    os.chmod(path, 0o600)
+                    os.chmod(path, 0o644)  # `chmod`: the time of the contents stays
+                raise PermissionError(13, 'Permission denied')
+            return real(path, *args, **more)
+        first = json.dumps(dict(neutral_screens=['HDMI-A-1']))
+        with mock.patch.object(Path, 'read_text', read):
+            plans = self.run_loop([first, first], first=first, same_time=True, arguments=['--neutral=DP-1'])
+        self.assertEqual(plans, [dict(dp1=True, hdmi=False), dict(dp1=False, hdmi=True)])
+
     def test_a_helper_whose_daemon_is_gone_waits_for_the_next_one_and_then_ends(self):
         # processes-2. The clock of this loop moves on by a second or two with each pass.
         steps = iter(['{}'] * 200)
@@ -481,7 +499,7 @@ class Keeper(unittest.TestCase):
         service = (ROOT / 'Service.qml').read_text()
         end = service[service.index('Component.onDestruction'):]
         waits = [int(n) for n in re.findall(r'\[ "\$n" -lt (\d+) \]', end)]
-        self.assertEqual((waits, end.count('sleep 0.1;')), ([30, 150], 2))  # two loops of tenths of a second
+        self.assertEqual((waits, end.count('sleep 0.1;')), ([30, 150, 3], 2))  # two loops of tenths of a second
         self.assertGreater(ctm.HANDOVER, sum(waits) * .1 + 1)
 
     def test_the_next_daemon_takes_it_over(self):

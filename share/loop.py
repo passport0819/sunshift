@@ -29,7 +29,7 @@ import laptop
 from desktop import (
     LOOK_AGAIN, Watch, after_profile_time, backlight_files, close_fd, code_version,
     forget_old_searches, hyprsunset_answers, key_pressed, next_wait, pidfd, profile_wait, quit_marked,
-    read_profile_times, schedule_wait, screen_gamma, screen_temperature, start_hyprsunset, stop_process,
+    name_neutral, read_profile_times, schedule_wait, screen_gamma, screen_temperature, start_hyprsunset, stop_process,
     watched_names
 )
 from screens import EachScreen
@@ -122,16 +122,13 @@ class Loop:
         self.started_version, self.version_due, self.updating, self.why = code_version(), None, False, 'time'
         self.child_fd, self.seconds = None, 1.
         self.resends = []  # when the colour is set again after a wake (WAKE_SENDS)
-        self.found_neutral = False  # hyprsunset stood at neutral when this process started, and was told nothing since
+        self.applied = None  # the colour and brightness the screens took last, whoever was in charge of them then
         self.owed = False  # a helper that was replaced while the settings are broken was not told the colour yet
         try:
             # hyprsunset started with --identity still reports its default 6000 K.
             response = S.ipc('temperature')
-            if response.isdigit():
-                if S.ipc('identity', 'get') != 'true':
-                    self.current = float(response)
-                else:
-                    self.found_neutral = int(response) == 6500
+            if response.isdigit() and S.ipc('identity', 'get') != 'true':
+                self.current = float(response)
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             pass
         try:
@@ -302,7 +299,6 @@ class Loop:
 
     def handed_over(self):
         """The helper started or ended: the one now in charge has to answer, and gets the colour anew."""
-        self.found_neutral = False
         if self.each.active:
             hyprsunset_answers()
         else:
@@ -317,18 +313,28 @@ class Loop:
     def tell_the_last_colour(self):
         """The colour and brightness sent last, for the helper that was replaced while the settings are broken."""
         import subprocess
-        if self.sent_value is None:
+        if self.applied is None:
             return  # nothing was sent before the settings broke
+        if not self.each.active and self.each.error is None:
+            return  # the next helper starts in a moment: hyprsunset would colour the screens that stay neutral, too
+        kelvin, percent = self.applied
         try:
-            S.ipc('temperature', self.sent_value)
-            if self.sent_value == 6500:
+            S.ipc('temperature', kelvin)
+            if kelvin == 6500:
                 S.ipc('identity')
-            S.ipc('gamma', 100 if self.gamma_sent is None else self.gamma_sent)
+            S.ipc('gamma', percent)
             self.each.answered()
-            self.owed = False
+            self.owed, self.neutral, self.sent_value, self.gamma_sent = False, kelvin == 6500, kelvin, percent
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            if self.each.unanswered(S.time.monotonic()):
-                S.ensure_hyprsunset()
+            self.not_answered()
+
+    def not_answered(self):
+        """The helper did not answer: after a few rounds it is ended, and hyprsunset takes over for now."""
+        if not self.each.unanswered(S.time.monotonic()):
+            return False
+        S.ensure_hyprsunset()
+        self.last_sent, self.sent_value, self.gamma_sent = float('-inf'), None, None
+        return True
 
     def find_place(self, r):
         """The Wi-Fi lookup of the place: started when due, collected, or stopped."""
@@ -467,10 +473,10 @@ class Loop:
                 if seen is not None and seen != self.sent_value:
                     self.foreign_at = r.tick
             # hyprsunset's 6500 K is a trace warmer than neutral: a neutral screen is not sent through it (F-420).
-            # Nor one that was neutral when this process started, after a restart of the bar by day.
-            if r.value != 6500 or not (self.found_neutral or self.sent_value == seen == 6500):
+            # Nor one found neutral when nothing is known to have been sent, as after a restart of the bar by day.
+            if r.value != 6500 or not (self.sent_value == seen == 6500 or self.sent_value is None and
+                                       screen_temperature() == 6500 and S.ipc('identity', 'get') == 'true'):
                 S.ipc('temperature', r.value)
-            self.found_neutral = False
             if r.value == 6500:
                 S.ipc('identity')
             self.neutral, self.sent_value = r.value == 6500, r.value
@@ -484,6 +490,7 @@ class Loop:
             self.gamma_seen = screen_gamma()
             if self.gamma_seen == 100:
                 self.gamma_seen = None
+        self.applied = self.sent_value, r.percent
         if told:  # only now: a brightness that fails after its colour is due again in the next round (F-419)
             self.last_sent = r.tick
         self.current, self.gamma = r.next_value, r.next_gamma
@@ -571,18 +578,19 @@ class Loop:
                         S.ipc('identity')
                         S.ipc('gamma', 100)
                         self.last_sent, self.neutral, self.sent_value, self.gamma_sent = S.time.monotonic(), True, 6500, 100
-                        self.gamma_seen, self.owed = None, False
+                        self.gamma_seen, self.owed, self.applied = None, False, (6500, 100)
+                        self.each.answered()
                     self.current, self.gamma, self.warm_sent = 6500., 100., False
                     status = dict(status, temperature=6500, sent=6500, target=6500, brightness=100, brightness_by='pause', paused=True,
                                   until=r.pause.get('until', 0), app=None, profile=None, preview=None)
                 except (RuntimeError, OSError, subprocess.TimeoutExpired) as failed:
                     status = dict(error=f'{error} {failed}')
+                    self.not_answered()
             elif self.owed:
                 self.tell_the_last_colour()
-        # The helper does not answer: after a few rounds it is ended, and hyprsunset takes over for now.
-        if isinstance(error, RuntimeError) and self.each.unanswered(S.time.monotonic()):
-            S.ensure_hyprsunset()
-            self.last_sent, self.sent_value, self.gamma_sent = float('-inf'), None, None
+        # A helper that hangs lets the question run out of time instead of refusing it.
+        if isinstance(error, (RuntimeError, subprocess.TimeoutExpired)) and self.not_answered():
+            pass
         # hyprsunset gone (ended by hand, crashed): started again, every 10 seconds for a minute, then once
         # a minute. One that is not there says so in a sentence instead of hyprctl's own words, and one that
         # is not installed is not started at all (robustheit-4).
@@ -662,9 +670,9 @@ class Loop:
             # or the session ends, where a new hyprsunset would only get in the way.
             laptop.restore(keep=not self.quitting)
             reset = S.restart_colors() if self.quitting else True
-            # `identity` leaves the number hyprsunset names, which Omarchy's night light reads: 6500 K first.
-            warm = [('temperature', 6500)] if not self.quitting and self.sent_value not in (None, 6500) else []
-            for command in [] if handed and not self.quitting else warm + [('identity',)] + ([('gamma', 100)] if self.gamma_sent != 100 or self.quitting else []):
+            if reset and (self.quitting or not handed):
+                name_neutral()
+            for command in [] if handed and not self.quitting else [('identity',)] + ([('gamma', 100)] if self.gamma_sent != 100 or self.quitting else []):
                 try:
                     S.ipc(*command)
                 except (RuntimeError, OSError, subprocess.TimeoutExpired):

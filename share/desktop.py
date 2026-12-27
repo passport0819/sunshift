@@ -485,6 +485,23 @@ def screen_temperature():
     return int(answer) if answer.isdigit() else None
 
 
+def name_neutral():
+    """Before the screen is set neutral for good: hyprsunset names 6500 K. `identity` keeps the number it had, and Omarchy's
+    night light reads one below 6000 K as switched on. Said up to three times when it is refused; not at all when it
+    names 6500 K already (which is a trace warmer than neutral, F-420) or does not answer."""
+    import subprocess
+    for tried in range(3):
+        if tried:
+            S.time.sleep(.2)
+        if screen_temperature() in (None, 6500):
+            return
+        try:
+            S.ipc('temperature', 6500)
+            return
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            continue
+
+
 KEY_WINDOW = 3  # seconds: a colour set by someone else and overwritten this shortly before the request still counts
 
 

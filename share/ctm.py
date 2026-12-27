@@ -590,7 +590,9 @@ def hold(wayland, outputs, sunset, dirty, args, path):
                 listener.reclaim()
                 try:
                     info = os.stat(args.config)
-                    found = (info.st_mtime_ns, info.st_ino)  # as the daemon: a coarse clock, or one set back
+                    # As the daemon: a coarse clock, or one set back. And the time of the last change of its rights: a
+                    # file that could not be read is read again once it can be.
+                    found = (info.st_mtime_ns, info.st_ino, info.st_ctime_ns)
                 except OSError:
                     found = None
                 if found != stamp:

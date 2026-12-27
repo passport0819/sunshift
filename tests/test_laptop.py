@@ -159,6 +159,56 @@ class Follows(LoopCase):
         self.at(23)
         self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [20, 20, 20, 20])
 
+    def test_a_driver_that_rounds_1_percent_down_to_0(self):
+        # External review of 2.4.2, F-005: 0 counted as "not known", and the screen stayed black.
+        fake = self.tmp / 'laptop-bin/brightnessctl'
+        fake.write_text(fake.read_text().replace('echo "$n" >', '(( n < 5 )) && n=0\necho "$n" >'))
+        self.at(23)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [0, 70, 70])
+
+    def test_a_level_set_between_the_two_looks_is_the_users(self):
+        # External review of 2.4.2, F-006: the driver stops at 5, and the key is pressed before Sunshift asks once more.
+        (self.tmp / 'lowest').write_text('5')
+        real, looks = laptop.level, []
+
+        def pressed(device):
+            found = real(device)
+            if found == 5:
+                looks.append(found)
+                if len(looks) == 1:
+                    self.backlight(20)
+            return found
+        self.patch(laptop, 'level', pressed)
+        self.at(23)
+        self.assertEqual(self.seen(self.advance, lambda: self.advance(12 * 3600)), [20, 20, 20, 20])
+
+    def test_a_run_cut_off_before_it_noted_the_level_finds_the_way_back(self):
+        # External review of 2.4.2, F-007: the driver stopped at 12, the file still said 1, and 12 counted as the user's.
+        noted = dict(device='intel_backlight', before=70, low=1, pending=True)
+        for steps, found in (([lambda: self.advance(12 * 3600)], [12, 70, 70]), ([lambda: (self.backlight(30), self.advance()), lambda: self.advance(12 * 3600)], [12, 30, 30, 30])):
+            with self.subTest(found=found):
+                self.backlight(12)
+                self.at(23)
+                self.assertEqual(self.seen(*steps, prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted)), found)
+        # Over before the next start.
+        self.backlight(12)
+        self.at(12)
+        self.assertEqual(self.seen(prepare=lambda: sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, noted))[-1], 70)
+
+    def test_a_level_that_cannot_be_noted_is_taken_back(self):
+        real, writes = sunshift.atomic_json, []
+
+        def full(path, data, *rest, **more):
+            if path.name == laptop.LAPTOP:
+                writes.append(data)
+                if len(writes) == 2:
+                    raise OSError(28, 'No space left on device')
+            return real(path, data, *rest, **more)
+        self.patch(sunshift, 'atomic_json', full)
+        with self.assertRaises(OSError):
+            laptop.lower()
+        self.assertEqual(self.level(), 70)
+
     def test_a_screen_of_few_levels_with_a_lowest_of_its_own(self):
         (self.tmp / 'lowest').write_text('1')
         self.backlight(7)

@@ -576,15 +576,19 @@ Item {
       'ours "$1" "$5" && kill -USR1 "$1" 2>/dev/null; n=0; while ours "$1" "$5" && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done; ' +
       'ours "$1" "$5" && kill -KILL "$1" 2>/dev/null; n=0; while [ "$n" -lt 150 ]; do flock -n "$3" true 2>/dev/null; [ $? -eq 1 ] && exit 0; sleep 0.1; n=$((n + 1)); done; ' +
       'reset() { e=null; near=0; mine=$(sed -n "s/.*\\"sent\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); ' +
-      '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; now=$(timeout 3 hyprctl hyprsunset temperature 2>/dev/null 9>&-); ' +
-      // `identity` leaves the number hyprsunset names, and Omarchy's night light reads that one as switched on: 6500 K
-      // first, up to three times when it is refused.
-      'if [ -n "$mine" ] && [ "$now" -gt 0 ] 2>/dev/null && d=$((now - mine)) && [ "${d#-}" -gt "$near" ]; then :; else [ "$now" -gt 0 ] 2>/dev/null && [ "$now" -ne 6500 ] && { n=1; until timeout 3 hyprctl hyprsunset temperature 6500 >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ]; do n=$((n + 1)); sleep 0.2; done; }; ' +
-      'timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&- || e=1; fi; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
+      '[ -n "$mine" ] || { near=3; mine=$(sed -n "s/.*\\"temperature\\": *\\([0-9][0-9]*\\).*/\\1/p" "$2" 2>/dev/null | head -n 1); }; ' +
+      // ask: the number hyprsunset names now, empty when it does not say. own: still the one Sunshift sent last.
+      'ask() { now=$(timeout 3 hyprctl hyprsunset temperature 2>/dev/null 9>&-); [ "$now" -gt 0 ] 2>/dev/null || now=; }; own() { [ -z "$mine" ] || [ -z "$now" ] || { d=$((now - mine)); [ "${d#-}" -le "$near" ]; }; }; warm() { [ -n "$now" ] && [ "$now" -ne 6500 ] && own; }; ask; for p in 1 2; do n=0; asked=$now; ' +
+      // `identity` leaves that number, and Omarchy's night light reads it as switched on: 6500 K first, up to three times
+      // when it is refused, and each time only while the number is still Sunshift's own.
+      'while warm && [ "$n" -lt 3 ]; do n=$((n + 1)); timeout 3 hyprctl hyprsunset temperature 6500 >/dev/null 2>&1 9>&-; ask; warm && { sleep 0.2; ask; }; done; ' +
+      '{ [ "$n" -gt 0 ] && [ "$now" = 6500 ]; } || own || break; timeout 3 hyprctl hyprsunset identity >/dev/null 2>&1 9>&- || { e=1; break; }; [ -z "$asked" ] || break; ask; warm || break; done; ' +
+      // Refused for good: a new hyprsunset forgets the number.
+      '[ "$e" = null ] && [ "$n" -gt 0 ] && warm && timeout 5 omarchy-restart-hyprsunset >/dev/null 2>&1 9>&-; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
       // The laptop's brightness back where it stood before the dimming, unless somebody changed it since (laptop.py).
-      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; ' +
-      'if [ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$(of low)" ] && [ "$(of before)" -gt 0 ] 2>/dev/null; then ' +
-      'n=1; until [ "$(cat "$b")" != "$(of low)" ] || timeout 3 brightnessctl -q -d "$v" set "$(of before)" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; [ "$(cat "$b")" = "$(of low)" ] || rm -f "$l"; else rm -f "$l"; fi; fi; ' +
+      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; low=$(of low); grep -q "\\"pending\\": *true" "$l" && low=$(cat "$b" 2>/dev/null); ' +
+      'if [ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$low" ] && [ "$(of before)" -gt 0 ] 2>/dev/null; then ' +
+      'n=1; until [ "$(cat "$b")" != "$low" ] || timeout 3 brightnessctl -q -d "$v" set "$(of before)" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; [ "$(cat "$b")" = "$low" ] || rm -f "$l"; else rm -f "$l"; fi; fi; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       't=$(mktemp "$2.XXXXXX") && printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$t" && mv -f "$t" "$2" || rm -f "$t"; }; ' +
       // Last, Omarchy's night light looks at the screen again: it did when it came back, before the reset.

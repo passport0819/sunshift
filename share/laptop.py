@@ -54,17 +54,30 @@ def lower():
     if before is None or before <= (count := least(device)):
         return
     # First, and also kept when the call fails: a run cut off right after finds it, and so does the end when the change
-    # arrives after brightnessctl was given up on.
-    S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=count))
-    if put(device, count):
-        low = level(device)
-        if low and low != count:
-            # A driver that goes no lower than this, or a level the user set in this very moment. Asked once more, a
-            # driver stops at the same level again; what the user set gives way, and is put back at once.
-            if put(device, count) and level(device) == low:
-                S.atomic_json(S.STATE / LAPTOP, dict(device=device, before=before, low=low))
-            else:
-                put(device, low)
+    # arrives after brightnessctl was given up on. pending: which level it came to is not known yet (settle).
+    saved = dict(device=device, before=before, low=count)
+    S.atomic_json(S.STATE / LAPTOP, saved | dict(pending=True))
+    low = level(device) if put(device, count) else None
+    if low is not None and low != count:
+        # A driver that goes no lower than this (or rounds down to 0), or a level the user set in this very moment.
+        # Asked once more, a driver stops at the same level again; what the user set gives way, and is put back at once.
+        if level(device) == low and put(device, count) and level(device) == low:
+            saved['low'] = low
+        elif level(device) == count:
+            put(device, low)
+    try:
+        S.atomic_json(S.STATE / LAPTOP, saved)
+    except OSError:
+        put(device, before)  # not without knowing the way back
+        raise
+
+
+def settle():
+    """A run was cut off between setting the level and noting which one it came to: that is the one it stands at."""
+    saved = remembered()
+    now = level(saved['device']) if saved and saved.get('pending') is True else None
+    if now is not None:
+        S.atomic_json(S.STATE / LAPTOP, {key: saved[key] for key in ('device', 'before')} | dict(low=now))
 
 
 def restore(keep=False):
@@ -73,6 +86,8 @@ def restore(keep=False):
     the process that starts after this one in the same dimming."""
     saved, path = remembered(), S.STATE / LAPTOP
     now = level(saved['device']) if saved else None
+    if saved and saved.pop('pending', None) is True and now is not None:
+        saved['low'] = now  # as settle()
     if saved and now == saved['low']:
         if not put(saved['device'], saved['before']):
             return None
@@ -116,6 +131,8 @@ class Laptop:
             self.low, self.held, self.tries = True, None, 0
             if fresh:  # else still in the dimming a run before began; what the user did since then counts
                 lower()
+            else:
+                settle()
             return fresh
         if not (S.STATE / LAPTOP).exists():
             self.low = False
