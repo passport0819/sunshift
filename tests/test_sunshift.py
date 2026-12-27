@@ -3565,6 +3565,7 @@ exit 0''',
             pkill=f'echo "pkill $*" >> {self.log}; touch {self.tmp}/sunset-gone',
             **{'uwsm-app': f'echo "uwsm-app $*" >> {self.log}; rm -f {self.tmp}/sunset-gone'},
             systemctl=f'echo "systemctl $*" >> {self.log}',
+            **{'omarchy-shell': 'exit 0'},  # never the real bar
             # Its parent is the Wi-Fi lookup process the daemon started.
             nmcli=f'echo $PPID > {self.tmp}/lookup.new; mv {self.tmp}/lookup.new {self.tmp}/lookup; exec sleep 60')
         for name, body in tools.items():
@@ -3693,7 +3694,7 @@ exit 0''',
         subprocess.run(['sh', '-c', test_service.teardown_command(), 'sunshift-teardown', '', str(self.tmp / 'run/sunshift/status.json'),
                         str(self.tmp / 'st/sunshift/daemon.lock'), sunshift.NOT_NEUTRAL], env=dict(os.environ, **self.daemon_env),
                        check=True, timeout=30)
-        self.assertEqual(self.calls()[before:], ['hyprsunset temperature', 'hyprsunset identity', 'hyprsunset gamma 100'])
+        self.assertEqual(self.calls()[before:], ['hyprsunset temperature', 'hyprsunset temperature 6500', 'hyprsunset identity', 'hyprsunset gamma 100'])
         self.assertEqual((self.status()['stopped'], self.status()['error']), (True, None))
 
     def test_a_stop_that_could_not_reset_the_screens_says_so(self):

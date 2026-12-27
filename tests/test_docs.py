@@ -136,7 +136,7 @@ class Details(unittest.TestCase):
         self.assertIn('Sunshift ' + '.'.join(version.split('.')[:2]), part)
         self.assertIn('Omarchy removal command', part)
         self.assertIn('temporary installation', part)
-        self.assertIn('Removal from a full everyday desktop is still untested', part)
+        self.assertIn('2.4.0 was removed from a full everyday desktop', part)
         self.assertIn('tests/test_removal.py', part)
 
     def test_the_key_line_by_hand_keeps_a_linked_file(self):

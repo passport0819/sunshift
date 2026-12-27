@@ -46,7 +46,13 @@ Hyprland. What was checked is the colour sent for each screen. No second physica
 A Sunshift 2.2 development build ran on one physical display. The panel and colour changes were checked by eye.
 In a separate test, the installed Omarchy removal command ran against a temporary installation in a private Wayland
 session with a small Quickshell bar. The service started its helper, which removed the optional keys and restored
-the icon. The test used stand-ins for desktop services. Removal from a full everyday desktop is still untested.
+the icon. The test used stand-ins for desktop services.
+
+On 27 December 2026 Sunshift 2.4.0 was removed from a full everyday desktop with `omarchy plugin remove` while it held
+2300 K. The keys and their line were gone and Omarchy's night-light icon was back within 3 seconds, the screen was neutral
+after 16 (it waits 15 seconds for a bar that only restarts), and Hyprland reported no error. Installed again, the settings
+were as before. Omarchy's own night light still counted as switched on afterwards; the version after 2.4.0 corrects
+that, which was tested with stand-ins only.
 
 Two development builds of 2.2 ran on the same laptop on 22 December 2026 with Hyprland 0.57.2, and the colour was read
 from the graphics driver. After three suspends to memory (44, 18 and 8 seconds) the first reading of the lit screen,
