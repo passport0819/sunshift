@@ -478,106 +478,6 @@ class RemovalSteps(TempCase):
         self.assertEqual(removal.number('SUNSHIFT_NOT_SET_HERE', 7.0), 7.0)
 
 
-def load_cleanup():
-    spec = importlib.util.spec_from_file_location('cleanup_under_test', ROOT / 'migration/cleanup.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-class CleanupSteps(TempCase):
-    def setUp(self):
-        super().setUp()
-        self.cleanup = load_cleanup()
-        self.folder = self.tmp / 'plugin'
-        self.folder.mkdir()
-
-    def run_main(self, *names, preview=False):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.cleanup.main(str(self.folder), *names, preview=preview)
-        return out.getvalue().splitlines()
-
-    def test_a_preview_names_what_would_go_and_the_folder_when_all_of_it_would(self):
-        (self.folder / 'a.py').write_text('x')
-        self.assertEqual(self.run_main('a.py', preview=True), [f'Would: Remove {self.folder}/a.py', f'Would: Remove {self.folder}'])
-        self.assertTrue((self.folder / 'a.py').exists(), 'a preview removes nothing')
-
-    def test_a_folder_with_a_file_of_the_users_stays_and_says_so(self):
-        (self.folder / 'a.py').write_text('x')
-        (self.folder / 'mine.txt').write_text('mine')
-        note = f'Note: {self.folder} holds files Sunshift 1.9 did not put there, so they stay, and so does the folder.'
-        self.assertEqual(self.run_main('a.py', preview=True), [f'Would: Remove {self.folder}/a.py', note])
-        self.assertEqual(self.run_main('a.py'), [note])
-        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['mine.txt'])
-
-    def test_a_sub_folder_goes_only_when_nothing_of_the_users_is_in_it(self):
-        for name in ('whole', 'shared'):
-            (self.folder / name).mkdir()
-            (self.folder / name / 'x.py').write_text('x')
-        (self.folder / 'shared/mine.txt').write_text('mine')
-        lines = self.run_main('whole/x.py', 'shared/x.py', preview=True)
-        self.assertEqual(lines[:3], [f'Would: Remove {self.folder}/whole/x.py', f'Would: Remove {self.folder}/whole',
-                                     f'Would: Remove {self.folder}/shared/x.py'])
-        self.assertNotIn(f'Would: Remove {self.folder}/shared', lines)
-        self.assertNotIn(f'Would: Remove {self.folder}', lines)
-        self.run_main('whole/x.py', 'shared/x.py')
-        self.assertEqual(sorted(p.relative_to(self.folder).as_posix() for p in self.folder.rglob('*')), ['shared', 'shared/mine.txt'])
-
-    def test_a_run_without_preview_removes_for_real(self):
-        (self.folder / 'a.py').write_text('x')
-        self.assertEqual(self.run_main('a.py'), [])
-        self.assertFalse(self.folder.exists())
-
-    def test_a_preview_counts_a_sub_folder_that_stays_as_known_and_does_not_add_a_note_for_it(self):
-        (self.folder / 'sub').mkdir()
-        (self.folder / 'sub/a.py').write_text('x')
-        (self.folder / 'sub/b.txt').write_text('y')
-        self.assertEqual(self.run_main('sub/a.py', preview=True), [f'Would: Remove {self.folder}/sub/a.py'])
-
-    def test_main_removes_for_real_unless_it_is_asked_for_a_preview(self):
-        (self.folder / 'a.py').write_text('x')
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.cleanup.main(str(self.folder), 'a.py')
-        self.assertEqual((out.getvalue(), self.folder.exists()), ('', False))
-
-    def test_a_name_that_leaves_the_folder_or_names_nothing_is_refused(self):
-        for name in ('../a.py', './a.py', 'a//b.py', 'sub/../a.py', '/a.py', ''):
-            with self.subTest(name=name), self.assertRaises(SystemExit) as stop:
-                self.cleanup.main(str(self.folder), name)
-            self.assertEqual(stop.exception.code, 'cleanup.py: unsafe name')
-
-    def test_only_the_index_files_of_the_place_list_go_from_its_folder(self):
-        places = self.folder / 'places'
-        places.mkdir()
-        mine = ['index-notahex.sqlite', 'index-0123456789ab.sqlite.bak', 'mine.sqlite']
-        ours = ['index-0123456789ab.sqlite', 'index-0123456789ab.sqlite-wal', '.index.lock', '.index-0123456789ab.sqlite.123']
-        for name in [*mine, *ours]:
-            (places / name).write_text('x')
-        self.run_main('places/index-*', 'places/.index*')
-        self.assertEqual(sorted(p.name for p in places.iterdir()), sorted(mine))
-
-    def test_the_command_line_names_its_use_and_takes_the_preview_word_first(self):
-        script = str(ROOT / 'migration/cleanup.py')
-        for words in ([], ['--preview']):
-            with self.subTest(words=words):
-                done = subprocess.run([sys.executable, '-I', script, *words], capture_output=True, text=True)
-                self.assertEqual((done.returncode, done.stderr.strip()), (1, 'Usage: cleanup.py [--preview] <folder> <name or pattern>...'))
-        for words in ([str(self.folder)], ['--preview', str(self.folder)]):
-            with self.subTest(words=words):  # a folder alone is a run with nothing to remove
-                done = subprocess.run([sys.executable, '-I', script, *words], capture_output=True, text=True)
-                self.assertEqual((done.returncode, done.stderr), (0, ''))
-        self.folder.mkdir(exist_ok=True)  # the run with nothing to remove took the empty folder
-        (self.folder / 'a.py').write_text('x')
-        done = subprocess.run([sys.executable, '-I', script, '--preview', str(self.folder), 'a.py'], capture_output=True, text=True)
-        self.assertEqual((done.returncode, done.stdout.splitlines()), (0, [f'Would: Remove {self.folder}/a.py', f'Would: Remove {self.folder}']))
-        self.assertTrue((self.folder / 'a.py').exists())
-        done = subprocess.run([sys.executable, '-I', script, str(self.folder), 'a.py'], capture_output=True, text=True)
-        self.assertEqual((done.returncode, done.stdout), (0, ''))
-        self.assertFalse(self.folder.exists())
-
-
 class ProfileTimes(TempCase):
     """The times at which hyprsunset applies a profile of its own, which the daemon sets its colour again after."""
 
@@ -1320,17 +1220,17 @@ class RemovalWaiting(TempCase):
         self.assertEqual(done.returncode, 2)
 
 
-def load_menu():
-    spec = importlib.util.spec_from_file_location('menu_under_test', ROOT / 'migration/menu.py')
+def load_lualines():
+    spec = importlib.util.spec_from_file_location('lualines_gaps_under_test', ROOT / 'share/lualines.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-class MenuGaps(TempCase):
+class LuaLinesGaps(TempCase):
     def setUp(self):
         super().setUp()
-        self.menu = load_menu()
+        self.lines = load_lualines()
 
     def err_of(self, call, *args):
         err = io.StringIO()
@@ -1341,109 +1241,43 @@ class MenuGaps(TempCase):
         before = os.umask(0o022)
         self.addCleanup(os.umask, before)
         fresh = self.tmp / 'new.lua'
-        self.menu.write(fresh, 'x\n')
+        self.lines.write(fresh, 'x\n')
         self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o644)
         self.assertEqual(os.umask(0o022), 0o022, 'the umask is as it was')
         old = self.tmp / 'old.lua'
         old.write_text('a')
         old.chmod(0o640)
-        self.menu.write(old, 'b')
+        self.lines.write(old, 'b')
         self.assertEqual((stat.S_IMODE(old.stat().st_mode), old.read_text()), (0o640, 'b'))
 
-    def test_a_new_menu_file_never_calls_umask_and_still_follows_it(self):
+    def test_a_new_file_never_calls_umask_and_still_follows_it(self):
         before = os.umask(0o027)
         self.addCleanup(os.umask, before)
         fresh = self.tmp / 'fresh.lua'
         with mock.patch.object(os, 'umask', side_effect=AssertionError('umask called')) as umask:
-            self.menu.write(fresh, 'x\n')
+            self.lines.write(fresh, 'x\n')
             umask.assert_not_called()
         self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o640)
 
-    def test_a_block_that_is_not_whole_is_not_guessed_at_and_the_exit_code_says_so(self):
-        broken = self.tmp / 'broken.lua'
-        broken.write_text('a\n// sunshift:begin\nb\n')
-        for call in (self.menu.remove, self.menu.removed, self.menu.removable):
-            with self.subTest(call=call.__name__):
-                code, err = self.err_of(call, str(broken))
-                self.assertEqual(code, 1)
-                self.assertEqual(broken.read_text(), 'a\n// sunshift:begin\nb\n')
-                self.assertEqual('have no end mark, or are there more than once' in err, call is not self.menu.removable)
-
-    def test_a_whole_block_is_taken_out_and_the_preview_prints_what_would_be_left_even_with_a_stray_byte(self):
-        whole = self.tmp / 'whole.lua'
-        whole.write_bytes('keep\n// sunshift:begin\ngo\n// sunshift:end\nrest \xe9\n'.encode('latin-1'))
-        out = io.BytesIO()
-        with mock.patch.object(sys, 'stdout', mock.Mock(buffer=out)):
-            self.assertEqual(self.menu.removed(str(whole)), 0)
-        self.assertEqual(out.getvalue(), b'keep\nrest \xe9\n')
-        self.assertEqual(self.menu.removable(str(whole)), 0)
-        self.assertEqual(self.menu.remove(str(whole)), 0)
-        self.assertEqual(whole.read_bytes(), b'keep\nrest \xe9\n')
-
     def test_the_closing_bracket_of_a_long_comment_ends_it_and_what_follows_is_read_again(self):
-        self.assertEqual(self.menu.scan('a]] [[ b', ']]'), ']]')
-        self.assertIsNone(self.menu.scan('a]] b', ']]'))
-        self.assertEqual(self.menu.scan('x ]] y ]] [=[ z', ']]'), ']=]')
-        self.assertEqual(self.menu.scan('"]=] [[ x', ']=]'), ']]', 'what follows the closing bracket is read, not what stands before it')
+        self.assertEqual(self.lines.scan('a]] [[ b', ']]'), ']]')
+        self.assertIsNone(self.lines.scan('a]] b', ']]'))
+        self.assertEqual(self.lines.scan('x ]] y ]] [=[ z', ']]'), ']=]')
+        self.assertEqual(self.lines.scan('"]=] [[ x', ']=]'), ']]', 'what follows the closing bracket is read, not what stands before it')
 
     def test_a_file_that_cannot_be_read_is_said_to_be_neither_with_two(self):
-        code, err = self.err_of(self.menu.required, str(self.tmp / 'nothing.lua'))
+        code, err = self.err_of(self.lines.required, str(self.tmp / 'nothing.lua'), keys.LOADS)
         self.assertEqual(code, 2)
         self.assertRegex(err, r'^Error: .*nothing\.lua could not be read: No such file or directory\n$')
 
     def test_a_long_comment_that_goes_on_below_the_line_keeps_its_start(self):
         lua = self.tmp / 'h.lua'
-        lua.write_text('a\nrequire("hypr.sunshift") --[[ note\nstill note ]]\nb\n')
-        self.assertEqual(self.menu.unrequire(str(lua)), 0)
+        lua.write_text('a\nrequire("hypr.sunshift_keys") --[[ note\nstill note ]]\nb\n')
+        self.assertEqual(self.lines.unrequire(str(lua), keys.LOADS), 0)
         self.assertEqual(lua.read_text(), 'a\n--[[ note\nstill note ]]\nb\n')
-        lua.write_text('a\nrequire("hypr.sunshift") --[[ short ]]\nb\n')
-        self.menu.unrequire(str(lua))
+        lua.write_text('a\nrequire("hypr.sunshift_keys") --[[ short ]]\nb\n')
+        self.lines.unrequire(str(lua), keys.LOADS)
         self.assertEqual(lua.read_text(), 'a\nb\n')
-
-    def test_a_line_of_the_users_or_a_file_that_cannot_be_read_keeps_the_shortcut_file_of_1_9(self):
-        mine = self.tmp / 'mine.lua'
-        mine.write_text('-- ' + 'my own note' + '\n')
-        self.assertEqual(self.menu.own_lines(str(mine)), 0)
-        mine.write_bytes(b'\xff\xfe')
-        self.assertEqual(self.menu.own_lines(str(mine)), 0)
-        self.assertEqual(self.menu.own_lines(str(self.tmp / 'nothing.lua')), 0)
-        theirs = self.tmp / 'theirs.lua'
-        theirs.write_text('\n'.join(sorted(self.menu.COMMENTS_OF_1_9) + sorted(self.menu.PATH_BLOCK) + sorted(self.menu.filled_of_1_9())) + '\n')
-        self.assertEqual(self.menu.own_lines(str(theirs)), 1)
-        for line in sorted(self.menu.COMMENTS_OF_1_9 | self.menu.PATH_BLOCK):
-            with self.subTest(line=line):
-                theirs.write_text(line + '\n')
-                self.assertEqual(self.menu.own_lines(str(theirs)), 1)
-                theirs.write_text(line + ' changed\n')
-                self.assertEqual(self.menu.own_lines(str(theirs)), 0)
-
-    def test_the_lines_that_1_9_wrote_are_known_word_for_word(self):
-        # Written out here, not read from the program: these are the lines of the install.sh of 1.3 to 1.9.4 that sit in users' files.
-        self.assertEqual(self.menu.PATH_BLOCK, {
-            'do', 'end', 'local found, paths = pcall(require, "default.hypr.paths")',
-            'local omarchy = found and paths.omarchy_path or os.getenv("OMARCHY_PATH") or "/usr/share/omarchy"',
-            'local seen, kept = {}, {}', 'for _, entry in ipairs(first) do', 'seen[entry] = true',
-            'table.insert(kept, entry)',
-            'for entry in (os.getenv("PATH") or "/usr/local/bin:/usr/bin"):gmatch("[^:]+") do',
-            'if not seen[entry] then table.insert(kept, entry) end', 'hl.env("PATH", table.concat(kept, ":"))'})
-        self.assertEqual(self.menu.COMMENTS_OF_1_9, {
-            "-- Written by Sunshift's install.sh, removed by uninstall.sh.",
-            '-- Super + Alt + N was already used when Sunshift was installed.',
-            "-- Super + brightness keys dim the picture below the screen's own minimum (Sunshift's brightness slider).",
-            '-- Super + brightness keys were already used when Sunshift was installed.',
-            "-- Omarchy's own night-light script would set the temperature behind Sunshift's back, so",
-            '-- omarchy-toggle-nightlight reaches Sunshift instead. This folder holds only that command;',
-            "-- Omarchy's commands stay in front of everything else, as Omarchy arranges them."})
-
-    def test_the_command_line_takes_a_command_with_dashes_and_its_words(self):
-        script = str(ROOT / 'migration/menu.py')
-        lua = self.tmp / 'h.lua'
-        lua.write_text('-- mine\n')
-        done = subprocess.run([sys.executable, '-I', script, 'own-lines', str(lua)], capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0)
-        done = subprocess.run([sys.executable, '-I', script, 'required', str(lua)], capture_output=True, text=True)
-        self.assertEqual(done.returncode, 1)
-
 
 def berlin(*when):
     return dt.datetime(*when).timestamp()

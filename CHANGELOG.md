@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.5.0 (2026-12-28)
+
+The slider for pause and hold shows the colour now, and a preview ends when you let go.
+
+### Changed
+
+- While nothing runs, the slider under **FOR A WHILE** stands at the colour the screen shows and follows it. Before, it
+  stood at its right end, whatever the screen showed. A click on a length now keeps the colour shown: in the evening the
+  warm one. For a pause, move the slider to its right end first; a right-click on the bar icon still pauses for an hour
+  at once. As before, moving the slider while a pause or a held colour runs changes the colour and not the end.
+- A preview ends as soon as you let the slider go, and the screen fades back within about a second (before: ten seconds
+  after the last move). That goes for the Evening, Hold and late colour sliders and for today's curve; with the arrow
+  keys it ends about half a second after the last press. The wheel over the bar icon, Enter on the curve and the
+  `preview` command, which have nothing to let go, still show their colour for ten seconds.
+
+### Fixed
+
+- The laptop's own brightness comes back after a dimming also when its level cannot be read at that very moment. Before,
+  Sunshift then forgot where it had stood, and the screen stayed at 1 %.
+- A laptop screen you turned up during the bedtime, on a computer then switched off, is dimmed again the next night, also
+  when the computer is started only after that night's bedtime.
+- Taking the Super + brightness keys out keeps a command of your own that stands behind Sunshift's line in
+  `hyprland.lua`, after a comment closed on the same line.
+  A line that stands in a quoted text of your own over several lines stays, too, and so does what follows a line end of
+  the old Mac kind.
+- A colour you show from a terminal, or with a slider taken again, while an earlier click still waits for another command
+  (a place looked up over Wi-Fi) stays on the screen when that click is carried out. Before, the click ended it.
+- Moving a colour slider with the arrow keys and then at once holding today's curve no longer ends the curve's colour half
+  a second later.
+- **Let Sunshift take over** gives up after a minute also when the command it runs never comes back.
+
+### Removed
+
+- **Finish the update**, the tool that took Sunshift 1.9 away after an update to 2.x. With it went every `systemctl`
+  call. Where the service of 1.9 is still installed, Sunshift does not start beside it and the panel says so;
+  [two lines in a terminal](docs/DETAILS.md#updating-from-sunshift-19) take it away with the tool of 2.4.2.
+- The bar command `finishUpdate`. `takeOver` does what the button **Let Sunshift take over** does.
+
 ## 2.4.2 (2026-12-27)
 
 Rare cases that reviews had named and earlier versions left as they were.

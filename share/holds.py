@@ -159,11 +159,12 @@ def hold_follows_schedule(state, now, config, before=None):
         S.atomic_json(S.STATE / 'profile.json', state | dict(until=until))
 
 
-def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
+def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False, asked=None):
     """Hold a colour for some minutes (0: until the user lets go), until the evening starts or until tomorrow's
     evening, the lengths of a pause. None lets go. A held colour takes the place of a quick profile and the other
     way round. wheel: started by the wheel over the bar icon, so the screen shows it at once instead of fading; the
-    wheel holds a colour only while nothing is paused, so a pause found here came after it and wins ({})."""
+    wheel holds a colour only while nothing is paused, so a pause found here came after it and wins ({}).
+    asked: when the user asked for it (the bar says so), for end_preview; so in every function below that has it."""
     now = S.time.time() if now is None else now
     if kelvin is not None:
         hold_kelvin(kelvin)
@@ -176,7 +177,7 @@ def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
             # Only a hold lets go: a profile chosen meanwhile, while this waited in the panel's queue, stays (F-012).
             if S.read_json(S.STATE / 'profile.json', {}).get('key') == 'hold':
                 S.atomic_json(S.STATE / 'profile.json', {})
-                S.end_preview()
+                S.end_preview(asked)
             return {}
         if until:
             end = (next_evening if until == 'evening' else tomorrow_evening)(now)
@@ -198,7 +199,7 @@ def hold_action(kelvin, minutes=60, until=None, now=None, wheel=False):
             save_profile(state)
             if pausing:
                 S.atomic_json(S.STATE / 'pause.json', {'until': 0})
-        S.end_preview()
+        S.end_preview(asked)
     return state
 
 
@@ -232,7 +233,7 @@ def _end_hold(now):
             S.atomic_json(S.STATE / 'profile.json', {})
 
 
-def hold_pause(now=None):
+def hold_pause(now=None, asked=None):
     """The held colour becomes a pause with the same end: the panel's slider moved to its right end."""
     now = S.time.time() if now is None else now
     with S.config_lock():
@@ -243,11 +244,11 @@ def hold_pause(now=None):
             state = _kept_end(hold, now)
             S.atomic_json(S.STATE / 'pause.json', state)
             _end_hold(now)
-        S.end_preview()
+        S.end_preview(asked)
     return state
 
 
-def _change_hold(now, change):
+def _change_hold(now, change, asked=None):
     """Under the settings lock: the hold in use with the change made to it."""
     hold = S.active_profile(now)
     if not hold or hold['key'] != 'hold':
@@ -261,11 +262,11 @@ def _change_hold(now, change):
         state['wheel'] = True
     state = change(state)
     S.atomic_json(S.STATE / 'profile.json', state)
-    S.end_preview()
+    S.end_preview(asked)
     return state
 
 
-def hold_extend(minutes, now=None):
+def hold_extend(minutes, now=None, asked=None):
     """Like extending a pause: a held colour with an end lasts some minutes longer, from then on to a fixed time."""
     now = S.time.time() if now is None else now
     if type(minutes) is not int or minutes <= 0:
@@ -281,10 +282,10 @@ def hold_extend(minutes, now=None):
             raise ValueError(f'A colour can be held for at most {MAX_PAUSE_MINUTES // 1440} days, or until you let go.')
         return state
     with S.config_lock():
-        return _change_hold(now, extend)
+        return _change_hold(now, extend, asked)
 
 
-def hold_colour(kelvin, now=None, wheel=False):
+def hold_colour(kelvin, now=None, wheel=False, asked=None):
     """Another colour for the hold in use, which ends when it would have ended. A running pause becomes a hold of that
     colour, with the pause's end; not by the wheel, over which a pause wins, as in hold_action ({})."""
     hold_kelvin(kelvin)
@@ -300,8 +301,8 @@ def hold_colour(kelvin, now=None, wheel=False):
                 save_profile(state)
                 S.atomic_json(S.STATE / 'pause.json', {'until': 0})
         if not pausing:
-            return _change_hold(now, lambda state: state | dict(temperature=kelvin))
-        S.end_preview()
+            return _change_hold(now, lambda state: state | dict(temperature=kelvin), asked)
+        S.end_preview(asked)
         return state
 
 
@@ -327,35 +328,48 @@ def preview_lock():
         yield
 
 
-def end_preview():
+def end_preview(asked=None):
     """A preview ends at once: the user paused, chose a profile or a hold, quit, or the daemon started anew. The time
     is noted, so a preview asked for before it, still on its way (a slow start, one waiting in the bar), does not
-    come back over the pause (release audit 14.12., A08)."""
+    come back over the pause (release audit 14.12., A08). asked: when the user let the slider go or gave the command, which
+    may have waited behind another (the bar says so); that time is noted then, so a colour shown right after it, before
+    this ran, still shows, and one that shows already and was asked for later (from a terminal, the slider taken again)
+    stays (review of 2.5, F-006). A later end stays noted."""
     with preview_lock():
-        (S.RUNTIME / PREVIEW).unlink(missing_ok=True)
-        S.atomic_json(S.RUNTIME / PREVIEW_ENDED, dict(at=S.time.time()))
+        now = S.time.time()
+        known = type(asked) in (int, float) and 0 < asked < now
+        at = asked if known else now
+        shown = S.read_json(S.RUNTIME / PREVIEW, {}).get('asked')
+        if not (known and type(shown) in (int, float) and at < shown <= now):
+            (S.RUNTIME / PREVIEW).unlink(missing_ok=True)
+        ended = S.read_json(S.RUNTIME / PREVIEW_ENDED, {}).get('at')
+        if type(ended) in (int, float) and at < ended <= now:
+            at = ended
+        S.atomic_json(S.RUNTIME / PREVIEW_ENDED, dict(at=at))
 
 
 def preview_action(kelvin, now=None, asked=None):
     """Show a colour for PREVIEW_SECONDS, then what the schedule says again; each call starts the time anew, so a
-    slider shows its colour until ten seconds after it last moved. 'off' ends it. Over everything that was there
+    slider nobody lets go shows its colour until ten seconds after it last moved. 'off' ends it. Over everything that was there
     before: the schedule, a pause, a profile or a hold. What the user does next (a pause, a profile, a hold, Quit)
     ends it. asked: when the user moved the slider (the bar says so); a preview asked for before the last end comes
     too late and is left out, with the answer {'late': True}. One asked for after it shows as always."""
     now = S.time.time() if now is None else now
     if kelvin == 'off':
-        S.end_preview()
+        S.end_preview(asked)
         return {}
     preview_kelvin(kelvin)
     if not S.sunshift_runs():
         raise ValueError('Sunshift is not running, so there is no screen colour to preview.')
     with preview_lock():
+        clock = S.time.time()
         ended = S.read_json(S.RUNTIME / PREVIEW_ENDED, {}).get('at')
         # An end noted in the future is a wall clock set back since: it no longer says what came first.
-        if type(asked) in (int, float) and type(ended) in (int, float) and asked < ended <= S.time.time() + 1:
+        if type(asked) in (int, float) and type(ended) in (int, float) and asked < ended <= clock + 1:
             return dict(late=True)
         state = dict(temperature=kelvin, until=now + PREVIEW_SECONDS)
-        S.atomic_json(S.RUNTIME / PREVIEW, state)
+        known = type(asked) in (int, float) and 0 < asked < clock
+        S.atomic_json(S.RUNTIME / PREVIEW, state | dict(asked=asked if known else clock))
     return state
 
 
@@ -398,7 +412,7 @@ def night_step(steps, now=None, asked=None):
         app = state.get('app') if isinstance(state.get('app'), str) else None
         timed, profile = S.paused(read_pause(c), now), S.active_profile(now)
         if wheel_mode(c, now, timed, app, profile) == 'hold':
-            return wheel_hold(steps, c, now)
+            return wheel_hold(steps, c, now, asked)
         scheduled = not (timed or app or profile)
 
     def save(read):
@@ -424,7 +438,7 @@ def wheel_step(start, steps):
     return max(HOLD['minimum'], min(HOLD['maximum'], start - steps * HOLD['step']))
 
 
-def wheel_hold(steps, c, now):
+def wheel_hold(steps, c, now, asked=None):
     """By day: hold the colour the wheel chose until the evening starts, or let go once it is back at the day colour.
     A hold already running (from the wheel or the panel) only changes its colour; its end stays."""
     hold = S.active_profile(now)
@@ -432,15 +446,15 @@ def wheel_hold(steps, c, now):
     kelvin = wheel_step(c['day'] if held is None else held, steps)
     if kelvin >= c['day']:
         if held is not None:
-            hold_action(None)
+            hold_action(None, asked=asked)
         return dict(step='day', kelvin=c['day'], night=c['night'], preview=False, config=c, note='Back to your schedule')
     if held is not None:
         try:
-            state = S.hold_colour(kelvin, now, wheel=True)
+            state = S.hold_colour(kelvin, now, wheel=True, asked=asked)
         except ValueError:  # let go meanwhile: a new one
             held, state = None, None
     if held is None:
-        state = hold_action(kelvin, until='evening', now=now, wheel=True)
+        state = hold_action(kelvin, until='evening', now=now, wheel=True, asked=asked)
     if not state:  # a pause began after the wheel was turned
         return dict(step='day', kelvin=c['day'], night=c['night'], preview=False, config=c, note='Paused')
     note = f'Holding {kelvin} K until the evening' if state.get('mode') == 'evening' else f'Holding {kelvin} K'
@@ -649,7 +663,7 @@ def follow_zone(now):
         pass
 
 
-def profile_action(key, now=None):
+def profile_action(key, now=None, asked=None):
     """Use a quick profile until the next morning, or end it with 'off'. The schedule is not changed."""
     if key != 'off' and key not in PROFILES:
         raise ValueError(f"Use: sunshift profile {'|'.join([*PROFILES, 'off'])}")
@@ -661,7 +675,7 @@ def profile_action(key, now=None):
             # Its brightness is its own again, whatever the slider did in the profile before.
             state = profile_state(PROFILES[key] | dict(key=key, until=S.next_morning(now, c), started=now), c)
         save_profile(state)
-        S.end_preview()
+        S.end_preview(asked)
     return state
 
 
@@ -723,7 +737,7 @@ def end_expired(now):
 PAUSE_COMMANDS = ('pause', 'resume', 'toggle', 'extend', 'evening', 'tomorrow')
 
 
-def pause_action(action, duration=60):
+def pause_action(action, duration=60, asked=None):
     """The one check of the minutes, for the command line too."""
     too_long = f'A pause can last at most {MAX_PAUSE_MINUTES // 1440} days. Use 0 minutes for until you resume.'
     if duration > MAX_PAUSE_MINUTES:
@@ -776,4 +790,4 @@ def pause_action(action, duration=60):
         # The pause is saved and counts: a preview that cannot be ended (a runtime folder that cannot be written)
         # does not make the command a failed one. That preview then runs out by itself within its ten seconds.
         with contextlib.suppress(OSError):
-            S.end_preview()
+            S.end_preview(asked)

@@ -140,7 +140,7 @@ def atomic_json(path, data, read=False):
     """Replace a file in one step. read: the file_stamp() taken before it was read; when an editor or another program
     has saved it since, nothing is written (Outdated)."""
     import tempfile
-    path = Path(os.path.realpath(path))  # a linked file (dotfiles) stays a link, as the menu file does (DeepSeek R-004)
+    path = Path(os.path.realpath(path))  # a linked file (dotfiles) stays a link (DeepSeek R-004)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
     try:
@@ -535,7 +535,7 @@ def target_gamma(c, is_paused, now, profile=None, events=None):
     return brightness_rule(c, is_paused, now, profile, events)[0]
 
 
-def step_brightness(direction):
+def step_brightness(direction, asked=None):
     """Super + brightness keys: 5 % brighter or darker, on the 5 % steps of the panel's slider.
     Darker also ends a timed pause, which would keep the screen bright; a pause for an app stays until the app
     goes. Both keys end a profile's own dimming and step from what the screen shows. While Sunshift is quit, the
@@ -546,7 +546,7 @@ def step_brightness(direction):
     if read_json(RUNTIME / 'status.json', {}).get('stopped'):
         return read_config()
     if direction == 'down' and paused(read_pause(), time.time()):
-        pause_action('resume')
+        pause_action('resume', asked=asked)
     # During Candlelight the screen shows the profile's brightness, not the slider's. The profile lets go of it only
     # after the new slider value is saved, so the screen never shows the old slider value in between.
     profile = active_profile(time.time())
@@ -1606,7 +1606,7 @@ def main():
     parser.add_argument('--resume', action='store_true', help='daemon: started by the user, so a Quit from before no longer counts')
     parser.add_argument('--child', action='store_true', help='daemon: started by the bar, and to end with it')
     parser.add_argument('--parent', type=int, help='relocate: the process that asks (the daemon); once it is gone, nothing is sent or saved')
-    parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it · set: when it was asked for; a permission taken back after that stays off')
+    parser.add_argument('--asked', type=float, help='preview, warmer, cooler: when the slider or wheel moved (seconds since 1970); the preview is left out when a pause or profile came after it; preview off: when it was let go · pause, resume, toggle, extend, evening, tomorrow, profile, hold, brightness: when it was asked for; a preview shown after that stays · set: when it was asked for; a permission taken back after that stays off')
     parser.add_argument('--stdin', action='store_true', help='set, locate, app remove: read the settings, the place or the app from standard input, as the panel does; an argument is visible to every account on this computer while the command runs')
     parser.add_argument('--version', action='version', version=f'Sunshift {solar.APP_VERSION}')
     args = parser.parse_args()
@@ -1703,7 +1703,7 @@ def main():
         answer(dict(hide=indicator.hide, show=indicator.show, status=lambda: dict(indicator=indicator.status()))[args.value])
     elif args.command in PAUSE_COMMANDS:
         try:
-            pause_action(args.command, 60 if args.minutes is None else args.minutes)
+            pause_action(args.command, 60 if args.minutes is None else args.minutes, asked=args.asked)
         except (ValueError, OSError) as error:  # a full disk is a message too, as for a profile
             raise SystemExit(said(error)) from None
     elif args.command == 'app':
@@ -1720,24 +1720,24 @@ def main():
             refuse('Use: sunshift app add, sunshift app list, or: sunshift app remove <window class>')
     elif args.command == 'profile':
         try:
-            profile_action(args.value or '')
+            profile_action(args.value or '', asked=args.asked)
         except (ValueError, OSError) as error:
             raise SystemExit(said(error)) from None
     elif args.command == 'hold':
         try:
             # Options that do not fit are refused, as with a pause, not passed over (review 04.12., F-007).
             if args.value == 'off' and args.name is None and args.minutes is None and args.until is None:
-                hold_action(None)
+                hold_action(None, asked=args.asked)
             elif args.value == 'pause' and args.name is None and args.minutes is None and args.until is None:
-                hold_pause()
+                hold_pause(asked=args.asked)
             elif args.value == 'extend' and args.name is None and args.until is None:
-                hold_extend(60 if args.minutes is None else args.minutes)
+                hold_extend(60 if args.minutes is None else args.minutes, asked=args.asked)
             elif (args.value == 'colour' and args.name and re.fullmatch(r'[0-9]{1,5}', args.name)
                   and args.minutes is None and args.until is None):
-                hold_colour(int(args.name))
+                hold_colour(int(args.name), asked=args.asked)
             elif (args.value and args.name is None and re.fullmatch(r'[0-9]{1,5}', args.value)
                   and (args.minutes is None or args.until is None)):
-                hold_action(int(args.value), 60 if args.minutes is None else args.minutes, args.until)
+                hold_action(int(args.value), 60 if args.minutes is None else args.minutes, args.until, asked=args.asked)
             else:
                 refuse('Use: sunshift hold <Kelvin> [--minutes N | --until evening|tomorrow], '
                        'sunshift hold extend [--minutes N], sunshift hold colour <Kelvin>, sunshift hold pause or sunshift hold off')
@@ -1750,7 +1750,7 @@ def main():
             raise SystemExit(said(error)) from None
     elif args.command == 'brightness':
         try:
-            step_brightness(args.value)
+            step_brightness(args.value, asked=args.asked)
         except (ValueError, TypeError, OSError) as error:
             raise SystemExit(said(error)) from None
     elif args.command == 'status':

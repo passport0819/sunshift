@@ -89,9 +89,20 @@ class PanelParts(unittest.TestCase):
             text = path.read_text()
             with self.subTest(part=path.name):
                 self.assertIn('required property var root', text)
-                for item in ('panelColumn', 'scrollArea', 'curve', 'settingsBlock', 'keyCatcher', 'noteText'):
-                    if re.search(rf'(?<![\w.]){item}\b(?!:)', text):
+                own = set(re.findall(r'\bid: (\w+)', text))
+                code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', re.sub(r'//.*', '', text))
+                for item in sorted(set(re.findall(r'\bid: (\w+)', (ROOT / 'Panel.qml').read_text())) - own - {'root', 'rootItem'}):
+                    if re.search(rf'(?<![\w.]){item}\b(?!:)', code):
                         self.assertRegex(text, rf'readonly property var {item}: root\.\w+Item', item)
+
+    def test_no_name_stands_for_a_property_and_a_function(self):
+        # Review of 2.5, F-005: QML loads a file with both and keeps the property, so each call of the function failed.
+        for path in sorted(ROOT.glob('*.qml')):
+            text = path.read_text()
+            with self.subTest(file=path.name):
+                names = set(re.findall(r'^  (?:\w+ )*property [\w<>.]+ (\w+)', text, re.M))  # of the file's own object
+                self.assertTrue(names)
+                self.assertEqual(names & set(re.findall(r'^  function (\w+)\(', text, re.M)), set())
 
     def test_each_file_that_uses_the_rules_imports_them(self):
         for path in sorted(ROOT.glob('*.qml')):

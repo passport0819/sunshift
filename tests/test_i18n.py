@@ -18,7 +18,7 @@ import sunshift
 EN = json.loads((ROOT / 'i18n' / 'en.json').read_text())
 DE = json.loads((ROOT / 'i18n' / 'de.json').read_text())
 QML_FILES = tuple(sorted(p.name for p in ROOT.glob('*.qml') if p.name != 'Strings.qml'))  # the panel is in several files
-PY_FILES = ('share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/laptop.py', 'share/loop.py', 'share/panel_data.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'migration/menu.py')
+PY_FILES = ('share/sunshift.py', 'share/holds.py', 'share/desktop.py', 'share/screens.py', 'share/laptop.py', 'share/loop.py', 'share/panel_data.py', 'share/solar.py', 'share/keys.py', 'share/indicator.py', 'share/places.py', 'share/ctm.py', 'share/lualines.py')
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
 # A key handed to tr() (the panel's, the service's words.t()), as the first argument.
 KEY_BEFORE = re.compile(r'(?:\btr|\bwords\.t)\(\s*$')
@@ -35,9 +35,9 @@ NOT_WORDS = {
     'down, up, enter, online',
 }
 MACHINE = re.compile(r'^(?:--?(?:[A-Za-z][a-z-]*)?|[a-z][A-Za-z0-9_.+-]*|[A-Z_]+|[A-Za-z]+\.(?:js|py|sh|qml)|share/(?:(?:run|removal)\.py|VERSION)|'
-                     r'migration/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
+                     r'share/[a-z-]+\.sh|/[\w./-]*|\\u[0-9a-f]{4}(?:\\u[0-9a-f]{4})?|nightlight refresh|nightlight )$')
 # Shell code the service runs, and its own words for Omarchy's night-light commands.
-SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock|sed|tr|case|cat|brightnessctl) ')
+SHELL_CODE = re.compile(r'(?:kill|hyprctl|grep|printf|flock|sed|tr|case|cat|brightnessctl) |; then ')
 
 
 def qml_literals(path):
@@ -137,40 +137,10 @@ def python_messages():
     return found
 
 
-# The errors of migration/finish-update.sh and common.sh, as the panel shows them after "The update did not finish:",
-# with the paths for %1 …; stop_here() puts its two parts together.
-def migration_messages():
-    out = set()
-
-    def numbered(text):
-        """The text with %1 … for its variables (a path after one belongs to it)."""
-        count = iter(range(1, 100))
-        return re.sub(r'\$\{?[A-Za-z_][A-Za-z_0-9]*\}?(?:/[\w$/-]+(?:\.[\w$-]+)*)?|\$\d', lambda _: f'%{next(count)}', text)
-    for name in ('finish-update.sh', 'common.sh', 'take-over.sh'):
-        for m in re.finditer(r'echo "Error: (.*?)" >&2', (ROOT / 'migration' / name).read_text()):
-            if not m[1].startswith('$1, so nothing was changed'):  # stop_here(), below
-                out.add(numbered(m[1]))
-        # The notes, which the panel shows after a run (final review of 2.1, update-1), without their "Note: ".
-        for m in re.finditer(r'echo "Note: (.*?)"(?=;|\s*$)', (ROOT / 'migration' / name).read_text(), re.M):
-            out.add(numbered(m[1]))
-    # The steps of the preview (finish-update.sh --preview), which say what the real run would do: plan "<text>".
-    for name in ('finish-update.sh', 'common.sh'):
-        for m in re.finditer(r'\bplan "(.*?)"', (ROOT / 'migration' / name).read_text()):
-            out.add(numbered(m[1]))
-    # A folder the preview names with everything in it: ServiceLogic.updatePlan puts this one together.
-    out.add('Remove %1 and everything in it')
-    # The notes put together by put_beside() and those of cleanup.py (test_every_note_of_the_update_is_one_of_these).
-    out |= {'the %1 you had before Sunshift is in %2; your newer one is put back.', 'the %1 you had before Sunshift is in %2.',
-            'a %1 saved by an earlier update is in %2.',
-            '%1 was changed after Sunshift was installed, so it stays as it is. The file you had before is in %2.',
-            '%1 could not be opened, so it stays as it is. Files of Sunshift 1.9 that may be in it are not removed; to '
-            'remove them yourself, make the folder readable and writable first.',
-            '%1 holds files Sunshift 1.9 did not put there, so they stay, and so does the folder.'}
-    out.add("a copy of %1 could not be put beside %2, so nothing was changed, but the service of Sunshift 1.9 did not "
-            "start again. Start it with 'systemctl --user start sunshift.service'.")
-    out.add('a copy of %1 could not be put beside %2, so nothing was changed. Every saved file stays in %3. '
-            'Make %4 writable, then try again.')
-    return out
+# The errors of share/take-over.sh, as the panel shows them after "Sunshift could not take over:".
+def script_messages():
+    text = (ROOT / 'share/take-over.sh').read_text()
+    return {m.replace('$PLUGIN_ID', '%1') for m in re.findall(r'echo "Error: (.*?)" >&2', text)}
 
 
 def node_available():
@@ -186,26 +156,9 @@ class Catalogue(unittest.TestCase):
         missing = {t: where for t, where in python_messages().items() if t not in DE}
         self.assertEqual(missing, {})
 
-    def test_every_error_of_the_update_has_a_german_entry(self):
-        self.assertEqual(sorted(t for t in migration_messages() if t not in DE), [])
-        self.assertIn('The update did not finish.', DE)
-
-    def test_every_note_of_the_update_is_one_of_these(self):
-        # Final review of 2.1, update-1: the panel shows the notes of "Finish the update". Those written with echo are
-        # read from the script; the ones put_beside() puts together and cleanup.py prints are listed by hand above,
-        # so here each of them is found in its script, and no note is left out.
-        script = (ROOT / 'migration/finish-update.sh').read_text()
-        cleanup = ' '.join((ROOT / 'migration/cleanup.py').read_text().replace("'\n", ' ').replace("              '", '').split())
-        self.assertEqual(len(re.findall(r'Note: ', script)), len(re.findall(r'echo "Note: ', script)) + 3)
-        endings = [quoted or bare for quoted, bare in re.findall(r"\bending=(?:'([^']*)'|([^\s;']+))", script)]
-        self.assertEqual(sorted(endings), ['.', '; your newer one is put back.'])
-        for head, tail in re.findall(r'put_beside "[^"]+" "Note: (.*?)" "(.*?)"', script):
-            for ending in endings if tail == '$ending' else [tail]:
-                self.assertIn(re.sub(r'\$conf', '%1', head) + '%2' + ending, migration_messages())
-        self.assertEqual(len(re.findall(r"Note: ", cleanup)), 2)
-        for text in re.findall(r"Note: \{\w+\}(.*?)'\)", cleanup):
-            self.assertIn('%1' + text.replace("' '", ''), migration_messages())
-        self.assertIn('"Note: "', (ROOT / 'ServiceLogic.js').read_text())
+    def test_every_error_of_the_take_over_has_a_german_entry(self):
+        self.assertEqual(sorted(t for t in script_messages() if t not in DE), [])
+        self.assertIn('The take-over did not finish.', DE)
 
     def test_no_word_for_people_is_left_outside_the_catalogue(self):
         for path in QML_FILES:
@@ -214,7 +167,7 @@ class Catalogue(unittest.TestCase):
             self.assertEqual(left, [], path)
 
     def test_the_catalogue_holds_no_word_nobody_uses(self):
-        used = qml_keys() | set(python_messages()) | migration_messages() | set(SERVICE_USAGE) | EXTRA
+        used = qml_keys() | set(python_messages()) | script_messages() | set(SERVICE_USAGE) | EXTRA
         self.assertEqual(sorted(set(DE) - used), [])
 
     def test_placeholders_match_between_the_languages(self):
@@ -244,13 +197,11 @@ class Catalogue(unittest.TestCase):
             self.assertTrue(DE[f'Hide {thing}'].endswith(' ausblenden'), DE[f'Hide {thing}'])
 
     def test_buttons_that_show_or_hide_different_things_say_different_things(self):
-        # Independent grading of 2.1: "Hide hints" and "Hide these notes" (under the notes of "Finish the update")
-        # both read "Hinweise ausblenden", so the two buttons could not be told apart.
+        # Independent grading of 2.1: two buttons both read "Hinweise ausblenden" and could not be told apart.
         for verb in ('Show ', 'Hide '):
             keys = [key for key in DE if key.startswith(verb) and isinstance(DE[key], str)]
             german = [DE[key] for key in keys]
             self.assertEqual(len(set(german)), len(german), {key: DE[key] for key in keys})
-        self.assertIn('Update', DE['Hide these notes'])
 
     def test_the_folded_area_has_one_german_name(self):
         # Review of U6: the button says "Optionen zeigen", while the hints button beside it spoke of the notes
@@ -383,7 +334,7 @@ SERVICE_USAGE = (
 # Words that reach the catalogue another way: the profiles' names, the days of the week, names the program gives a
 # place found via Wi-Fi (shown by the panel), and the service's fallback for a failed update.
 EXTRA = {'Reading', 'Movie', 'Candlelight', 'Late night', 'Hold %1 K', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
-         'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The update did not finish.'} | \
+         'Near %1 · Wi-Fi', 'Wi-Fi location · %1, %2', 'The take-over did not finish.'} | \
     set(sunshift.SETTING_NAMES.values())  # the names the repair gives the settings it reset
 # Units and a word German shares with English.
 # 'warm': the caption at the bottom of the curve is the same word in German (UX A6).

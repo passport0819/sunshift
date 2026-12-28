@@ -1,7 +1,10 @@
 """The laptop's own brightness while Sunshift dims (share/laptop.py): the daemon's real rounds, with a made-up backlight
 and a stand-in brightnessctl that writes it."""
+import json
+import os
 import shutil
 import signal
+import subprocess
 import unittest
 from unittest import mock
 
@@ -241,6 +244,40 @@ class Follows(LoopCase):
         laptop.restore()
         self.assertEqual(self.level(), 70)
 
+    def test_a_level_that_cannot_be_read_as_the_dimming_ends_keeps_the_way_back(self):
+        # Review of 2.5, F-009: the file went, and the screen stayed at 1 %.
+        with mock.patch.object(laptop, 'level', wraps=laptop.level) as level:
+            laptop.lower()
+            self.assertEqual(self.level(), 1)
+            level.side_effect = lambda device: None
+            self.assertIsNone(laptop.restore())
+            self.assertEqual(laptop.remembered()['before'], 70)
+            level.side_effect = None
+            laptop.restore()
+        self.assertEqual((self.level(), laptop.remembered()), (70, None))
+
+    def test_a_screen_replaced_by_another_is_forgotten(self):
+        # Kept for good, the file would keep the new screen from being dimmed.
+        old = dict(device='old_backlight', before=70, low=1)
+        for pending in ({}, dict(pending=True)):
+            with self.subTest(pending=pending):
+                sunshift.atomic_json(sunshift.STATE / laptop.LAPTOP, old | pending)
+                with mock.patch.object(sunshift, 'panel_device', lambda: None):  # nobody says so: kept
+                    laptop.restore()
+                self.assertEqual(laptop.remembered(), old | pending)
+                self.assertIsNone(laptop.restore())
+                self.assertIsNone(laptop.remembered())
+
+    def test_a_level_that_cannot_be_read_after_an_idle_dimmer_is_looked_at_again(self):
+        follower = laptop.Laptop()
+        follower.low, follower.held = False, dict(device='intel_backlight', before=70, low=1, held=10)
+        with mock.patch.object(laptop, 'level', lambda device: None):
+            self.assertFalse(follower.step(False))
+        self.assertEqual(follower.held['held'], 10)
+        self.backlight(1)
+        self.assertTrue(follower.step(False))
+        self.assertEqual(self.level(), 70)
+
     def test_a_level_that_cannot_be_read_right_after_it_was_set_stays_pending(self):
         (self.tmp / 'lowest').write_text('12')
         real, looks = laptop.level, []
@@ -449,6 +486,39 @@ class Follows(LoopCase):
         self.assertEqual(self.seen(lambda: (self.backlight(30), self.advance())), [1, 30, 30])
         self.assertEqual(self.seen(self.advance), [30, 30, 30])
 
+    def test_the_next_nights_dimming_is_set_though_the_computer_went_off_in_the_last_one(self):
+        # Review of 2.5: turned up during the dimming, then switched off; started again in the next night's bedtime, the
+        # note of the night before counted as this one's, and the screen stayed bright.
+        self.at(23)
+        self.assertEqual(self.seen(lambda: (self.backlight(40), self.advance())), [1, 40, 40])
+        self.advance(1800)  # the same night: the user's level stays
+        self.assertEqual(self.seen(), [40, 40])
+        self.advance(23 * 3600)
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [1, 40, 40])
+        # Still at Sunshift's own level: the way back is the one from before.
+        self.at(23)
+        self.backlight(70)
+        (self.tmp / 'refuse').unlink(missing_ok=True)
+        self.end_signal = signal.SIGUSR1
+        self.assertEqual(self.seen(), [1, 1])
+        self.advance(24 * 3600)
+        self.end_signal = signal.SIGTERM
+        self.assertEqual(self.seen(lambda: self.advance(12 * 3600)), [1, 70, 70])
+
+    def test_a_dimming_another_profile_took_over_is_still_the_same_after_a_restart(self):
+        self.at(12)
+        self.assertEqual(self.seen(self.candlelight, lambda: (self.backlight(30), self.advance(600)), lambda: (sunshift.profile_action('late-night'), self.advance(5)),
+                                   config=dict(laptop_low=True)), [70, 1, 30, 30, 30])
+        self.assertEqual(self.seen(config=dict(laptop_low=True)), [30, 30])
+
+    def test_a_dimming_with_no_known_start_never_makes_a_note_too_old(self):
+        for profile, late in ((None, False), (dict(started=None), False), (dict(started=5), True)):
+            with self.subTest(profile=profile):
+                self.assertEqual(laptop.began(profile, late, 50, []), 0)
+        self.assertEqual(laptop.began(dict(started=5), False, 50, []), 5)
+        self.assertEqual(laptop.began(dict(started=5000), True, 90000, [(80000, 'sunset', None), (100000, 'sunrise', None)]), 5000)
+        self.assertEqual(laptop.since(dict(device='x')), float('inf'))
+
     def test_what_cannot_be_put_back_is_tried_again_at_the_next_start(self):
         self.at(23)
         self.assertEqual(self.seen((self.tmp / 'refuse').touch), [1, 1, 1])
@@ -555,6 +625,55 @@ class LeftBehind(test_service.Teardown):
         self.assertEqual((self.tmp / 'tries').read_text().split(), ['x'] * 3)
         (self.fake / 'brightnessctl').write_text(works.replace('#!/bin/sh\n', f'#!/bin/sh\n[ -e {self.tmp}/once ] || {{ : > {self.tmp}/once; exit 1; }}\n'))
         self.assertEqual(self.left(0), 700)
+
+    def test_a_level_that_cannot_be_read_is_kept_for_the_next_start(self):
+        # Review of 2.5, F-009.
+        for pending in ({}, dict(pending=True)):
+            with self.subTest(pending=pending):
+                sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700, low=0, **pending))
+                before = self.saved.read_text()
+                (self.device / 'brightness').unlink(missing_ok=True)
+                self.run_it()
+                self.assertEqual(self.saved.read_text(), before)
+                self.assertFalse((self.tmp / 'set').exists())
+        self.assertEqual(self.left(0), 700)
+
+    def test_a_level_that_cannot_be_read_once_never_costs_the_way_back(self):
+        # Re-audit of 2.5, F-009: one look failed and the next worked, so the file went and the screen stayed dark. The
+        # driver here goes no lower than 3; `cat` fails at one look (or two in a row), whichever that is.
+        (self.fake / 'cat').write_text(f'#!/bin/sh\necho x >> {self.tmp}/looks\nn=$(wc -l < {self.tmp}/looks)\n'
+                                       f'[ "$n" -ge "$FROM" ] && [ "$n" -le "$TO" ] && exit 1\nexec /usr/bin/cat "$@"\n')
+        (self.fake / 'cat').chmod(0o755)
+        # Only the part about the laptop, as it stands there: the whole command takes half a second each time.
+        part = self.command[self.command.index('l="${3%/*}/laptop.json"'):self.command.index('s="${XDG_RUNTIME_DIR')]
+
+        def put_back():
+            subprocess.run(['sh', '-c', part, 'part', '', '', str(self.lock)], check=True, timeout=30,
+                           env=dict(os.environ, PATH=f'{self.fake}:{os.environ["PATH"]}'))
+        works = f'#!/bin/sh\n[ "$5" -lt 3 ] && set -- 1 2 3 4 3\necho "$5" > {self.device}/brightness\n'
+        refuses = f'#!/bin/sh\n[ "$5" -lt 3 ] && {{ echo 3 > {self.device}/brightness; exit 0; }}\nexit 1\n'
+        for driver in (works, refuses):
+            (self.fake / 'brightnessctl').write_text(driver)
+            for level, saved in ((3, dict(low=3)), (3, dict(low=0, pending=True)), (300, dict(low=0, pending=True))):
+                for first in range(1, 9):
+                    for last in (first, first + 1) if first < 4 else (first,):
+                        if driver is refuses and level == 300 and first == 2:
+                            continue  # brought to 3, not seen there and refused the way back: nobody can tell any more
+                        with self.subTest(refuses=driver is refuses, level=level, saved=saved, first=first, last=last):
+                            (self.tmp / 'looks').unlink(missing_ok=True)
+                            (self.device / 'brightness').write_text(f'{level}\n')
+                            sunshift.atomic_json(self.saved, dict(device='intel_backlight', before=700) | saved)
+                            with mock.patch.dict(os.environ, FROM=str(first), TO=str(last)):
+                                put_back()
+                            if self.saved.exists():
+                                kept = json.loads(self.saved.read_text())  # whole, and it still says the way back
+                                self.assertIn(kept['before'], (700,) if level == 3 else (700, 300))
+                                (self.fake / 'brightnessctl').write_text(works)  # the next time everything answers
+                                with mock.patch.dict(os.environ, FROM='99', TO='99'):
+                                    put_back()
+                                (self.fake / 'brightnessctl').write_text(driver)
+                            self.assertFalse(self.saved.exists())
+                            self.assertEqual(int((self.device / 'brightness').read_text()), 700 if level == 3 else 300)
 
     def test_a_level_set_between_two_tries_stays(self):
         (self.fake / 'brightnessctl').write_text(f'#!/bin/sh\necho x >> {self.tmp}/tries\necho 40 > {self.device}/brightness\nexit 1\n')

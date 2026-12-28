@@ -77,10 +77,13 @@ function nowMinute(info) { return Math.max(0, Math.min(1440, Number(info && info
 function holdRange(info) { return (info && info.hold) || HOLD_RANGE }
 
 // Where the one slider over the shared lengths stands: at its right end (the true colours) in a pause, else on the held
-// colour, else on the choice made since the panel opened, and at the right end without one.
-function sliderColour(info, chosen, right) {
-  if (info && info.paused) return right
-  return info && info.profile && info.profile.key === "hold" ? Number(info.profile.temperature) : chosen || right
+// colour, else on the choice made since the panel opened, and without one on the colour the screen shows now (shown, 0:
+// not known), so it says what is there and a click on a length keeps just that (the user's choice, 27.12.).
+function sliderColour(info, chosen, shown, range) {
+  if (info && info.paused) return range.maximum
+  if (info && info.profile && info.profile.key === "hold") return Number(info.profile.temperature)
+  if (chosen > 0) return chosen
+  return shown > 0 ? Math.max(range.minimum, Math.min(range.maximum, Math.round(shown / range.step) * range.step)) : range.maximum
 }
 
 // Whether a command that starts, changes or ends a pause or a hold runs (running: its words, or null) or waits.

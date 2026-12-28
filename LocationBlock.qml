@@ -113,7 +113,7 @@ Column {
     implicitHeight: Math.max(locationField.implicitHeight, searchButton.implicitHeight)
     // Opening the search builds the place list's index if this version has none yet (a few seconds, once)
     // while the user types; suggestions stay empty until it is ready.
-    onVisibleChanged: if (visible && !prepareProc.running) prepareProc.running = true
+    onVisibleChanged: if (visible) root.preparePlaces()
 
     TextField {
       id: locationField

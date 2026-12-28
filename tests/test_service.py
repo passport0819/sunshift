@@ -202,11 +202,10 @@ return [sent, root.stepQueue]""", 'root.launch = (name, args, done) => { sent.pu
             self.assertEqual(self.action('disable', text), dict(answer='disabled', run=None, start=False))
 
     def test_the_service_of_1_9_is_left_in_charge(self):
-        # Until "Finish the update": nothing is started or paused from here, only the state is said.
+        # While it is installed nothing is started or paused from here, only the state is said.
         for action in ('toggle', 'enable', 'disable'):
             self.assertEqual(self.action(action, status(), legacy=True), dict(answer='enabled', run=None, start=False))
             self.assertEqual(self.action(action, status(paused=True), legacy=True), dict(answer='disabled', run=None, start=False))
-        self.assertEqual(self.node('["service", "service\\n", "leftovers", "", null].map(L.mayStart)'), [False, False, True, True, True])
 
     def test_a_daemon_that_dies_is_started_again_later_each_time(self):
         self.assertEqual(self.node('[0, 1, 2, 3, 4, 5, 6, 7, 50, -1, null].map(L.backoffMs)'),
@@ -258,29 +257,35 @@ return [sent, root.stepQueue]""", 'root.launch = (name, args, done) => { sent.pu
         self.assertIn('readonly property bool daemonRunning: daemon.running', SERVICE)
         self.assertIn('var fresh = Rules.isFresh(s, !!root.svc && root.svc.daemonRunning === true, ', panel_text())
 
-    def test_what_the_panel_is_told_about_the_update(self):
-        base = dict(service=True, finishing=False, error='', check='', checked=True, ownsNightlight=True)
-        cases = [({}, ''), (dict(check='service'), 'legacy'), (dict(check='leftovers\n'), 'legacy'),
+    def test_what_the_panel_is_told_is_left_to_do(self):
+        base = dict(service=True, taking=False, error='', check='', checked=True, ownsNightlight=True)
+        cases = [({}, ''), (dict(check='service'), 'legacy'), (dict(check='service', ownsNightlight=False, error='x'), 'legacy'),
                  (dict(ownsNightlight=False), 'takeover'), (dict(ownsNightlight=False, checked=False), ''),
-                 (dict(check='service', finishing=True), 'finishing'), (dict(check='service', error='The bar did not answer.'), 'failed'),
-                 (dict(service=False), 'restart')]
+                 (dict(taking=True), 'taking'), (dict(ownsNightlight=False, error='The bar did not answer.'), 'failed'),
+                 (dict(error='The bar did not answer.'), ''), (dict(service=False), 'restart')]
         states = self.node(f'{json.dumps([dict(base, **change) for change, _ in cases])}.map(L.updateState)')
         self.assertEqual(states, [state for _, state in cases])
-        # release audit 14.12., A01: the take-over runs its own script, which changes no file
-        self.assertEqual(self.node('["service", "leftovers\\n", "", null].map(L.updateScript)'),
-                         ['migration/finish-update.sh', 'migration/finish-update.sh', 'migration/take-over.sh', 'migration/take-over.sh'])
         # A02: the outcome waits for the exit code and the error text, in either order
-        self.assertEqual(self.node('[L.updateOutcome(-1, "", false), L.updateOutcome(1, "", false), L.updateOutcome(-1, "Error: x", true), '
-                                   'L.updateOutcome(1, "Note: y\\nError: The bar did not answer.\\n", true), L.updateOutcome(0, "", true)]'),
+        self.assertEqual(self.node('[L.takeOutcome(-1, "", false), L.takeOutcome(1, "", false), L.takeOutcome(-1, "Error: x", true), '
+                                   'L.takeOutcome(1, "y\\nError: The bar did not answer.\\n", true), L.takeOutcome(0, "", true)]'),
                          [None, None, None, 'The bar did not answer.', ''])
         self.assertEqual(self.node('[L.lastError("Stopping\\nError: The bar did not answer.\\n\\n"), L.lastError("")]'),
-                         ['The bar did not answer.', 'The update did not finish.'])
-        # Final review of 2.1, update-1: the notes of a run (where the earlier hyprsunset.conf went, what stays, a step
-        # to do by hand) went to its output, which the bar threw away. They are kept for the panel, without "Note: ".
-        self.assertEqual(self.node('L.updateNotes("Note: b\\nNote: c\\n", ["a", "b"])'), ['a', 'b', 'c'])
-        self.assertEqual(self.node('[L.updateNotes("\\u001b[1mRemoving x\\u001b[0m\\nNote: a is in b.\\nNote: c stays.\\n"), L.updateNotes(""), '
-                                   'L.updateNotes(null), L.updateNotes("A Note: d\\nNote:  \\n")]'),
-                         [['a is in b.', 'c stays.'], [], [], []])
+                         ['The bar did not answer.', 'The take-over did not finish.'])
+
+    def test_the_service_of_1_9_is_known_by_what_it_starts(self):
+        # 2.5 no longer takes 1.9 away, but it must not start a second Sunshift beside its service.
+        units = ['[Service]\nExecStart=/usr/bin/python3 /home/u/.local/share/sunshift/sunshift.py daemon\n',
+                 '[Service]\nType=simple\nExecStart=/usr/bin/python3 "/home/a b/.local/share/sunshift/sunshift.py" daemon\nRestart=on-failure\n',
+                 '[Service]\n ExecStart = nice /home/u/.local/bin/sunshift daemon',
+                 '', None, '[Service]\n#ExecStart=/usr/bin/python3 /home/u/.local/share/sunshift/sunshift.py daemon\n',
+                 '[Service]\nExecStart=/usr/bin/python3 /home/u/code/sunshift/share/sunshift.py daemon\n',
+                 '[Service]\nExecStart=/usr/bin/python3 /home/u/.local/share/sunshift/sunshift.py status\n',
+                 '[Service]\nExecStart=/usr/bin/redshift\n']
+        self.assertEqual(self.node(f'{json.dumps(units)}.map(L.oldService)'), [True] * 3 + [False] * 6)
+        self.assertIn('/systemd/user/sunshift.service"', SERVICE)
+        self.assertIn('root.check = Logic.oldService(unit) ? "service" : ""', SERVICE)
+        self.assertIn('if (root.check === "service") root.startPending = true', SERVICE)
+        self.assertIn('if (daemon.running || !root.wanted || root.check === "service") return', SERVICE)
 
     def test_a_new_version_in_the_plugin_folder_asks_for_a_restart(self):
         # L07: after `omarchy plugin update` the files are new but this bar still runs the old panel. A version in
@@ -291,34 +296,13 @@ return [sent, root.stepQueue]""", 'root.launch = (name, args, done) => { sent.pu
                  ('2.1.0', '2.3.0', '2.2.0', '2.2.0'), ('', '2.2.0', '2.2.0', ''), ('2.1.0', '2.1.0', '2.0.0', '2.0.0')]
         got = self.node(f'{json.dumps([c[:3] for c in cases])}.map(c => L.newerVersion(c[0], c[1], c[2]))')
         self.assertEqual(got, [c[3] for c in cases])
-        base = dict(service=True, finishing=False, error='', check='', checked=True, ownsNightlight=True)
-        states = self.node(f'{json.dumps([dict(base, newVersion="2.2.0"), dict(base, newVersion=""), dict(base, newVersion="2.2.0", finishing=True), dict(base, newVersion="2.2.0", check="service")])}.map(L.updateState)')
-        self.assertEqual(states, ['restart', '', 'finishing', 'restart'])
+        base = dict(service=True, taking=False, error='', check='', checked=True, ownsNightlight=True)
+        states = self.node(f'{json.dumps([dict(base, newVersion="2.2.0"), dict(base, newVersion=""), dict(base, newVersion="2.2.0", taking=True), dict(base, newVersion="2.2.0", check="service")])}.map(L.updateState)')
+        self.assertEqual(states, ['restart', '', 'taking', 'restart'])
         # The service reads the version file beside the manifest and tells the panel.
         self.assertIn('path: root.here + "share/VERSION"', SERVICE)
         self.assertIn('readonly property string newVersion: Logic.newerVersion(root.loadedVersion, root.manifest ? root.manifest.version : "", root.diskVersion)', SERVICE)
         self.assertIn('newVersion: root.newVersion })', SERVICE)
-
-    def test_the_preview_of_the_update_is_read_from_the_scripts_output(self):
-        # FEAT-001: finish-update.sh --preview says "Would: <step>" and the notes of the real run; a folder that goes
-        # with everything in it is one step, and what is in it is not listed again.
-        out = ('Would: Stop the background service of Sunshift 1.9\n'
-               'Would: Remove /h/.local/share/sunshift/vendor/astral/sun.py\n'
-               'Would: Remove /h/.local/share/sunshift/vendor/astral\n'
-               'Would: Remove /h/.local/share/sunshift\n'
-               'Would: Remove /h/.local/share/sunshift-other/x\n'
-               'Would: Remove /h/.local/bin/sunshift\n'
-               'Note: /h/.config/hypr/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays.\n'
-               'No install backup found in /h; removing the files of Sunshift 1.9 only.\n')
-        plan = self.node(f'L.updatePlan({json.dumps(out)})')
-        self.assertEqual(plan['steps'], ['Stop the background service of Sunshift 1.9',
-                                         'Remove /h/.local/share/sunshift and everything in it',
-                                         'Remove /h/.local/share/sunshift-other/x', 'Remove /h/.local/bin/sunshift'])
-        self.assertEqual(plan['notes'], ['/h/.config/hypr/sunshift.lua is not the shortcut file Sunshift 1.9 wrote, or holds lines of your own, so it stays.'])
-        self.assertEqual(self.node('[L.updatePlan(""), L.updatePlan(null), L.updatePlan("Would: \\nNote: \\n")]'),
-                         [dict(steps=[], notes=[])] * 2 + [dict(steps=[''], notes=[])])
-        # only the update from 1.9 has a preview; the take-over changes no file
-        self.assertEqual(self.node('["service", "leftovers\\n", "", null].map(L.canPreview)'), [True, True, False, False])
 
     def test_the_bars_commands_map_onto_the_programs(self):
         answers = self.node(f'{json.dumps([[name, given] for name, given, _ in COMMANDS])}.map(c => L.command(c[0], c[1]))')
@@ -415,6 +399,22 @@ return [sent, root.stepQueue]""", 'root.launch = (name, args, done) => { sent.pu
                          '  run(name, args, done) { sent.push(args); replies.push(done) } }\n'
                          + '\n'.join(functions) + '\n'
                          + f'Object.assign(root, {{ {", ".join(names)} }}); {root}\n{body} }})()')
+
+    def test_a_command_that_ends_a_preview_says_when_it_was_asked_for(self):
+        # Re-audit of 2.5, F-006: it may wait behind another one, and a colour shown meanwhile stays. One that says so
+        # already keeps its time; a preview and a set are stamped where they are asked for.
+        sent = self.service(('run', 'nextJob', 'dropPreview'), """
+root.run("set", ["set", "{}"])
+const args = ["pause", "--minutes", "60"]
+root.run("pause", args)
+tick = 2500
+root.run("hold", ["hold", "colour", "3000", "--asked", "2"])
+root.run("preview", ["preview", "3000"])
+root.run("resume", ["resume"])
+while (replies.length) replies.shift()({ok:true})
+return [sent, args]""", 'root.launch = (name, args, done) => { sent.push(args); replies.push(done) }')
+        self.assertEqual(sent, [[['set', '{}'], ['pause', '--minutes', '60', '--asked', '1'], ['hold', 'colour', '3000', '--asked', '2'],
+                                 ['preview', '3000'], ['resume', '--asked', '2.5']], ['pause', '--minutes', '60']])
 
     def test_a_pause_drops_the_wheel_steps_waiting_but_not_later_ones(self):
         # F-303: steps turned before a pause and not yet started must not run after it (by day they would change the
@@ -1149,7 +1149,8 @@ const jobLimit = { restart() {}, stop() {} }
 const limit = []
 const withdrawLimit = { restart() { limit.push("restart") }, stop() { limit.push("stop") } }
 const runner = { createObject: (parent, o) => { const job = { name: o.name, done: o.done, set running(v) {
-  started.push(job.command.slice(3).map(word => word === "--stdin" ? job.input : word).join(" ")); waiting.push(job) } }; return job } }
+  // Without the moment that run() notes for a command ending a preview: that has a test of its own.
+  started.push(job.command.slice(3).map(word => word === "--stdin" ? job.input : word).join(" ").replace(/^(?!set)(.*) --asked \\S+$/, "$1")); waiting.push(job) } }; return job } }
 const root = { jobs: [], withdrawing: 0, withdrawRound: 0, jobRunning: 0, jobCount: 0, program: ["py", "-P", "run.py"], dropPreview() {} }
 FUNCTIONS
 Object.assign(root, { run, withdraw, nextJob, launch })
@@ -1369,13 +1370,16 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         for name in ('pause', 'resume', 'extend', 'evening', 'tomorrow', 'profile', 'hold', 'quit', 'toggle', 'brightness'):
             self.assertTrue(self.node(f'L.endsPreview({json.dumps(name)})'), name)
         self.assertFalse(self.node('L.endsPreview("preview")'))
+        # The end of a slider let go takes the same queue: after the colours before it, before those after it.
+        self.assertIn('root.previewNext(Logic.enqueue(root.previewQueue, "off", false))', SERVICE)
+        self.assertEqual(self.node('L.dequeue(L.enqueue(L.enqueue(L.idle(), 3500, false).q, "off", false).q).send'), 'off')
         # The queue itself: the waiting colour goes, the running one is still counted.
         self.assertEqual(self.node('L.dequeue(L.drop(L.enqueue(L.enqueue(L.idle(), 3500, false).q, 3000, false).q))'),
                          dict(q=dict(busy=False, waiting=None), send=None))
 
     def test_every_command_has_a_handler_with_a_fixed_number_of_arguments(self):
         handlers = self.handlers('root.pluginId')
-        own = dict(open=0, status=0, result=0, version=0, start=0, finishUpdate=0)
+        own = dict(open=0, status=0, result=0, version=0, start=0, takeOver=0)
         for name, given, _ in COMMANDS:
             self.assertEqual(handlers.get(name), len(given), name)  # the bar finds a command by its number of arguments
         self.assertEqual(set(handlers), {name for name, _, _ in COMMANDS} | set(own))
@@ -1389,7 +1393,6 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
 
     def test_the_daemon_is_a_child_of_the_bar_and_ends_with_it(self):
         self.assertIn('command: root.program.concat(["daemon", "--child"], daemon.resume ? ["--resume"] : [])', SERVICE)
-        self.assertIn('if (daemon.running || !root.wanted || !Logic.mayStart(root.check)) return', SERVICE)
         # Switched off or removed: asked to end, and the screens neutral, by a command that needs nothing from the
         # plugin's folder (it may be gone already).
         end = SERVICE[SERVICE.index('Component.onDestruction'):]
@@ -1401,33 +1404,43 @@ console.log(JSON.stringify([clicks, answers, all, stale, late, agreed, sent.slic
         self.assertEqual(end.count('root.program'), 1)
         self.assertEqual((end.count('$5'), end.count('ours "$1" "$5"')), (3, 3))
 
+    def test_the_take_over_runs_from_the_service(self):
+        self.assertIn('command: ["bash", root.here + "share/take-over.sh"]', SERVICE)
+        self.assertIn('if (takeProc.running || (root.update !== "takeover" && root.update !== "failed")) return false', SERVICE)
+        self.assertIn('root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc', SERVICE)
+
+    def take_over(self, omarchy, *args):
+        with tempfile.TemporaryDirectory() as folder:
+            tool = Path(folder) / 'omarchy'
+            tool.write_text(f'#!/bin/bash\necho "$*" >> "{folder}/said"\n{omarchy}\n')
+            tool.chmod(0o755)
+            done = subprocess.run(['bash', str(ROOT / 'share/take-over.sh'), *args], capture_output=True, text=True, timeout=60,
+                                  env=dict(PATH=f'{folder}:/usr/bin:/bin', SUNSHIFT_BAR_PATIENCE='0', HOME=folder))
+            said = Path(folder) / 'said'
+            return done, said.read_text().splitlines() if said.exists() else [], sorted(p.name for p in Path(folder).iterdir())
+
+    def test_the_take_over_only_enables_the_plugin(self):
+        done, said, left = self.take_over('exit 0')
+        self.assertEqual((done.returncode, done.stderr, said), (0, '', ['plugin enable passport0819.sunshift']))
+        self.assertEqual(left, ['omarchy', 'said'])
+
+    def test_the_take_over_says_why_when_the_bar_does_not_answer_and_takes_no_words(self):
+        done, said, _ = self.take_over('exit 1')
+        self.assertEqual((done.returncode, len(said)), (1, 1))
+        self.assertIn('Error: the bar did not answer', done.stderr)
+        done, said, _ = self.take_over('exit 0', '--what')
+        self.assertEqual((done.returncode, said), (2, []))
+
+    def test_the_take_over_gives_up_on_a_command_that_never_comes_back(self):
+        # Review of 2.5, F-010: only the time between two asks was limited.
+        done, said, _ = self.take_over('exec sleep 50')
+        self.assertEqual((done.returncode, len(said)), (1, 1))
+        self.assertIn('Error: the bar did not answer', done.stderr)
+
     def test_nothing_of_systemd_or_the_home_folder_is_used(self):
         for text in (SERVICE, LOGIC):
             for word in ('systemctl', '.local/bin', '.local/share/sunshift', 'journalctl'):
                 self.assertNotIn(word, text)
-
-    def test_finish_the_update_runs_from_the_service(self):
-        self.assertIn('command: ["bash", root.here + "migration/check.sh"]', SERVICE)
-        # Which script, finish-update.sh or take-over.sh, is ServiceLogic.updateScript's (tested above).
-        self.assertIn('command: ["bash", root.here + finishProc.script]', SERVICE)
-        self.assertIn('finishProc.script = Logic.updateScript(root.check)', SERVICE)
-        # Its notes are read from its output. Those of a run that failed stay when the button is clicked again: the next
-        # run may not repeat where a file was kept (final review of 2.1, update-1; second look, update-5).
-        self.assertIn('stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text, root.updateNotes) }', SERVICE)
-        self.assertIn('property var updateNotes: []', SERVICE)
-        start = SERVICE[SERVICE.index('  function finishUpdate() {'):SERVICE.index('finishProc.running = true')]
-        self.assertNotIn('root.updateNotes = []', start)
-        for name in ('finish-update.sh', 'take-over.sh'):
-            self.assertTrue((ROOT / 'migration' / name).is_file(), name)
-        # The preview runs the same script with --preview, never the real one, and is not started while that one runs.
-        self.assertIn('command: ["bash", root.here + "migration/finish-update.sh", "--preview"]', SERVICE)
-        self.assertIn('if (planProc.running || finishProc.running || !Logic.canPreview(root.check)) return false', SERVICE)
-        self.assertIn('var plan = Logic.updatePlan(text)', SERVICE)
-        start = SERVICE[SERVICE.index('  function finishUpdate() {'):SERVICE.index('finishProc.running = true')]
-        self.assertIn('planProc.running = false', start)  # a look still running would see the run's own changes
-        self.assertIn('root.planned = false', start)
-        self.assertIn('root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc', SERVICE)
-
 
 if __name__ == '__main__':
     unittest.main()

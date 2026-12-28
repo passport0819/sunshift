@@ -25,7 +25,7 @@ class Removal(TempCase):
         super().setUp()
         # The plugin as installed: a folder of its own with its manifest, here a copy of the files that matter.
         self.plugin = self.tmp / 'plugins/passport0819.sunshift'
-        for name in ('manifest.json', 'share/removal.py', 'share/keys.py', 'share/indicator.py', 'migration/menu.py'):
+        for name in ('manifest.json', 'share/removal.py', 'share/keys.py', 'share/indicator.py', 'share/lualines.py'):
             (self.plugin / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, self.plugin / name)
         self.run_dir = self.tmp / 'run'
@@ -100,7 +100,7 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
     def test_the_copy_holds_what_tidying_up_needs(self):
         copy = self.keep()
         self.assertEqual(sorted(str(p.relative_to(copy)) for p in copy.rglob('*') if p.is_file()),
-                         ['migration/menu.py', 'plugin', 'share/indicator.py', 'share/keys.py', 'share/removal.py'])
+                         ['plugin', 'share/indicator.py', 'share/keys.py', 'share/lualines.py', 'share/removal.py'])
         self.assertEqual((copy / 'plugin').read_text(), f'{self.plugin}\n')
         self.assertEqual((copy / 'share/keys.py').read_bytes(), (ROOT / 'share/keys.py').read_bytes())
         # Kept again at the next start: replaced.
@@ -410,9 +410,21 @@ jq --argjson v "$5" '(.. | objects | select(.id? == "omarchy.indicators")) |= (.
         self.assertIn(keys.LINE, self.main.read_text())
         self.assertTrue(self.keys.exists())
 
+    def test_a_copy_that_an_earlier_version_kept_goes_too(self):
+        # 2.2 to 2.4 kept migration/menu.py in the place of share/lualines.py.
+        old = self.keep().resolve()
+        (old / 'migration/__pycache__').mkdir(parents=True)
+        (old / 'share/lualines.py').rename(old / 'migration/menu.py')
+        (old / 'migration/__pycache__/menu.cpython-314.pyc').write_text('')
+        os.utime(old, (1, 1))
+        self.keep()
+        self.assertFalse(old.exists())
+
     def test_cleanup_never_descends_into_a_linked_directory(self):
         old = self.keep().resolve()
         elsewhere = self.tmp / 'elsewhere'
+        (old / 'migration').mkdir()  # as in a copy that 2.2 to 2.4 kept
+        (old / 'migration/menu.py').write_text('')
         (old / 'migration').rename(elsewhere)
         (old / 'migration').symlink_to(elsewhere)
         os.utime(old, (1, 1))

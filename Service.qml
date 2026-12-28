@@ -14,7 +14,7 @@ import "Registry.js" as Registry
 // - Omarchy hands its own night light over to this plugin (manifest: clonedFrom omarchy.nightlight), so the
 //   `nightlight` target is answered here: the night-light key and the menu entries pause and resume Sunshift.
 // - `omarchy-shell passport0819.sunshift <command>` reaches the program's commands (see the README).
-// - After an update from Sunshift 1.9.x, "Finish the update" in the panel runs migration/finish-update.sh from here.
+// - While the background service of Sunshift 1.9 is still installed, nothing is started beside it and the panel says so.
 //
 // What it decides is in ServiceLogic.js, where the tests can run it.
 Item {
@@ -56,23 +56,15 @@ Item {
   property int failures: 0            // starts in a row that ended by accident
   property real startedAt: 0
   property bool coloursLeft: false    // the last process ended without resetting the colours (an update, a crash)
-  property string check: ""           // what migration/check.sh said: service, leftovers or nothing
+  property string check: ""           // "service" while the background service of Sunshift 1.9 is still installed
   property bool checked: false
   property bool startPending: true    // the background process is still to be started once the check allows it
   property bool ownsNightlight: true  // false while Omarchy's own night light still answers its commands
-  property bool finishing: false      // "Finish the update" is running
-  property string updateError: ""
-  property var updateNotes: []        // the notes of the last run of the update's script, for the panel
-  // What "Show what will change" asked finish-update.sh --preview (ServiceLogic.updatePlan): the steps it would take,
-  // what stays and why, or the error the real run would stop at. Nothing is changed by asking.
-  property bool planning: false
-  property bool planned: false        // an answer is in
-  property var planSteps: []
-  property var planNotes: []
-  property string planError: ""
+  property bool taking: false         // "Let Sunshift take over" is running
+  property string takeError: ""
   property var last: ({ command: "", ok: true, code: 0, output: "", error: "" })  // for `result`
   // What the panel shows at its top (ServiceLogic.updateState).
-  readonly property string update: Logic.updateState({ service: true, finishing: root.finishing, error: root.updateError, check: root.check, checked: root.checked, ownsNightlight: root.ownsNightlight, newVersion: root.newVersion })
+  readonly property string update: Logic.updateState({ service: true, taking: root.taking, error: root.takeError, check: root.check, checked: root.checked, ownsNightlight: root.ownsNightlight, newVersion: root.newVersion })
   // The version this running service was loaded with; the manifest is handed over anew after `omarchy plugin update`.
   property string loadedVersion: ""
   // The version in the plugin's folder, read from share/VERSION (watched: an update replaces it); "" until read.
@@ -122,7 +114,7 @@ Item {
   // ------------------------------------------------------------ the background process
   function startDaemon(resume) {
     restartTimer.stop()
-    if (daemon.running || !root.wanted || !Logic.mayStart(root.check)) return
+    if (daemon.running || !root.wanted || root.check === "service") return
     daemon.resume = !!resume
     daemon.running = true
   }
@@ -134,7 +126,7 @@ Item {
     onStarted: { root.startedAt = Date.now(); root.coloursLeft = false }
     onExited: function(exitCode, exitStatus) {
       root.coloursLeft = !(exitStatus === 0 && exitCode === 0)  // 0: Quit or the end of the session, reset by itself
-      var next = Logic.afterExit({ code: exitStatus === 0 ? exitCode : -1, wanted: root.wanted && Logic.mayStart(root.check), failures: root.failures, ranMs: Date.now() - root.startedAt })
+      var next = Logic.afterExit({ code: exitStatus === 0 ? exitCode : -1, wanted: root.wanted && root.check !== "service", failures: root.failures, ranMs: Date.now() - root.startedAt })
       root.failures = next.failures
       if (next.restart) { restartTimer.interval = next.delayMs; restartTimer.restart() }
       root.readStatus()
@@ -208,7 +200,7 @@ Item {
     var keys = Logic.revokedKeys(args)
     if (keys.length && root.withdraw(name, args, keys, done)) return
     if (Logic.apart(args)) { root.launch(name, args, done || null); return }
-    root.jobs = root.jobs.concat([{ name: name, args: args, done: done || null }])
+    root.jobs = root.jobs.concat([{ name: name, args: Logic.stamped(args, Date.now() / 1000), done: done || null }])
     root.nextJob()
   }
   // Starts the "off" of these consents at once. Returns whether that was the whole command.
@@ -271,8 +263,8 @@ Item {
   // ------------------------------------------------------------ preview and the wheel
   // A dragged colour slider asks for a preview many times a second, and the wheel over the bar icon turns in quick
   // steps: one process at a time, then the latest colour (or the steps that came meanwhile, added up while they go
-  // the same way). The program shows a preview for 10 seconds and ends it itself, also when the panel closes or the
-  // bar restarts.
+  // the same way). The panel ends the preview once the slider is let go; the program ends it itself 10 seconds after
+  // the last colour, also when the panel closes or the bar restarts.
   property var previewQueue: Logic.idle()
   property var stepQueue: Logic.idle()
 
@@ -280,6 +272,9 @@ Item {
   // profile, a hold or Quit came after it, also one still on its way (release audit 14.12., A08).
   property real previewAsked: 0
   function showPreview(kelvin) { root.previewAsked = Date.now() / 1000; root.previewNext(Logic.enqueue(root.previewQueue, Math.round(kelvin), false)) }
+  // The slider was let go (at: when, in seconds since 1970): the same way, so the end comes after every colour shown
+  // before it and before any after it. The program leaves a colour that was asked for later.
+  function endPreview(at) { root.previewAsked = at > 0 ? at : Date.now() / 1000; root.previewNext(Logic.enqueue(root.previewQueue, "off", false)) }
   // A command that ends the preview in the program: the one waiting here must not start after it (review 13.12., F-005).
   // The wheel's steps waiting here go as well: they were turned under what the wheel did before (by day it holds a
   // colour, during a pause it changes the evening colour) and would do something else after it (F-303). The step
@@ -332,7 +327,7 @@ Item {
   function nightlight(action) {
     var v = root.freshView()
     root.nightWish = Logic.nightWish(root.nightWish, root.nightWaiting, root.nightEnded, v, Date.now())
-    var step = Logic.nightlightAction(action, v, !Logic.mayStart(root.check), root.nightWish)
+    var step = Logic.nightlightAction(action, v, root.check === "service", root.nightWish)
     if (step.start) root.start()
     if (step.run) {
       root.nightWish = step.run[0] === "resume"
@@ -347,7 +342,7 @@ Item {
   // while Sunshift runs, its background process compares the screen with what it set last and pauses or resumes;
   // while Sunshift is off, the key starts it again if it turned the night light on.
   function refresh() {
-    if (!Logic.mayStart(root.check)) return  // Sunshift 1.9 is in charge and corrects the colour itself
+    if (root.check === "service") return  // Sunshift 1.9 is in charge and corrects the colour itself
     root.run("nightlight refresh", ["nightlight", "refresh"], function(result) {
       if (result.ok && result.output && result.output.start === true) root.start()
     })
@@ -403,7 +398,7 @@ Item {
     function preview(kelvin: string): string { return root.send("preview", [kelvin]) }
     function warmer(): string { return root.send("warmer", []) }
     function cooler(): string { return root.send("cooler", []) }
-    function finishUpdate(): string { return root.finishUpdate() ? "ok" : words.t("Nothing to finish.") }
+    function takeOver(): string { return root.takeOver() ? "ok" : words.t("Nothing to take over.") }
   }
 
   function openPanel() {
@@ -411,132 +406,73 @@ Item {
     return Registry.openPanel()
   }
 
-  // ------------------------------------------------------------ update from Sunshift 1.9.x
-  // Asked when the bar starts, when the panel opens and after "Finish the update".
-  function recheck() {
-    root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc
-    if (!checkProc.running && !finishProc.running) checkProc.running = true
+  // ------------------------------------------------------------ Sunshift 1.9 beside it, and the night light's key
+  // Asked when the bar starts, when the panel opens and after "Let Sunshift take over".
+  function recheck() { root.looked(); oldUnit.reload() }
+  function looked() { root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc; if (root.ownsNightlight) root.takeError = "" }
+
+  // The service file of Sunshift 1.9 (2.5 only tells of it: what took that version away is in 2.4.2, see DETAILS).
+  FileView {
+    id: oldUnit
+    path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/systemd/user/sunshift.service"
+    watchChanges: false
+    printErrors: false
+    onLoaded: root.unitRead(text())
+    onLoadFailed: root.unitRead("")
+  }
+  function unitRead(unit) {
+    root.check = Logic.oldService(unit) ? "service" : ""
+    root.checked = true
+    root.looked()
+    // Once when the bar starts, and again when the service of Sunshift 1.9 has gone. Not at every look: after Quit the
+    // process would start only to end again.
+    if (root.check === "service") root.startPending = true
+    else if (root.startPending) { root.startPending = false; root.startDaemon(false) }
   }
 
-  Process {
-    id: checkProc
-    command: ["bash", root.here + "migration/check.sh"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.check = text.trim()
-        root.checked = true
-        root.ownsNightlight = IpcRegistry.handlerFor("nightlight") === nightlightIpc
-        // Once when the bar starts, and again when the service of Sunshift 1.9 has gone. Not at every look: after
-        // Quit the process would start only to end again.
-        if (!Logic.mayStart(root.check)) root.startPending = true
-        else if (root.startPending) { root.startPending = false; root.startDaemon(false) }
-      }
-    }
-  }
-
-  // The preview of the update: the same script and the same decisions, with --preview, so it writes, stops and starts
-  // nothing. Asked when the panel's list is opened, again at each opening, and not while the update runs.
-  function previewUpdate() {
-    if (planProc.running || finishProc.running || !Logic.canPreview(root.check)) return false
-    root.planSteps = []
-    root.planNotes = []
-    root.planError = ""
-    root.planned = false
-    planProc.said = ""
-    planProc.code = -1
-    planProc.heard = false
-    root.planning = true
-    planProc.running = true
+  // The button: take-over.sh enables the plugin once more, which lets it take the place of Omarchy's own night light.
+  function takeOver() {
+    if (takeProc.running || (root.update !== "takeover" && root.update !== "failed")) return false
+    root.takeError = ""
+    takeProc.said = ""
+    takeProc.code = -1
+    takeProc.heard = false
+    root.taking = true
+    takeProc.running = true
     return true
   }
 
   Process {
-    id: planProc
+    id: takeProc
     property string said: ""
     property int code: -1
     property bool heard: false
-    command: ["bash", root.here + "migration/finish-update.sh", "--preview"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var plan = Logic.updatePlan(text)
-        root.planSteps = plan.steps
-        root.planNotes = plan.notes
-      }
-    }
-    stderr: StdioCollector { waitForEnd: true; onStreamFinished: { planProc.said = text; planProc.heard = true; planProc.settle() } }
-    onExited: function(exitCode) {
-      planProc.code = exitCode
-      if (!planProc.heard) planGrace.restart()
-      planProc.settle()
-    }
-    // As with the update itself: the outcome waits for the exit code and the error text, in either order.
-    function settle() {
-      var outcome = Logic.updateOutcome(planProc.code, planProc.said, planProc.heard)
-      if (outcome === null || !root.planning) return
-      planGrace.stop()
-      root.planning = false
-      root.planError = outcome
-      root.planned = true
-    }
-  }
-  Timer { id: planGrace; interval: 2000; onTriggered: { planProc.heard = true; planProc.settle() } }
-
-  // The update button: finish-update.sh after Sunshift 1.9, else take-over.sh, which only enables the plugin once more
-  // (release audit 14.12., A01).
-  function finishUpdate() {
-    if (finishProc.running || root.update === "") return false
-    root.updateError = ""
-    planProc.running = false  // a look that is still running would see the run's own changes
-    root.planning = false
-    root.planned = false  // what was shown is no longer what is left to do
-    root.planSteps = []
-    root.planNotes = []
-    root.planError = ""
-    finishProc.said = ""
-    finishProc.code = -1
-    finishProc.heard = false
-    finishProc.script = Logic.updateScript(root.check)
-    root.finishing = true
-    finishProc.running = true
-    return true
-  }
-
-  Process {
-    id: finishProc
-    property string said: ""
-    property int code: -1
-    property bool heard: false
-    property string script: Logic.updateScript("service")
-    command: ["bash", root.here + finishProc.script]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateNotes = Logic.updateNotes(text, root.updateNotes) }
-    stderr: StdioCollector { waitForEnd: true; onStreamFinished: { finishProc.said = text; finishProc.heard = true; finishProc.settle() } }
+    command: ["bash", root.here + "share/take-over.sh"]
+    stderr: StdioCollector { waitForEnd: true; onStreamFinished: { takeProc.said = text; takeProc.heard = true; takeProc.settle() } }
     // The error text may come before or after the exit code: the outcome waits for both (release audit 14.12., A02),
     // and for the text at most two seconds, should something the script started still hold its error output.
     onExited: function(exitCode) {
-      finishProc.code = exitCode
-      if (!finishProc.heard) finishGrace.restart()
-      finishProc.settle()
+      takeProc.code = exitCode
+      if (!takeProc.heard) takeGrace.restart()
+      takeProc.settle()
     }
     function settle() {
-      var outcome = Logic.updateOutcome(finishProc.code, finishProc.said, finishProc.heard)
-      if (outcome === null || !root.finishing) return
-      finishGrace.stop()
-      root.finishing = false
-      root.updateError = outcome
+      var outcome = Logic.takeOutcome(takeProc.code, takeProc.said, takeProc.heard)
+      if (outcome === null || !root.taking) return
+      takeGrace.stop()
+      root.taking = false
+      root.takeError = outcome
       Qt.callLater(root.recheck)
     }
   }
-  Timer { id: finishGrace; interval: 2000; onTriggered: { finishProc.heard = true; finishProc.settle() } }
+  Timer { id: takeGrace; interval: 2000; onTriggered: { takeProc.heard = true; takeProc.settle() } }
 
   // ------------------------------------------------------------ coming and going
   Component.onCompleted: {
     Registry.service = root
     if (root.manifest && root.manifest.version) root.loadedVersion = String(root.manifest.version)
     root.readStatus()
-    // The check decides whether the background process may start (not beside the service of Sunshift 1.9).
-    checkProc.running = true
+    // The background process starts with the first answer, not beside the service of Sunshift 1.9 (oldUnit).
     // What tidies up after `omarchy plugin remove` must not need the plugin's folder, gone right after: a copy of it
     // in Sunshift's state folder, started below at the end (share/removal.py).
     Quickshell.execDetached(["/usr/bin/python3", "-P", root.here + "share/removal.py", "--keep"])
@@ -586,13 +522,16 @@ Item {
       // Refused for good: a new hyprsunset forgets the number. It may bring a colour of its own profile, once it has started.
       'neutral || { timeout 5 omarchy-restart-hyprsunset >/dev/null 2>&1 9>&- && mine=; k=0; now=; while [ -z "$now" ] && [ "$k" -lt 10 ]; do k=$((k + 1)); sleep 0.3; ask; done; sleep 1; neutral || e=1; }; timeout 3 hyprctl hyprsunset gamma 100 >/dev/null 2>&1 9>&- || e=1; ' +
       // The laptop's brightness back where it stood before the dimming, unless somebody changed it since (laptop.py).
-      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); b="/sys/class/backlight/$v/brightness"; low=$(of low); was=$(of before); open=; ' +
+      'l="${3%/*}/laptop.json"; if [ -f "$l" ]; then of() { sed -n "s/.*\\"$1\\": *\\"\\{0,1\\}\\([A-Za-z0-9_.:-]*\\).*/\\1/p" "$l" | head -n 1; }; v=$(of device); case "$v" in .|..) v=;; esac; b="/sys/class/backlight/$v/brightness"; low=$(of low); was=$(of before); open=; y=$(cat "$b" 2>/dev/null); ' +
+      // Each step goes by one look at the level (y): with two, one that failed in between lost the way back (re-audit, F-009).
       // Cut off before it noted the level: the driver's own lowest if it stops there again, else the user's (settle).
-      'if grep -q "\\"pending\\": *true" "$l" && [ -r "$b" ] && x=$(cat "$b") && [ "$x" != "$low" ] && [ "$x" != "$was" ]; then timeout 3 brightnessctl -q -d "$v" set "$low" >/dev/null 2>&1 9>&- || open=1; ' +
-      'if [ -n "$open" ]; then :; elif [ "$(cat "$b")" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&- || { was=$x; low=$(cat "$b"); ' +
-      'sed -i "s/\\(before\\": *\\)[0-9]*/\\1$x/; s/\\(low\\": *\\)[0-9]*/\\1$low/; s/\\(pending\\": *\\)true/\\1false/" "$l"; }; fi; fi; ' +
-      'if [ -n "$v" ] && [ -r "$b" ] && [ "$(cat "$b")" = "$low" ] && [ "$was" -ge 0 ] 2>/dev/null; then ' +
-      'n=1; until [ "$(cat "$b")" != "$low" ] || timeout 3 brightnessctl -q -d "$v" set "$was" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; [ "$(cat "$b")" = "$low" ] || rm -f "$l"; elif [ -z "$open" ]; then rm -f "$l"; fi; fi; ' +
+      'if [ -n "$y" ] && grep -q "\\"pending\\": *true" "$l" && [ "$y" != "$low" ] && [ "$y" != "$was" ]; then x=$y; timeout 3 brightnessctl -q -d "$v" set "$low" >/dev/null 2>&1 9>&- || open=1; ' +
+      'if [ -n "$open" ]; then :; elif y=$(cat "$b" 2>/dev/null); [ -z "$y" ]; then open=1; timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&-; elif [ "$y" = "$x" ]; then low=$x; else timeout 3 brightnessctl -q -d "$v" set "$x" >/dev/null 2>&1 9>&- || { was=$x; low=$y; ' +
+      'sed -i "s/\\(before\\": *\\)[0-9]*/\\1$x/; s/\\(low\\": *\\)[0-9]*/\\1$low/; s/\\(pending\\": *\\)true/\\1false/" "$l"; }; fi; y=$(cat "$b" 2>/dev/null); [ -n "$y" ] || open=1; fi; ' +
+      'if [ -n "$y" ] && [ "$y" = "$low" ] && [ "$was" -ge 0 ] 2>/dev/null; then ' +
+      'n=1; until [ "$(cat "$b")" != "$low" ] || timeout 3 brightnessctl -q -d "$v" set "$was" >/dev/null 2>&1 9>&- || [ "$n" -ge 3 ] && n=4; do n=$((n + 1)); sleep 1; done; y=$(cat "$b" 2>/dev/null); [ -z "$y" ] || [ "$y" = "$low" ] || rm -f "$l"; ' +
+      // A level that cannot be read just now is kept for the next start (review of 2.5, F-009).
+      'elif [ -z "$open" ] && { [ -z "$v" ] || [ -n "$y" ]; }; then rm -f "$l"; fi; fi; ' +
       's="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:+$HYPRLAND_INSTANCE_SIGNATURE/}.hyprsunset.sock"; [ "$e" = 1 ] && [ ! -S "$s" ] && { pgrep -x -u "$(id -u)" hyprsunset >/dev/null 2>&1; [ $? -eq 1 ]; } && e=null; [ "$e" = null ] || e="\\"$4\\""; ' +
       't=$(mktemp "$2.XXXXXX") && printf \'{"updated": %s, "stopped": true, "error": %s}\\n\' "$(date +%s)" "$e" > "$t" && mv -f "$t" "$2" || rm -f "$t"; }; ' +
       // Last, Omarchy's night light looks at the screen again: it did when it came back, before the reset.

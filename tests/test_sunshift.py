@@ -5320,7 +5320,7 @@ class Robustness(TempCase):
     def test_a_pause_that_is_saved_is_not_reported_as_failed(self):
         # robustheit-2: the pause was written, then ending the preview failed (a runtime folder that cannot be
         # written), and the command reported an error for a pause that counted.
-        def locked():
+        def locked(asked=None):
             raise PermissionError(13, 'Permission denied')
         self.patch(sunshift, 'end_preview', locked)
         now = time.time()
@@ -6461,6 +6461,16 @@ class DaemonPreview(TempCase):
         self.assertTrue(first['paused'])
         self.assertEqual((shown['temperature'], shown['paused']), (3000, True))
         self.assertEqual((after['target'], after['paused'], after['preview']), (6500, True, None))
+
+    def test_a_preview_of_neutral_starts_no_fresh_hyprsunset(self):
+        # 27.12.: after a warm colour the first neutral one restarts hyprsunset, up to 3 seconds in which the slider was
+        # let go and the screen did not go back. A pause after it still does.
+        def hold(clock):
+            sunshift.atomic_json(sunshift.STATE / 'profile.json', dict(key='hold', temperature=3300, until=-1))
+            self.patch(sunshift, 'restart_colors', lambda: self.sent.append(('restart',)) or True)
+        self.run_daemon([lambda clock: sunshift.preview_action(6500), lambda clock: sunshift.preview_action('off')], prepare=hold)
+        self.assertIn(('temperature', 6500), self.sent)
+        self.assertNotIn(('restart',), self.sent)
 
     def test_it_shows_over_a_hold_and_the_hold_comes_back(self):
         def hold(clock):
@@ -7855,6 +7865,75 @@ class ReleaseAuditPause(TempCase):
         self.running()
         sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW_ENDED, dict(at=time.time() + 3600))
         self.assertEqual(sunshift.preview_action(3000, asked=time.time())['temperature'], 3000)
+
+    def test_a_slider_taken_again_shows_its_colour_though_the_end_before_it_ran_late(self):
+        # 27.12.: "preview off" carries the moment the slider was let go. Noted with the time it ran, it left out the
+        # colour of the next drag, asked for while it was on its way.
+        self.running()
+        now = time.time()
+        sunshift.preview_action(3000, asked=now - 3)
+        sunshift.preview_action('off', asked=now - 2)
+        self.assertIsNone(sunshift.active_preview(time.time()))
+        self.assertEqual(sunshift.preview_action(2900, asked=now - 2.5), dict(late=True))
+        self.assertEqual(sunshift.preview_action(2800, asked=now - 1)['temperature'], 2800)
+
+    def test_a_slider_let_go_leaves_a_colour_asked_for_after_it(self):
+        # Review of 2.5, F-006: the end waits for the slider's own command, and a preview from a terminal came meanwhile.
+        self.running()
+        left = time.time() - 1
+        for asked in (None, left + .5, float('nan')):
+            with self.subTest(asked=asked):
+                (sunshift.RUNTIME / sunshift.PREVIEW_ENDED).unlink(missing_ok=True)
+                sunshift.preview_action(3000, asked=asked)
+                sunshift.preview_action('off', asked=left)
+                self.assertEqual(sunshift.active_preview(time.time())['temperature'], 3000)
+                sunshift.preview_action('off')  # one that names no time, and a pause, end every colour
+                self.assertIsNone(sunshift.active_preview(time.time()))
+        # One noted for later than now is from before the clock was set back.
+        sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW, dict(temperature=3000, until=time.time() + 9, asked=time.time() + 3600))
+        sunshift.preview_action('off', asked=left)
+        self.assertIsNone(sunshift.active_preview(time.time()))
+
+    def test_a_command_that_waited_leaves_a_colour_asked_for_after_the_click(self):
+        # Re-audit of 2.5, F-006: a command of the panel or the bar waits while another runs (a place looked up over
+        # Wi-Fi). A colour shown meanwhile, from a terminal or with the slider taken again, came after it and stays.
+        self.running()
+        self.zone('UTC')
+        hold, pause = (lambda: sunshift.hold_action(3400, 30)), (lambda: sunshift.pause_action('pause', 30))
+        for prepare, words in ((hold, ('hold', 'colour', '3000')), (hold, ('hold', 'pause')), (hold, ('hold', 'extend')), (hold, ('hold', 'off')),
+                               (pause, ('hold', 'colour', '3000')), (pause, ('hold', '3000')), (pause, ('resume',)), (pause, ('extend',)),
+                               (pause, ('toggle',)), (pause, ('evening',)), (pause, ('brightness', 'down')), (hold, ('profile', 'reading')),
+                               (hold, ('profile', 'off')), (hold, ('warmer',)), (lambda: sunshift.hold_action(6400, 30), ('cooler', '1'))):
+            with self.subTest(words=words):
+                # By day, so that the wheel holds a colour.
+                clock = self.local(2026, 6, 1, 12, 0)
+                with mock.patch.object(sunshift.time, 'time', lambda: clock):
+                    self.running()
+                    for shown, stays in ((clock - 1, True), (clock - 3, False)):
+                        prepare()
+                        (sunshift.RUNTIME / sunshift.PREVIEW_ENDED).unlink(missing_ok=True)
+                        sunshift.preview_action(2700, asked=shown)
+                        with mock.patch.object(sys, 'argv', ['sunshift', *words, '--asked', str(clock - 2)]), contextlib.redirect_stdout(io.StringIO()):
+                            sunshift.main()
+                        self.assertIs(sunshift.active_preview(clock) is not None, stays)
+                        # Noted for the moment of the click: one from before it, still on its way, comes too late.
+                        self.assertEqual(sunshift.preview_action(2700, asked=clock - 2.5), dict(late=True))
+                        self.assertEqual(sunshift.preview_action(2700, asked=clock - 1.5)['temperature'], 2700)
+
+    def test_a_slider_let_go_does_not_take_back_a_later_end(self):
+        self.running()
+        now = time.time()
+        sunshift.pause_action('pause')
+        sunshift.preview_action('off', asked=now - 2)
+        self.assertEqual(sunshift.preview_action(2800, asked=now - 1), dict(late=True))  # from before the pause
+        # An end from the future (the clock was set back) or a time that is none does not stay.
+        for noted, asked in ((time.time() + 3600, time.time()), (None, float('nan')), (None, float('-inf')), (None, time.time() + 3600)):
+            with self.subTest(noted=noted, asked=asked):
+                sunshift.atomic_json(sunshift.RUNTIME / sunshift.PREVIEW_ENDED, dict(at=noted))
+                before = time.time()
+                sunshift.preview_action('off', asked=asked)
+                at = sunshift.read_json(sunshift.RUNTIME / sunshift.PREVIEW_ENDED, {})['at']
+                self.assertTrue(before - 1 <= at <= time.time(), at)
 
     def test_quit_lets_no_waiting_preview_back(self):
         self.running()

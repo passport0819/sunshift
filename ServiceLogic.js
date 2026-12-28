@@ -125,9 +125,10 @@ function afterExit(o) {
   return { restart: true, delayMs: backoffMs(failures), failures: failures + 1 }
 }
 
-// What migration/check.sh said: with the service of Sunshift 1.9 still set up, the bar's own process is not started
-// beside it.
-function mayStart(check) { return String(check || "").trim() !== "service" }
+// Whether a sunshift.service in the user's systemd folder is the background service of Sunshift 1.9 (its text, "" when
+// there is none): it starts that version's program, from the folder it was put in, or its command. The bar's own
+// process is not started beside it. A service that starts another Sunshift is the user's own.
+function oldService(unit) { return /^[ \t]*ExecStart[ \t]*=.*\/(?:sunshift\/sunshift\.py|bin\/sunshift)["']?[ \t]+daemon\b/m.test(String(unit || "")) }
 
 // The version that lies in the plugin folder (share/VERSION, else manifest.json) when it is not the one this bar
 // loaded: after `omarchy plugin update` the files are new, the panel and the service still the old ones until the bar
@@ -144,18 +145,16 @@ function newerVersion(loaded, manifest, disk) {
 }
 
 // What the panel shows at its top: "restart" (the panel is newer than the running bar: no service yet, or a new
-// version in the plugin folder), "finishing",
-// "failed", "legacy" (Sunshift 1.9 is still installed), "takeover" (Omarchy's own night light still answers the key),
-// or "" when all is done.
+// version in the plugin folder), "taking" (the take-over runs), "legacy" (the service of Sunshift 1.9 is still
+// installed), "failed" (the take-over did not work), "takeover" (Omarchy's own night light still answers the key), or
+// "" when all is done.
 function updateState(o) {
   if (!o.service) return "restart"
-  if (o.finishing) return "finishing"
+  if (o.taking) return "taking"
   if (o.newVersion) return "restart"  // the plugin folder holds a version this bar did not load (newerVersion)
-  if (o.error) return "failed"
-  var check = String(o.check || "").trim()
-  if (check === "service" || check === "leftovers") return "legacy"
-  if (o.checked && !o.ownsNightlight) return "takeover"
-  return ""
+  if (o.check === "service") return "legacy"
+  if (o.ownsNightlight || !o.checked) return ""
+  return o.error ? "failed" : "takeover"
 }
 
 function whole(text) { return /^[0-9]{1,9}$/.test(String(text)) }
@@ -235,58 +234,17 @@ function result(name, out, err, code) {
   }
 }
 
-// The last line of what "Finish the update" printed when it failed, without its "Error: ".
-// Which script the panel's update button runs: the tidying up after Sunshift 1.9 only when check.sh found something
-// of it, else only the take-over of Omarchy's night light, which changes no file (release audit 14.12., A01).
-function updateScript(check) {
-  var c = String(check || "").trim()
-  return c === "service" || c === "leftovers" ? "migration/finish-update.sh" : "migration/take-over.sh"
-}
-
-// The outcome of the update's script once both its exit code and its error text are in, whichever came first
+// The outcome of the take-over once both its exit code and its error text are in, whichever came first
 // (release audit 14.12., A02): null while one of them is missing, "" when it succeeded, else the error to show.
-function updateOutcome(code, said, heard) {
+function takeOutcome(code, said, heard) {
   if (code === null || code === undefined || code < 0 || !heard) return null
   return code === 0 ? "" : lastError(said)
 }
 
-// Whether the panel can show what the update would change before it runs: only finish-update.sh has a preview
-// (migration/finish-update.sh --preview); take-over.sh changes no file.
-function canPreview(check) { return updateScript(check) === "migration/finish-update.sh" }
-
-// What the preview of the update said, for the panel: its "Would: " lines as steps, its "Note: " lines as what stays
-// and why. A file or folder inside a folder that is removed too is not listed on its own: the folder's step says
-// "and everything in it" (a folder goes only when all in it goes), which keeps the list short enough to read.
-function updatePlan(out) {
-  var steps = [], notes = []
-  String(out || "").split("\n").forEach(function(line) {
-    if (line.indexOf("Would: ") === 0) steps.push(line.slice(7).trim())
-    else if (line.indexOf("Note: ") === 0) notes.push(line.slice(6).trim())
-  })
-  var gone = steps.filter(function(step) { return step.indexOf("Remove ") === 0 }).map(function(step) { return step.slice(7) })
-  function inside(path, folder) { return path.length > folder.length + 1 && path.indexOf(folder + "/") === 0 }
-  steps = steps.filter(function(step) {
-    return step.indexOf("Remove ") !== 0 || !gone.some(function(folder) { return inside(step.slice(7), folder) })
-  }).map(function(step) {
-    if (step.indexOf("Remove ") !== 0) return step
-    var path = step.slice(7)
-    return gone.some(function(other) { return inside(other, path) }) ? "Remove " + path + " and everything in it" : step
-  })
-  return { steps: steps, notes: notes.filter(function(note) { return note !== "" }) }
-}
-
-// What the update's script noted on its way, from its output: its "Note:" lines without that word (final review of
-// 2.1, update-1). They say where an earlier hyprsunset.conf went, what stays and why, and a step left to do by hand;
-// before, only a run from a terminal showed them. before: the notes shown already, which stay: a run that finishes one
-// that failed may not repeat where a file was kept.
-function updateNotes(out, before) {
-  var kept = before || []
-  return kept.concat(String(out || "").split("\n").filter(function(line) { return line.indexOf("Note: ") === 0 }).map(function(line) { return line.slice(6).trim() }).filter(function(note) { return note !== "" && kept.indexOf(note) < 0 }))
-}
-
+// The last line the take-over printed when it failed, without its "Error: ".
 function lastError(text) {
   var lines = String(text || "").trim().split("\n").filter(function(line) { return line.trim() })
-  return lines.length ? lines[lines.length - 1].replace(/^Error: /, "") : "The update did not finish."
+  return lines.length ? lines[lines.length - 1].replace(/^Error: /, "") : "The take-over did not finish."
 }
 
 // The wheel over the bar icon, as Omarchy's own bar widgets count it (Util.wheelSteps): whole notches of 120. A
@@ -369,6 +327,9 @@ function drop(q) { return { busy: q.busy, waiting: null } }
 // every case: it leaves out a preview asked for before the last end (--asked). A test measures this list on the
 // program (test_service.py, PreviewEnders).
 function endsPreview(name) { return ["pause", "resume", "extend", "evening", "tomorrow", "profile", "hold", "quit", "toggle", "brightness"].indexOf(name) >= 0 }
+// Such a command as it goes into a queue, with the moment it was asked for: a colour shown while it waits came after it
+// and stays (re-audit of 2.5, F-006).
+function stamped(args, now) { return endsPreview(args[0]) && args.indexOf("--asked") < 0 ? args.concat(["--asked", String(now)]) : args }
 // The one running has ended: the next to run, if any.
 function dequeue(q) {
   if (q.waiting === null) return { q: idle(), send: null }
@@ -446,6 +407,6 @@ function removalCommand(stateDir) {
 if (typeof module !== "undefined") {
   module.exports = { removalCommand: removalCommand, apart: apart, overStdin: overStdin, CONSENTS: CONSENTS, WITHDRAWN: WITHDRAWN, revokedKeys: revokedKeys, onlyRevokes: onlyRevokes, revokeArgs: revokeArgs, withoutGrants: withoutGrants, readDue: readDue, FALLBACK_TICKS: FALLBACK_TICKS, PLUGIN_ID: PLUGIN_ID, NOT_RUNNING: NOT_RUNNING, NOT_NEUTRAL: NOT_NEUTRAL, LOCKED: LOCKED, UPDATED: UPDATED, MAX_STEPS: MAX_STEPS, parse: parse, view: view, statusAnswer: statusAnswer,
     nightlightStatus: nightlightStatus, nightlightAction: nightlightAction, nightWish: nightWish, WISH_SETTLES_MS: WISH_SETTLES_MS, backoffMs: backoffMs, afterExit: afterExit,
-    mayStart: mayStart, updateState: updateState, newerVersion: newerVersion, updateScript: updateScript, updateOutcome: updateOutcome, updateNotes: updateNotes, updatePlan: updatePlan, canPreview: canPreview, command: command, result: result, lastError: lastError,
-    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview }
+    oldService: oldService, updateState: updateState, newerVersion: newerVersion, takeOutcome: takeOutcome, command: command, result: result, lastError: lastError,
+    wheelSteps: wheelSteps, stepNight: stepNight, stepWheel: stepWheel, wheelTurn: wheelTurn, wheelSettled: wheelSettled, idle: idle, enqueue: enqueue, dequeue: dequeue, drop: drop, endsPreview: endsPreview, stamped: stamped }
 }

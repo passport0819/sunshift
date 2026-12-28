@@ -21,7 +21,7 @@ import "PanelRules.js" as Rules
 // Data and changes go through Sunshift's program in this plugin's folder (share/): `panel` (one JSON object with
 // status, schedule and today's curve), `set '<json>'` (the validated save),
 // `locate <text>` (`--live` while typing), the pause commands and `quit`. The background process belongs to
-// Sunshift's service in the bar (Service.qml), which also starts it again and finishes an update from 1.9.x. The bar
+// Sunshift's service in the bar (Service.qml), which also starts it again. The bar
 // icon only reads Sunshift's status file, so a closed panel starts no process.
 Panel {
   id: root
@@ -90,6 +90,7 @@ Panel {
   property string barWheel: "evening" // what the wheel over the icon changes now: "hold" by day, else "evening"
   property int barHeld: 0             // the colour held now (0: none)
   property bool barLate: false        // the late stage of the evening (bedtime) rules the screen now
+  property int screenKelvin: 0        // the screen's colour when it last showed no preview, 0: not known
   property int barPreview: 0          // a colour shown for a moment (a slider moved, the wheel turned), 0: none
   property int dayMinute: -1          // the time the curve's preview stands at, in minutes of the day; -1: none
   property real wheelRest: 0          // the wheel over the icon: what is left short of a whole notch
@@ -126,21 +127,12 @@ Panel {
   property var queue: []             // sunshift commands waiting for the one running
   property bool refreshAgain: false
   readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
-  // What is left to do after an update, as the service says it (ServiceLogic.updateState): "legacy" (Sunshift 1.9.x
-  // is still installed), "takeover" (Omarchy's own night light still answers the night-light key), "finishing",
-  // "failed", or "" when all is done. "restart": this panel is newer than the running bar, which has no Sunshift
-  // service yet.
-  // The notes of the update's last run (an older service, until the bar restarts after an update, has none).
-  readonly property var updateNotes: root.svc && Array.isArray(root.svc.updateNotes) ? root.svc.updateNotes : []
-  // "Show what will change": what finish-update.sh --preview said (the service asks it; it changes nothing).
-  property bool planOpen: false
-  readonly property var planSteps: root.svc && Array.isArray(root.svc.planSteps) ? root.svc.planSteps : []
-  readonly property var planNotes: root.svc && Array.isArray(root.svc.planNotes) ? root.svc.planNotes : []
-  readonly property bool canPreview: !!root.svc && (root.setup === "legacy" || root.setup === "failed") && Logic.canPreview(root.svc.check)
-  onSetupChanged: if (root.setup === "finishing") root.planOpen = false
+  // What is left to do, as the service says it (ServiceLogic.updateState): "legacy" (the service of Sunshift 1.9 is still
+  // installed), "takeover" (Omarchy's own night light still answers the night-light key), "taking", "failed", or ""
+  // when all is done. "restart": this panel is newer than the running bar, which has no Sunshift service yet.
   readonly property string setup: !root.svc ? (root.svcWaited ? "restart" : "") : String(root.svc.update || "")
   property bool svcWaited: false  // the service is loaded beside the panel: "restart" is said only once it had its time
-  // The service of Sunshift 1.9 is still in charge of the screen, until "Finish the update".
+  // The service of Sunshift 1.9 is still in charge of the screen, until the user takes that version away.
   readonly property bool oldService: !!root.svc && String(root.svc.check || "") === "service"
 
   readonly property color fg: root.bar ? root.bar.foreground : Commons.Color.foreground
@@ -295,6 +287,7 @@ Panel {
     root.barHeld = bar.held
     root.barLate = bar.late
     root.barPreview = bar.preview
+    if (bar.preview === 0) root.screenKelvin = bar.temperature
     // A pause, an app in front, a profile, a new phase or an error: the open panel reads its data at once instead
     // of at the next 30-second read (IMP-03).
     var seen = root.statusKey(s, fresh)
@@ -357,7 +350,7 @@ Panel {
   Timer { interval: 1000; running: root.opened && root.holdRemaining > 0; repeat: true; onTriggered: root.holdRemaining = Math.max(0, root.holdRemaining - 1) }
   // Whether Sunshift 1.9.x is still installed is asked by the service when the bar starts; opening the panel asks
   // again, and so does every few seconds of an open panel while something is left to do.
-  Timer { interval: 4000; running: root.opened && root.setup !== "" && root.setup !== "finishing"; repeat: true; onTriggered: root.checkSetup() }
+  Timer { interval: 4000; running: root.opened && root.setup !== "" && root.setup !== "taking"; repeat: true; onTriggered: root.checkSetup() }
   function checkSetup() { if (root.svc) root.svc.recheck() }
   Timer { id: noteTimer; interval: 6000; onTriggered: root.note = "" }
   // Suggestions come from the place list on this computer, once typing pauses for a moment.
@@ -369,21 +362,7 @@ Panel {
   readonly property string preparing: root.tr("Preparing the place list on this computer, once per version …")
   function searchOverdue() { if (!searchProc.running) return; if (prepareProc.running) { root.say(root.preparing, false); searchLimit.restart(); return }; root.searchSeq++; searchProc.running = false; root.searchFailed(root.tr("Location search took too long. Check your connection and try again. Your saved location is unchanged.")) }
 
-  function planText(): string {
-    if (!root.svc) return ""
-    if (root.svc.planning) return root.tr("Looking at what the update would change …")
-    if (!root.svc.planned) return ""
-    var failed = root.svc.planError !== ""
-    var message = failed
-      ? root.tr("No changes were made by this preview. Fix this before updating: %1", root.loc(root.svc.planError))
-      : root.tr("Nothing has been changed yet. The update will do this, one step after the other:")
-    if (failed && root.planSteps.length) message += "\n\n" + root.tr("Steps planned before the problem:")
-    root.planSteps.forEach(function (step) { message += "\n" + "· " + root.loc(step) })
-    if (root.planNotes.length) message += "\n\n" + root.tr("These stay as they are:")
-    root.planNotes.forEach(function (note) { message += "\n" + "· " + root.loc(note) })
-    return message
-  }
-  function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 2 runs from the bar alone. Sunshift 1.9 is still installed beside it: its background service, its command and its changes to the menu, the shortcuts and hyprsunset's settings. Finish the update takes them away and puts your own files back; your Sunshift settings stay.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("The update did not finish: %1", root.loc(root.svc ? root.svc.updateError : "")) : state === "finishing" ? root.tr("Finishing the update …") : state === "restart" ? (root.svc && root.svc.newVersion ? root.tr("Sunshift %1 is installed, but this bar still runs %2. Restart the bar to load it. If the button does nothing, run: omarchy restart shell", root.svc.newVersion, root.svc.loadedVersion) : root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell")) : "" }
+  function setupText(state: string): string { return state === "legacy" ? root.tr("Sunshift 1.9 is still installed and rules the screen, so this version does not start beside it. How to take it away: github.com/passport0819/sunshift, docs/DETAILS.md, “Updating from Sunshift 1.9”.") : state === "takeover" ? root.tr("Omarchy's own night light still answers the night-light key (Super + Alt + N). Sunshift can take it over.") : state === "failed" ? root.tr("Sunshift could not take over: %1", root.loc(root.svc ? root.svc.takeError : "")) : state === "taking" ? root.tr("Sunshift takes over …") : state === "restart" ? (root.svc && root.svc.newVersion ? root.tr("Sunshift %1 is installed, but this bar still runs %2. Restart the bar to load it. If the button does nothing, run: omarchy restart shell", root.svc.newVersion, root.svc.loadedVersion) : root.tr("Sunshift was updated. Restart the bar to finish loading it. If the button does nothing, run: omarchy restart shell")) : "" }
 
   Process {
     id: infoProc
@@ -405,19 +384,23 @@ Panel {
   }
   function launch(proc, args) { var over = Logic.overStdin(args); proc.command = root.cmd.concat(over.args); proc.input = over.input; proc.stdinEnabled = true; proc.running = true }
 
-  // One sunshift command at a time; the panel reads everything again after each.
+  // One sunshift command at a time; the panel reads everything again after each. jobs numbers them, so a preview can
+  // wait for the one that saves its colour (previewSettle).
+  property int jobs: 0
   function run(args, okText, locates, changes) {
     // A preview still waiting in the service would bring the colour back after the command ended it (F-005). An older
     // service, still running until the bar restarts after an update, has no dropPreview: the command runs all the same.
     if (root.svc && typeof root.svc.dropPreview === "function" && Logic.endsPreview(args[0])) root.svc.dropPreview()
-    root.queue = root.queue.concat([{ args: args, okText: okText || "", locates: !!locates, changes: changes || null }])
+    root.queue = root.queue.concat([{ n: ++root.jobs, args: Logic.stamped(args, Date.now() / 1000), okText: okText || "", locates: !!locates, changes: changes || null }])
     root.next()
   }
 
   function next() {
+    root.previewSettle()
     if (root.revoking > 0 || actionProc.running || !actionProc.parts.done || root.queue.length === 0) return
     var job = root.queue[0]
     root.queue = root.queue.slice(1)
+    actionProc.n = job.n
     actionProc.okText = job.okText
     actionProc.locates = job.locates
     actionProc.changes = job.changes
@@ -463,13 +446,13 @@ Panel {
 
   function pause(minutes) { root.run(["pause", "--minutes", String(minutes)], root.tr("Paused · the filter fades out")) }
   // The one slider's lengths and what follows them: a pause at its right end, else a held colour.
-  function takeFor(minutes: int) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--minutes", String(minutes)]); else { pauseBox.chosen = 0; root.pause(minutes) } }
+  function takeFor(minutes: int) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--minutes", String(minutes)]); else root.pause(minutes) }
   function takeUntil(which: string) { pauseBox.settle(); if (pauseBox.ownColour) root.hold(["--until", which]); else root.run([which], which === "evening" ? root.tr("Paused until the evening starts") : root.tr("Paused until tomorrow evening")) }
   function extend(minutes: string) { pauseBox.settle(); if (pauseBox.holds) root.run(["hold", "extend", "--minutes", minutes], root.tr("Hold extended")); else root.run(["extend", "--minutes", minutes], root.tr("Pause extended")) }
   function endIt() { pauseBox.settle(); if (pauseBox.holds) root.run(["hold", "off"], root.tr("Back to your schedule")); else root.run(["resume"], root.tr("Filter returns gradually")) }
   // The slider let go: with nothing running a choice for the lengths; else what runs becomes the other colour, or the
   // pause, with the end it has. Shown at once, not only after the next read (reaudit 05.12., F-004).
-  function pickColour(k: int, right: int) { if (root.info.paused ? k >= right : k >= right && !root.holding) { pauseBox.chosen = 0; return }; if (!root.info.paused && !root.holding) { pauseBox.chosen = k; return }; var left = root.info.paused ? root.remaining : root.holdRemaining; root.info = Rules.recoloured(root.info, k, right); root.remaining = root.info.paused ? left : 0; root.holdRemaining = root.info.paused ? 0 : left; if (k >= right) root.run(["hold", "pause"], root.tr("Paused · the filter fades out")); else root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k)) }
+  function pickColour(k: int, right: int) { if (root.info.paused && k >= right) return; if (!root.info.paused && !root.holding) { pauseBox.chosen = k; return }; var left = root.info.paused ? root.remaining : root.holdRemaining; root.info = Rules.recoloured(root.info, k, right); root.remaining = root.info.paused ? left : 0; root.holdRemaining = root.info.paused ? 0 : left; if (k >= right) root.run(["hold", "pause"], root.tr("Paused · the filter fades out")); else root.run(["hold", "colour", String(k)], root.tr("Holding %1 K", k)) }
   // What the slider's header says: the colour or, at the right end, the true colours, and how long what runs still lasts.
   function whileWords(k: int, trueColours: bool): string { var pausing = !!root.info.paused, p = pausing ? root.info : root.holding ? root.info.profile : null; if (!p && root.info.app && trueColours) return root.tr("WHILE %1 IS IN FRONT", String(root.info.app).toUpperCase()); var parts = pausing && trueColours ? [] : [trueColours ? root.tr("TRUE COLOURS") : k + " K"]; if (p && Number(p.until) !== -1) parts.push(root.clock(pausing ? root.remaining : root.holdRemaining)); if (p) parts.push(pausing && Number(p.until) === -1 ? root.tr("UNTIL YOU RESUME") : String(p.until_text).toUpperCase()); return parts.filter(function(s) { return s }).join(" · ") }
   // With Fade through twilight the morning starts at dawn and the evening fades until dusk: the detail line names them
@@ -582,10 +565,23 @@ Panel {
   // Whether the colour on the screen for a moment is the evening colour the tooltip names. In the late stage a notch
   // of the wheel shows the late colour, as the schedule does, so only a preview of that very colour is one of it.
   function wheelPreviews(preview: int, value: int, late: bool): bool { return preview > 0 && (!late || preview === value) }
-  // A colour slider moved: the screen shows its colour for 10 seconds after the last move (the program ends it).
-  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) root.svc.showPreview(kelvin) }
+  // A colour slider moved: the screen shows its colour until the slider is let go (the user's choice, 27.12.), and at
+  // most for 10 seconds after the last move: the program ends it by itself, should nobody say so.
+  property int previewTurn: 0   // counts what was shown
+  property int previewEnds: 0   // the last one shown when the slider was let go, until its end was said; 0: none
+  function previewColour(kelvin: int) { if (root.svc && !root.stopped && !root.canStart && !root.oldService) { root.previewTurn++; root.previewSaves = 0; root.svc.showPreview(kelvin) } }
+  // Let go: over once what the slider changed is saved, so the screen does not go back to the colour before on its way
+  // to the new one. Only that command is waited for (made: jobs before the slider saved), not another one that happens
+  // to run: a place asked for over Wi-Fi kept the curve's colour on the screen (review of 2.5, F-007). One shown
+  // meanwhile (the slider taken again, or from a terminal) stays until it is let go itself: the end carries the moment
+  // of letting go (F-006).
+  property int previewSaves: 0    // the command that saves the colour shown last; 0: none (yet)
+  property real previewLeft: 0    // when the slider was let go, in seconds since 1970
+  function previewLetGo(turn: int, made: int) { root.previewEnds = turn; root.previewLeft = Date.now() / 1000; if (root.jobs > made) root.previewSaves = root.jobs; root.previewSettle() }
+  function previewSaving(): bool { var n = root.previewSaves; return n > 0 && (root.queue.some(function(job) { return job.n === n }) || actionProc.n === n && (actionProc.running || !actionProc.parts.done)) }
+  function previewSettle() { if (root.previewEnds === 0 || root.previewSaving()) return; var over = root.previewEnds === root.previewTurn; root.previewEnds = 0; if (over && root.svc && typeof root.svc.endPreview === "function") root.svc.endPreview(root.previewLeft) }
   // The day preview on the curve (2.1): the time under the pointer or the keys is marked with its colour, and with
-  // show the screen shows that colour for a moment, as a moved colour slider does (the program ends it after 10 s).
+  // show the screen shows that colour while the curve is held, as a colour slider does.
   // Only a time on a curve that is read counts (before, the preview asked for 0 K; Codex re-audit 15.12., F-014), and
   // only a running Sunshift with a service that previews shows it on the screen (F-015); not the service of 1.9,
   // which knows no preview (opencode review 15.12., F-202).
@@ -747,6 +743,7 @@ Panel {
 
   InputProcess {
     id: actionProc
+    property int n: 0  // its number (jobs)
     property var okText: ""  // shown on success, unless the command's answer brings its own "note"; or a function making it
     property bool locates: false  // this command is the Wi-Fi lookup the panel waits for
     property var changes: null  // the settings this command saves, until its answer is in
@@ -1054,6 +1051,8 @@ Panel {
   onSettingsNeededChanged: root.prepareFirstPlace()
   // No place yet: the suggestion's time zone comes from the place list, whose index is built now (review F-003).
   // Not with an unreadable settings file: no place is chosen then, so the list is not needed (UX review R5-4).
+  // The place list's index, for a search about to start.
+  function preparePlaces() { if (!prepareProc.running) prepareProc.running = true }
   function prepareFirstPlace() { if (root.opened && root.settingsNeeded && !prepareProc.running) prepareProc.running = true }
   onResultsChanged: root.picked = -1
   // A chosen result or Cancel hides the focused field: give the keys back, so Esc and Tab still work.
@@ -1162,7 +1161,7 @@ Panel {
           width: scrollArea.availableWidth
           spacing: Style.space(12)
 
-          // ---------- Finish the update (only after an update from Sunshift 1.9.x) ----------
+          // ---------- What is left to do before Sunshift has the screen and the key ----------
           Column {
             visible: root.setup !== ""
             width: parent.width
@@ -1178,37 +1177,14 @@ Panel {
               width: parent.width
             }
 
-            // What the update would change, before the click: the same rules as the update, nothing is written.
             PanelButton {
               root: rootItem
-              visible: root.canPreview
+              visible: root.setup === "takeover" || root.setup === "failed"
               width: parent.width
-              text: root.planOpen ? root.tr("Hide what will change") : root.tr("Show what will change")
-              onClicked: { root.planOpen = !root.planOpen; if (root.planOpen && root.svc) root.svc.previewUpdate() }
-            }
-
-            Text {
-              id: planListText
-              visible: root.canPreview && root.planOpen && text !== ""
-              textFormat: Text.PlainText
-              text: root.planText()
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.Wrap
-              width: parent.width
-            }
-
-            PanelButton {
-              root: rootItem
-              visible: root.setup !== "finishing" && root.setup !== "restart"
-              width: parent.width
-              // "takeover" also comes on a first install without 1.9, when nothing was updated: the button says what it does.
-              text: root.setup === "failed" ? root.tr("Try again") : root.setup === "takeover" ? root.tr("Let Sunshift take over") : root.tr("Finish the update")
+              text: root.setup === "failed" ? root.tr("Try again") : root.tr("Let Sunshift take over")
               active: true
-              // The script that runs at the click: finish-update.sh after 1.9, else take-over.sh, also for "Try again".
-              tooltipText: root.tr("Runs %1 from %2", Logic.updateScript(root.svc ? root.svc.check : ""), root.here)
-              onClicked: if (root.svc) root.svc.finishUpdate()
+              tooltipText: root.tr("Runs %1 from %2", "share/take-over.sh", root.here)
+              onClicked: if (root.svc) root.svc.takeOver()
             }
 
             // The panel is newer than the running bar, which has no Sunshift service yet. The restart ends the bar and
@@ -1222,33 +1198,6 @@ Panel {
               active: true
               tooltipText: root.tr("Runs omarchy restart shell")
               onClicked: Quickshell.execDetached(["omarchy", "restart", "shell"])
-            }
-          }
-
-          // ---------- What the update noted (final review of 2.1, update-1) ----------
-          // Where an earlier hyprsunset.conf was put, what stays and why, a step left to do by hand: before, only a run
-          // from a terminal showed it. Kept by the service until the next run, the bar's restart or Hide.
-          Column {
-            visible: root.updateNotes.length > 0 && root.setup !== "finishing"
-            width: parent.width
-            spacing: Style.space(8)
-
-            Text {
-              id: updateNotesText
-              textFormat: Text.PlainText
-              text: (root.setup === "failed" ? root.tr("Before it stopped, the update noted:") : root.tr("The update is finished. On the way it noted:")) + root.updateNotes.map(function (note) { return "\n" + "· " + root.loc(note) }).join("")
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.Wrap
-              width: parent.width
-            }
-
-            PanelButton {
-              root: rootItem
-              width: parent.width
-              text: root.tr("Hide these notes")
-              onClicked: if (root.svc) root.svc.updateNotes = []
             }
           }
 
@@ -1323,12 +1272,13 @@ Panel {
           // ---------- Today's curve ----------
           // A control of its own since 2.1: the day preview. The keys walk the day on it, Left and Right a quarter of an
           // hour (Shift: an hour), Enter shows the colour of the time under the cursor (at first: now), and the screen
-          // shows each time's colour for a moment.
+          // shows each time's colour until the keys rest (after Enter for 10 seconds: it has nothing to let go).
           CursorSurface {
             id: curveStop
             readonly property bool navStop: true
             readonly property string navName: root.tr("Today's colour curve")
-            function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true) }
+            function navAdjust(delta: int, big: bool) { root.dayShow(Nav.dayStep(root.dayMinute, delta, big, root.info.now_minute), true); dayKeys.turn = root.previewTurn; dayKeys.restart() }
+            Timer { id: dayKeys; property int turn: 0; interval: 600; onTriggered: if (dayKeys.turn === root.previewTurn) root.previewLetGo(dayKeys.turn, root.jobs) }
             function navActivate() { root.dayShow(root.dayMinute >= 0 ? root.dayMinute : Nav.dayStep(-1, 0, false, root.info.now_minute), true) }
             width: parent.width
             height: Style.space(76)
@@ -1354,8 +1304,8 @@ Panel {
                 function minute(mx) { return Nav.minuteAt(mx, Style.space(6), curve.width - Style.space(6)) }
                 onPositionChanged: function(mouse) { root.dayShow(dayArea.minute(mouse.x), dayArea.pressed) }
                 onPressed: function(mouse) { root.sliderHeld = true; root.dayShow(dayArea.minute(mouse.x), true) }
-                onReleased: root.sliderHeld = false
-                onCanceled: root.sliderHeld = false
+                onReleased: { root.sliderHeld = false; root.previewLetGo(root.previewTurn, root.jobs) }
+                onCanceled: { root.sliderHeld = false; root.previewLetGo(root.previewTurn, root.jobs) }
                 onExited: if (!dayArea.pressed && !root.navShows(curveStop)) root.dayClear()
                 Component.onDestruction: if (dayArea.pressed) root.sliderHeld = false
               }
@@ -1363,7 +1313,7 @@ Panel {
                 visible: dayArea.containsMouse && !dayArea.pressed
                 text: (root.info.curve || []).length < 2 ? root.tr("Today's colour curve is not read yet.")
                   : root.dayPreviews ? root.tr("Hold and drag along the curve: the screen shows the colour of each time for a moment.")
-                  : root.oldService ? root.tr("Finish the update first: until then the screen shows no preview.")
+                  : root.oldService ? root.tr("Sunshift 1.9 rules the screen, so there is no preview.")
                   : root.tr("Sunshift is not running, so there is no screen colour to preview.")
                 fontFamily: root.fontFamily
               }

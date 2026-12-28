@@ -1,10 +1,11 @@
 # Pictures wanted
 
-The README and `docs/DETAILS.md` show only pictures that exist. These are the ones still wanted for 2.4
-(`docs/panel.png` and the marketplace card `preview.png` show 2.4, taken in a private session without a screen, with
-made-up settings, on 24.12.2026; `docs/before-after.png` is a made-up page whose evening half is worked out with
-`matrix(3000)` of `share/ctm.py`, as a screenshot does not hold the night light's colour). Take them on a desktop running Sunshift 2.4 in English, with Omarchy's default
-theme, at a scale of 1, and save them as PNG under the names below. Then link each one where the last column says.
+The README and `docs/DETAILS.md` show only pictures that exist. These are the ones still wanted for 2.5
+(`docs/panel.png` and the marketplace card `preview.png` show 2.5, taken in a private session without a screen, with
+made-up settings, on 27.12.2026; `docs/before-after.png` is a made-up page whose evening half is worked out with
+`matrix(3000)` of `share/ctm.py`, as a screenshot does not hold the night light's colour). Take them on a
+desktop running Sunshift 2.5 in English, with Omarchy's default theme, at a scale of 1, and save them as PNG under the
+names below. Then link each one where the last column says.
 Crop to the panel or the part named; leave out other windows, notifications and anything personal (place names other
 than a big city, window titles, file names).
 
@@ -17,7 +18,6 @@ than a big city, window titles, file names).
 | `docs/bar-wheel.png` | The bar icon with its tooltip while the wheel turns: the evening colour in Kelvin and the preview note | 420 × 120 | DETAILS, "Using the panel", beside the paragraph on the wheel |
 | `docs/panel-screens.png` | The Screens part of the settings with two screens, one on **Follows schedule** and one on **Stays neutral** | 380 × 220 | DETAILS, "Single screens" |
 | `docs/screens-photo.png` | A photo of a laptop and a monitor side by side in the evening: the laptop warm, the monitor neutral | 1200 × 600 | DETAILS, "Single screens", under the first paragraph |
-| `docs/panel-update.png` | The panel after an update from 1.9.x, with the note and the **Finish the update** button | 380 × 200 | DETAILS, "Updating from Sunshift 1.9" |
 
 Sizes are a guide: a picture twice as large for sharp screens is fine, then shown with `width` set to the size above
 (as the README does for `docs/panel.png`). Photos of the screen only with the permission of whoever took them.
